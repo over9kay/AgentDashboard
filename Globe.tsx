@@ -44,8 +44,11 @@ function meridians(turn:number){
 
 const lines=parallels(), start=meridians(0)
 
-export default memo(function Orb({planning,workers}:{planning:boolean,workers:number}){
-  const {reducedMotion}=useAppearanceSettings()
+// The globe follows the user and system motion setting. A caller can also ask
+// it to hold still; it then shows the static frame and starts no animation loop.
+export default memo(function Orb({planning,workers,reduced=false}:{planning:boolean,workers:number,reduced?:boolean}){
+  const {reducedMotion:preferred}=useAppearanceSettings()
+  const reducedMotion=preferred||reduced
   const id=useId()
   const globe=useRef<SVGSVGElement>(null)
   const back=useRef<SVGPathElement>(null), front=useRef<SVGPathElement>(null)
