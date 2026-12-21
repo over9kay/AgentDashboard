@@ -52,7 +52,28 @@
 .orbit-map .map-selection button,.orbit-map .map-focus {color:var(--mint);background:#14312ef5;border-color:#315f56;font-size:12px}
 .orbit-map .map-focus {max-width:170px}
 .orbit-map .relationships span+span {border-color:var(--mint)}
-.orbit-map .filters {max-width:calc(100% - 28px)}
+.orbit-map {container:map-pane / inline-size}
+.orbit-map .filters {max-width:calc(100% - 184px)}
+.orbit-map .map-viz-add {
+  gap:6px;font-size:12px;font-weight:600;color:#062823;background:var(--mint);padding:8px 13px;border:0;
+}
+.orbit-map .map-viz-add:enabled:hover {color:#05221e;background:#88f5dc}
+@container map-pane (max-width:830px) {
+  .orbit-map .map-viz-actions .relationships {display:none}
+}
+@container map-pane (max-width:520px) {
+  .orbit-map .map-viz-actions {margin:9px}
+  .orbit-map .map-viz-add {width:35px;height:35px;padding:0}
+  .orbit-map .map-viz-add span {display:none}
+  .orbit-map .filters {max-width:calc(100% - 62px)}
+}
+.orbit-map-menu .map-menu-label {
+  font:500 10.5px var(--mono);text-transform:uppercase;letter-spacing:.08em;padding:8px 11px;color:#a6bed1;
+}
+.orbit-map-menu [role=menuitem].map-viz-primary:enabled {
+  background:#1b3d39;font-weight:600;color:var(--mint);
+}
+.orbit-map-menu [role=menuitem].map-viz-primary:enabled svg {color:inherit}
 .orbit-map-menu {
   z-index:30;position:fixed;display:flex;flex-direction:column;width:min(270px,calc(100vw - 16px));
   border-radius:13px;border:1px solid #354550;background:#101820;

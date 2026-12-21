@@ -1,25 +1,29 @@
 import {
   Component, useEffect, useId, useLayoutEffect, useMemo, useRef, useState,
-  type CSSProperties, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent,
-  type ReactNode, type SyntheticEvent,
+  type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent, type ReactNode,
 } from 'react'
+import {BaseEdge, Handle, Position, getBezierPath, useReactFlow, type Edge, type EdgeProps, type Node, type NodeProps, type XYPosition} from '@xyflow/react'
 import {
-  ChartGantt, CircleAlert, FileStack, GripHorizontal, Maximize2, Minimize2, MoveDiagonal2, Pin, Workflow, X,
+  Activity, CircleAlert, ChartGantt, FileStack, GripVertical, Maximize2, Minimize2, MoveDiagonal2, Pin, Workflow, X,
   type LucideIcon,
 } from 'lucide-react'
+import {descriptive, hub, sizes, type Layout} from './mapGraph'
+import {taskInk} from './task-ink'
 import './visualizer-dock.css'
 
-type View = 'flow'|'timeline'|'files'
-type Request = {key:number,ids:string[],label:string,view?:View}
-type Props = {
-  board:any
-  request:Request|null
-  renderChart:(view:View,ids:string[])=>ReactNode
-}
+export type View = 'flow'|'timeline'|'files'
 type Rect = {x:number,y:number,w:number,h:number}
-type Bounds = {w:number,h:number}
-type Win = {id:string,view:View,ids:string[],label:string,rect:Rect,pinned:boolean,expanded:boolean,z:number}
-type Gesture = {id:string,kind:'move'|'resize',pointer:number,sx:number,sy:number,start:Rect}
+type Win = {id:string,view:View,ids:string[],rect:Rect,pinned:boolean,z:number}
+type BoardProps = {
+  board:any
+  panel:{current:HTMLDivElement|null}
+  tasks:any[]
+  positions:Layout
+  moving:Set<string>
+  reduced:boolean
+  renderChart:(view:View,ids:string[])=>ReactNode
+  notify:(text:string)=>void
+}
 
 const VIEWS:{key:View,label:string,icon:LucideIcon}[] = [
   {key:'flow',label:'Thread flow',icon:Workflow},
@@ -27,76 +31,18 @@ const VIEWS:{key:View,label:string,icon:LucideIcon}[] = [
   {key:'files',label:'File activity',icon:FileStack},
 ]
 const MAX_WINDOWS = 4
-const EDGE = 8
-// About 690×420 px of chart content plus a two-row header (40 px title, 38 px tabs) and borders.
-const CHART_W = 690, CHART_H = 420, CHROME = 80
-const DEFAULT_W = CHART_W+2, DEFAULT_H = CHART_H+CHROME
-const MIN_W = 280, MIN_H = 200
-const COMPACT_W = 560
-const TOP_CLEAR = 60
-const CASCADE = 28
-const STEP = 16, BIG_STEP = 64
-const MAX_IDS = 40, MAX_COORD = 8000, MAX_RAW = 16000, MAX_OPTIONS = 250, MAX_LABEL = 80
-// Task IDs are UUIDs or short counters. Rejecting separators keeps paths out of storage.
-const ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}$/
-const STORAGE_PREFIX = 'orbit.visualizers.v1.'
-const FALLBACK:Bounds = {w:1200,h:720}
-
-let serial = 0
-const nextId = () => 'vw'+(++serial).toString(36)
-// A request object opens at most one window, even across project remounts or Strict Mode.
-const handledRequests = new WeakSet<object>()
-// Used when storage is denied or full, so layouts survive remounts during this session.
-const memory = new Map<string,string>()
-
+const WIDTH=680,HEIGHT=598
+const MIN_W=332,MIN_H=398
+const MAX_IDS=40, MAX_COORD=1000000, MAX_RAW=20000, MAX_OPTIONS=250
+const ID_PATTERN=/^[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}$/
+const STORAGE_PREFIX='orbit.visualizers.v1.'
+let serial=0
+const nextId=()=> 'viz-'+(++serial).toString(36)
+const memory=new Map<string,string>()
 const isView = (value:unknown):value is View => value==='flow'||value==='timeline'||value==='files'
 const viewName = (view:View) => VIEWS.find(v=>v.key===view)?.label||'Thread flow'
 const clamp = (n:number,min:number,max:number) => Math.min(Math.max(n,min),Math.max(min,max))
 const finite = (n:unknown):n is number => typeof n==='number'&&Number.isFinite(n)
-
-function fitRect(r:Rect,b:Bounds,mode:'move'|'resize'|'fit'='fit'):Rect {
-  const maxW = Math.max(0,b.w-2*EDGE), maxH = Math.max(0,b.h-2*EDGE)
-  const minW = Math.min(MIN_W,maxW), minH = Math.min(MIN_H,maxH)
-  let w = r.w, h = r.h
-  if(mode==='resize'){
-    w = Math.min(w,b.w-EDGE-r.x)
-    h = Math.min(h,b.h-EDGE-r.y)
-  }
-  if(b.w<COMPACT_W){
-    // Narrow maps use the full width so tabs and controls stay readable.
-    h = clamp(h,Math.min(450,maxH),maxH)
-    return {x:EDGE,y:Math.round(clamp(r.y,EDGE,b.h-EDGE-h)),w:maxW,h:Math.round(h)}
-  }
-  w = clamp(w,minW,maxW)
-  h = clamp(h,minH,maxH)
-  return {
-    x:Math.round(clamp(r.x,EDGE,b.w-EDGE-w)),y:Math.round(clamp(r.y,EDGE,b.h-EDGE-h)),
-    w:Math.round(w),h:Math.round(h),
-  }
-}
-
-const fullRect = (b:Bounds):Rect => ({x:EDGE,y:EDGE,w:Math.max(0,b.w-2*EDGE),h:Math.max(0,b.h-2*EDGE)})
-
-function display(win:Win,b:Bounds):Rect {
-  if(!b.w||!b.h)return win.rect
-  return win.expanded?fullRect(b):fitRect(win.rect,b)
-}
-
-// New windows start on the right, below the map filters, and cascade so none hides another.
-function place(b:Bounds,taken:Rect[]):Rect {
-  const compact = b.w<COMPACT_W
-  const maxW = Math.max(0,b.w-2*EDGE), maxH = Math.max(0,b.h-2*EDGE)
-  const w = compact?maxW:Math.min(DEFAULT_W,maxW)
-  const h = Math.min(compact?Math.max(MIN_H,Math.round(b.h*.6)):DEFAULT_H,maxH)
-  const top = b.h-h-EDGE>=TOP_CLEAR?TOP_CLEAR:EDGE
-  let first:Rect|null = null
-  for(let step=0;step<MAX_WINDOWS*2;step++){
-    const r = fitRect({x:b.w-EDGE-w-step*CASCADE,y:top+step*CASCADE,w,h},b)
-    first ??= r
-    if(!taken.some(t=>Math.abs(t.x-r.x)<CASCADE/2&&Math.abs(t.y-r.y)<CASCADE/2))return r
-  }
-  return first
-}
 
 function rank(wins:Win[]):Win[] {
   const order = [...wins].sort((a,b)=>a.z-b.z)
@@ -141,26 +87,36 @@ function writeRaw(key:string,value:string) {
   }catch{/* Denied or full storage keeps the in-memory copy for this session. */}
 }
 
-function load(project:string):Win[] {
-  const key = storageKey(project)
-  if(!key)return []
-  const raw = readRaw(key)
+
+// Place charts beside their sources in graph coordinates. Keep manual positions
+// intact when the map changes. Never include these rectangles in the task layout.
+function place(anchors:Rect[],taken:Rect[]):Rect {
+  let x=anchors.length?Math.max(...anchors.map(r=>r.x+r.w))+68:400
+  const top=anchors.length?Math.min(...anchors.map(r=>r.y)):0
+  const bottom=anchors.length?Math.max(...anchors.map(r=>r.y+r.h)):HEIGHT
+  const y=Math.round((top+bottom-HEIGHT)/2)
+  const intersects=(r:Rect)=>x<r.x+r.w+36&&x+WIDTH+36>r.x&&y<r.y+r.h+24&&y+HEIGHT+24>r.y
+  let hit:Rect
+  while((hit=taken.find(intersects)))x=hit.x+hit.w+68
+  return {x,y,w:WIDTH,h:HEIGHT}
+}
+
+function load(project:string,anchors:Rect[]):Win[] {
+  const raw=readRaw(storageKey(project))
   if(!raw||raw.length>MAX_RAW)return []
   let data:any
-  try{data = JSON.parse(raw)}catch{return []}
-  if(!data||typeof data!=='object'||data.v!==1||!Array.isArray(data.wins))return []
-  const wins:Win[] = []
+  try{data=JSON.parse(raw)}catch{return []}
+  if(!data||![1,2].includes(data.v)||!Array.isArray(data.wins))return []
+  const wins:Win[]=[]
   for(const item of data.wins.slice(0,MAX_WINDOWS)){
-    if(!item||typeof item!=='object'||!isView(item.view))continue
-    if(![item.x,item.y,item.w,item.h].every(finite))continue
-    wins.push({
-      id:nextId(),view:item.view,ids:cleanIds(item.ids),label:'',
-      pinned:item.pinned===true,expanded:item.expanded===true,z:wins.length+1,
-      rect:{
-        x:clamp(Math.round(item.x),0,MAX_COORD),y:clamp(Math.round(item.y),0,MAX_COORD),
-        w:clamp(Math.round(item.w),MIN_W,MAX_COORD),h:clamp(Math.round(item.h),MIN_H,MAX_COORD),
-      },
-    })
+    if(!item||!isView(item.view)||![item.x,item.y,item.w,item.h].every(finite))continue
+    // v1 positions were screen pixels. Preserve the charts, scopes and pins,
+    // but allocate real graph positions instead of projecting stale viewport pixels.
+    const rect=data.v===1?place(anchors,[...anchors,...wins.map(w=>w.rect)]):{
+      x:clamp(item.x,-MAX_COORD,MAX_COORD),y:clamp(item.y,-MAX_COORD,MAX_COORD),
+      w:clamp(item.w,MIN_W,2400),h:clamp(item.h,MIN_H,1800)
+    }
+    wins.push({id:nextId(),view:item.view,ids:cleanIds(item.ids),pinned:item.pinned===true,rect,z:wins.length+1})
   }
   return wins
 }
@@ -168,8 +124,8 @@ function load(project:string):Win[] {
 function persist(project:string,wins:Win[]) {
   const key = storageKey(project)
   if(!key)return
-  const value = wins.length?JSON.stringify({v:1,wins:[...wins].sort((a,b)=>a.z-b.z).map(w=>({
-    view:w.view,ids:w.ids.slice(0,MAX_IDS),x:w.rect.x,y:w.rect.y,w:w.rect.w,h:w.rect.h,pinned:w.pinned,expanded:w.expanded,
+  const value = wins.length?JSON.stringify({v:2,wins:[...wins].sort((a,b)=>a.z-b.z).map(w=>({
+    view:w.view,ids:w.ids.slice(0,MAX_IDS),x:w.rect.x,y:w.rect.y,w:w.rect.w,h:w.rect.h,pinned:w.pinned,
   }))}):''
   if(value.length>MAX_RAW||readRaw(key)===value)return
   writeRaw(key,value)
@@ -180,12 +136,6 @@ function titleOf(task:any) {
   return title?title.slice(0,90):'Untitled task'
 }
 
-function scopeLabel(win:Win,ids:string[],lookup:Map<string,any>) {
-  if(!ids.length)return 'All threads'
-  if(win.label&&ids.length===win.ids.length)return win.label
-  const first = titleOf(lookup.get(ids[0]))
-  return ids.length===1?first:first+' + '+(ids.length-1)+' more'
-}
 
 class ChartBoundary extends Component<{reset:string,children:ReactNode},{failed:boolean}> {
   state = {failed:false}
@@ -200,367 +150,290 @@ class ChartBoundary extends Component<{reset:string,children:ReactNode},{failed:
   }
 }
 
-const stop = (e:SyntheticEvent) => e.stopPropagation()
-const controls = 'button:not(.vdock-grip),select,input,textarea,a,[role=tab]'
 
-function Dock({project,board,request,renderChart,seen}:Props&{project:string,seen:{current:number|null}}) {
-  const uid = useId()
-  const root = useRef<HTMLDivElement>(null)
-  const [wins,setWins] = useState<Win[]>(()=>load(project))
-  const current = useRef(wins)
-  const [bounds,setBounds] = useState<Bounds>({w:0,h:0})
-  const boundsRef = useRef(bounds)
-  boundsRef.current = bounds
-  const gesture = useRef<Gesture|null>(null)
-  const [moving,setMoving] = useState('')
-  const [live,setLive] = useState('')
-  const [notice,setNotice] = useState<{text:string,n:number}|null>(null)
-  const focusNext = useRef('')
-  const said = useRef(0)
-  const idCache = useRef(new Map<string,string[]>())
-  const tasks:any[]|null = Array.isArray(board?.tasks)?board.tasks:null
-  const known = !!tasks
-  const lookup = useMemo(()=>{
-    const map = new Map<string,any>()
-    for(const t of tasks||[])if(t&&typeof t.id==='string'&&ID_PATTERN.test(t.id))map.set(t.id,t)
-    return map
-  },[tasks])
-  const options = useMemo(()=>[...lookup.values()].slice(0,MAX_OPTIONS).map(t=>({id:t.id as string,title:titleOf(t)})),[lookup])
+type Options = {id:string,title:string}[]
+type VizData = {
+  win:Win
+  label:string
+  options:Options
+  active:boolean
+  live:number
+  renderChart:BoardProps['renderChart']
+  activate:()=>void
+  patch:(change:Partial<Win>)=>void
+  close:()=>void
+  expand:()=>void
+  resizing:(busy:boolean)=>void
+}
+export type VisualNode=Node<VizData,'visualizer'>
 
-  function apply(change:(wins:Win[])=>Win[]) {
-    const next = change(current.current)
-    if(next===current.current)return
-    current.current = next
-    setWins(next)
-  }
-  const update = (id:string,change:(win:Win)=>Win) => apply(ws=>ws.map(w=>w.id===id?change(w):w))
+export function Observation(props:EdgeProps){
+  const targetX=props.targetX+6,targetY=props.targetY+Number(props.data.offset)
+  const [path]=getBezierPath({...props,targetX,targetY})
+  const color=String(props.data.color)
+  const live=!!props.data.live
+  return <>
+    <BaseEdge id={props.id} path={path} interactionWidth={16} style={{stroke:color,strokeOpacity:live?.85:.58,strokeWidth:1.55,strokeDasharray:'1 5',strokeLinecap:'round'}}/>
+    <circle cx={targetX} cy={targetY} r={5} fill={color} stroke="#0a141c" strokeWidth={1} pointerEvents="none"/>
+    {live&&!props.data.reduced&&<g fill={color} className="viz-signal" pointerEvents="none">
+      <circle r="7" opacity=".23"/><circle r="3"/>
+      <animateMotion dur="2.7s" repeatCount="indefinite" path={path}/>
+    </g>}
+  </>
+}
 
-  function say(text:string,visible=false) {
-    said.current++
-    // Alternate a trailing space so repeated messages are announced again.
-    setLive(text+(said.current%2?' ':''))
-    if(visible)setNotice({text,n:said.current})
-  }
-
-  function activate(id:string) {
-    apply(ws=>{
-      const top = Math.max(0,...ws.map(w=>w.z))
-      const target = ws.find(w=>w.id===id)
-      if(!target||target.z===top)return ws
-      return rank(ws.map(w=>w.id===id?{...w,z:top+1}:w))
-    })
-  }
-
-  function open(req:Request) {
-    const view = isView(req.view)?req.view:'flow'
-    const asked = Array.isArray(req.ids)?req.ids:[]
-    const ids = cleanIds(asked).filter(id=>!known||lookup.has(id))
-    if(asked.length&&!ids.length){
-      say('Those tasks are no longer on this map, so no visualizer was opened.',true)
-      return
-    }
-    const label = ids.length&&typeof req.label==='string'?req.label.trim().slice(0,MAX_LABEL):''
-    const b = bounds.w&&bounds.h?bounds:FALLBACK
-    let rest = current.current
-    let replaced:Win|null = null
-    if(rest.length>=MAX_WINDOWS){
-      replaced = rest.filter(w=>!w.pinned).sort((a,c)=>a.z-c.z)[0]||null
-      if(!replaced){
-        say('All '+MAX_WINDOWS+' visualizer windows are pinned. Unpin or close one to open another.',true)
-        return
-      }
-      rest = rest.filter(w=>w!==replaced)
-    }
-    const rect = replaced?display({...replaced,expanded:false},b):place(b,rest.map(w=>display(w,b)))
-    const win:Win = {id:nextId(),view,ids,label,rect,pinned:false,expanded:false,z:Math.max(0,...rest.map(w=>w.z))+1}
-    apply(()=>rank([...rest,win]))
-    focusNext.current = win.id
-    const scope = scopeLabel(win,ids,lookup)
-    if(replaced)say('Up to '+MAX_WINDOWS+' visualizers can be open. Replaced the least recently used unpinned window with '+viewName(view)+' · '+scope+'.',true)
-    else say('Opened '+viewName(view)+' · '+scope+'.')
-  }
-
-  // Each new request key opens one window, including repeat requests for the same scope.
-  useEffect(()=>{
-    if(!request||typeof request!=='object'||!finite(request.key))return
-    if(handledRequests.has(request)||seen.current===request.key)return
-    handledRequests.add(request)
-    seen.current = request.key
-    open(request)
-  },[request])
-
-  useEffect(()=>{
-    const id = focusNext.current
-    if(!id)return
-    focusNext.current = ''
-    root.current?.querySelector<HTMLElement>('[data-vdock-window="'+id+'"]')?.focus({preventScroll:true})
-  },[wins])
-
-  // Drop references to removed tasks. An empty list during loading never resets a scope.
-  const signature = known&&lookup.size?[...lookup.keys()].join('\n'):null
-  useEffect(()=>{
-    if(signature===null)return
-    let reset = 0
-    apply(ws=>{
-      let changed = false
-      const next = ws.map(w=>{
-        const ids = w.ids.filter(id=>lookup.has(id))
-        if(ids.length===w.ids.length)return w
-        changed = true
-        if(!ids.length)reset++
-        return {...w,ids,label:''}
-      })
-      return changed?next:ws
-    })
-    if(reset)say(reset===1?'A visualizer scope was reset to All threads because its tasks were removed.':
-      reset+' visualizer scopes were reset to All threads because their tasks were removed.')
-  },[signature])
-
-  useEffect(()=>{
-    if(!gesture.current)persist(project,wins)
-  },[wins])
-
-  useLayoutEffect(()=>{
-    const el = root.current
-    if(!el)return
-    const measure = () => {
-      const w = el.clientWidth, h = el.clientHeight
-      setBounds(b=>b.w===w&&b.h===h?b:{w,h})
-    }
-    measure()
-    if(typeof ResizeObserver==='undefined'){
-      window.addEventListener('resize',measure)
-      return ()=>window.removeEventListener('resize',measure)
-    }
-    const observer = new ResizeObserver(measure)
-    observer.observe(el)
-    return ()=>observer.disconnect()
-  },[])
-
-  // The map reads shortcuts in a capture handler on an ancestor. Keys that would
-  // change map selection, focus, clipboard, layout history or open its menu stop
-  // here, only when they come from a visualizer control. Text fields keep them.
-  useEffect(()=>{
-    function guard(e:KeyboardEvent) {
-      const el = root.current, target = e.target
-      if(!el||!(target instanceof Element)||!el.contains(target))return
-      if(target.closest('input,textarea,select,[contenteditable=true]'))return
-      const key = e.key.toLowerCase()
-      const command = (e.ctrlKey||e.metaKey)&&!e.altKey&&key.length===1&&'acdgvyz'.includes(key)
-      if(key!=='escape'&&key!=='contextmenu'&&!(e.shiftKey&&key==='f10')&&!command)return
-      e.stopPropagation()
-      if(key==='escape'){
-        const id = target.closest('[data-vdock-window]')?.getAttribute('data-vdock-window')
-        const win = current.current.find(w=>w.id===id)
-        if(win?.expanded){
-          e.preventDefault()
-          update(win.id,w=>({...w,expanded:false}))
-          say('Window restored.')
-        }
-      }
-    }
-    window.addEventListener('keydown',guard,true)
-    return ()=>window.removeEventListener('keydown',guard,true)
-  },[])
-
-  useEffect(()=>{
-    if(!notice)return
-    const timer = window.setTimeout(()=>setNotice(null),6500)
-    return ()=>window.clearTimeout(timer)
-  },[notice])
-
-  function close(id:string) {
-    const win = current.current.find(w=>w.id===id)
-    if(!win)return
-    const rest = current.current.filter(w=>w.id!==id)
-    apply(()=>rank(rest))
-    idCache.current.delete(id)
-    say('Closed '+viewName(win.view)+' visualizer.')
-    const next = [...rest].sort((a,b)=>b.z-a.z)[0]
-    requestAnimationFrame(()=>{
-      const el = root.current
-      if(!el)return
-      const target = next?el.querySelector<HTMLElement>('[data-vdock-window="'+next.id+'"]'):
-        el.parentElement?.closest<HTMLElement>('[tabindex]')
-      target?.focus({preventScroll:true})
-    })
-  }
-
-  function toggleExpand(win:Win) {
-    activate(win.id)
-    update(win.id,w=>({...w,expanded:!w.expanded}))
-    say(win.expanded?'Window restored.':'Window expanded to the map.')
-  }
-
-  function togglePin(win:Win) {
-    update(win.id,w=>({...w,pinned:!w.pinned}))
-    say(win.pinned?'Window unpinned. It can be moved and resized.':'Window pinned. Position and size are locked.')
-  }
-
-  function chooseView(id:string,view:View) {
-    update(id,w=>w.view===view?w:{...w,view})
-  }
-
-  function chooseScope(id:string,value:string) {
-    if(value==='~')return
-    const ids = value==='*'?[]:cleanIds([value]).filter(x=>!known||lookup.has(x))
-    update(id,w=>({...w,ids,label:''}))
-  }
-
-  function tabKey(e:ReactKeyboardEvent,win:Win) {
-    const i = VIEWS.findIndex(v=>v.key===win.view)
-    const n = e.key==='ArrowRight'?(i+1)%VIEWS.length:e.key==='ArrowLeft'?(i+VIEWS.length-1)%VIEWS.length:
-      e.key==='Home'?0:e.key==='End'?VIEWS.length-1:-1
-    if(n<0)return
-    e.preventDefault()
-    chooseView(win.id,VIEWS[n].key)
-    const id = uid+'-'+win.id+'-tab-'+VIEWS[n].key
-    requestAnimationFrame(()=>document.getElementById(id)?.focus())
-  }
-
-  function nudge(e:ReactKeyboardEvent,win:Win,kind:'move'|'resize') {
-    const d = ({ArrowLeft:[-1,0],ArrowRight:[1,0],ArrowUp:[0,-1],ArrowDown:[0,1]} as Record<string,number[]>)[e.key]
-    if(!d)return
-    e.preventDefault()
-    if(win.pinned||win.expanded){
-      say(win.pinned?'This window is pinned. Unpin it to move or resize.':'Restore this window to move or resize it.')
-      return
-    }
-    const b = boundsRef.current
-    if(!b.w||!b.h)return
-    const step = e.shiftKey?BIG_STEP:STEP
-    const r = display(win,b)
-    const next = kind==='move'?{...r,x:r.x+d[0]*step,y:r.y+d[1]*step}:{...r,w:r.w+d[0]*step,h:r.h+d[1]*step}
-    update(win.id,w=>({...w,rect:fitRect(next,b,kind)}))
-  }
-
-  function begin(e:ReactPointerEvent<HTMLElement>,win:Win,kind:'move'|'resize') {
-    if(!e.isPrimary||(e.pointerType==='mouse'&&e.button!==0))return
-    if(kind==='move'&&(e.target as Element).closest(controls))return
-    if(win.pinned||win.expanded)return
-    const b = boundsRef.current
-    if(!b.w||!b.h)return
-    e.preventDefault()
-    try{e.currentTarget.setPointerCapture(e.pointerId)}catch{/* Dragging still follows pointer events over the window. */}
-    gesture.current = {id:win.id,kind,pointer:e.pointerId,sx:e.clientX,sy:e.clientY,start:display(win,b)}
-    setMoving(win.id)
-    const section = e.currentTarget.closest<HTMLElement>('[data-vdock-window]')
-    if(section&&!section.contains(document.activeElement))section.focus({preventScroll:true})
-  }
-
-  function drag(e:ReactPointerEvent<HTMLElement>) {
-    const g = gesture.current
-    if(!g||g.pointer!==e.pointerId)return
-    e.preventDefault()
-    const dx = e.clientX-g.sx, dy = e.clientY-g.sy
-    const next = g.kind==='move'?{...g.start,x:g.start.x+dx,y:g.start.y+dy}:{...g.start,w:g.start.w+dx,h:g.start.h+dy}
-    update(g.id,w=>({...w,rect:fitRect(next,boundsRef.current,g.kind)}))
-  }
-
-  function end(e:ReactPointerEvent<HTMLElement>) {
-    const g = gesture.current
-    if(!g||g.pointer!==e.pointerId)return
-    gesture.current = null
-    setMoving('')
-    try{if(e.currentTarget.hasPointerCapture(e.pointerId))e.currentTarget.releasePointerCapture(e.pointerId)}catch{/* Already released. */}
-    persist(project,current.current)
-  }
-
-  // Charts receive a stable array while the scope is unchanged, so dragging never refreshes them.
-  function scopeIds(win:Win) {
-    const ids = known?win.ids.filter(id=>lookup.has(id)):win.ids
-    const cached = idCache.current.get(win.id)
-    if(cached&&cached.length===ids.length&&cached.every((id,i)=>id===ids[i]))return cached
-    idCache.current.set(win.id,ids)
-    return ids
-  }
-
-  const measured = bounds.w>0&&bounds.h>0
-  const compact = measured&&bounds.w<COMPACT_W
-  const top = Math.max(0,...wins.map(w=>w.z))
-
-  return <div ref={root} className="vdock">
-    {wins.map((win,index)=>{
-      const rect = display(win,bounds)
-      const ids = scopeIds(win)
-      const label = scopeLabel(win,ids,lookup)
-      const base = uid+'-'+win.id
-      const titleId = base+'-title', panelId = base+'-panel'
-      const tabId = (view:View) => base+'-tab-'+view
-      const locked = win.pinned||win.expanded
-      const scopeValue = !ids.length?'*':ids.length===1?ids[0]:'~'
-      const listed = ids.length===1&&!options.some(o=>o.id===ids[0])
-      const style:CSSProperties = {
-        transform:'translate('+rect.x+'px,'+rect.y+'px)',width:rect.w,height:rect.h,zIndex:win.z,
-        visibility:measured?undefined:'hidden',
-      }
-      const className = ['vdock-win react-flow__panel nokey nodrag nopan nowheel',
-        win.z===top&&'is-active',win.pinned&&'is-pinned',win.expanded&&'is-expanded',
-        moving===win.id&&'is-moving',compact&&'is-compact'].filter(Boolean).join(' ')
-      return <section key={win.id} data-vdock-window={win.id} className={className} style={style} tabIndex={-1}
-        aria-labelledby={titleId} aria-roledescription="visualizer window"
-        onPointerDownCapture={()=>activate(win.id)} onFocus={()=>activate(win.id)}
-        onWheel={stop} onContextMenu={stop}>
-        <header className="vdock-head" onPointerDown={e=>begin(e,win,'move')} onPointerMove={drag}
-          onPointerUp={end} onPointerCancel={end} onLostPointerCapture={end}
-          onDoubleClick={e=>{if(!win.pinned&&!(e.target as Element).closest(controls))toggleExpand(win)}}>
-          <button type="button" className="vdock-btn vdock-grip" aria-label="Move window"
-            aria-disabled={locked||undefined} aria-keyshortcuts="ArrowUp ArrowDown ArrowLeft ArrowRight"
-            title={win.pinned?'Pinned · Unpin to move':win.expanded?'Restore to move':'Drag or use arrow keys to move · Shift for larger steps'}
-            onKeyDown={e=>nudge(e,win,'move')}><GripHorizontal/></button>
-          <h2 className="vdock-title" id={titleId}>
-            <span className="vdock-eyebrow">Activity {index+1} · {viewName(win.view)}</span>
-            <span className="vdock-scope" title={label}>{label}</span>
-          </h2>
-          <button type="button" className="vdock-btn" aria-label="Pin window" aria-pressed={win.pinned}
-            title={win.pinned?'Unpin position and size':'Pin position and size'} onClick={()=>togglePin(win)}><Pin/></button>
-          <button type="button" className="vdock-btn" aria-label={win.expanded?'Restore window':'Expand window'}
-            title={win.expanded?'Restore window (Esc)':'Expand to the map'} onClick={()=>toggleExpand(win)}>
-            {win.expanded?<Minimize2/>:<Maximize2/>}</button>
-          <button type="button" className="vdock-btn vdock-close" aria-label="Close visualizer" title="Close visualizer"
-            onClick={()=>close(win.id)}><X/></button>
-        </header>
-        <div className="vdock-bar">
-          <div className="vdock-tabs" role="tablist" aria-label="Visualizer views">
-            {VIEWS.map(v=>{
-              const Icon = v.icon
-              const selected = v.key===win.view
-              return <button type="button" key={v.key} role="tab" id={tabId(v.key)} className="vdock-tab"
-                aria-selected={selected} aria-controls={panelId} aria-label={v.label} title={v.label}
-                tabIndex={selected?0:-1} onClick={()=>chooseView(win.id,v.key)} onKeyDown={e=>tabKey(e,win)}>
-                <Icon/><span>{v.label}</span>
-              </button>
-            })}
-          </div>
-          <select className="vdock-select" aria-label="Visualizer scope" title={'Scope · '+label} value={scopeValue}
-            onChange={e=>chooseScope(win.id,e.target.value)}>
-            <option value="*">All threads</option>
-            {ids.length>1&&<option value="~">{label} ({ids.length} tasks)</option>}
-            {listed&&<option value={ids[0]}>{label}</option>}
-            {options.map(o=><option key={o.id} value={o.id}>{o.title}</option>)}
-          </select>
-        </div>
-        <div className="vdock-body" role="tabpanel" id={panelId} aria-labelledby={tabId(win.view)} tabIndex={0}>
-          <ChartBoundary reset={win.view+'|'+ids.join(',')}>{renderChart(win.view,ids)}</ChartBoundary>
-        </div>
-        {!locked&&<button type="button" className="vdock-resize" aria-label="Resize window"
-          aria-keyshortcuts="ArrowUp ArrowDown ArrowLeft ArrowRight"
-          title="Drag or use arrow keys to resize · Shift for larger steps"
-          onPointerDown={e=>begin(e,win,'resize')} onPointerMove={drag} onPointerUp={end}
-          onPointerCancel={end} onLostPointerCapture={end} onKeyDown={e=>nudge(e,win,'resize')}><MoveDiagonal2/></button>}
-      </section>
-    })}
-    {notice&&<div className="vdock-notice react-flow__panel nokey nodrag nopan nowheel" key={notice.n} onWheel={stop} onContextMenu={stop}>
-      <CircleAlert/><span>{notice.text}</span>
-      <button type="button" className="vdock-btn" aria-label="Dismiss message" onClick={()=>setNotice(null)}><X/></button>
-    </div>}
-    <span className="vdock-sr" role="status" aria-live="polite">{live}</span>
+export function VisualizerNode({data}:NodeProps<VisualNode>){
+  return <div className="vdock">
+    <Handle type="target" id="watch" position={Position.Left} isConnectableStart={false}
+      className="viz-input" title="Drag a task output here to follow it"/>
+    <VisualizerCard data={data}/>
   </div>
 }
 
-export default function VisualizerDock(props:Props) {
-  const project = typeof props.board?.name==='string'?props.board.name:''
-  // Survives project switches so a pending request never reopens in another project.
-  const seen = useRef<number|null>(null)
-  return <Dock key={'project:'+project} project={project} seen={seen} {...props}/>
+function VisualizerCard({data,expanded=false}:{data:VizData,expanded?:boolean}){
+  const {win,label,options,active,live,renderChart,activate,patch,close,expand,resizing}=data
+  const {getZoom}=useReactFlow()
+  const uid=useId()
+  const {ids}=win
+  const locked=win.pinned||expanded
+  const scopeValue=!ids.length?'*':ids.length===1?ids[0]:'~'
+  const tabId=(v:View)=>uid+'-tab-'+v
+  const panelId=uid+'-panel'
+  const resize=useRef<{pointer:number,x:number,y:number,zoom:number,rect:Rect}|null>(null)
+  function changeSize(rect:Rect,w:number,h:number){
+    patch({rect:{...rect,w:clamp(Math.round(w),MIN_W,2400),h:clamp(Math.round(h),MIN_H,1800)}})
+  }
+  function begin(e:ReactPointerEvent<HTMLButtonElement>){
+    if(locked||!e.isPrimary||e.button!==0)return
+    e.preventDefault()
+    e.currentTarget.setPointerCapture(e.pointerId)
+    resize.current={pointer:e.pointerId,x:e.clientX,y:e.clientY,zoom:getZoom(),rect:win.rect}
+    resizing(true)
+  }
+  function drag(e:ReactPointerEvent<HTMLButtonElement>){
+    const g=resize.current
+    if(!g||e.pointerId!==g.pointer)return
+    changeSize(g.rect,g.rect.w+(e.clientX-g.x)/g.zoom,g.rect.h+(e.clientY-g.y)/g.zoom)
+  }
+  function end(e:ReactPointerEvent<HTMLButtonElement>){
+    if(e.pointerId!==resize.current?.pointer)return
+    resize.current=null
+    resizing(false)
+  }
+  function nudge(e:ReactKeyboardEvent,kind:'move'|'resize'){
+    const d=({ArrowLeft:[-1,0],ArrowRight:[1,0],ArrowUp:[0,-1],ArrowDown:[0,1]} as Record<string,number[]>)[e.key]
+    if(!d)return
+    e.preventDefault()
+    if(locked)return
+    const step=e.shiftKey?64:16
+    const r=win.rect
+    if(kind==='move')patch({rect:{...r,x:r.x+d[0]*step,y:r.y+d[1]*step}})
+    else changeSize(r,r.w+d[0]*step,r.h+d[1]*step)
+  }
+  function tabKey(e:ReactKeyboardEvent){
+    const i=VIEWS.findIndex(v=>v.key===win.view)
+    const n=e.key==='ArrowRight'?(i+1)%VIEWS.length:e.key==='ArrowLeft'?(i+VIEWS.length-1)%VIEWS.length:
+      e.key==='Home'?0:e.key==='End'?VIEWS.length-1:-1
+    if(n<0)return
+    e.preventDefault()
+    patch({view:VIEWS[n].key})
+    requestAnimationFrame(()=>document.getElementById(tabId(VIEWS[n].key))?.focus({preventScroll:true}))
+  }
+  return <section data-vdock-window={win.id} tabIndex={-1}
+    className={'vdock-win nokey nopan'+(active?' is-active':'')+(win.pinned?' is-pinned':'')+(expanded?' is-expanded':'')}
+    aria-label={'Activity visualizer · '+label} aria-roledescription="visualizer node"
+    onPointerDownCapture={activate} onFocus={activate}
+    onContextMenu={e=>{e.preventDefault();e.stopPropagation()}}>
+    <header className="vdock-head" onDoubleClick={e=>{if(!win.pinned&&!(e.target as Element).closest('.nodrag'))expand()}}>
+      <button type="button" className="vdock-btn vdock-grip" aria-label="Move window" aria-disabled={locked||undefined}
+        aria-keyshortcuts="ArrowUp ArrowDown ArrowLeft ArrowRight"
+        title={locked?'Position locked':'Drag or use arrow keys to move · Shift for larger steps'} onKeyDown={e=>nudge(e,'move')}><GripVertical/></button>
+      <span className="vdock-icon"><Activity/></span>
+      <h2 className="vdock-title">Activity visualizer</h2>
+      <select className="vdock-select nodrag nowheel" aria-label="Visualizer scope" title={'Scope · '+label} value={scopeValue}
+        onChange={e=>patch({ids:e.target.value==='*'?[]:cleanIds([e.target.value])})}>
+        <option value="*">All threads</option>
+        {ids.length>1&&<option value="~">{label}</option>}
+        {ids.length===1&&!options.some(o=>o.id===ids[0])&&<option value={ids[0]}>{label}</option>}
+        {options.map(o=><option key={o.id} value={o.id}>{o.title}</option>)}
+      </select>
+      <button type="button" className="vdock-btn nodrag" aria-label="Pin window" aria-pressed={win.pinned}
+        title={win.pinned?'Unpin position and size':'Pin position and size'} onClick={()=>patch({pinned:!win.pinned})}><Pin/></button>
+      <button type="button" className="vdock-btn nodrag" aria-label={expanded?'Restore window':'Expand window'}
+        title={expanded?'Restore to map (Esc)':'Expand to fill map'} onClick={expand}>
+        {expanded?<Minimize2/>:<Maximize2/>}</button>
+      <button type="button" className="vdock-btn vdock-close nodrag" aria-label="Close visualizer" title="Close visualizer" onClick={close}><X/></button>
+    </header>
+    <div className="vdock-bar nodrag">
+      <div className="vdock-tabs" role="tablist" aria-label="Visualizer views">
+        {VIEWS.map(({key,icon:Icon,label})=><button type="button" key={key} role="tab" id={tabId(key)} className="vdock-tab"
+            aria-selected={key===win.view} aria-controls={panelId} aria-label={label} title={label}
+            tabIndex={key===win.view?0:-1} onClick={()=>patch({view:key})} onKeyDown={tabKey}>
+          <Icon/><span>{label}</span>
+        </button>)}
+      </div>
+      <small className="vdock-live" data-live={!!live}><Activity/>{live?live+' active':'No active runs'}</small>
+    </div>
+    <div className="vdock-body nodrag nowheel" role="tabpanel" id={panelId} aria-labelledby={tabId(win.view)} tabIndex={0}>
+      <ChartBoundary reset={win.view+'|'+ids.join(',')}>{renderChart(win.view,ids)}</ChartBoundary>
+    </div>
+    {!locked&&<button type="button" className="vdock-resize nodrag" aria-label="Resize window" aria-keyshortcuts="ArrowUp ArrowDown ArrowLeft ArrowRight"
+        title="Drag or use arrow keys to resize · Shift for larger steps"
+        onPointerDown={begin} onPointerMove={drag} onPointerUp={end} onPointerCancel={end}
+        onLostPointerCapture={end} onKeyDown={e=>nudge(e,'resize')}><MoveDiagonal2/></button>}
+  </section>
+}
+
+// Viewer state belongs to this project in this browser. The task graph, its
+// history, the scheduler and the server never receive these nodes or edges.
+export function useVisualizers({board,panel,tasks,positions,moving,reduced,renderChart,notify}:BoardProps){
+  const {setViewport,fitView}=useReactFlow()
+  const lookup=useMemo(()=>new Map<string,any>(board.tasks.map(t=>[t.id,t])),[board.tasks])
+  const options=useMemo(()=>board.tasks.slice(0,MAX_OPTIONS).map(t=>({id:t.id,title:titleOf(t)})),[board.tasks])
+  const bounds=(id:string):Rect=>{
+    const size=id===hub?sizes.hub:lookup.has(id)?sizes.step:sizes.action
+    return {...positions[id],w:size.width,h:size.height}
+  }
+  const occupied=Object.keys(positions).map(bounds)
+  const [wins,setWins]=useState(()=>load(board.name,occupied))
+  const [expanded,setExpanded]=useState('')
+  const [changing,setChanging]=useState(false)
+  const latest=useRef(wins)
+  function apply(next:Win[]){
+    latest.current=rank(next)
+    setWins(latest.current)
+  }
+  function update(id:string,patch:Partial<Win>){
+    apply(latest.current.map(w=>w.id===id?{...w,...patch}:w))
+  }
+  useEffect(()=>{
+    const list=latest.current
+    if(list.some(w=>w.ids.some(id=>!lookup.has(id)))){
+      apply(list.map(w=>({...w,ids:w.ids.filter(id=>lookup.has(id))})))
+    }
+  },[lookup])
+  useEffect(()=>{if(!changing)persist(board.name,wins)},[board.name,changing,wins])
+  useEffect(()=>{
+    const save=()=>persist(board.name,latest.current)
+    window.addEventListener('pagehide',save)
+    return ()=>{window.removeEventListener('pagehide',save);save()}
+  },[board.name])
+  useLayoutEffect(()=>{
+    if(!expanded)return
+    const map=panel.current?.querySelector<HTMLElement>('.react-flow')
+    if(map)map.inert=true
+    panel.current?.querySelector<HTMLElement>('.vdock-full .vdock-win')?.focus({preventScroll:true})
+    const escape=(event:KeyboardEvent)=>{
+      if(event.key!=='Escape')return
+      event.stopPropagation()
+      setExpanded('')
+    }
+    window.addEventListener('keydown',escape,true)
+    return ()=>{
+      window.removeEventListener('keydown',escape,true)
+      if(map)map.inert=false
+      panel.current?.querySelector<HTMLElement>('.react-flow [data-vdock-window="'+expanded+'"]')?.focus({preventScroll:true})
+    }
+  },[expanded])
+
+  function show(rect:Rect){
+    requestAnimationFrame(()=>{
+      const el=panel.current
+      if(!el)return
+      const {clientWidth:w,clientHeight:h}=el
+      if(!w||!h)return
+      // Include the coordinator on compact maps. On sprawling graphs keep
+      // the viewer readable, with its closest sources visible to the left.
+      const left=w<600?56:w<940?358:702
+      const zoom=clamp(Math.min((w-32)/(rect.w+left),(h-82)/rect.h),.12,1.08)
+      const graph=[...occupied,rect]
+      const width=Math.max(...graph.map(r=>r.x+r.w))-Math.min(...graph.map(r=>r.x))
+      const height=Math.max(...graph.map(r=>r.y+r.h))-Math.min(...graph.map(r=>r.y))
+      if(latest.current.length===1&&w>=600&&Math.min((w-40)/width,(h-108)/height)>=zoom*.82){
+        void fitView({padding:{x:'3%',y:55},maxZoom:1.08,minZoom:.12})
+        return
+      }
+      const right=Math.min(w-16,(w+(rect.w+665)*zoom)/2)
+      void setViewport({x:right-(rect.x+rect.w)*zoom,y:(h+32)/2-(rect.y+rect.h/2)*zoom,zoom})
+    })
+  }
+  const has=(id:string)=>latest.current.some(w=>w.id===id)
+  function open(input:string[],view:View='flow',focus=false,target?:string){
+    const requested=[...new Set(input)].filter(id=>lookup.has(id))
+    const ids=cleanIds(requested)
+    if(ids.length<requested.length){notify('Select up to '+MAX_IDS+' tasks or choose All threads.');return}
+    const list=latest.current
+    const byAge=[...list].sort((a,b)=>a.z-b.z)
+    const current=target?list.find(w=>w.id===target):byAge.at(-1)
+    if(focus&&current){
+      update(current.id,{ids,z:MAX_WINDOWS+1})
+      show(current.rect)
+      return
+    }
+    const replace=list.length>=MAX_WINDOWS?byAge.find(w=>!w.pinned):undefined
+    if(list.length>=MAX_WINDOWS&&!replace){notify('All four visualizers are pinned. Unpin or close one first.');return}
+    const others=list.filter(w=>w!==replace)
+    const anchors=ids.filter(id=>positions[id]).map(bounds)
+    const rect=place(anchors.length?anchors:occupied,[...occupied,...others.map(w=>w.rect)])
+    apply([...others,{id:nextId(),view,ids,pinned:false,rect,z:MAX_WINDOWS+1}])
+    show(rect)
+  }
+  function move(id:string,position:XYPosition,dragging:boolean){
+    const win=latest.current.find(w=>w.id===id)
+    if(!win||win.pinned)return
+    setChanging(dragging)
+    update(id,{rect:{...win.rect,...position}})
+  }
+  function follow(id:string,task:string){
+    const win=latest.current.find(w=>w.id===id)
+    if(!win||!lookup.has(task)||win.ids.includes(task))return
+    if(win.ids.length>=MAX_IDS){notify('Choose All threads to follow more than '+MAX_IDS+' tasks.');return}
+    update(id,{ids:[...win.ids,task],z:MAX_WINDOWS+1})
+  }
+  const runnable=(t:any)=>!t.kind||t.kind==='task'||t.kind==='verification'
+  function detach(id:string,task:string){
+    const win=latest.current.find(w=>w.id===id)
+    if(!win)return
+    const ids=(win.ids.length?win.ids:board.tasks.filter(runnable).map(t=>t.id)).filter(i=>i!==task)
+    if(ids.length>MAX_IDS){notify('Select up to '+MAX_IDS+' tasks to customize this scope.');return}
+    if(!ids.length)notify('Last selected task removed. Showing all threads.')
+    update(id,{ids})
+  }
+  function close(id:string){
+    const next=latest.current.filter(w=>w.id!==id)
+    setExpanded('')
+    setChanging(false)
+    apply(next)
+    panel.current?.focus({preventScroll:true})
+    if(!next.length)requestAnimationFrame(()=>fitView({padding:{x:'4%',y:55},maxZoom:1.15,minZoom:.12}))
+  }
+  const edges:Edge[]=[]
+  const nodes:VisualNode[]=wins.map(win=>{
+    const {id,rect,ids}=win
+    const selected=(t:any)=>ids.length?ids.includes(t.id):runnable(t)
+    const sources=tasks.filter(selected).sort((a,b)=>positions[a.id].y-positions[b.id].y)
+    sources.forEach((t,i)=>{
+      edges.push({
+        id:'watch-'+id+'-'+t.id,type:'observe',source:t.id,target:id,
+        sourceHandle:descriptive(t)?'parent':'depends',targetHandle:'watch',
+        selectable:false,deletable:false,focusable:true,ariaLabel:'Following '+titleOf(t)+' in '+viewName(win.view),
+        data:{offset:65+(i+.5)*(rect.h-104)/sources.length-rect.h/2,
+          color:taskInk(t.kind==='verification'?'Verification':t.profile),live:moving.has(t.id),reduced}
+      })
+    })
+    const label=!ids.length?'All threads':ids.length===1?titleOf(lookup.get(ids[0])):ids.length+' threads'
+    const active=win.z===wins.length
+    const live=board.runs.filter(r=>r.live&&lookup.has(r.task)&&selected(lookup.get(r.task))).length
+    const data:VizData={win,label,options,active,live,renderChart,
+      activate:()=>{if(!active)update(id,{z:MAX_WINDOWS+1})},
+      patch:change=>update(id,change),close:()=>close(id),
+      expand:()=>setExpanded(expanded?'':id),resizing:setChanging}
+    const size={width:rect.w,height:rect.h}
+    return {id,type:'visualizer',position:{x:rect.x,y:rect.y},...size,measured:size,
+      style:{...size,pointerEvents:'all'},zIndex:12+win.z,dragHandle:'.vdock-head',
+      draggable:!win.pinned,selectable:false,deletable:false,data}
+  })
+  const full=nodes.find(n=>n.id===expanded)
+  const overlay=full&&<div className="vdock vdock-full"><VisualizerCard data={full.data} expanded/></div>
+  return {nodes,edges,overlay,has,open,move,follow,detach}
 }

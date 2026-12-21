@@ -1,0 +1,46 @@
+/* Keep the 258 × 154 footprint used by mapGraph, including the activity strip. */
+.orbit-map .step[data-activity] {
+  border-radius:15px;border-color:color-mix(in srgb,var(--tone) 32%,#19252e);
+  background:linear-gradient(112deg,color-mix(in srgb,var(--tone) 6%,#10181f),#10181f 72%);
+  box-shadow:0 7px 20px #0003,inset 0 1px #ffffff06;
+}
+.orbit-map .step[data-activity]:is(:hover,:focus-within,.chosen,.dropping,.picked) {
+  border-color:var(--tone);box-shadow:0 0 20px color-mix(in srgb,var(--tone) 11%,transparent);
+}
+.orbit-map .step[data-activity] .step-body {
+  display:grid;grid-template-columns:minmax(0,1fr);grid-template-rows:16px minmax(0,1fr) 18px;
+  padding:13px 15px 56px;gap:4px;border-radius:inherit;
+}
+.orbit-map .step[data-activity] .step-body .label {
+  font:600 11.5px/16px var(--mono);letter-spacing:.085em;gap:7px;
+}
+.orbit-map .step[data-activity] .label .muted {font-weight:500;letter-spacing:0}
+.orbit-map .step[data-activity][data-attention] .label {color:var(--red)}
+.orbit-map .step[data-activity] .step-body b {
+  align-self:end;font-weight:600;letter-spacing:-.03em;font-size:18px;line-height:20px;
+  color:color-mix(in srgb,var(--text) 50%,white);
+}
+.orbit-map .step[data-activity] .step-who {
+  margin:0;gap:7px;font-size:13px;line-height:18px;font-weight:400;
+  color:color-mix(in srgb,var(--text) 75%,var(--dim));
+}
+.orbit-map .step[data-activity] .step-body svg.lucide {width:15px;height:15px}
+.orbit-map .step[data-activity] .step-who svg {color:color-mix(in srgb,var(--dim) 60%,var(--text))}
+.orbit-map .step[data-activity] .step-detail {flex-shrink:0;max-width:51%}
+.orbit-map .step[data-activity] .map-node-menu {right:9px;top:7px;color:var(--dim)}
+.orbit-map .step[data-activity] .map-node-menu:not(:disabled):hover {color:var(--text)}
+.orbit-map .step[data-activity] .fold {bottom:54px}
+.orbit-map .step[data-activity]:has(.fold) .step-who {margin-right:46px}
+.orbit-map .step[data-activity] .step-activity {
+  left:15px;right:15px;bottom:10px;height:39px;padding-top:9px;border-top:1px solid #ffffff12;
+}
+/* Retain the larger hit areas and link validity styles from map.css. */
+.orbit-map .step[data-activity] .react-flow__handle.connectable:not(:is(:hover,.valid,.clickconnecting,.connectingfrom,.connectingto)) {
+  width:11px;height:11px;background:var(--tone);border:2px solid #0e171e;
+  box-shadow:0 0 0 1px var(--tone),0 0 10px color-mix(in srgb,var(--tone) 38%,transparent);
+}
+.orbit-map .step[data-activity] .map-child-port:not(:is(:hover,.valid,.clickconnecting,.connectingfrom,.connectingto)) {
+  opacity:.72;
+}
+.orbit-map .react-flow__edge .traveler {filter:none;pointer-events:none}
+:root[data-orbit-theme=contrast] .orbit-map .step[data-activity] {border-color:var(--tone)}

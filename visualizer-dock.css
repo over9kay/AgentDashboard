@@ -1,39 +1,37 @@
-/* Activity visualizer windows float over the Mission Map. The layer takes no layout
-   space and ignores the pointer, so uncovered parts of the map stay fully usable.
-   Windows carry the map's overlay class, so margins and stacking are reset here. */
-.vdock {position:absolute;inset:0;z-index:10;pointer-events:none;overflow:hidden}
+/* A persistent graph node. Only the expanded reader fills the map. */
+.vdock {position:relative;width:100%;height:100%;--tone:var(--mint)}
+.vdock.vdock-full {position:absolute;inset:8px;z-index:20;width:auto;height:auto}
+.orbit-map .vdock .viz-input {opacity:0}
+.orbit-map .vdock .viz-input:is(:hover,.valid,.connectingto,.clickconnecting) {opacity:1}
+.orbit-map .react-flow__node-visualizer {cursor:default}
 .vdock .vdock-win {
-  position:absolute;left:0;top:0;margin:0;display:flex;flex-direction:column;min-width:0;
+  position:relative;width:100%;height:100%;margin:0;display:flex;flex-direction:column;min-width:0;
   pointer-events:auto;color:var(--text);font-size:13px;overflow:hidden;isolation:isolate;
-  background:linear-gradient(180deg,color-mix(in srgb,var(--panel) 84%,#183454) 0,var(--panel) 96px);
-  border:1px solid color-mix(in srgb,var(--line) 80%,#46647d);border-radius:12px;
-  box-shadow:0 22px 54px #02060bb5,0 3px 10px #0007,inset 0 1px #ffffff0b;
-  container:vdock-win / inline-size;animation:vdock-open .16s ease-out;
+  background:linear-gradient(110deg,#121c24,#10171d 72%);border:1px solid #293943;border-radius:18px;
+  box-shadow:0 12px 30px #02060b55,inset 0 1px #ffffff06;container:vdock-win / inline-size;
 }
-.vdock .vdock-win.is-active {
-  border-color:color-mix(in srgb,var(--mint) 30%,var(--line));
-  box-shadow:0 26px 64px #02060bcc,0 3px 12px #0008,inset 0 1px #ffffff0d;
-}
-.vdock .vdock-win.is-moving {box-shadow:0 30px 72px #02060bd9,0 0 0 1px color-mix(in srgb,var(--mint) 24%,transparent)}
+.vdock .vdock-win.is-active {border-color:#37505b}
 .vdock .vdock-win:focus {outline:none}
 .vdock .vdock-win:focus-visible {outline:2px solid var(--mint);outline-offset:-2px}
-
 .vdock .vdock-head {
-  display:flex;align-items:center;gap:4px;height:40px;flex:none;padding:0 5px 0 4px;
-  border-bottom:1px solid #ffffff0d;cursor:grab;user-select:none;-webkit-user-select:none;touch-action:none;
+  display:flex;align-items:center;gap:4px;height:56px;flex:none;padding:0 12px 0 8px;
+  border-bottom:1px solid #ffffff0f;cursor:grab;user-select:none;touch-action:none;
 }
 .vdock .vdock-win:is(.is-pinned,.is-expanded) .vdock-head {cursor:default}
-.vdock .vdock-win.is-moving .vdock-head {cursor:grabbing}
+.orbit-map .dragging .vdock .vdock-head {cursor:grabbing}
 .vdock .vdock-title {
-  display:flex;flex-direction:column;justify-content:center;flex:1;min-width:0;margin:0 4px 0 2px;
-  font-size:13px;font-weight:600;line-height:1.2;letter-spacing:0;
+  flex:1;min-width:0;margin:0 4px;font-size:16px;font-weight:600;line-height:1.2;letter-spacing:-.03em;
 }
-.vdock .vdock-eyebrow {
-  font:600 10px/1.3 var(--mono);letter-spacing:.09em;text-transform:uppercase;color:var(--mint);
-  white-space:nowrap;overflow:hidden;text-overflow:ellipsis;
+.vdock .vdock-icon {
+  display:grid;place-items:center;flex:none;width:30px;height:30px;margin:0 2px;
+  background:#143733;border:1px solid #22504a;border-radius:8px;color:var(--mint);
 }
-.vdock .vdock-scope {color:var(--text);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-
+.vdock .vdock-icon svg {width:17px;height:17px}
+.vdock .vdock-live {
+  display:flex;gap:6px;align-items:center;white-space:nowrap;font:11px var(--mono);color:var(--dim);
+}
+.vdock .vdock-live svg {width:14px;height:14px}
+.vdock .vdock-live[data-live=true] {color:var(--mint)}
 .vdock .vdock-btn {
   width:30px;height:30px;flex:none;padding:0;border-radius:7px;
   color:#9fb2bf;background:transparent;border:1px solid transparent;
@@ -49,26 +47,26 @@
 .vdock .vdock-grip[aria-disabled=true] {opacity:.4;cursor:default}
 
 .vdock .vdock-bar {
-  display:flex;align-items:stretch;gap:8px;height:38px;flex:none;padding:0 8px 0 4px;
+  display:flex;align-items:stretch;gap:8px;height:46px;flex:none;padding:0 18px 0 12px;
   border-bottom:1px solid var(--line);background:#0000001f;
 }
 .vdock .vdock-tabs {display:flex;align-items:stretch;gap:2px;flex:1;min-width:0}
 .vdock .vdock-tab {
-  position:relative;height:auto;padding:0 10px;gap:6px;border:0;border-radius:0;
-  color:var(--dim);background:transparent;font-size:12.5px;font-weight:550;
+  position:relative;height:auto;padding:0 12px;gap:6px;border:0;border-radius:0;
+  color:var(--dim);background:transparent;font-size:13px;font-weight:550;
 }
 .vdock .vdock-tab::after {
   content:"";position:absolute;left:8px;right:8px;bottom:0;height:2px;border-radius:2px 2px 0 0;
   background:transparent;transition:background .16s;
 }
 .vdock .vdock-tab:not(:disabled):hover {color:var(--text);background:#ffffff08;border:0}
-.vdock .vdock-tab[aria-selected=true] {color:var(--text)}
+.vdock .vdock-tab[aria-selected=true] {color:var(--mint)}
 .vdock .vdock-tab[aria-selected=true]::after {background:var(--mint)}
 .vdock .vdock-tab[aria-selected=true] svg {color:var(--mint)}
 .vdock .vdock-tab:focus-visible {outline-offset:-3px;border-radius:6px}
 .vdock .vdock-select {
-  align-self:center;height:28px;max-width:min(230px,42%);padding:3px 8px;font-size:12px;
-  border-radius:7px;border-color:#2b3945;background:#0b1118;color:var(--text);text-overflow:ellipsis;
+  align-self:center;height:30px;width:auto;min-width:110px;max-width:31%;margin-right:5px;padding:3px 8px;font-size:12px;
+  border-radius:7px;border-color:#2b3945;background:#15212a;color:var(--text);text-overflow:ellipsis;
 }
 .vdock .vdock-select:focus-visible {outline-offset:0}
 .vdock .vdock-select option {background:var(--surface)}
@@ -91,30 +89,25 @@
 .vdock .vdock-resize svg {width:13px;height:13px}
 .vdock .vdock-resize:not(:disabled):hover {color:var(--mint);background:transparent}
 .vdock .vdock-resize:focus-visible {outline-offset:-3px}
-.vdock .vdock-win.is-compact .vdock-resize {cursor:ns-resize}
 
-.vdock .vdock-notice {
-  position:absolute;top:12px;left:50%;translate:-50% 0;margin:0;z-index:20;pointer-events:auto;
-  display:flex;align-items:center;gap:8px;max-width:min(470px,calc(100% - 24px));
-  padding:5px 5px 5px 12px;border:1px solid #5b4d33;border-radius:10px;
-  background:color-mix(in srgb,var(--panel) 94%,transparent);color:var(--gold);font-size:12.5px;line-height:1.4;
-  box-shadow:0 12px 30px #0008;animation:vdock-open .16s ease-out;
+@container vdock-win (max-width:562px) {
+  .vdock .vdock-live {display:none}
+  .vdock .vdock-head {padding:0 6px;gap:2px}
+  .vdock .vdock-tab {padding:0 7px;flex:1}
+  .vdock .vdock-bar {padding:0 6px}
 }
-.vdock .vdock-notice span {color:var(--text)}
-.vdock-sr {position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
-
-@keyframes vdock-open {from {opacity:0;scale:.985}}
-
-@container vdock-win (max-width:520px) {
-  .vdock .vdock-tab span {display:none}
-  .vdock .vdock-tab {padding:0 12px}
+@container vdock-win (max-width:468px) {
+  .vdock .vdock-icon,.vdock .vdock-tab svg {display:none}
+  .vdock .vdock-title {font-size:14px}
+  .vdock .vdock-tab {font-size:12px;padding:0 3px}
+  .vdock .vdock-select {min-width:80px;margin:0;font-size:11px;padding:2px}
 }
-@container vdock-win (max-width:360px) {
-  .vdock .vdock-eyebrow {display:none}
-  .vdock .vdock-select {max-width:50%}
+@container vdock-win (max-width:358px) {
+  .vdock .vdock-btn {width:26px}
+  .vdock .vdock-title {font-size:13px}
+  .vdock .vdock-tab {font-size:11px;padding:0}
 }
 @media (pointer:coarse) {
-  .vdock .vdock-head {height:46px}
   .vdock .vdock-btn {width:36px;height:36px}
   .vdock .vdock-grip {width:30px}
   .vdock .vdock-bar {height:42px}
@@ -128,10 +121,8 @@
   .workspace .map-column:has(.vdock-win) {min-height:920px}
 }
 @media (prefers-reduced-motion:reduce) {
-  .vdock :is(.vdock-win,.vdock-notice) {animation:none}
   .vdock .vdock-tab::after {transition:none}
 }
-:root[data-orbit-motion=reduced] .vdock :is(.vdock-win,.vdock-notice) {animation:none}
 :root[data-orbit-motion=reduced] .vdock .vdock-tab::after {transition:none}
 @media (forced-colors:active) {
   .vdock .vdock-win {border-color:CanvasText}

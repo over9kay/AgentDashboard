@@ -538,38 +538,78 @@ function FileActivity(){
 }
 
 const openActivity:Lesson={
-  name:'Open visualizers',title:'Open an Activity visualizer',
-  picture:<Example label="Map menus">
-    <Line><FileCode2/><b>Task</b><Chip tone="active"><Activity/>Activity visualizer</Chip></Line>
-    <Line><GitBranch/><b>Connector</b><small>Both connected tasks</small></Line>
-    <Line><Bot/><b>Coordinator</b><small>Active tasks or all threads</small></Line>
-    <Line><Network/><b>Empty map space</b><small>All threads</small></Line>
-    <Line><MousePointer2/><b>Selection</b><small>Visualize selection activity</small></Line>
+  name:'Open visualizers',title:'Add a visualizer to the Mission map',
+  picture:<Example label="Track geometry">
+    <Line><Chip tone="active"><Activity/>Add visualizer</Chip><small>New node</small></Line>
+    <Line><Focus/><b>Focus in visualizer</b><small>Reuse a node</small></Line>
+    <Line><Workflow/><b>Thread flow</b><small>Relationships</small></Line>
+    <Line><ChartGantt/><b>Run timeline</b><small>Parallel runs</small></Line>
+    <Line><FileStack/><b>File activity</b><small>Changed files</small></Line>
   </Example>,
-  caption:'Every new window opens on Thread flow. The menu you start from sets its scope.',
+  caption:'Add visualizer opens Thread flow. To start on a different chart, choose its name in the menu.',
   steps:[
-    <>Open a task’s menu with the three dots, a right-click or a long press. On a focused card, press <b>Shift F10</b> or the Menu key. Choose <b>Activity visualizer</b> to focus on that task. Its parent, prerequisites and dependents appear as context.</>,
-    <>Click a connector, or focus it and press <b>Enter</b>, <b>Space</b> or <b>Shift F10</b>. Its <b>Activity visualizer</b> covers the tasks at both ends. In the coordinator’s menu it covers tasks that are running or have a live run, or all threads when none are.</>,
-    <>Right-click or long-press empty map space, choose <b>Node</b> or press <b>Shift F10</b> on the map. <b>Activity visualizer</b> there shows <b>All threads</b>.</>,
-    <>To compare tasks, Shift-click or Ctrl-click their cards, or choose <b>Add to selection</b>. <b>Ctrl A</b> selects every shown card. Open the <b>selected</b> button or right-click a selected card and choose <b>Visualize selection activity</b>.</>,
+    <>Right-click a task and choose <b>Add visualizer</b>. The new node follows that task. Thread flow also shows its parent, prerequisites and dependents for context.</>,
+    <>Right-click the thread between two tasks to follow both ends. Right-click the coordinator or empty map space to start with <b>All threads</b>.</>,
+    <>To reuse the visualizer you used most recently, choose <b>Focus in visualizer</b>. To compare two charts side by side, open the menu again and pick <b>Thread flow</b>, <b>Run timeline</b> or <b>File activity</b>.</>,
+    <>You can also use the three dots or a long press on a card, or press <b>Shift F10</b> or the Menu key on a focused card or the map. On a focused thread, press <b>Enter</b>, <b>Space</b> or <b>Shift F10</b>.</>,
   ]
 }
 
-const activityWindows:Lesson={
-  name:'Visualizer windows',title:'Inspect and arrange visualizer windows',
-  picture:<Example label="Activity 1 · Thread flow">
-    <Line><GripHorizontal/><b>All threads</b><Pin/><Maximize2/><X/></Line>
-    <Line><Chip tone="active"><Workflow/>Thread flow</Chip><Chip><ChartGantt/>Run timeline</Chip><Chip><FileStack/>File activity</Chip></Line>
-    <Line><ChevronLeft/><b>Builder thread · Add control</b><small>2 / 6</small><ChevronRight/></Line>
-    <Line><MoveDiagonal2/><b>Resize</b><small>Up to 4 windows</small></Line>
-  </Example>,
-  caption:'Windows float above the map and keep their place while you pan or zoom.',
+function VisualizerOnMap(){
+  return <div className="lesson-road">
+    <Line><MousePointer2/><strong>Follow two tasks</strong><small>EXAMPLE</small></Line>
+    <svg viewBox="0 0 400 148" aria-hidden="true">
+      {['Track geometry','Collision tests'].map((name,i)=>{
+        const color=i?ROLE.blue:ROLE.mint
+        return <g key={name}>
+          <rect x="2" y={12+72*i} width="144" height="52" rx="7" stroke="#396074" fill="#0b141b"/>
+          <text x="12" y={32+72*i} fontSize="13">{name}</text>
+          <path transform={'translate(12 '+(52+72*i)+')'} d={i?'M0 0H44l8 -6 8 6h24l10 -12 8 12h20':'M0 0h8l10 -10 8 10h10l10 -4 10 4h12l8 -12 12 12h34'}
+            fill="none" stroke={color} strokeWidth="2"/>
+          <circle cx="146" cy={38+72*i} r="4" fill={color}/>
+          <path d={'M150 '+(38+72*i)+' C175 '+(38+72*i)+' 170 74 196 74'} stroke={color} fill="none" strokeWidth="2.5" strokeDasharray=".5 6" strokeLinecap="round"/>
+        </g>
+      })}
+      <rect x="196" y="3" width="202" height="142" rx="8" fill="#0b141b" stroke={ROLE.mint}/>
+      <circle cx="196" cy="74" r="4" fill={ROLE.mint}/>
+      <GripHorizontal x="203" y="10" size="16"/><text x="225" y="23" fontSize="14">2 tasks</text><ChevronDown x="286" y="10" size="16"/>
+      <Pin x="324" y="10" size="16"/><Maximize2 x="348" y="10" size="16"/><X x="372" y="10" size="16"/>
+      <path d="M197 34H397 M227 64V130 M276 64V130 M325 64V130 M374 64V130" stroke="#273847"/>
+      <ChartGantt x="213" y="41" size="16" color={ROLE.mint}/><text x="238" y="54" fontSize="14" fill={ROLE.mint}>Run timeline</text>
+      <rect x="227" y="76" width="101" height="12" rx="3" fill={ROLE.mint}/>
+      <rect x="270" y="105" width="104" height="12" rx="3" fill={ROLE.blue}/>
+      <MoveDiagonal2 x="377" y="125" size="15"/>
+    </svg>
+    <div style={keyRow}><LineKey dash=".5 4" round label="Task followed by the visualizer"/></div>
+  </div>
+}
+
+const followTasks:Lesson={
+  name:'Follow tasks',title:'Choose which tasks to watch',
+  picture:<VisualizerOnMap/>,
+  caption:'Dotted links connect visible tasks to the visualizer. They never add a dependency or start work.',
   steps:[
-    <>Switch views with the <b>Thread flow</b>, <b>Run timeline</b> and <b>File activity</b> tabs. On a focused tab, use the left and right arrow keys, <b>Home</b> or <b>End</b>. The scope list switches between <b>All threads</b> and a single task. A window opened for several tasks keeps that group in the list.</>,
-    <>Select an arc, strand, run or file tile, or focus it and press <b>Enter</b>. The footer explains what happened, who was involved and when, and marks work in progress as <b>Live</b>. Use <b>Previous item</b> and <b>Next item</b>, or the arrow keys, <b>Home</b> and <b>End</b> on a focused item.</>,
-    <>Drag the title bar to move a window and the corner handle to resize it. With the grip or corner handle focused, arrow keys move or resize in small steps. Hold <b>Shift</b> for larger steps. <b>Pin window</b> locks the position and size.</>,
-    <>Choose <b>Expand window</b> or double-click an unpinned title bar to fill the map. <b>Restore window</b> or <b>Escape</b> returns it. <b>Close visualizer</b> removes the window and focuses the next one.</>,
-    <>Open up to four windows and click one to bring it forward. A fifth replaces the least recently used unpinned window. If all four are pinned, unpin or close one first. Views, scopes, positions, sizes, pins and expansion are remembered per project in this browser. A removed task returns its window to <b>All threads</b>. On narrow screens windows span the map.</>,
+    <>Drag from the output dot on the right of a task to the visualizer. If you started with <b>All threads</b>, the chart now follows just that task. Drag another task’s output to the same node to compare both.</>,
+    <>Right-click a dotted link to focus on that task or stop following it. Use the selector at the top of the visualizer to switch to a single task or back to <b>All threads</b>.</>,
+    <>To start with a group, Shift-click or Ctrl-click cards, or choose <b>Add to selection</b>. <b>Ctrl A</b> selects all visible cards. Open the selection menu to visualize the group.</>,
+  ]
+}
+
+const activityNodes:Lesson={
+  name:'Visualizer nodes',title:'Arrange nodes and inspect activity',
+  picture:<Example label="Visualizer controls">
+    <Line><GripHorizontal/><b>Drag header</b><MoveDiagonal2/><b>Resize corner</b></Line>
+    <Line><Pin/><b>Pin</b><Maximize2/><b>Expand</b><X/><b>Close</b></Line>
+    <Line><Chip tone="active"><Workflow/>Thread flow</Chip><Chip><ChartGantt/>Run timeline</Chip><Chip><FileStack/>File activity</Chip></Line>
+    <Line><ChevronLeft/><b>Builder thread · Track geometry</b><small>2 / 6</small><ChevronRight/></Line>
+  </Example>,
+  caption:'Visualizers pan and zoom with the map. Fit map includes them alongside the task cards.',
+  steps:[
+    <>Drag the header to move a node or drag the corner to resize it. With the grip or corner focused, use the arrow keys. Hold <b>Shift</b> for larger steps. Pin the node to lock its position and size on the map.</>,
+    <>Use the expand icon or double-click an unpinned header to fill the map temporarily. Choose the restore icon or press <b>Escape</b> to return. The <b>×</b> closes the visualizer.</>,
+    <>Switch charts with the tabs. On a focused tab use the left and right arrow keys, <b>Home</b> or <b>End</b>. Select an arc, strand, run or file tile, or focus it and press <b>Enter</b>. The footer shows what happened, who was involved and when. <b>Live</b> marks work in progress.</>,
+    <>Browse with <b>Previous item</b> and <b>Next item</b>, or use the arrow keys, <b>Home</b> and <b>End</b> on a focused item.</>,
+    <>Keep up to four visualizers per project. Opening a fifth replaces the least recently used unpinned node. If all four are pinned, unpin or close one first. This browser remembers your layout for each project.</>,
   ]
 }
 
@@ -592,7 +632,7 @@ const runTimeline:Lesson={
   steps:[
     <>Each lane is one run, labeled with its profile and task. Time runs left to right from the first shown start. Overlapping lanes ran at the same time, and inspecting a run reports how many others it overlapped. Reviews and read-only inspections indent under their run with ↳ and a dashed handoff connector.</>,
     <>Bars follow recorded phases. Solid role color is work, hatched gold is an observed wait, violet is review and blue is a check. A lighter start covers the time before the first recorded phase. An hourglass marks a run that is waiting now, for example on a permission request.</>,
-    <>A live run ends in a glowing dot at the <b>now</b> line. Wider windows show each finished run’s duration. Grey hatching means phases predate the recent activity log. <b>end not recorded</b> and <b>No start time recorded</b> mark missing times. Up to 24 runs appear, and a note counts the rest.</>,
+    <>A live run ends in a glowing dot at the <b>now</b> line. A wider visualizer shows each finished run’s duration. Grey hatching means phases predate the recent activity log. <b>end not recorded</b> and <b>No start time recorded</b> mark missing times. Up to 24 runs appear, and a note counts the rest.</>,
   ]
 }
 
@@ -619,10 +659,10 @@ const activityLimits:Lesson={
   caption:'Charts show only what Nexus recorded. Studio Remote receives less detail than This PC.',
   steps:[
     <>Every chart is built from recorded tasks, runs and events. Missing values stay unknown and say so, for example <b>Time not recorded</b> or <b>end not recorded</b>. Nexus never fills gaps with estimates.</>,
-    <>History is limited to what the board still holds: the newest tasks, the latest runs and a recent event feed. Notes in each window say when older items are left out. The task graph covers only the last 60 seconds.</>,
+    <>History is limited to what the board still holds: the newest tasks, the latest runs and a recent event feed. Each chart notes when older items are left out. The task graph covers only the last 60 seconds.</>,
     <>In <b>Settings → Appearance</b>, <b>Reduced</b> animation intensity, or <b>System</b> with reduced motion on your device, stops pulses and travelling lights. Live items keep a still dot.</>,
     <><b>This PC</b> shows file paths, line counts, shared-file links and detailed phases. Owner-only <b>Studio Remote</b> receives sanitized activity. Thread flow omits shared-file links, Run timeline shows sanitized phases and File activity counts working-file updates per run without names or line counts. Remote keeps fewer recent events, so task graphs show <b>≥</b> or <b>—</b> more often.</>,
-    <>Window layouts stay in this browser under a key derived from the project name, never its folder.</>,
+    <>Visualizer layouts stay in this browser under a key derived from the project name, never its folder.</>,
   ]
 }
 
@@ -796,16 +836,17 @@ const lessons:Chapter[]=[
     ],
   },
   {
-    name:'Activity',label:'Task graph',more:[openActivity,activityWindows,threadFlow,runTimeline,fileActivity,activityLimits],
+    name:'Activity',label:'Task graph',more:[openActivity,followTasks,activityNodes,threadFlow,runTimeline,fileActivity,activityLimits],
     title:'Read a task’s recent activity',
     picture:<ActivityGraphs/>,
     caption:'Each graph covers the last 60 seconds in 3-second steps. The number counts its events. These shapes are examples.',
     steps:[
       <>Task and verification cards on <b>Mission Control → Map</b> show a compact graph. Each point counts the task’s recorded events in 3 seconds, such as state and phase changes, commands, file updates, messages and approvals. Token usage and other bookkeeping are not counted. The number shows events per minute.</>,
-      <>A glowing dot at the newest point means <b>Active</b>: an event arrived in about the last 15 seconds. A running task without one turns <b>Quiet</b>, and the light on its map connector stops. Color follows status: gold running, violet reviewing, blue planned, amber waiting, mint completed and red failed or blocked.</>,
+      <>Each role has a color. Read the label for its status. A pulsing dot means an event arrived in about the last 15 seconds. A running task without a recent event turns <b>Quiet</b>, and its connector light stops. The coordinator globe speeds up as more agents work.</>,
       <>A dashed baseline with <b>—</b> means the history is unavailable. The recent event feed may not reach back far enough, events may lack timestamps or a finished task may have no recorded end. <b>≥</b> before the number means the start of the window is no longer in the feed, so the count is a minimum.</>,
-      <>When a task completes, fails, stops or is blocked at a recorded time, its graph freezes on the final 60 seconds before that moment and shows a solid line at the right edge. After a retry, <b>#2</b> shows the attempt and a dotted line marks each restart in the window.</>,
-      <>The graph ignores the pointer, so clicks, drags and menus still reach the card. Screen readers announce its state and event count. To explore further, open an <b>Activity visualizer</b>.</>,
+      <>The graph freezes when work ends. Completed tasks show the successful run’s duration in minutes and seconds when available. After a retry, <b>#2</b> shows the attempt and a dotted line marks each restart in the window.</>,
+      <>Groups show how many steps are done. Milestones and decisions show prerequisite progress. Linked notes show their parent’s status.</>,
+      <>The graph ignores the pointer, so clicks, drags and menus still reach the card. Screen readers announce its state and event count. To explore further, choose <b>Add visualizer</b> from the card’s menu.</>,
     ],
   },
   {

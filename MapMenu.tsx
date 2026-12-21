@@ -81,7 +81,8 @@ export function MapMenu({point,title,choices,close,searchable=false}:{
     <div role="menu" aria-label={title}>
       {matching.map(({icon:Icon,label,group,run,hint,danger,disabled},i)=>
         <div key={i} className={i>0&&group!==matching[i-1].group?'map-divider':''}>
-          <button role="menuitem" className={danger?'danger':''} disabled={disabled} title={label}
+          {group==='charts'&&matching[i-1]?.group!=='charts'&&<div className="map-menu-label">Open in a new window</div>}
+          <button role="menuitem" className={danger?'danger':label==='Add visualizer'?'map-viz-primary':''} disabled={disabled} title={label}
             aria-label={label} onClick={()=>{close();run()}}>
             <Icon/><span className="space truncate">{label}</span>{hint&&<kbd>{hint}</kbd>}
           </button>

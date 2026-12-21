@@ -1,9 +1,12 @@
 import {useCallback,useEffect,useId,useMemo,useRef,useState,type KeyboardEvent,type ReactNode} from 'react'
-import {Activity,ChevronLeft,ChevronRight,Clock3,FileText,Hourglass,Lock,Monitor,Users,Workflow} from 'lucide-react'
+import {Activity,ChevronLeft,ChevronRight,Clock3,FileText,Hourglass,Lock,Monitor,Users,Workflow,
+ ArrowLeftRight,ArrowRight,GitBranch,GitCompareArrows,GitPullRequest,Link2,Network,Search} from 'lucide-react'
+import {ProfileIcon} from './NodeActivity'
+import {taskInk} from './task-ink'
 import {studio} from './studio'
 import {GROUPS,LINK_TYPES,buildFiles,buildFlow,buildTimeline,changeLabel,chordLayout,describeLink,describeNode,describeRow,describeTile,
  formatDuration,normalizeBoard,resolveScope,squarify,strandAnchors,timeTicks,
- type Files,type Flow,type Inspection,type RoleGroup,type Timeline} from './activity.ts'
+ type Files,type Flow,type FlowNode,type LinkType,type Model,type Inspection,type RoleGroup,type Timeline} from './activity.ts'
 import './visualizer-charts.css'
 
 type View='flow'|'timeline'|'files'
@@ -88,86 +91,119 @@ function LineSample({type}:{type:string}){
 
 // Stable profile colours connect a thread to its files even when several builders are active.
 function profileInk(name:string,group:RoleGroup){
- if(group==='review')return '#c0a3ff'
- if(group==='coord')return '#ffca82'
  if(group==='other')return '#9daec2'
- if(group==='research')return '#84bfff'
- const known=new Map([['Developer','#64e6c7'],['Frontend','#75baff'],['Integrator','#ffbc71'],['Performance Engineer','#ff99be']])
- return known.get(name)||['#87d2f3','#b7d883','#98a9ff','#eb9dca'][Array.from(name||'').reduce((n,c)=>n+c.charCodeAt(0),0)%4]
+ if(group==='coord')return '#ffca82'
+ return taskInk(name||({review:'Reviewer',research:'Researcher',build:'Developer'})[group])
 }
 const ink=(color:string)=>({'--tone':color} as React.CSSProperties)
 
 // ---------------------------------------------------------------- Thread flow
 
-function FlowChart({flow,size,still,item,active}:{flow:Flow,size:Size,still:boolean,item:ItemProps,active:string}){
- const {w,h}=size
- const compact=w<480
+const flowOrder:LinkType[]=['review','shared','dependency','parent','inspection']
+const flowGlyph={review:GitPullRequest,shared:GitCompareArrows,dependency:GitBranch,parent:Network,inspection:Search}
+const nodeInk=(n:FlowNode)=>profileInk(n.profiles[0],n.group)
+const profileName=(n:FlowNode)=>n.profiles.join(' + ')||'Unassigned'
+
+function activityLabel(n:FlowNode,model:Model){
+ if(n.noRuns)return n.status
+ if(!model.remote){
+  const files=new Set(n.runs.flatMap(id=>model.runById.get(id)?.files.map(f=>f.path)||[]))
+  if(files.size)return files.size+(files.size===1?' file':' files')
+ }
+ const events=n.runs.reduce((count,id)=>count+(model.eventsByRun.get(id)?.length||0),0)
+ return events?events+(events===1?' event':' events'):n.status
+}
+
+function FlowChart({flow,model,size,still,item,active}:{flow:Flow,model:Model,size:Size,still:boolean,item:ItemProps,active:string}){
+ const {w,h}=size,compact=w<490
  const cx=w/2,cy=h/2
- const ring=compact?6:7,uid=useId().replace(/[^a-zA-Z0-9]/g,'')
- const R=Math.max(52,Math.min(h/2-21,w/2-(compact?20:152)))
- const {segments}=useMemo(()=>chordLayout(flow.nodes),[flow])
+ const uid=useId().replace(/[^a-zA-Z0-9]/g,'')
+ const ring=compact?5:7
+ const R=Math.max(42,Math.min(cy-33,cx-(compact?30:Math.min(169,w*.30))))
+ const {segments}=useMemo(()=>chordLayout(flow.nodes,flow.nodes.length>12?.06:.135),[flow])
  const anchors=useMemo(()=>strandAnchors(flow.links,segments),[flow,segments])
- const nodeByKey=useMemo(()=>new Map(flow.nodes.map(n=>[n.key,n])),[flow])
+ const byKey=new Map(flow.nodes.map(n=>[n.key,n]))
  const pt=(a:number,r:number)=>[cx+r*Math.cos(a),cy+r*Math.sin(a)]
- const arc=(a0:number,a1:number,r0:number,r1:number)=>{
-  const large=a1-a0>Math.PI?1:0
-  const [x0,y0]=pt(a0,r1),[x1,y1]=pt(a1,r1),[x2,y2]=pt(a1,r0),[x3,y3]=pt(a0,r0)
-  return 'M'+f(x0)+' '+f(y0)+'A'+f(r1)+' '+f(r1)+' 0 '+large+' 1 '+f(x1)+' '+f(y1)+'L'+f(x2)+' '+f(y2)+'A'+f(r0)+' '+f(r0)+' 0 '+large+' 0 '+f(x3)+' '+f(y3)+'Z'
- }
- const strand=(sa:number,ta:number)=>{
-  const [x0,y0]=pt(sa,R-2),[x1,y1]=pt(ta,R-2)
-  const qx=cx+((x0+x1)/2-cx)*0.18,qy=cy+((y0+y1)/2-cy)*0.18
-  return 'M'+f(x0)+' '+f(y0)+'Q'+f(qx)+' '+f(qy)+' '+f(x1)+' '+f(y1)
- }
- // Lay labels out in two sorted columns. On crowded maps only the selected/active labels fit.
- const budget=Math.floor((h-14)/41)
+ const point=(a:number,r:number)=>pt(a,r).map(f).join(' ')
+ const arc=(a0:number,a1:number,r:number)=>'M'+point(a0,r)+'A'+f(r)+' '+f(r)+' 0 '+(a1-a0>Math.PI?1:0)+' 1 '+point(a1,r)
+ const selNode=active.startsWith('n:')?active.slice(2):''
+ const selLink=flow.links.find(l=>'l:'+l.key===active)
+ const hot=new Set(selNode?[selNode]:selLink?[selLink.source,selLink.target]:[])
+ const marks=(step:number,len:number)=>Array.from({length:step},(_,i)=>{
+  const a=i/step*Math.PI*2
+  return 'M'+point(a,R+20)+'L'+point(a,R+20+len)
+ }).join('')
+
+ // Fit the callouts in two non-overlapping columns, keeping selected and active agents visible.
  const callouts=new Map<string,{y:number,side:number}>()
+ const spacing=46,budget=Math.floor((h-38)/spacing)
  if(!compact)for(const side of [-1,1]){
   const points=flow.nodes.flatMap(n=>{
    const seg=segments.get(n.key)
    if(!seg)return []
    const angle=(seg.a0+seg.a1)/2
-   return Math.sign(Math.cos(angle))===side?[{n,y:pt(angle,R+ring+6)[1],priority:active==='n:'+n.key?2:n.live?1:0}]:[]
+   return Math.sign(Math.cos(angle))===side?[{n,y:pt(angle,R+ring+9)[1],priority:hot.has(n.key)?2:n.live?1:0}]:[]
   }).sort((a,b)=>b.priority-a.priority).slice(0,budget).sort((a,b)=>a.y-b.y)
-  let last=-20
+  let last=14
   for(const [i,p] of points.entries()){
-   const y=Math.min(h-22-41*(points.length-i-1),Math.max(last+41,p.y))
+   const y=Math.min(h-22-spacing*(points.length-i-1),Math.max(last+spacing,p.y))
    callouts.set(p.n.key,{side,y});last=y
   }
  }
- const selNode=active.startsWith('n:')?active.slice(2):''
- const selLink=active.startsWith('l:')?flow.links.find(l=>'l:'+l.key===active):undefined
- const hot=new Set(selNode?[selNode]:selLink?[selLink.source,selLink.target]:[])
- const focusNode=selNode?nodeByKey.get(selNode):undefined
- return <svg className="vc-svg" width={w} height={h} role="group" aria-roledescription="chord diagram"
+ // One selectable bundle per recorded relationship. Spread its strands within
+ // the angular slot that strandAnchors allocated to this endpoint.
+ const degree=new Map<string,number>()
+ for(const l of flow.links)for(const k of [l.source,l.target])degree.set(k,(degree.get(k)||0)+1)
+ const spread=(key:string)=>{
+  const s=segments.get(key),count=degree.get(key)||1
+  return s?Math.min(.6,(s.a1-s.a0)/(count+1)*(count===1?.79:.47)):0
+ }
+ const density=Math.min(compact?12:24,Math.floor(150/Math.max(1,flow.links.length)))
+ return <svg className="vc-svg vc-flow" width={w} height={h} role="group" aria-roledescription="chord diagram"
   aria-label={'Thread flow: '+flow.nodes.length+' agent threads and '+flow.links.length+' observed relationships'}>
-  <circle cx={cx} cy={cy} r={R-1} className="vc-orbit"/>
-  <circle cx={cx} cy={cy} r={R+ring+3} className="vc-orbit vc-orbit-outer"/>
+  <g className="vc-orbit" aria-hidden="true">
+   <circle cx={cx} cy={cy} r={R-8} fill="#07161c" fillOpacity=".65"/>
+   <circle cx={cx} cy={cy} r={R+29}/>
+   <path d={marks(R<110?72:144,3)} stroke="#31444f"/>
+   <path d={marks(R<110?12:24,7)} stroke="#567484"/>
+  </g>
   <g className="vc-links">
    {flow.links.map((l,i)=>{
-    const a=anchors.get(l.key)
-    if(!a)return null
-    const d=strand(a.s,a.t)
-    const src=nodeByKey.get(l.source),dst=nodeByKey.get(l.target)
-    const selected='l:'+l.key===active,related=selected||hot.has(l.source)&&(!!selNode)||hot.has(l.target)&&(!!selNode)
-    const label=l.label+': '+(src?.label||'Unknown')+' to '+(dst?.label||'Unknown')+(l.live?' · live':'')
-    const [mx,my]=pt((a.s+a.t)/2,0)
-    const color=(node:typeof src)=>node?profileInk(node.profiles[0],node.group):'#94adbf'
+    const a=anchors.get(l.key),src=byKey.get(l.source),dst=byKey.get(l.target)
+    if(!a||!src||!dst)return null
+    const selected='l:'+l.key===active,related=selected||selNode===l.source||selNode===l.target
+    const label=l.label+': '+src.label+' to '+dst.label+(l.live?' · live':'')
     const gradient='strand'+uid+'-'+i
-    const [x0,y0]=pt(a.s,R-2),[x1,y1]=pt(a.t,R-2)
-    return <g key={l.key} {...item('l:'+l.key,label)}
-     className={'vc-item vc-link vc-type-'+l.type+' vc-g-'+(src?.group||'other')+(selected?' is-selected':'')+(related&&!selected?' is-related':'')+
+    const [x0,y0]=pt(a.s,R),[x1,y1]=pt(a.t,R)
+    const s=spread(l.source),t=spread(l.target)
+    const count=Math.max(1,Math.min(density,Math.ceil(R*(s+t)/3)))
+    const strand=(u:number)=>{
+     const from=a.s+s*u,to=a.t-t*u
+     const bend=.41+.17*Math.sin(i+u*1.57),twist=.27*Math.sin(i+u)
+     return 'M'+point(from,R-2)+'C'+point(from+twist,R*bend)+' '+point(to+twist,R*bend)+' '+point(to,R-2)
+    }
+    const d=strand(0)
+    // Keep dense graphs bounded. Extra filaments are decorative, never extra events.
+    const strands=Array.from({length:count},(_,j)=>strand((j+.5)*2/count-1)).join('')
+    const color=nodeInk(src)
+    return <g key={l.key} {...item('l:'+l.key,label)} style={ink(color)}
+     className={'vc-item vc-link vc-type-'+l.type+(selected?' is-selected':'')+(related&&!selected?' is-related':'')+
       (active&&!related?' is-dim':'')+(l.focus?'':' is-context')}>
      <title>{label}</title>
      <defs><linearGradient id={gradient} gradientUnits="userSpaceOnUse" x1={x0} y1={y0} x2={x1} y2={y1}>
-      <stop stopColor={color(src)}/><stop offset="1" stopColor={color(dst)}/>
+      <stop stopColor={color}/><stop offset="1" stopColor={nodeInk(dst)}/>
      </linearGradient></defs>
      <path d={d} className="vc-link-hit"/>
-     <path d={d} className="vc-link-line" style={{stroke:'url(#'+gradient+')'}}/>
-     {l.live&&(still?<circle cx={f((mx+pt(a.s,R-2)[0]+pt(a.t,R-2)[0])/3)} cy={f((my+pt(a.s,R-2)[1]+pt(a.t,R-2)[1])/3)} r="2.4" className="vc-dot"/>:<>
-      <circle r="2.2" className="vc-dot"><animateMotion begin={(-i*.37)+"s"} dur="2.8s" repeatCount="indefinite" path={d}/></circle>
-      {l.type==='shared'&&<circle r="2.2" className="vc-dot"><animateMotion dur="2.8s" repeatCount="indefinite" path={d} keyPoints="1;0" keyTimes="0;1" calcMode="linear"/></circle>}
-     </>)}
+     <g stroke={'url(#'+gradient+')'}>
+      {count>1&&<path d={strands} className="vc-filaments"/>}
+      <path d={d} className="vc-link-line"/>
+     </g>
+     {l.live&&!still&&Array.from({length:count>8?3:1},(_,j)=>
+      <g key={j} className="vc-speck" fill={j%2?nodeInk(dst):color}>
+       <circle r="5.5" opacity=".17"/><circle r="2" stroke="#e4faff" strokeWidth=".6"/>
+       <animateMotion begin={(-i*.37-j*1.41)+'s'} dur={3.5+(i%5)*.24+'s'} repeatCount="indefinite" path={strand([0,.6,-.6][j])}
+        {...(l.type==='shared'&&j===1?{keyPoints:'1;0',keyTimes:'0;1',calcMode:'linear'}:{})}/>
+      </g>)}
     </g>
    })}
   </g>
@@ -176,39 +212,61 @@ function FlowChart({flow,size,still,item,active}:{flow:Flow,size:Size,still:bool
     const s=segments.get(n.key)
     if(!s)return null
     const selected='n:'+n.key===active,related=hot.has(n.key)
-    const label=groupLabel(n.group).replace(/s$/,'')+': '+n.label+' · '+n.status+(n.live?' · live':'')+(n.focus?'':' · context')
-    const [lx,ly]=pt((s.a0+s.a1)/2,R+ring+6)
-    const pos=callouts.get(n.key),color=profileInk(n.profiles[0],n.group)
-    const elbow=cx+(pos?.side||1)*(R+25)
-    const chars=Math.max(9,Math.floor((cx-R-51)/7.6))
+    const detail=activityLabel(n,model),name=profileName(n)
+    const label=groupLabel(n.group).replace(/s$/,'')+': '+name+' · '+n.label+' · '+n.status+' · '+detail+(n.live?' · live':'')+(n.focus?'':' · context')
+    const [lx,ly]=pt((s.a0+s.a1)/2,R+ring+9)
+    const pos=callouts.get(n.key),color=nodeInk(n)
+    const elbow=cx+(pos?.side||1)*(R+33)
+    const available=Math.min(138,cx-R-65)
+    const path=arc(s.a0,s.a1,R+ring/2)
     return <g key={n.key} {...item('n:'+n.key,label)} style={ink(color)}
      className={'vc-item vc-node vc-g-'+n.group+(selected?' is-selected':'')+(related&&!selected?' is-related':'')+(active&&!related?' is-dim':'')+
       (n.focus?'':' is-context')+(n.noRuns?' is-idle':'')}>
      <title>{label}</title>
-     <path d={arc(s.a0-0.004,s.a1+0.004,R-4,R+ring+4)} className="vc-seg-hit"/>
-     <path d={arc(s.a0,s.a1,R,R+ring)} className="vc-seg"/>
-     {pos&&<g transform={'translate('+elbow+' '+pos.y+')'}>
-       <path d={'M'+(lx-elbow)+' '+(ly-pos.y)+' L0 0 H'+(pos.side*8)} fill="none" stroke={color} opacity=".53"/>
-       <circle cx={pos.side*8} cy={0} r="2.3" fill={color}/>
-       <text textAnchor={pos.side>0?'start':'end'} x={pos.side*15} y="-2" fontSize="12.5" fontWeight="600" fill={color}>
-        {clip(n.profiles.join(' + ')||'Planned',chars)}
-       </text>
-       <text textAnchor={pos.side>0?'start':'end'} x={pos.side*15} y="13" fontSize="11" fill="var(--vc-dim)">{clip(n.label,chars)}</text>
+     <path d={path} className="vc-seg-hit"/>
+     <path d={path} className="vc-seg" strokeWidth={ring}/>
+     <path d={arc(s.a0,s.a1,R+ring+5)} stroke={color} fill="none" strokeWidth="1.25" opacity=".78"/>
+     <path d={arc(s.a0,s.a1,R-5)} stroke={color} fill="none" strokeWidth="4" strokeDasharray="1 3" opacity=".62"/>
+     {pos&&<g transform={'translate('+elbow+' '+pos.y+')'} className="vc-callout">
+      <path d={'M'+(lx-elbow)+' '+(ly-pos.y)+' L0 0 H'+(pos.side*4)} fill="none" stroke={color} opacity=".63"/>
+      <circle cx={pos.side*4} cy="0" r="2.6" fill={color}/>
+      <svg x={pos.side>0?13:-available-13} y={-21} width={available} height={42} overflow="hidden">
+       <rect width="100%" height="100%" rx={5} className="vc-callout-hit"/>
+       <g transform="translate(1 3)" color={color}><ProfileIcon name={n.profiles[0]}/></g>
+       <text x="23" y="16" className="vc-name">{clip(name,Math.floor((available-22)/7.6))}</text>
+       <text x="1" y="35" className="vc-data">{clip(detail,Math.floor(available/6.5))}</text>
+      </svg>
      </g>}
      {n.live&&<circle cx={f(lx)} cy={f(ly)} r="2.6" className={'vc-live'+(still?'':' is-pulse')}/>}
     </g>
    })}
   </g>
-  <g className="vc-center" aria-hidden="true" style={{paintOrder:"stroke",stroke:"#0f1b2c",strokeWidth:4}}>
-   {focusNode?<>
-    <text x={cx} y={cy-4} textAnchor="middle" className="vc-center-title">{clip(focusNode.label,Math.max(10,Math.floor(R/4.6)))}</text>
-    <text x={cx} y={cy+13} textAnchor="middle" className="vc-center-sub">{groupLabel(focusNode.group).replace(/s$/,'')+' · '+focusNode.status}</text>
-   </>:<>
-    <text x={cx} y={cy-4} textAnchor="middle" className="vc-center-title">{flow.nodes.length+' threads'}</text>
-    <text x={cx} y={cy+13} textAnchor="middle" className="vc-center-sub">{flow.links.length+' observed links'}</text>
-   </>}
-  </g>
  </svg>
+}
+
+function FlowInspection({flow,info,slot,now}:{flow:Flow,info:Inspection,slot:string,now:number}){
+ const link=flow.links.find(l=>'l:'+l.key===slot)
+ const src=flow.nodes.find(n=>n.key===(link?.source??slot.slice(2)))
+ const dst=link&&flow.nodes.find(n=>n.key===link.target)
+ if(!src)return null
+ const Icon=link&&flowGlyph[link.type]
+ const Arrow=link?.type==='shared'?ArrowLeftRight:ArrowRight
+ const summary=link?.type==='review'&&src.task===dst?.task?
+  src.label+' · '+link.label+(link.count>1?' × '+link.count:''):info.what
+ return <>
+  <span className="vc-relation-icon" style={ink(nodeInk(src))}>{Icon?<Icon size={21} aria-hidden="true"/>:<ProfileIcon name={src.profiles[0]}/>}</span>
+  <div className="vc-inspect">
+   <div className="vc-inspect-head" title={info.who}>
+    <strong className="truncate" style={{color:nodeInk(src)}}>{profileName(src)}</strong>
+    {dst&&<><Arrow aria-hidden="true"/><strong className="truncate" style={{color:nodeInk(dst)}}>{profileName(dst)}</strong></>}
+    {info.live&&<span className="vc-live-chip"><i className="signal" aria-hidden="true"/>Live</span>}
+    <span className="vc-flow-time truncate" title={when(info,now)}>
+     {info.live&&info.start!=null?<When info={info} now={now}/>:info.end!=null?clock(info.end):link?.label||info.kind}
+    </span>
+   </div>
+   <p className="vc-what" title={info.title+' · '+info.what}>{!link&&info.title+' · '}{summary}</p>
+  </div>
+ </>
 }
 
 // ---------------------------------------------------------------- Run timeline
@@ -387,13 +445,15 @@ export default function VisualizerCharts({board,scope,view,reduced}:{board:any,s
  const timeline=useMemo(()=>current==='timeline'?buildTimeline(model,sc,now):null,[current,model,sc,now])
  const files=useMemo(()=>current==='files'?buildFiles(model,sc):null,[current,model,sc])
  const [selected,setSelected]=useState<Record<View,string>>({flow:'',timeline:'',files:''})
- const keys=useMemo(()=>flow?[...flow.nodes.map(n=>'n:'+n.key),...flow.links.map(l=>'l:'+l.key)]:
+ // Start with an observed handoff when available, without dimming the remaining diagram.
+ const keys=useMemo(()=>flow?[...flow.links.slice().sort((a,b)=>flowOrder.indexOf(a.type)-flowOrder.indexOf(b.type)).map(l=>'l:'+l.key),...flow.nodes.map(n=>'n:'+n.key)]:
   timeline?timeline.rows.map(r=>'r:'+r.key):files?files.tiles.map(t=>'t:'+t.key):[],[flow,timeline,files])
  const indexOf=useMemo(()=>new Map(keys.map((k,i)=>[k,i])),[keys])
  // Selections are keyed by stable IDs, so live updates keep them. A vanished item simply shows nothing.
  const sel=selected[current]
- const index=indexOf.get(sel)??-1
- const active=index>=0?sel:''
+ const active=indexOf.has(sel)?sel:''
+ const inspected=active||(flow?keys[0]:'')
+ const index=indexOf.get(inspected)??-1
  const tabStop=active||keys[0]||''
  const pending=useRef('')
  const rootRef=useRef<HTMLDivElement>(null)
@@ -430,14 +490,14 @@ export default function VisualizerCharts({board,scope,view,reduced}:{board:any,s
   onKeyDown:(e:KeyboardEvent)=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();choose(key)}}
  })
  const inspection:Inspection|null=useMemo(()=>{
-  if(!active)return null
-  const id=active.slice(2)
-  if(flow&&active.startsWith('n:')){const n=flow.nodes.find(x=>x.key===id);return n?describeNode(model,flow,n):null}
-  if(flow&&active.startsWith('l:')){const l=flow.links.find(x=>x.key===id);return l?describeLink(flow,l,model.remote):null}
+  if(!inspected)return null
+  const id=inspected.slice(2)
+  if(flow&&inspected.startsWith('n:')){const n=flow.nodes.find(x=>x.key===id);return n?describeNode(model,flow,n):null}
+  if(flow&&inspected.startsWith('l:')){const l=flow.links.find(x=>x.key===id);return l?describeLink(flow,l,model.remote):null}
   if(timeline){const r=timeline.rows.find(x=>x.key===id);return r?describeRow(r,timeline.rows):null}
   if(files){const t=files.tiles.find(x=>x.key===id);return t?describeTile(t,files.remote):null}
   return null
- },[active,flow,timeline,files,model])
+ },[inspected,flow,timeline,files,model])
 
  const notes:ReactNode[]=[]
  if(!sc.all)notes.push(<span key="scope">{'Focused on '+sc.focus.size+(sc.focus.size===1?' thread':' threads')+' with connected context'+(sc.missing.length?' · '+sc.missing.length+' not found':'')}</span>)
@@ -450,12 +510,7 @@ export default function VisualizerCharts({board,scope,view,reduced}:{board:any,s
  if(model.truncated.tasks)notes.push(<span key="tt">{'Newest '+model.tasks.length+' tasks analysed · '+model.truncated.tasks+' older not shown'}</span>)
  if(model.truncated.runs)notes.push(<span key="tr">{'Latest '+model.runs.length+' runs analysed'}</span>)
 
- const legend=current==='flow'?<>
-  <span>{flow?.nodes.length||0} threads</span>
-  <span className="vc-sep" aria-hidden="true"/>
-  {(Object.keys(LINK_TYPES) as (keyof typeof LINK_TYPES)[]).filter(t=>!remote||t!=='shared').map(t=>
-   <span key={t} className="vc-chip" title={LINK_TYPES[t].legend}><LineSample type={t}/>{LINK_TYPES[t].label}</span>)}
- </>:current==='timeline'?<>
+ const legend=current==='flow'?null:current==='timeline'?<>
   <Chip tone="build">Work phase</Chip><Chip kind="hatch" tone="coord">Wait</Chip><Chip tone="review">Review</Chip>
   <Chip tone="research">Check</Chip>{remote&&<Chip kind="phase">Phase details on This PC</Chip>}<Chip kind="hatch">Phases not recorded</Chip><Chip kind="dash" tone="review">Handoff</Chip>
  </>:remote?null:<>
@@ -468,7 +523,7 @@ export default function VisualizerCharts({board,scope,view,reduced}:{board:any,s
  let body:ReactNode
  if(noActivity)body=<Empty icon={<Activity aria-hidden="true"/>} title="No activity yet">Agent threads, runs and file changes appear here once work starts on this project.</Empty>
  else if(notFound)body=<Empty icon={<Workflow aria-hidden="true"/>} title="Selected threads are not on this board">They may be archived or removed. Clear the selection to see all threads.</Empty>
- else if(flow)body=flow.nodes.length?<FlowChart flow={flow} size={size} still={still} item={item} active={active}/>:
+ else if(flow)body=flow.nodes.length?<FlowChart model={model} flow={flow} size={size} still={still} item={item} active={active}/>:
   <Empty icon={<Workflow aria-hidden="true"/>} title="No threads in this view">There are no active threads or recorded relationships for this selection.</Empty>
  else if(timeline)body=timeline.rows.length?<TimelineChart tl={timeline} size={size} now={now} still={still} item={item} active={active} pid={pid}/>:
   <Empty icon={<Clock3 aria-hidden="true"/>} title="No runs recorded">Runs appear on the timeline when an agent starts work on these threads.</Empty>
@@ -486,10 +541,17 @@ export default function VisualizerCharts({board,scope,view,reduced}:{board:any,s
     {notes}
    </div>}
   </div>}
-  <div className="vc-stage" ref={stageRef} onKeyDown={onKeyDown}>{body}</div>
+  <div className="vc-stage" ref={stageRef} onKeyDown={onKeyDown}>
+   {body}
+   {!!flow?.nodes.length&&<div className="vc-link-count"><Link2 aria-hidden="true"/><strong>{flow.links.length}</strong>{flow.links.length===1?'connection':'connections'}</div>}
+  </div>
+  {!!flow?.links.length&&<div className="vc-legend vc-flow-key" aria-label="Legend">
+   {flowOrder.filter(t=>flow.links.some(l=>l.type===t)).map(t=>
+    <span key={t} className="vc-chip" title={LINK_TYPES[t].legend}><LineSample type={t}/>{LINK_TYPES[t].label}</span>)}
+  </div>}
   <footer className="vc-footer" aria-label="Inspection">
    <button type="button" className="icon vc-nav" onClick={()=>step(-1,false)} disabled={!keys.length} aria-label="Previous item"><ChevronLeft/></button>
-   <div className="vc-inspect">
+   {flow&&inspection?<FlowInspection flow={flow} info={inspection} slot={inspected} now={now}/>:<div className="vc-inspect">
     {inspection?<>
      <div className="vc-inspect-head">
       <span className="label vc-kind">{inspection.kind}</span>
@@ -503,7 +565,8 @@ export default function VisualizerCharts({board,scope,view,reduced}:{board:any,s
       <span title="When"><Clock3 aria-hidden="true"/><span className="truncate"><When info={inspection} now={now}/></span></span>
      </div>
     </>:<p className="vc-hint">{keys.length?HINTS[current]:'Nothing to inspect yet.'}</p>}
-   </div>
+   </div>}
+   {flow&&inspection&&<span className="vc-pos">{index+1} / {keys.length}</span>}
    <button type="button" className="icon vc-nav" onClick={()=>step(1,false)} disabled={!keys.length} aria-label="Next item"><ChevronRight/></button>
    <span className="vc-sr" aria-live="polite">{inspection?inspection.kind+': '+inspection.title:''}</span>
   </footer>
