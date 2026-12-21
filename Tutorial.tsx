@@ -6,6 +6,7 @@ import {
   CircleHelp,FileCode2,FolderGit2,GitBranch,GitMerge,History,Import,
   ListChecks,Network,Pause,Play,Settings2,ShieldCheck,Square,Terminal,Users,X,
   Copy,Download,Eye,Lock,RotateCcw,Sparkles,Upload,
+  ChartGantt,FileStack,GripHorizontal,Hourglass,Maximize2,Monitor,MousePointer2,MoveDiagonal2,Workflow,
 } from 'lucide-react'
 import {studio} from './studio'
 import {Heading} from './client'
@@ -83,7 +84,7 @@ const appearance:Lesson={
   caption:'Appearance settings stay in this browser and apply across projects.',
   steps:[
     <>Choose <b>Settings → Appearance</b>. Select a theme and accent color. Use <b>Interface scale</b> to adjust spacing and controls or <b>Font size</b> to change text size.</>,
-    <>Select <b>Sparse</b> for fewer background dots on the map and roadmap. <b>Reduced</b> pauses globe rotation and moving connectors. <b>System</b> follows your device’s reduced motion setting.</>,
+    <>Select <b>Sparse</b> for fewer background dots on the map and roadmap. <b>Reduced</b> pauses globe rotation, moving connectors and activity pulses. <b>System</b> follows your device’s reduced motion setting.</>,
     <>Choose <b>Reset appearance</b> to restore the original display settings. Your tasks, project configuration and map layout stay in place.</>,
   ]
 }
@@ -338,6 +339,293 @@ const fable:Lesson={
   ]
 }
 
+// Activity illustrations. Explanatory shapes only, drawn with the same colors as the live charts.
+const ROLE={mint:'#6ae9c8',blue:'#9dbbff',violet:'#c3a6ff',gold:'#ffcb83',grey:'#7d8a99',dim:'#7d8d9c'}
+const HATCH='repeating-linear-gradient(-45deg,#ffffff1c 0 2px,transparent 2px 6px)'
+const n1=(n:number)=>n.toFixed(1)
+
+type StripProps={tone:string,values:(number|null)[],rate:string,label:string,pulse?:boolean,frozen?:boolean,attempt?:number,start?:number,faded?:boolean}
+// Mirrors the compact card graph: twenty 3-second steps, a floor of four events for the height scale.
+function ActivityStrip({tone,values,rate,label,pulse,frozen,attempt,start,faded}:StripProps){
+  const peak=Math.max(4,...values.map(v=>v??0))
+  const x=(i:number)=>(i+.5)*5
+  const y=(v:number)=>18.5-v/peak*16.5
+  const runs:number[][][]=[[]]
+  values.forEach((v,i)=>{
+    if(v===null)runs.push([])
+    else runs[runs.length-1].push([x(i),y(v)])
+  })
+  const shapes=runs.filter(run=>run.length).map(run=>{
+    const pts=run.length===1?[[run[0][0]-2.5,run[0][1]],[run[0][0]+2.5,run[0][1]]]:run
+    const d=pts.map(([px,py],i)=>(i?'L':'M')+n1(px)+' '+n1(py)).join('')
+    return {d,area:d+'L'+n1(pts[pts.length-1][0])+' 18.5L'+n1(pts[0][0])+' 18.5Z'}
+  })
+  const known=values.findIndex(v=>v!==null)
+  const last=values[values.length-1]
+  return <div style={{display:'flex',alignItems:'center',gap:6,minWidth:0,height:24,padding:'0 7px 0 6px',overflow:'hidden',
+    border:'1px solid color-mix(in srgb,'+tone+' 20%,#1b2a3b)',borderRadius:6,background:'linear-gradient(180deg,#0e1b2b,#0a1421)',
+    font:'500 10px/1 var(--mono)',color:'#b6c3d0'}}>
+    <span style={{position:'relative',flex:'1 1 24px',minWidth:24,height:16}}>
+      <svg viewBox="0 0 100 20" preserveAspectRatio="none" style={{display:'block',width:'100%',height:'100%',overflow:'visible'}}>
+        <line x1="0" x2={known<0?100:x(known)} y1="18.5" y2="18.5" stroke={known<0?'#6f7f8e':'#5d6d7c'} strokeDasharray="2 3" vectorEffect="non-scaling-stroke"/>
+        {start!==undefined&&<line x1={x(start)} x2={x(start)} y1="2" y2="20" stroke="#8fa2b3" strokeOpacity=".55" strokeDasharray="1.5 1.5" vectorEffect="non-scaling-stroke"/>}
+        {shapes.map(s=><path key={'a'+s.d} d={s.area} fill={tone} fillOpacity=".13"/>)}
+        {shapes.map(s=><path key={'l'+s.d} d={s.d} fill="none" stroke={tone} strokeOpacity={faded?0.75:1} strokeWidth="1.25"
+          strokeLinejoin="round" vectorEffect="non-scaling-stroke"/>)}
+        {frozen&&<line x1="99.5" x2="99.5" y1="2" y2="20" stroke={tone} strokeOpacity=".7" strokeWidth="1.5" vectorEffect="non-scaling-stroke"/>}
+      </svg>
+      {pulse&&last!==null&&<i style={{position:'absolute',right:'calc(2.5% - 2.5px)',top:(y(last)/20*100)+'%',width:5,height:5,marginTop:-2.5,
+        borderRadius:'50%',background:tone,boxShadow:'0 0 6px '+tone}}/>}
+    </span>
+    <span style={{color:tone,whiteSpace:'nowrap'}}>{rate}</span>
+    <span style={{display:'flex',gap:4,minWidth:0,maxWidth:84,color:'#a7b5c2',textTransform:'uppercase',letterSpacing:'.06em',fontSize:9.5}}>
+      {attempt&&<span style={{color:tone,letterSpacing:0}}>#{attempt}</span>}
+      <span style={{overflow:'hidden',textOverflow:'ellipsis',whiteSpace:'nowrap'}}>{label}</span>
+    </span>
+  </div>
+}
+function ActivityGraphs(){
+  const rows:[string,StripProps][]=[
+    ['Active',{tone:ROLE.gold,values:[0,0,1,0,0,2,1,0,0,0,1,3,2,0,1,2,4,3,2,3],rate:'25/min',label:'Implementing',pulse:true}],
+    ['Quiet',{tone:ROLE.gold,values:[1,2,3,1,0,2,1,0,1,0,0,0,0,0,0,0,0,0,0,0],rate:'11/min',label:'Running',faded:true}],
+    ['Partial',{tone:ROLE.violet,values:[null,null,null,null,null,null,null,null,0,1,0,2,1,0,0,1,2,1,0,1],rate:'≥9/min',label:'Reviewing'}],
+    ['Unavailable',{tone:ROLE.dim,values:Array(20).fill(null),rate:'—',label:'Running'}],
+    ['Frozen',{tone:ROLE.mint,values:[0,1,2,1,0,0,3,2,1,0,0,1,2,2,1,0,1,3,2,1],rate:'23/min',label:'Completed',frozen:true,attempt:2,start:6,faded:true}],
+  ]
+  return <Example label="Task cards · last 60 seconds">
+    {rows.map(([name,props])=><div key={name} style={{display:'grid',gridTemplateColumns:'74px minmax(0,1fr)',alignItems:'center',gap:8}}>
+      <b style={{fontWeight:500,fontSize:12}}>{name}</b><ActivityStrip {...props}/>
+    </div>)}
+  </Example>
+}
+
+function LineKey({dash,label,round}:{dash?:string,label:string,round?:boolean}){
+  return <span style={{display:'inline-flex',alignItems:'center',gap:5}}>
+    <svg width="22" height="8" aria-hidden="true"><line x1="2" y1="4" x2="20" y2="4" stroke="#c9d6e0" strokeWidth="1.6"
+      strokeDasharray={dash} strokeLinecap={round?'round':undefined}/></svg>{label}
+  </span>
+}
+function Swatch({fill,label,border}:{fill:string,label:string,border?:string}){
+  return <span style={{display:'inline-flex',alignItems:'center',gap:5}}>
+    <i style={{width:14,height:8,borderRadius:2,background:fill,border,boxSizing:'border-box'}}/>{label}
+  </span>
+}
+const keyRow={display:'flex',flexWrap:'wrap',gap:'6px 12px',marginTop:8,font:'11px/1.3 var(--mono)',color:'#a7bacd'} as const
+
+const FLOW={x:200,y:104,r:64,w:9}
+function polar(deg:number,r:number){
+  const a=deg*Math.PI/180
+  return [FLOW.x+r*Math.sin(a),FLOW.y-r*Math.cos(a)]
+}
+function arcSegment(a0:number,a1:number){
+  const outer=FLOW.r+FLOW.w,inner=FLOW.r
+  const [x0,y0]=polar(a0,outer),[x1,y1]=polar(a1,outer),[x2,y2]=polar(a1,inner),[x3,y3]=polar(a0,inner)
+  return 'M'+n1(x0)+' '+n1(y0)+'A'+outer+' '+outer+' 0 0 1 '+n1(x1)+' '+n1(y1)+
+    'L'+n1(x2)+' '+n1(y2)+'A'+inner+' '+inner+' 0 0 0 '+n1(x3)+' '+n1(y3)+'Z'
+}
+function strandPath(from:number,to:number){
+  const [x0,y0]=polar(from,FLOW.r-2),[x1,y1]=polar(to,FLOW.r-2)
+  const qx=FLOW.x+((x0+x1)/2-FLOW.x)*.18,qy=FLOW.y+((y0+y1)/2-FLOW.y)*.18
+  return {d:'M'+n1(x0)+' '+n1(y0)+'Q'+n1(qx)+' '+n1(qy)+' '+n1(x1)+' '+n1(y1),mid:[(x0+2*qx+x1)/4,(y0+2*qy+y1)/4]}
+}
+function ThreadFlow(){
+  const arcs=[{a0:2,a1:68,tone:ROLE.mint},{a0:74,a1:140,tone:ROLE.mint,live:true},{a0:146,a1:212,tone:ROLE.blue},
+    {a0:218,a1:284,tone:ROLE.violet},{a0:290,a1:356,tone:ROLE.gold}]
+  const strands=[
+    {from:170,to:118,tone:ROLE.blue},
+    {from:40,to:100,tone:ROLE.mint,dash:'8 2 2 2'},
+    {from:130,to:250,tone:ROLE.mint,dash:'3 3',live:true},
+    {from:58,to:196,tone:ROLE.mint,dash:'.5 3.5',round:true},
+    {from:323,to:14,tone:ROLE.gold,dash:'7 4'},
+  ]
+  const groups=[{at:71,text:'BUILDERS 2',tone:ROLE.mint,anchor:'start'},{at:179,text:'RESEARCHERS 1',tone:ROLE.blue,anchor:'middle'},
+    {at:251,text:'REVIEWERS 1',tone:ROLE.violet,anchor:'end'},{at:323,text:'COORDINATION 1',tone:ROLE.gold,anchor:'end'}]
+  const live=polar(107,FLOW.r+FLOW.w+6)
+  return <div className="lesson-road">
+    <Line><Workflow/><strong>Thread flow</strong><small>EXAMPLE</small></Line>
+    <svg viewBox="0 0 400 208" aria-hidden="true">
+      <circle cx={FLOW.x} cy={FLOW.y} r={FLOW.r-1} fill="none" stroke="#22323f"/>
+      {strands.map(s=>{
+        const {d,mid}=strandPath(s.from,s.to)
+        return <g key={s.from}>
+          <path d={d} fill="none" stroke={s.tone} strokeOpacity=".85" strokeWidth="1.6" strokeDasharray={s.dash} strokeLinecap={s.round?'round':undefined}/>
+          {s.live&&<circle cx={n1(mid[0])} cy={n1(mid[1])} r="2.6" fill="#f3fbff"/>}
+        </g>
+      })}
+      {arcs.map(a=><path key={a.a0} d={arcSegment(a.a0,a.a1)} fill={a.tone} fillOpacity=".85"/>)}
+      <circle cx={n1(live[0])} cy={n1(live[1])} r="2.8" fill={ROLE.mint}/>
+      {groups.map(g=>{
+        const [x,y]=polar(g.at,FLOW.r+FLOW.w+18)
+        return <text key={g.text} x={n1(x)} y={n1(y+4)} textAnchor={g.anchor} fontSize="11" fill={g.tone}>{g.text}</text>
+      })}
+      <text x={FLOW.x} y={FLOW.y-2} textAnchor="middle" fontSize="13">5 threads</text>
+      <text x={FLOW.x} y={FLOW.y+14} textAnchor="middle" fontSize="9.5" fill="#a7bacd">5 observed links</text>
+    </svg>
+    <div style={keyRow}>
+      <LineKey label="Dependency"/><LineKey dash="7 4" label="Parent"/><LineKey dash="3 3" label="Reviewer handoff"/>
+      <LineKey dash=".5 3.5" round label="Worktree inspection"/><LineKey dash="8 2 2 2" label="Shared files"/>
+    </div>
+  </div>
+}
+
+function RunTimeline(){
+  const sx=(m:number)=>148+m*51
+  const top=(row:number)=>26+row*30
+  const bar=(row:number,from:number,to:number,fill:string,opacity=.82)=>
+    <rect key={row+':'+from} x={n1(sx(from))} y={top(row)+9} width={n1(sx(to)-sx(from))} height="12" rx="2" fill={fill} fillOpacity={opacity}/>
+  const lanes=['Developer · Filter','↳ Reviewer · Filter','Developer · Tests','Researcher · Notes']
+  const now=sx(3.4)
+  return <div className="lesson-road">
+    <Line><ChartGantt/><strong>Run timeline</strong><small>EXAMPLE</small></Line>
+    <svg viewBox="0 0 420 152" aria-hidden="true">
+      <defs>
+        <pattern id="lesson-wait" width="6" height="6" patternUnits="userSpaceOnUse" patternTransform="rotate(45)">
+          <rect width="6" height="6" fill="#3a2f1c"/><line x1="0" y1="0" x2="0" y2="6" stroke={ROLE.gold} strokeWidth="2"/>
+        </pattern>
+        <pattern id="lesson-unknown" width="6" height="6" patternUnits="userSpaceOnUse" patternTransform="rotate(-45)">
+          <rect width="6" height="6" fill="#1c2530"/><line x1="0" y1="0" x2="0" y2="6" stroke="#5d6b7b" strokeWidth="2"/>
+        </pattern>
+      </defs>
+      {[0,2,4].map(m=><g key={m}>
+        <line x1={sx(m)} x2={sx(m)} y1="20" y2="150" stroke="#22323f"/>
+        <text x={sx(m)} y="13" textAnchor={m?'middle':'start'} fontSize="10.5" fill="#a7bacd">{m?'+'+m+'m':'0'}</text>
+      </g>)}
+      <line x1={n1(now)} x2={n1(now)} y1="18" y2="150" stroke={ROLE.gold} strokeOpacity=".6" strokeDasharray="3 3"/>
+      <text x={n1(now-4)} y="13" textAnchor="end" fontSize="10.5" fill={ROLE.gold}>now</text>
+      {lanes.map((name,i)=><text key={name} x={name.startsWith('↳')?14:6} y={top(i)+19} fontSize="11" fill="#c9d6e0">{name}</text>)}
+      {bar(0,0,.2,ROLE.mint,.32)}{bar(0,.2,1.6,ROLE.mint)}{bar(0,1.6,2,ROLE.blue)}
+      {bar(1,2,3.4,ROLE.violet)}
+      {bar(2,.6,.8,ROLE.mint,.32)}{bar(2,.8,2.2,ROLE.mint)}{bar(2,2.2,3.4,'url(#lesson-wait)',1)}
+      {bar(3,0,.9,'url(#lesson-unknown)',1)}
+      <text x={n1(sx(.9)+6)} y={top(3)+20} fontSize="10" fill="#a7bacd">Phases not recorded</text>
+      <line x1={sx(2)} x2={sx(2)} y1={top(0)+21} y2={top(1)+8} stroke={ROLE.violet} strokeDasharray="3 2"/>
+      <path d={'M'+(sx(2)-3)+' '+(top(1)+5)+'L'+sx(2)+' '+(top(1)+9)+'L'+(sx(2)+3)+' '+(top(1)+5)} fill="none" stroke={ROLE.violet}/>
+      <circle cx={n1(now)} cy={top(1)+15} r="3.2" fill={ROLE.violet}/>
+      <Hourglass x={n1(now+5)} y={top(2)+9} width={12} height={12} style={{width:12,height:12}} color={ROLE.gold}/>
+    </svg>
+    <div style={keyRow}>
+      <Swatch fill={ROLE.mint} label="Work"/><Swatch fill={'repeating-linear-gradient(45deg,'+ROLE.gold+' 0 2px,#3a2f1c 2px 5px)'} label="Wait"/>
+      <Swatch fill={ROLE.violet} label="Review"/><Swatch fill={ROLE.blue} label="Check"/>
+      <Swatch fill={HATCH+',#1c2530'} label="Not recorded"/>
+    </div>
+  </div>
+}
+
+function FileTile({name,dir,count,tone,area,shared,unknown}:{name:string,dir:string,count:string,tone:string,area:string,shared?:boolean,unknown?:boolean}){
+  return <div style={{position:'relative',display:'grid',alignContent:'start',gap:3,padding:'7px 8px',minWidth:0,overflow:'hidden',borderRadius:5,
+    gridArea:area,color:'#e3eef7',border:'1px solid color-mix(in srgb,'+tone+' 45%,#1b2a3b)',
+    background:(unknown?HATCH+',':'')+'color-mix(in srgb,'+tone+' 18%,#0d1620)'}}>
+    {shared&&<span style={{position:'absolute',inset:3,border:'1px dashed '+ROLE.gold,borderRadius:3,pointerEvents:'none'}}/>}
+    <b style={{fontWeight:600,fontSize:12}}>{name}</b>
+    <small style={{font:'10px/1.2 var(--mono)',color:'#a7bacd'}}>{dir}</small>
+    <small style={{font:'11px/1.2 var(--mono)',color:unknown?'#a7bacd':tone}}>{count}</small>
+  </div>
+}
+function FileActivity(){
+  return <div className="lesson-road">
+    <Line><FileStack/><strong>File activity</strong><small>EXAMPLE</small></Line>
+    <div style={{display:'grid',gridTemplateColumns:'minmax(0,3fr) minmax(0,2fr) minmax(0,2fr)',gridTemplateRows:'1fr 1fr',gap:3,height:150,marginTop:8}}>
+      <FileTile name="filter.ts" dir="src" count="+42 −7 · shared" tone={ROLE.mint} area="1 / 1 / 3 / 2" shared/>
+      <FileTile name="filter.test.ts" dir="test" count="+18 −0" tone={ROLE.mint} area="1 / 2 / 2 / 4"/>
+      <FileTile name="notes.md" dir="docs" count="+12 −0" tone={ROLE.blue} area="2 / 2 / 3 / 3"/>
+      <FileTile name="config.json" dir="project root" count="Line counts unknown" tone={ROLE.grey} area="2 / 3 / 3 / 4" unknown/>
+    </div>
+    <div style={keyRow}>
+      <Swatch fill={ROLE.mint} label="Builders"/><Swatch fill={ROLE.blue} label="Researchers"/>
+      <Swatch fill="transparent" border={'1px dashed '+ROLE.gold} label="Shared path"/><Swatch fill={HATCH+',#232d38'} label="Counts unknown"/>
+    </div>
+  </div>
+}
+
+const openActivity:Lesson={
+  name:'Open visualizers',title:'Open an Activity visualizer',
+  picture:<Example label="Map menus">
+    <Line><FileCode2/><b>Task</b><Chip tone="active"><Activity/>Activity visualizer</Chip></Line>
+    <Line><GitBranch/><b>Connector</b><small>Both connected tasks</small></Line>
+    <Line><Bot/><b>Coordinator</b><small>Active tasks or all threads</small></Line>
+    <Line><Network/><b>Empty map space</b><small>All threads</small></Line>
+    <Line><MousePointer2/><b>Selection</b><small>Visualize selection activity</small></Line>
+  </Example>,
+  caption:'Every new window opens on Thread flow. The menu you start from sets its scope.',
+  steps:[
+    <>Open a task’s menu with the three dots, a right-click or a long press. On a focused card, press <b>Shift F10</b> or the Menu key. Choose <b>Activity visualizer</b> to focus on that task. Its parent, prerequisites and dependents appear as context.</>,
+    <>Click a connector, or focus it and press <b>Enter</b>, <b>Space</b> or <b>Shift F10</b>. Its <b>Activity visualizer</b> covers the tasks at both ends. In the coordinator’s menu it covers tasks that are running or have a live run, or all threads when none are.</>,
+    <>Right-click or long-press empty map space, choose <b>Node</b> or press <b>Shift F10</b> on the map. <b>Activity visualizer</b> there shows <b>All threads</b>.</>,
+    <>To compare tasks, Shift-click or Ctrl-click their cards, or choose <b>Add to selection</b>. <b>Ctrl A</b> selects every shown card. Open the <b>selected</b> button or right-click a selected card and choose <b>Visualize selection activity</b>.</>,
+  ]
+}
+
+const activityWindows:Lesson={
+  name:'Visualizer windows',title:'Inspect and arrange visualizer windows',
+  picture:<Example label="Activity 1 · Thread flow">
+    <Line><GripHorizontal/><b>All threads</b><Pin/><Maximize2/><X/></Line>
+    <Line><Chip tone="active"><Workflow/>Thread flow</Chip><Chip><ChartGantt/>Run timeline</Chip><Chip><FileStack/>File activity</Chip></Line>
+    <Line><ChevronLeft/><b>Builder thread · Add control</b><small>2 / 6</small><ChevronRight/></Line>
+    <Line><MoveDiagonal2/><b>Resize</b><small>Up to 4 windows</small></Line>
+  </Example>,
+  caption:'Windows float above the map and keep their place while you pan or zoom.',
+  steps:[
+    <>Switch views with the <b>Thread flow</b>, <b>Run timeline</b> and <b>File activity</b> tabs. On a focused tab, use the left and right arrow keys, <b>Home</b> or <b>End</b>. The scope list switches between <b>All threads</b> and a single task. A window opened for several tasks keeps that group in the list.</>,
+    <>Select an arc, strand, run or file tile, or focus it and press <b>Enter</b>. The footer explains what happened, who was involved and when, and marks work in progress as <b>Live</b>. Use <b>Previous item</b> and <b>Next item</b>, or the arrow keys, <b>Home</b> and <b>End</b> on a focused item.</>,
+    <>Drag the title bar to move a window and the corner handle to resize it. With the grip or corner handle focused, arrow keys move or resize in small steps. Hold <b>Shift</b> for larger steps. <b>Pin window</b> locks the position and size.</>,
+    <>Choose <b>Expand window</b> or double-click an unpinned title bar to fill the map. <b>Restore window</b> or <b>Escape</b> returns it. <b>Close visualizer</b> removes the window and focuses the next one.</>,
+    <>Open up to four windows and click one to bring it forward. A fifth replaces the least recently used unpinned window. If all four are pinned, unpin or close one first. Views, scopes, positions, sizes, pins and expansion are remembered per project in this browser. A removed task returns its window to <b>All threads</b>. On narrow screens windows span the map.</>,
+  ]
+}
+
+const threadFlow:Lesson={
+  name:'Thread flow',title:'See how threads relate',
+  picture:<ThreadFlow/>,
+  caption:'Arcs are agent threads grouped by role. Strands are relationships ORBIT recorded, not conversations.',
+  steps:[
+    <>Each arc segment is one thread: a task and its agent runs. Segments are grouped and colored by role: mint Builders, blue Researchers, violet Reviewers, gold Coordination and grey Other. A dot beside an arc marks a live thread. Faded arcs are context outside the scope. A faint dashed arc has no runs yet.</>,
+    <>Curved strands join related threads. A solid strand is a <b>Dependency</b>, long dashes a <b>Parent</b>, short dashes a <b>Reviewer handoff</b>, dots a <b>Worktree inspection</b> and dash-dots <b>Shared files</b>, the same relative path changed in separate worktrees. A strand takes the color of the thread it starts from.</>,
+    <>Strands are observed relationships, not communication. ORBIT does not record agents talking to each other, so a strand never means a message was sent. A light travels along a live strand.</>,
+    <>Select an arc to show its name in the center and highlight its strands. On busy boards quieter threads and extra links are left out, and a note says how many.</>,
+  ]
+}
+
+const runTimeline:Lesson={
+  name:'Run timeline',title:'Follow runs side by side',
+  picture:<RunTimeline/>,
+  caption:'Each lane is one agent run. Lanes that overlap in time ran in parallel.',
+  steps:[
+    <>Each lane is one run, labeled with its profile and task. Time runs left to right from the first shown start. Overlapping lanes ran at the same time, and inspecting a run reports how many others it overlapped. Reviews and read-only inspections indent under their run with ↳ and a dashed handoff connector.</>,
+    <>Bars follow recorded phases. Solid role color is work, hatched gold is an observed wait, violet is review and blue is a check. A lighter start covers the time before the first recorded phase. An hourglass marks a run that is waiting now, for example on a permission request.</>,
+    <>A live run ends in a glowing dot at the <b>now</b> line. Wider windows show each finished run’s duration. Grey hatching means phases predate the recent activity log. <b>end not recorded</b> and <b>No start time recorded</b> mark missing times. Up to 24 runs appear, and a note counts the rest.</>,
+  ]
+}
+
+const fileActivity:Lesson={
+  name:'File activity',title:'See which files changed',
+  picture:<FileActivity/>,
+  caption:'Tile size follows changed lines. Color shows the role that touched a file most.',
+  steps:[
+    <>Each tile is a file changed by runs in the current scope. Larger tiles had more lines added and removed. Files without counts get a typical size. Color shows the role with the most contributing runs.</>,
+    <>A tile shows the file name, folder and counts such as <b>+42 −7</b>. <b>partial</b> means some contributors reported no counts. A hatched tile reads <b>Line counts unknown</b>.</>,
+    <>A dashed gold border and <b>shared</b> mark a path changed in more than one worktree. Select a tile to list each contributing run with its own counts.</>,
+    <>Up to 48 tiles appear. Smaller files are grouped into a <b>+N more files</b> tile. Private paths are never drawn, and a lock note counts how many were hidden.</>,
+  ]
+}
+
+const activityLimits:Lesson={
+  name:'Limits & privacy',title:'Know what activity charts can show',
+  picture:<Example label="Activity data">
+    <Line><Monitor/><b>This PC</b><small>Paths · line counts · phases</small></Line>
+    <Line><Lock/><b>Studio Remote</b><small>Sanitized activity only</small></Line>
+    <Line><Activity/><b>Reduced motion</b><Chip>Still dots</Chip></Line>
+    <Line><Chip tone="warning">—</Chip><b>Not recorded</b><small>Never estimated</small></Line>
+  </Example>,
+  caption:'Charts show only what ORBIT recorded. Studio Remote receives less detail than This PC.',
+  steps:[
+    <>Every chart is built from recorded tasks, runs and events. Missing values stay unknown and say so, for example <b>Time not recorded</b> or <b>end not recorded</b>. ORBIT never fills gaps with estimates.</>,
+    <>History is limited to what the board still holds: the newest tasks, the latest runs and a recent event feed. Notes in each window say when older items are left out. The task graph covers only the last 60 seconds.</>,
+    <>In <b>Settings → Appearance</b>, <b>Reduced</b> animation intensity, or <b>System</b> with reduced motion on your device, stops pulses and travelling lights. Live items keep a still dot.</>,
+    <><b>This PC</b> shows file paths, line counts, shared-file links and detailed phases. Owner-only <b>Studio Remote</b> receives sanitized activity. Thread flow omits shared-file links, Run timeline shows sanitized phases and File activity counts working-file updates per run without names or line counts. Remote keeps fewer recent events, so task graphs show <b>≥</b> or <b>—</b> more often.</>,
+    <>Window layouts stay in this browser under a key derived from the project name, never its folder.</>,
+  ]
+}
+
 const lessons:Chapter[]=[
   {
     name:'Start here',label:'First plan',more:[navigation,search,appearance,conversations],title:'Plan your first change',
@@ -508,6 +796,19 @@ const lessons:Chapter[]=[
     ],
   },
   {
+    name:'Activity',label:'Task graph',more:[openActivity,activityWindows,threadFlow,runTimeline,fileActivity,activityLimits],
+    title:'Read a task’s recent activity',
+    picture:<ActivityGraphs/>,
+    caption:'Each graph covers the last 60 seconds in 3-second steps. The number counts its events. These shapes are examples.',
+    steps:[
+      <>Task and verification cards on <b>Mission Control → Map</b> show a compact graph. Each point counts the task’s recorded events in 3 seconds, such as state and phase changes, commands, file updates, messages and approvals. Token usage and other bookkeeping are not counted. The number shows events per minute.</>,
+      <>A glowing dot at the newest point means <b>Active</b>: an event arrived in about the last 15 seconds. A running task without one turns <b>Quiet</b>, and the light on its map connector stops. Color follows status: gold running, violet reviewing, blue planned, amber waiting, mint completed and red failed or blocked.</>,
+      <>A dashed baseline with <b>—</b> means the history is unavailable. The recent event feed may not reach back far enough, events may lack timestamps or a finished task may have no recorded end. <b>≥</b> before the number means the start of the window is no longer in the feed, so the count is a minimum.</>,
+      <>When a task completes, fails, stops or is blocked at a recorded time, its graph freezes on the final 60 seconds before that moment and shows a solid line at the right edge. After a retry, <b>#2</b> shows the attempt and a dotted line marks each restart in the window.</>,
+      <>The graph ignores the pointer, so clicks, drags and menus still reach the card. Screen readers announce its state and event count. To explore further, open an <b>Activity visualizer</b>.</>,
+    ],
+  },
+  {
     name:'Git & sync',label:'Sync',more:[roadmap,milestones],title:'Know where changes are saved',
     picture:<Example label="Local Git sync">
       <Line><GitBranch/><b>Current branch</b><small>a1c923fe</small></Line>
@@ -585,7 +886,7 @@ function Guide({close,start}:{close:()=>void,start:Page}){
   },[index,section])
   return <dialog id="orbit-tutorial" aria-labelledby="guide-label" ref={ref} onCancel={close}>
     <header>
-      <CircleHelp/><h2 id="guide-label">Help &amp; Tutorial <span className="guide-version">3.5</span></h2>
+      <CircleHelp/><h2 id="guide-label">Help &amp; Tutorial <span className="guide-version">3.6</span></h2>
       <small>{studio?'Studio':'Local dashboard'}</small>
       <button id="tutorial-close" aria-label="Close tutorial" onClick={close}><X/></button>
     </header>
@@ -611,9 +912,9 @@ function Guide({close,start}:{close:()=>void,start:Page}){
         </figure>
         <ol>{topic.steps.map((step,i)=><li key={i}>{step}</li>)}</ol>
         {index===0&&section===0&&<div className="guide-jump">
-          <h3>Explore ORBIT 3.5</h3>
+          <h3>Explore ORBIT 3.6</h3>
           <p>Open stats.liquidbrain.games/orbit each day. This PC gives you full controls. If you see Remote on the paired computer, choose Remote → Connect this PC. If the engine is offline, use Start ORBIT on this PC or double-click Start Dashboard.cmd in the AgentDashboard folder.</p>
-          <div className="guide-pages">{[navigation,appearance,builtIns,manageTeams,fable,nodes,layout,templates,archive,roadmap,files].map(page=>
+          <div className="guide-pages">{[navigation,appearance,openActivity,threadFlow,builtIns,manageTeams,fable,nodes,layout,templates,archive,roadmap,files].map(page=>
             <button key={page.name} onClick={()=>jump(page)}>{page.name}<ChevronRight/></button>)}
           </div>
         </div>}
