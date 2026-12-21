@@ -178,7 +178,12 @@ export async function runCheck(cwd: string, command: string, signal?: AbortSigna
   if (!command.trim()) throw Error('A command is required')
   if (!windows) throw Error('Configured checks require the Windows Codex sandbox')
   return new Promise<string>((resolve,reject) => {
-      const child = launchCodex(cwd,['sandbox','-c','sandbox_mode="workspace-write"','--','cmd.exe','/d','/s','/c',command])
+      // Match the worker's write boundaries. Granting access to a shared TEMP
+      // can make Windows walk unrelated files for every new checkout.
+      const child = launchCodex(cwd,['sandbox','-c','sandbox_mode="workspace-write"',
+        '-c','sandbox_workspace_write.exclude_tmpdir_env_var=true',
+        '-c','sandbox_workspace_write.exclude_slash_tmp=true',
+        '--','cmd.exe','/d','/s','/c',command])
       child.stdin.end()
       let stopped = ''
       let output = ''
