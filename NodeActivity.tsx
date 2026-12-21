@@ -4,11 +4,17 @@ import './node-activity.css'
 
 // One timer for every node. It runs only while some node shows a live,
 // changing window, fires on bucket edges and stops with the last subscriber.
+// Its visibility listener redraws at once when a hidden tab is shown again.
 const ticker=createTicker({
   now:()=>Date.now(),
   set:(fn,ms)=>setTimeout(fn,ms),
   clear:id=>clearTimeout(id),
   hidden:()=>typeof document!=='undefined'&&document.hidden,
+  watch:fn=>{
+    if(typeof document==='undefined')return ()=>{}
+    document.addEventListener('visibilitychange',fn)
+    return ()=>document.removeEventListener('visibilitychange',fn)
+  },
 })
 
 const W=100,H=20,TOP=2,BOTTOM=H-1.5

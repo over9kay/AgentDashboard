@@ -234,6 +234,51 @@ test('running work is active only with a recent event, otherwise quiet',()=>{
   assert.equal(flooded.ticking,false)
 })
 
+test('quiet is claimed only when the feed covers the whole recency span',()=>{
+  const run=[{id:'r',task:'q',live:true,main:true,phase:'Inspecting'}]
+  const others=(span:number)=>Array.from({length:span/500+1},(_,k)=>phase(T-500*k,{task:'other'}))
+  // Parallel agents filled the feed: it reaches back only 10 s and holds nothing for this task.
+  // Its last event may have been 13 s ago, just outside what the feed still shows.
+  const busy=feed(others(10000),run)
+  const unknown=at(busy,{id:'q',status:'Running'})
+  assert.equal(unknown.state,'unavailable')
+  assert.equal(unknown.label,'Inspecting')
+  assert.equal(unknown.rate,'—')
+  assert.equal(unknown.count,0)
+  assert.ok(unknown.buckets.every(v=>v===null))
+  assert.match(unknown.text,/Activity history unavailable/)
+  assert.doesNotMatch(unknown.text,/Quiet|0 events/)
+  // It keeps the clock: the same feed, unchanged 6 s later, now spans the recency window.
+  assert.equal(unknown.ticking,true)
+  const later=at(busy,{id:'q',status:'Running'},'Running',T+5000)
+  assert.equal(later.end,T+6000)
+  assert.equal(later.state,'quiet')
+
+  // A feed reaching 20 s back with nothing for this task does prove silence.
+  const quiet=at(feed(others(20000),run),{id:'q',status:'Running'})
+  assert.equal(quiet.state,'quiet')
+  assert.equal(quiet.partial,true)
+  assert.equal(quiet.count,0)
+  assert.equal(quiet.rate,'≥0/min')
+  assert.equal(quiet.ticking,true)
+  assert.deepEqual(quiet.buckets.slice(13),[0,0,0,0,0,0,0])
+  assert.match(quiet.text,/Quiet, no events in about the last 15 seconds/)
+  assert.match(quiet.text,/at least 0 events in about the last minute; earlier events are not available/)
+  // Its own event 16 s ago inside the covered span is seen and still quiet.
+  const seen=at(feed([...others(20000),phase(T-16000,{run:'r'})],run),{id:'q',status:'Running'})
+  assert.equal(seen.state,'quiet')
+  assert.equal(seen.count,1)
+
+  // The boundary: coverage from exactly 15 s back proves silence, a millisecond less does not.
+  const edge=(oldest:number)=>at(feed([phase(T,{task:'other'}),phase(oldest,{task:'other'})],run),{id:'q',status:'Running'}).state
+  assert.equal(edge(T-ACTIVE_MS),'quiet')
+  assert.equal(edge(T-ACTIVE_MS+1),'unavailable')
+  // Recent own activity needs no extra coverage.
+  assert.equal(at(feed([...others(5000),phase(T-1000,{run:'r'})],run),{id:'q',status:'Running'}).state,'active')
+  // Waiting work makes no recency claim, so a short feed still shows its covered zeros.
+  assert.equal(at(feed(others(10000)),{id:'q',status:'Planned'}).state,'waiting')
+})
+
 test('a host clock ahead of this one is aligned from any host timestamp',()=>{
   const live=(last:number)=>[{id:'r',task:'q',live:true,main:true,phase:'Implementing',last}]
   // The run's last output proves the host is 30 s ahead even though the newest activity event is older.
@@ -345,12 +390,15 @@ test('processing is bounded and one cached index serves every node',()=>{
 test('one shared ticker runs only while listened to and never outlives its last listener',()=>{
   let now=T+1000,hidden=false,seq=0
   const pending=new Map<number,{fn:()=>void,due:number}>()
+  const watchers=new Set<()=>void>()
   const ticker=createTicker({
     now:()=>now,
     set:(fn,ms)=>{pending.set(++seq,{fn,due:now+ms});return seq},
     clear:id=>{pending.delete(id)},
     hidden:()=>hidden,
+    watch:fn=>{watchers.add(fn);return ()=>{watchers.delete(fn)}},
   })
+  const show=()=>{hidden=false;for(const fn of [...watchers])fn()}
   // Fire the earliest pending timer at its due time.
   const advance=()=>{
     const [id,t]=[...pending].sort((a,b)=>a[1].due-b[1].due)[0]
@@ -369,16 +417,31 @@ test('one shared ticker runs only while listened to and never outlives its last 
   assert.deepEqual(calls,['a','b'])
   assert.equal(pending.size,1)
   assert.equal([...pending.values()][0].due,T+2*BUCKET_MS+25)
+  // One visibility watcher serves every listener.
+  assert.equal(watchers.size,1)
+  assert.equal(ticker.watching,true)
   // A hidden document keeps the edge but does no work.
   hidden=true
   advance()
   assert.deepEqual(calls,['a','b'])
+  // Becoming visible redraws at once, without waiting for the next edge or adding a timer.
+  show()
+  assert.deepEqual(calls,['a','b','a','b'])
+  assert.equal(pending.size,1)
+  // A visibility event while still hidden does nothing.
+  hidden=true
+  for(const fn of [...watchers])fn()
+  assert.equal(calls.length,4)
   hidden=false
   offA()
   assert.equal(ticker.armed,true)
+  assert.equal(ticker.watching,true)
   offB()
   assert.equal(ticker.armed,false)
   assert.equal(pending.size,0)
+  // The last listener leaving also removes the visibility watcher.
+  assert.equal(ticker.watching,false)
+  assert.equal(watchers.size,0)
 
   // The last listener leaving from inside its own callback stops the timer.
   let offC=()=>{}
@@ -388,6 +451,7 @@ test('one shared ticker runs only while listened to and never outlives its last 
   assert.equal(ticker.listeners,0)
   assert.equal(ticker.armed,false)
   assert.equal(pending.size,0)
+  assert.equal(watchers.size,0)
 
   // A listener removed earlier in the same tick is not called, and the survivor keeps one timer.
   let offE=()=>{}
@@ -397,7 +461,9 @@ test('one shared ticker runs only while listened to and never outlives its last 
   assert.equal(calls.at(-1),'d')
   assert.equal(ticker.listeners,1)
   assert.equal(pending.size,1)
+  assert.equal(watchers.size,1)
   offD()
   assert.equal(pending.size,0)
   assert.equal(ticker.armed,false)
+  assert.equal(watchers.size,0)
 })

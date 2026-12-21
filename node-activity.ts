@@ -201,12 +201,11 @@ export function summarizeActivity(index:ActivityIndex,task:any,status:string,clo
   const start=end-WINDOW_MS
   // NaN for an empty feed, which makes every window unavailable.
   const covered=index.oldest
-  const unavailable=missing||!index.valid||!(covered<=end)||(track.untimed>0&&!track.times.length)
-  const partial=!unavailable&&covered>start
+  let unavailable=missing||!index.valid||!(covered<=end)||(track.untimed>0&&!track.times.length)
   const buckets:(number|null)[]=[]
   for(let i=0;i<BUCKETS;i++)buckets.push(unavailable||start+(i+1)*BUCKET_MS<covered?null:0)
   let count=0,last=0
-  const starts:number[]=[]
+  let starts:number[]=[]
   if(!unavailable){
     const times=track.times
     for(let j=after(times,start);j<times.length&&times[j]<=end;j++){
@@ -222,13 +221,24 @@ export function summarizeActivity(index:ActivityIndex,task:any,status:string,clo
       }
     }
   }
+  // Recency is measured to the window end. Live windows end at the shared
+  // bucket edge at or after now, so active lasts about 12 to 15 s past the
+  // last event and the wording says "about".
+  const recent=last>0&&end-last<=ACTIVE_MS
+  // Silence is proven only where the feed reaches back the whole recency span.
+  // A busy feed may hold under 15 s, so a running task with nothing in it is
+  // unknown, not quiet. Its covered part is necessarily empty, so nothing is lost.
+  const unproven=!unavailable&&kind==='running'&&!recent&&covered>end-ACTIVE_MS
+  if(unproven){
+    unavailable=true
+    buckets.fill(null)
+    count=0
+    starts=[]
+  }
+  const partial=!unavailable&&covered>start
   let peak=0
   for(const v of buckets)if(v!==null&&v>peak)peak=v
-  // Recency is measured to the window end. Live windows end at the shared
-  // bucket edge at or after now, so active lasts 12 to 15 s past the last event.
-  const reference=end
-  const state:ActivityState=unavailable?'unavailable':kind==='running'?
-    (last&&reference-last<=ACTIVE_MS?'active':'quiet'):kind
+  const state:ActivityState=unavailable?'unavailable':kind==='running'?(recent?'active':'quiet'):kind
   const label=shownPhase||(s==='Retrying'?'Retry pending':s==='Succeeded'?'Completed':s||'No status')
   const rate=unavailable?'—':(partial?'≥':'')+count+'/min'
   const summary:ActivitySummary={
@@ -236,14 +246,15 @@ export function summarizeActivity(index:ActivityIndex,task:any,status:string,clo
     state,tone:toneOf(state,s),status:s,label,phase:shownPhase,buckets,count,peak,rate,partial,frozen:frozen&&!unavailable,end,starts,
     attempt,untimed:track.untimed,
     // Only a live window whose content changes as time passes needs the clock.
-    ticking:!unavailable&&!frozen&&(kind==='running'||count>0||partial),text:'',
+    // Unproven silence also ticks: once the unchanged feed spans 15 s it proves quiet.
+    ticking:!frozen&&(unproven||(!unavailable&&(kind==='running'||count>0||partial))),text:'',
   }
   summary.text=describe(summary)
   return summary
 }
 
 const WORDS:Record<ActivityState,string>={
-  active:'Active',quiet:'Quiet, no events in the last 15 seconds',blocked:'Blocked',waiting:'Waiting',
+  active:'Active',quiet:'Quiet, no events in about the last 15 seconds',blocked:'Blocked',waiting:'Waiting',
   failed:'Failed',completed:'Completed',unavailable:'Activity history unavailable',
 }
 export function describe(a:ActivitySummary){
@@ -252,7 +263,7 @@ export function describe(a:ActivitySummary){
   let body=''
   if(a.state!=='unavailable'){
     const amount=(a.partial?'at least ':'')+plural(a.count,'event')
-    body=a.frozen?amount+' in the final 60 seconds before it ended; history frozen at that time':amount+' in the last 60 seconds'
+    body=a.frozen?amount+' in the final 60 seconds before it ended; history frozen at that time':amount+' in about the last minute'
     if(a.partial)body+='; earlier events are not available'
   }
   const extra=[
@@ -262,31 +273,48 @@ export function describe(a:ActivitySummary){
   return 'Task activity: '+[parts,body,extra].filter(Boolean).join('. ')+'.'
 }
 
-export type TickerHost={now:()=>number,set:(fn:()=>void,ms:number)=>unknown,clear:(id:any)=>void,hidden:()=>boolean}
+export type TickerHost={
+  now:()=>number,set:(fn:()=>void,ms:number)=>unknown,clear:(id:any)=>void,hidden:()=>boolean,
+  // Registers a visibility-change callback and returns its removal.
+  watch?:(fn:()=>void)=>()=>void,
+}
 /**
  * One shared timer for every node. It is armed only while someone listens,
  * fires just after each bucket edge, skips work in hidden documents and is
  * never re-armed once the last listener leaves, even from inside a callback.
+ * A document that becomes visible again redraws at once instead of waiting
+ * for the next edge; that watcher also exists only while someone listens.
  */
 export function createTicker(host:TickerHost){
   const listeners=new Set<()=>void>()
   let timer:unknown
+  let unwatch:(()=>void)|undefined
   const arm=()=>{timer=host.set(fire,BUCKET_MS-host.now()%BUCKET_MS+25)}
+  const run=()=>{for(const fn of [...listeners])if(listeners.has(fn))fn()}
   function fire(){
     timer=undefined
-    if(!host.hidden())for(const fn of [...listeners])if(listeners.has(fn))fn()
+    if(!host.hidden())run()
     if(listeners.size&&timer===undefined)arm()
+  }
+  function visible(){
+    if(listeners.size&&!host.hidden())run()
+  }
+  function stop(){
+    if(timer!==undefined){host.clear(timer);timer=undefined}
+    if(unwatch){const off=unwatch;unwatch=undefined;off()}
   }
   return {
     subscribe(fn:()=>void){
       listeners.add(fn)
       if(timer===undefined)arm()
+      if(!unwatch&&host.watch)unwatch=host.watch(visible)
       return ()=>{
         listeners.delete(fn)
-        if(!listeners.size&&timer!==undefined){host.clear(timer);timer=undefined}
+        if(!listeners.size)stop()
       }
     },
     get listeners(){return listeners.size},
     get armed(){return timer!==undefined},
+    get watching(){return unwatch!==undefined},
   }
 }
