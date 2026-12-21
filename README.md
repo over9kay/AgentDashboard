@@ -147,3 +147,9 @@ The last three rows use account quota. Browser tests use loopback ports 14782 an
 In Settings, **Automatic publishing** applies only to the selected project. Turn on **Push verified merges to GitHub** and confirm the repository and current branch. GitHub must already have the previous revision. A failed push leaves the local merge intact. Check Settings for the latest result and reconcile the branch manually before continuing.
 
 For **Trigger deployment when needed**, connect your hosting provider or deployment workflow to the `orbit-deploy` branch first. ORBIT advances that branch after a successful push, skipping recognized tests and documentation. Existing workflows watching the project branch still run independently. The host reports the actual rollout. Both options start off. Turning off automatic pushes also disables the deployment trigger.
+
+### Paired Cloudflare releases
+
+Publishing on this PC checks the remote orbit-deploy revision immediately before releasing. Direct GitHub pushes outside ORBIT do not invoke the runner. Only the AgentDashboard main and SuperFunkyBall orbit/kugelbrause pairings use it. Other projects use their existing branch automation.
+
+The stats build combines the verified dashboard commit with matching clean liquidbrain-start main sources in a temporary directory. Rebuild the website bundle before separate website releases. Wrangler uses the installed cache or ORBIT_WRANGLER_JS. The game uses cf and the private maintenance workflow with an idle race check, preserved phone assets and an admission resume in finally. Both require the signed-in PC and cached build dependencies. Check Settings after a failed release. Git pushes persist even if deployment fails.

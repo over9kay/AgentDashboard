@@ -55,3 +55,18 @@ test('verified Git pushes use exact revisions, skip tests and fail closed on unr
  assert.match(await send('next.ts'),/skipped/)
  assert.notEqual(git('rev-parse','origin/main'),git('rev-parse','HEAD'))
 })
+
+import {drained,releaseTarget} from './cloud-release.ts'
+test('private race drain always reopens after a deploy failure and respects existing maintenance',async()=>{
+ const calls:string[]=[]
+ const check=async(action:string)=>{calls.push(action);return {active:0,maintenance:action==='pause'}}
+ await assert.rejects(drained(check,async()=>{throw Error('rollout')}),/rollout/)
+ assert.deepEqual(calls,['status','pause','resume'])
+ await assert.rejects(drained(async()=>({maintenance:true}),async()=>assert.fail()))
+})
+test('only the paired GitHub repo, branch and local root may reach their Cloudflare worker',()=>{
+ const b={root:'C:/AIProjects/Kugelbrause',publishing:{branch:'orbit/kugelbrause',url:'https://github.com/over9kay/SuperFunkyBall'}}
+ if(process.platform==='win32')assert.equal(releaseTarget(b),'kugelbrause')
+ assert.equal(releaseTarget({...b,root:'elsewhere'}),undefined)
+ assert.equal(releaseTarget({...b,publishing:{...b.publishing,branch:'orbit/worker'}}),undefined)
+})

@@ -168,7 +168,7 @@ export function Publishing(){
    if(!info)return
    if(!info.target)return notify('Use a checked-out GitHub branch with one matching fetch and push origin.')
    const {url,branch}=info.target
-   if(!confirm('Publish future verified merges for '+b.name+' to '+url+' on '+branch+'? '+(deploy?'ORBIT will also update orbit-deploy for release changes. Connect your host to that branch.':'ORBIT will only push the project branch. Existing automation on that branch may deploy.')))return
+   if(!confirm('Publish future verified merges for '+b.name+' to '+url+' on '+branch+'? '+(deploy?'ORBIT will also update orbit-deploy for release changes. Configured Cloudflare targets will go live.':'ORBIT will only push the project branch. Existing automation on that branch may deploy.')))return
    await send('publishing',{action:'enable',url,branch,deploy})
   }finally{setBusy(false)}
  }
@@ -177,7 +177,9 @@ export function Publishing(){
   <small>{b.name} · {cfg?.enabled?cfg.url+' · '+cfg.branch:'Off'}</small>
   <label className="row"><input id="publish-push" type="checkbox" checked={!!cfg?.enabled} disabled={cfg?.enabled?busy:locked} onChange={e=>change(e.target.checked)}/>Push verified merges to GitHub</label>
   <label className="row"><input id="publish-deploy" type="checkbox" checked={!!cfg?.deploy} disabled={!cfg?.enabled||locked} onChange={e=>change(true,e.target.checked)}/>Trigger deployment when needed</label>
-  <p>Point your host or workflow at <code>orbit-deploy</code>. ORBIT updates it after a successful push and skips changes limited to recognized tests and docs. Hosting rules on other branches still apply.</p>
+  {cfg?.enabled&&['https://github.com/over9kay/SuperFunkyBall','https://github.com/over9kay/AgentDashboard'].includes(cfg.url)?
+   <p>After a successful push, this PC deploys release changes on <code>orbit-deploy</code> to Cloudflare · {cfg.url.endsWith('/SuperFunkyBall')?'Super Funky Ball production':'owner-only stats dashboard'}. Recognized test and documentation changes skip deployment.</p>:
+  <p>Point your host or workflow at <code>orbit-deploy</code>. ORBIT updates it after a successful push and skips changes limited to recognized tests and docs. Hosting rules on other branches still apply.</p>}
   {locked&&!busy&&<small>Enable verified merging and finish active runs to turn publishing on.</small>}
   {b.publishStatus&&<strong role="status">{b.publishStatus}</strong>}
  </section>

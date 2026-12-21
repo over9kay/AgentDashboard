@@ -257,6 +257,7 @@ export function controller(store:any,launch:any=runAgent,clone?:typeof import('.
     if(sync?.state==='blocked')r.warning=[r.warning,'Local sync paused. '+sync.message].filter(Boolean).join('\n')
    }
    if(status==='merged'){
+    if(b.publishing?.enabled&&r.mode==='verified')phase(b,r,'Publishing verified merge')
     const message=await publish(b,r)
     if(message){
      b.publishStatus=message
