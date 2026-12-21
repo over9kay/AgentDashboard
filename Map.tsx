@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
+import { memo, useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
 import {
   Background, BackgroundVariant, BaseEdge, Handle, Panel, Position, ReactFlow, ReactFlowProvider,
   getBezierPath, useReactFlow, useViewport,
@@ -8,9 +8,13 @@ import type ELK from 'elkjs/lib/elk.bundled.js'
 
 import Orb from './Globe'
 import {useAppearanceSettings} from './Appearance'
+import VisualizerDock from './VisualizerDock'
+import VisualizerCharts from './VisualizerCharts'
+import NodeActivity from './NodeActivity'
+import {ACTIVE_MS,activityIndex,liveClock,summarizeActivity} from './node-activity'
 
 import {
-  Archive, ArrowLeft, ArrowRight, ArrowUpRight, Bot, Boxes, ChartNoAxesColumn, CheckCheck, ChevronDown,
+  Activity as ActivityIcon, Archive, ArrowLeft, ArrowRight, ArrowUpRight, Bot, Boxes, ChartNoAxesColumn, CheckCheck, ChevronDown,
   ChevronLeft, ChevronRight, CircleCheck, CircleDashed, CircleAlert, ClipboardPaste, Copy, CopyPlus,
   CornerDownRight, Ellipsis, FileText, Flag, Focus, GitFork, GitPullRequest, Group, History,
   Layers, LayoutGrid, Link2, ListFilter, ListTree, LoaderCircle, MessageSquare, Minus, MousePointer2,
@@ -21,10 +25,74 @@ import {
 import { useOrbit, modelName, effortName } from './client'
 import { MapMenu, menuPoint, type Choice, type MenuPoint } from './MapMenu'
 import {
-  descendants, descriptive, executable, freePosition, hub, linkProblem, offset, placeNodes, shortcuts, sizes,
+  descendants, descriptive, executable, hub, linkProblem, offset, shortcuts, sizes,
   type Layout, type Link, type Relation,
 } from './mapGraph'
 import './map.css'
+
+type View='flow'|'timeline'|'files'
+type VisualizerRequest={key:number,ids:string[],label:string,view?:View}
+// Module-wide, so every open action gets a fresh key even across project remounts.
+let visualizerSerial=0
+// Dock windows re-render while dragged; unchanged scopes skip the chart work.
+const Charts=memo(VisualizerCharts)
+
+// Task cards carry a 24px activity strip plus its spacing below the existing
+// content. Layout, collision checks and React Flow use this rendered size.
+const activityRoom=30
+const card={width:sizes.step.width,height:sizes.step.height+activityRoom}
+const measures={hub:sizes.hub,step:card,action:sizes.action}
+const boxOf=(id:string)=>id===hub?sizes.hub:shortcuts.includes(id)?sizes.action:card
+// Shows run activity for nodes that agents or checks can execute.
+const runnable=(t:any)=>executable(t)||t?.kind==='verification'
+
+// Same rule as mapGraph.freePosition, measured with the taller task card.
+function freeSpot(at:XYPosition,positions:Layout,moving=''){
+  const self=boxOf(moving)
+  const nearby=Object.entries(positions).flatMap(([id,p])=>{
+    const box=boxOf(id)
+    if(p.x+box.width+22<=at.x||at.x+self.width+22<=p.x)return []
+    return [{min:p.y-self.height-24,max:p.y+box.height+24}]
+  }).sort((a,b)=>a.min-b.min)
+  let down=at.y,up=at.y
+  for(const {min,max} of nearby)if(down>min&&down<max)down=max
+  for(const {min,max} of nearby.reverse())if(up>min&&up<max)up=min
+  return {x:at.x,y:down-at.y<=at.y-up?down:up}
+}
+
+// Saved layouts may predate the activity strip. A card moves down only where
+// the taller card above would now cover a neighbour that was clear at the
+// previous height, cascading in vertical order. Horizontal placement, order
+// and intentional overlaps are kept; nothing is saved until the user moves.
+const settleGap=6
+function settle(kept:Layout):Layout{
+  const ids=Object.keys(kept).filter(id=>id!==hub&&!shortcuts.includes(id))
+    .sort((a,b)=>kept[a].y-kept[b].y||kept[a].x-kept[b].x)
+  const out:Layout={...kept}
+  for(let i=1;i<ids.length;i++){
+    const p=kept[ids[i]]
+    let y=p.y
+    for(let j=0;j<i;j++){
+      const q=kept[ids[j]]
+      if(Math.abs(q.x-p.x)>=card.width||p.y-q.y<sizes.step.height)continue
+      y=Math.max(y,out[ids[j]].y+card.height+settleGap)
+    }
+    if(y!==p.y)out[ids[i]]={x:p.x,y}
+  }
+  return out
+}
+
+function placeNodes(nodes:{id:string,position:XYPosition}[],saved:Layout,automatic:Layout):Layout{
+  const kept:Layout={}
+  for(const node of nodes)if(saved[node.id])kept[node.id]=saved[node.id]
+  const placed=settle(kept)
+  const restoring=Object.keys(saved).length>0
+  for(const node of nodes){
+    const id=node.id, base=automatic[id]||node.position
+    if(!placed[id])placed[id]=restoring?freeSpot(base,placed,id):base
+  }
+  return placed
+}
 
 const kinds={
   task:{name:'Task',icon:SquareCheck,color:'var(--blue)'},
@@ -57,6 +125,8 @@ type NodeData = {
   live?:any[]
   chosen?:boolean
   pinned?:boolean
+  board?:any
+  reduced?:boolean
 }
 type Item = Node<NodeData>
 
@@ -74,9 +144,12 @@ function MenuButton({data}: {data:NodeData}){
 }
 
 function Hub({data}:NodeProps<Item>) {
-  return <div className="map-coordinator">
+  // Workload comes only from observed live runs: planning or active workers.
+  const planning=data.description==='Planning'
+  const load=planning?'planning':data.count?'busy':undefined
+  return <div className={'map-coordinator'+(data.reduced?' motion-off':'')} data-load={load}>
     <button className="hub" onClick={data.open}>
-      <Orb planning={data.description==='Planning'} workers={data.count||0}/>
+      <Orb planning={planning} workers={data.count||0} reduced={!!data.reduced}/>
       <b>Coordinator</b>
       <span className="label"><i className="signal" style={style(data.tone)}/>{data.description}</span>
     </button>
@@ -103,7 +176,8 @@ function Step({data:d,selected}:NodeProps<Item>) {
   const byline=live.length?live.map(r=>r.profile || r.role).join(', '):
     executable(t)?t.profile||'Developer':t.kind==='note'?t.detail||'Linked details':
     t.kind==='group'?(d.count||0)+' direct members':d.description
-  return <div style={style(d.tone)} data-kind={t.kind||'task'}
+  const activity=runnable(t)&&!!d.board
+  return <div style={style(d.tone)} data-kind={t.kind||'task'} data-activity={activity||undefined}
     className={'step nokey'+(over?' dropping':'')+(d.chosen?' chosen':'')+(selected?' picked':'')}
     onDragOver={e=>{if(executable(t)&&e.dataTransfer.types.includes(profileType)){ e.preventDefault(); setOver(true) }}}
     onDragLeave={e=>{if(!e.currentTarget.contains(e.relatedTarget as HTMLElement))setOver(false)}}
@@ -128,23 +202,32 @@ function Step({data:d,selected}:NodeProps<Item>) {
         {live.length>0 && <span className="truncate gold" title={live[0].phase}>{live[0].workingFiles?.length?live[0].workingFiles.length+' files':live[0].phase}</span>}
       </span>
     </button>
+    {/* Outside the button so its name stays the title. The strip ignores the
+        pointer, so presses, drags and context menus reach the card beneath. */}
+    {activity&&<div className="step-activity">
+      <NodeActivity board={d.board} task={t} status={d.description||t.status} reduced={!!d.reduced}/>
+    </div>}
     <MenuButton data={d}/>
     {!!d.count && <button className="nodrag fold" onClick={e=>{e.stopPropagation();d.toggle()}} aria-expanded={!d.collapsed}
       title={d.collapsed?'Expand subtasks':'Collapse subtasks'}>{d.collapsed?<ChevronRight/>:<ChevronDown/>}{d.count}</button>}
     {!descriptive(t)&&<Handle type="source" id="depends" position={Position.Right} title="Drag to add a dependency or create a follow-up"/>}
     <Handle type="source" id="parent" className="map-child-port" position={Position.Right}
-      style={{top:descriptive(t)?'50%':'80%'}} title="Drag to add a subtask or linked note"/>
+      style={{top:descriptive(t)?'50%':activity?99:129}} title="Drag to add a subtask or linked note"/>
   </div>
 }
 
 function Thread(props:EdgeProps) {
   const [path]=getBezierPath(props)
-  const live=props.data?.live
+  const live=!!props.data?.live
   const color=String(props.data?.tone)
+  // Live threads keep a faint static glow. Light travels only while the task
+  // shows recent events; proven quiet runs stay still.
+  const moving=live&&props.data?.moving!==false
   return <>
+    {live&&<path d={path} className="thread-glow" style={{stroke:color,strokeDasharray:props.data?.hierarchy?'5 5':undefined}}/>}
     <BaseEdge id={props.id} path={path} interactionWidth={24} style={{stroke:color,strokeOpacity:live ? .96 : .67,strokeWidth:live?1.9:1.35,
       strokeDasharray:props.data?.hierarchy?'5 5':undefined}}/>
-    {live && !props.data?.reducedMotion && <circle r="3.5" fill={color} className="traveler">
+    {moving && !props.data?.reducedMotion && <circle r="3.5" fill={color} className="traveler">
       <animateMotion dur="2.8s" repeatCount="indefinite" path={path}/>
     </circle>}
   </>
@@ -183,7 +266,7 @@ async function arrange(ids:string[],edges:Edge[]) {
       'elk.layered.considerModelOrder.strategy':'NODES_AND_EDGES',
       'elk.layered.crossingMinimization.forceNodeModelOrder':'true',
     },
-    children:ids.map(id=>({id,...(id===hub?sizes.hub:sizes.step)})),
+    children:ids.map(id=>({id,...(id===hub?sizes.hub:card)})),
     edges:edges.map(e=>({id:e.id,sources:[e.source],targets:[e.target]})),
   })
   return Object.fromEntries(graph.children!.map(n=>[n.id,{x:n.x!,y:n.y!}]))
@@ -320,6 +403,13 @@ function Canvas({onChat,onNew,onDeploy,onSettings,onAction}:Controller) {
   const [picked,setPicked]=useState<string[]>([])
   const [clipboard,setClipboard]=useState<string[]>([])
   const [menu,setMenu]=useState<Menu|null>(null)
+  const [visualizer,setVisualizer]=useState<VisualizerRequest|null>(null)
+  // Bumped once when a travelling edge light may have gone quiet without a board update.
+  const [,recheck]=useState(0)
+  // The dock lives outside the transformed graph. Charts get the same board as
+  // the map (sanitized on Studio Remote) and the effective motion preference.
+  const renderChart=useCallback((view:View,ids:string[])=>
+    <Charts board={b} scope={ids} view={view} reduced={reducedMotion}/>,[b,reducedMotion])
   const {fitView,screenToFlowPosition}=useReactFlow()
   const panel=useRef<HTMLDivElement>(null)
   const tasks:any[]=b.tasks
@@ -352,16 +442,29 @@ function Canvas({onChat,onNew,onDeploy,onSettings,onAction}:Controller) {
   const openNode=(id:string,point:MenuPoint)=>setMenu({id,point,page:'node'})
   const nodes:Item[]=[{id:hub,type:'hub',position:{x:0,y:0},draggable:true,selectable:false,
     data:{title:'Coordinator',count:workers,description:plan?'Planning':workers?workers+' active':'Standby',
-      tone:plan||workers?'var(--gold)':'var(--mint)',
+      tone:plan||workers?'var(--gold)':'var(--mint)',reduced:reducedMotion,
       open:onChat,menu:point=>openNode(hub,point)}}]
   const edges:Edge[]=[]
+  // Shared, cached per board update. Only live targets are summarized.
+  const activity=activityIndex(b)
+  const now=Date.now()
+  const clock=liveClock(now)
+  const quiet=new Set<string>()
+  // Earliest local time at which a moving edge can turn still. Event times are
+  // fixed per board update, so this value is stable across unrelated renders.
+  let wake=Infinity
   function connect(source:string,target:Item,relation?:Relation){
     const hierarchy=relation==='parent'
     const live=!!target.data.live?.length
     edges.push({id:[source,target.id,relation||'root'].join('-'),source,target:target.id,
       type:'thread',selectable:false,focusable:target.type==='step',sourceHandle:relation,
       ariaLabel:(hierarchy?'Parent link':relation?'Dependency':'Link')+' from '+(lookup.get(source)?.title || 'Coordinator')+' to '+target.data.title,
-      data:{relation,hierarchy,reducedMotion,tone:live?'var(--gold)':hierarchy?'var(--mint)':target.data.tone,live}})
+      data:{relation,hierarchy,reducedMotion,tone:live?'var(--gold)':hierarchy?'var(--mint)':target.data.tone,live,
+        moving:live&&!quiet.has(target.id)}})
+  }
+  function visualize(ids:string[],label:string){
+    const scope=[...new Set(ids)].filter(id=>lookup.has(id))
+    setVisualizer({key:++visualizerSerial,ids:scope,label:scope.length?label:'All threads',view:'flow'})
   }
   if(!tasks.length){
     const choices=[
@@ -380,9 +483,31 @@ function Canvas({onChat,onNew,onDeploy,onSettings,onAction}:Controller) {
     const {id,parent,title}=task
     const live=b.runs.filter((r:any)=>r.live && r.task===id)
     const description=label(task)
-    const item:Item={id,type:'step',position:{x:395,y:62+(i-(visible.length-1)/2)*156},
+    // Observed silence of at least 15 seconds stills the thread's light.
+    if(live.length){
+      const summary=summarizeActivity(activity,task,description,clock)
+      if(summary.state==='quiet')quiet.add(id)
+      else if(!reducedMotion){
+        // The light still travels. Find when the shared summary must call it
+        // quiet: ACTIVE_MS after its last observed event, or, for silence not
+        // yet proven, once the unchanged feed spans ACTIVE_MS. The window end is
+        // never before now plus host skew, so waking at that moment is enough.
+        let deadline=NaN
+        if(summary.state==='active'){
+          const times=activity.tracks.get(id)?.times||[]
+          let last=0
+          for(let j=times.length-1;j>=0;j--)if(times[j]<=summary.end){last=times[j];break}
+          if(last>0)deadline=last+ACTIVE_MS
+        }else if(summary.state==='unavailable'&&activity.valid&&activity.oldest>0)deadline=activity.oldest+ACTIVE_MS
+        const at=deadline-activity.skew
+        // Past deadlines cannot change the state any more; skipping them prevents a render loop.
+        if(at>now&&at<wake)wake=at
+      }
+    }
+    const item:Item={id,type:'step',position:{x:395,y:62+(i-(visible.length-1)/2)*(card.height+32)},
       selected:selection.includes(id),
       data:{title,task,live,index:tasks.indexOf(task)+1,description,chosen:selected===id,pinned:pinned(id),
+        board:b,reduced:reducedMotion,
         tone:executable(task)||live.length||task.status==='Succeeded'?tone(description):kinds[task.kind]?.color||tone(description),
         count:children.get(id),collapsed:folded.includes(id),open:()=>select(id),
         onProfile:(name:string)=>onDeploy(id,name),
@@ -396,6 +521,13 @@ function Canvas({onChat,onNew,onDeploy,onSettings,onAction}:Controller) {
     if(!shown.has(parent) && !deps.length)connect(hub,item)
   })
   const {positions,drag,move,all,actions,viewport}=useMapLayout(nodes,edges,tasks)
+  // A single timer while some live edge still moves. Board updates recompute
+  // the deadline and replace it; unmounting or reduced motion cancels it.
+  useEffect(()=>{
+    if(!Number.isFinite(wake))return
+    const timer=setTimeout(()=>recheck(n=>n+1),Math.max(0,wake-Date.now())+25)
+    return ()=>clearTimeout(timer)
+  },[wake])
   useEffect(()=>{
     const observer=new ResizeObserver(([entry])=>{
       const {width,height}=entry.contentRect
@@ -419,11 +551,11 @@ function Canvas({onChat,onNew,onDeploy,onSettings,onAction}:Controller) {
     setFocus(id)
   }
   function spot(p:XYPosition){
-    return freePosition(offset(screenToFlowPosition(p),-sizes.step.width/2,-sizes.step.height/2),tasks.length?all:{[hub]:positions[hub]})
+    return freeSpot(offset(screenToFlowPosition(p),-card.width/2,-card.height/2),tasks.length?all:{[hub]:positions[hub]})
   }
   function adjacent(id:string,before=false){
     const at=offset(positions[id],before?-355:355,id===hub?62:0)
-    return tasks.length?freePosition(at,all):at
+    return tasks.length?freeSpot(at,all):at
   }
   function create(kind:Kind,info:any={}){
     if(info.parent)setFolded(ids=>ids.filter(id=>id!==info.parent))
@@ -439,18 +571,18 @@ function Canvas({onChat,onNew,onDeploy,onSettings,onAction}:Controller) {
     if(!ids.length)return
     const first=all[ids[0]]
     if(!first)return
-    const target=at||offset(first,36,154)
+    const target=at||offset(first,36,card.height+30)
     const next:Layout={}
     for(const id of ids){
       const pos=all[id]||first
-      next[id]=freePosition(offset(target,pos.x-first.x,pos.y-first.y),{...all,...next})
+      next[id]=freeSpot(offset(target,pos.x-first.x,pos.y-first.y),{...all,...next})
     }
     void send('graph',{action:'duplicate',ids,positions:next})
   }
   function group(ids:string[]){
     if(!ids.length)return
     const pts=ids.map(id=>positions[id])
-    const position=freePosition({x:Math.min(...pts.map(p=>p.x))-350,y:pts.reduce((n,p)=>n+p.y,0)/pts.length},all)
+    const position=freeSpot({x:Math.min(...pts.map(p=>p.x))-350,y:pts.reduce((n,p)=>n+p.y,0)/pts.length},all)
     void send('graph',{action:'group',ids,position})
   }
   function menuFor(target:Element,point:MenuPoint){
@@ -483,6 +615,8 @@ function Canvas({onChat,onNew,onDeploy,onSettings,onAction}:Controller) {
       add(Copy,'Copy selection',()=>copy(ids),{group:'selection',hint:'Ctrl+C'})
       add(CopyPlus,'Duplicate selection',()=>duplicate(ids),{group:'selection',hint:'Ctrl+D'})
       add(Save,'Save as template',()=>onAction('templateSave',{ids}),{group:'selection'})
+      add(ActivityIcon,'Visualize selection activity',()=>visualize(ids,ids.length===1?lookup.get(ids[0])?.title:ids.length+' selected nodes'),
+        {group:'selection',hint:'Flow'})
       add(X,'Clear selection',()=>setPicked([]),{group:'selection'})
     }
     function addKinds(){
@@ -509,6 +643,7 @@ function Canvas({onChat,onNew,onDeploy,onSettings,onAction}:Controller) {
       add(Focus,'Fit map',()=>fitView(fit),{group:'layout'})
       add(Layers,'Reset node positions',actions.reset,{group:'layout'})
       add(ListTree,'Manage nodes',()=>onAction('manage'),{group:'board'})
+      add(ActivityIcon,'Activity visualizer',()=>visualize([],'All threads'),{group:'board',hint:'All threads'})
     }else if(page==='create'){
       if(!t&&id!==hub)return null
       searchable=true
@@ -551,6 +686,9 @@ function Canvas({onChat,onNew,onDeploy,onSettings,onAction}:Controller) {
       }
       add(ArrowRight,'Open destination',()=>select(target),{group:'view'})
       add(Focus,'Focus on destination',()=>showFocus(target),{group:'view'})
+      // Both endpoints; the coordinator end is not a task and drops out of the scope.
+      add(ActivityIcon,'Activity visualizer',()=>visualize([source,target],
+        (lookup.get(source)?.title||'Coordinator')+' → '+destination.title),{group:'view',hint:'Thread'})
     }else if(id===hub){
       title='Coordinator'
       add(Plus,'Add task',()=>create('task',{position:adjacent(hub)}))
@@ -562,6 +700,10 @@ function Canvas({onChat,onNew,onDeploy,onSettings,onAction}:Controller) {
       add(Rocket,'Deploy agents',()=>onAction('deploy',{}),{group:'work',disabled:!tasks.some(executable)})
       add(UserRound,'Configure agents',onSettings,{group:'work'})
       add(ChartNoAxesColumn,'Review progress',()=>onAction('progress'),{group:'board'})
+      // Tasks with observed live runs or a running status; otherwise every thread.
+      const busy=tasks.filter(t=>t.status==='Running'||b.runs.some(r=>r.live&&r.task===t.id)).map(t=>t.id)
+      add(ActivityIcon,'Activity visualizer',()=>visualize(busy,busy.length===1?lookup.get(busy[0]).title:busy.length+' active tasks'),
+        {group:'board',hint:busy.length?busy.length+' active':'All threads'})
       add(History,'Project history',()=>onAction('history',{}),{group:'board'})
       add(LayoutGrid,'Use template',()=>onAction('templates'),{group:'board'})
       add(Archive,'Archive completed',()=>onAction('completed'),{group:'cleanup',disabled:!tasks.some(t=>t.status==='Succeeded')})
@@ -589,6 +731,8 @@ function Canvas({onChat,onNew,onDeploy,onSettings,onAction}:Controller) {
       if((t.kind==='decision'||t.kind==='milestone')&&t.status!=='Succeeded')
         add(CheckCheck,t.kind==='decision'?'Approve decision':'Complete milestone',action('approve'),{group:'run'})
       add(FileText,'Open details',details,{group:'view'})
+      // The chart adds the task's parent, dependencies and dependents as context.
+      add(ActivityIcon,'Activity visualizer',()=>visualize([id],t.title),{group:'view',hint:'Task'})
       add(PencilLine,'Edit node',action('edit'),{group:'view',disabled:active})
       if(executable(t))add(GitPullRequest,'View changes',action('changes'),{group:'view'})
       add(History,'View history',action('history'),{group:'view'})
@@ -697,7 +841,7 @@ function Canvas({onChat,onNew,onDeploy,onSettings,onAction}:Controller) {
     }}>
     <ReactFlow<Item> nodes={nodes.map(n=>({
       ...n,position:drag[n.id]||positions[n.id],
-      measured:sizes[n.type],style:{pointerEvents:'all'},
+      measured:measures[n.type],style:{pointerEvents:'all'},
     }))}
       edges={edges} nodeTypes={nodeTypes} edgeTypes={edgeTypes}
       // Anchor at pointer-down. With a positive threshold XYDrag takes the first
@@ -776,6 +920,8 @@ function Canvas({onChat,onNew,onDeploy,onSettings,onAction}:Controller) {
         <button onClick={e=>setMenu({page:'selection',point:menuPoint(e.currentTarget)})}><MousePointer2/>{selection.length} selected<Ellipsis/></button>
       </Panel>}
     </ReactFlow>
+    {/* A sibling of the graph: windows keep their place while the map pans or zooms. */}
+    <VisualizerDock board={b} request={visualizer} renderChart={renderChart}/>
     {menu&&popup(menu)}
   </div>
 }
