@@ -58,6 +58,6 @@ export async function studioAction(request:any){
  }catch{throw Error('No confirmation. Check activity before trying again.')}
  if(response.status===403){expired();return null}
  const answer=await response.json()
- if(!response.ok||!answer.ok)throw Error(answer.error||'ORBIT could not confirm this action.')
+ if(!response.ok||!answer.ok)throw Error(answer.error||'Nexus could not confirm this action.')
  return answer.data??answer
 }

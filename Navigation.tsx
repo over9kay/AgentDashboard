@@ -34,6 +34,7 @@ function PendingCount({count}:{count:number}){
 
 export function Rail({onSearch}:{onSearch:()=>void}){
   const {view,b,pending}=useOrbit()
+  const proposals=b.nexus?.proposals?.filter(p=>p.status==='pending').length||0
   const current=sectionFor(view)
   const navigate=useNavigate()
   const [pinned,setPinned]=useState(()=>read(pinKey)==='true')
@@ -48,7 +49,7 @@ export function Rail({onSearch}:{onSearch:()=>void}){
 
   function activate(section:Section,keyboard:boolean){
     dismiss(true)
-    const target=railTarget(section,read(tabStorageKey(b.name,section)),pending)
+    const target=section.key==='settings'&&proposals?'connections':railTarget(section,read(tabStorageKey(b.name,section)),pending)
     navigate(target,keyboard)
   }
   function togglePin(){
@@ -65,7 +66,7 @@ export function Rail({onSearch}:{onSearch:()=>void}){
     <nav id="workspace-nav" className="rail" aria-label="Workspace" data-pinned={pinned}>
       {sections.map(section=>{
         const Icon=icons[section.key]
-        const badge=section.key==='review' && pending>0
+        const badge=section.key==='review'?pending:section.key==='settings'?proposals:0
         return <Fragment key={section.key}>
           {section.key==='settings'&&<button id="command-search" className="rail-search ghost" data-section="search"
             aria-label="Search and bookmarks" aria-haspopup="dialog" aria-keyshortcuts="Control+k Meta+k"
@@ -73,10 +74,10 @@ export function Rail({onSearch}:{onSearch:()=>void}){
             <Search/><strong>Search and bookmarks</strong><small>Search</small>
           </button>}
           <button className="ghost" data-section={section.key} aria-label={section.label}
-            aria-description={badge?pending+' pending':undefined} aria-current={section===current?'page':undefined}
+            aria-description={badge?badge+' pending':undefined} aria-current={section===current?'page':undefined}
             onClick={event=>activate(section,event.detail===0)}>
             <Icon/><strong>{section.label}</strong><small>{section.key==='mission'?'Mission':section.label}</small>
-            {badge&&<PendingCount count={pending}/>}
+            <PendingCount count={badge}/>
           </button>
         </Fragment>
       })}
@@ -85,7 +86,8 @@ export function Rail({onSearch}:{onSearch:()=>void}){
 }
 
 export function SectionTabs(){
-  const {view,pending}=useOrbit()
+  const {view,pending,b}=useOrbit()
+  const proposals=b.nexus?.proposals?.filter(p=>p.status==='pending').length||0
   const section=sectionFor(view)
   const navigate=useNavigate()
 
@@ -108,12 +110,12 @@ export function SectionTabs(){
     <div className="section-tabs" role="tablist" aria-label={section.label}>
       {section.tabs.map((tab,index)=>{
         const selected=tab.view===view
-        const badge=tab.view==='attention'&&pending>0
+        const badge=tab.view==='attention'?pending:tab.view==='connections'?proposals:0
         return <button key={tab.view} id={'tab-'+tab.view} role="tab" data-view={tab.view}
           aria-controls="section-panel" aria-selected={selected} tabIndex={selected?0:-1}
-          aria-description={badge?pending+' pending':undefined}
+          aria-description={badge?badge+' pending':undefined}
           onClick={()=>{if(!selected)navigate(tab.view,true)}} onKeyDown={event=>move(event,index)}>
-          {tab.label}{badge&&<PendingCount count={pending}/>}
+          {tab.label}<PendingCount count={badge}/>
         </button>
       })}
     </div>

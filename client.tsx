@@ -15,6 +15,7 @@ function saved(key:string,value?:string){
  catch{return null}
 }
 import CloudHealth from './CloudHealth'
+import Connections from './Connections'
 
 const Orbit=createContext<any>(null)
 export const useOrbit=()=>useContext(Orbit)
@@ -102,7 +103,7 @@ export function Provider({children}){
   setView('history')
  }
  const [importOpen,setImportOpen]=useState(false)
- const [waiting,notice]=useState('Connecting to ORBIT…')
+ const [waiting,notice]=useState('Connecting to Nexus…')
  const relay=useRef<ReturnType<typeof watchStudio>>(null)
  const [run,openRun]=useState(''),[toast,setToast]=useState('')
  const socket=useRef<WebSocket>(null),pendingCalls=useRef(new Map()),timer=useRef<any>(null)
@@ -175,12 +176,12 @@ export function Provider({children}){
    // Every request names the project it was prepared for, so a write never lands on another project.
    const request={...data,board:b.name,op}
    if(op==='preset'){
-    if(studio)throw Error('Team presets are managed in ORBIT on This PC.')
+    if(studio)throw Error('Team presets are managed in Nexus on This PC.')
     if(!['apply','reset','save','rename','delete','import'].includes(data.action))throw Error('Unsupported team preset action.')
    }
    if(studio){
     if(op==='history')return {events:data.before?[]:b.events}
-    if(!online)throw Error('Waiting for ORBIT to reconnect.')
+    if(!online)throw Error('Waiting for Nexus to reconnect.')
     const result=await studioAction(request)
     if(!['files','roadmap'].includes(op)&&!['list','detail','templates'].includes(data.action))void relay.current?.refresh()
     return result
@@ -219,22 +220,22 @@ export function Provider({children}){
  useEffect(()=>{
   if(!b)return
   if(!studio&&pending&&prev.current!=null&&pending>prev.current&&document.hidden&&saved('alerts')==='yes'&&window.Notification?.permission==='granted'){
-   new Notification('ORBIT · '+b.name,{body:pending+' items need your attention',tag:'orbit-'+b.name})
+   new Notification('Nexus · '+b.name,{body:pending+' items need your attention',tag:'orbit-'+b.name})
   }
   prev.current=pending
-  document.title=(pending?'('+pending+') ':'')+b.name+' · ORBIT'
+  document.title=(pending?'('+pending+') ':'')+b.name+' · Nexus'
  },[pending,b?.name])
  if(studio&&(!b||!online))return <div className="studio-wait stack">
-   <button className="brand row" aria-label="Open Studio navigation" onClick={toggleStudio}>ORBIT</button>
+   <button className="brand row" aria-label="Open Studio navigation" onClick={toggleStudio}>Nexus</button>
    <p role="status">{waiting}</p>
    {waiting.startsWith('PC offline')&&<div className="stack">
-    <a className="green" href="orbit-desktop://start" onClick={()=>tellStudio('orbit:start')}>Start ORBIT on this PC</a>
+    <a className="green" href="orbit-desktop://start" onClick={()=>tellStudio('orbit:start')}>Start Nexus on this PC</a>
     <small>On the paired Windows PC you can also run Start Dashboard.cmd in the AgentDashboard folder. Cloud monitoring stays online.</small>
    </div>}
    <button onClick={()=>relay.current?.refresh()}>Reconnect</button>
    <CloudHealth standalone/>
  </div>
- if(!b||!team)return <div style={{margin:60,color:'#9fe9d9'}}>Connecting to ORBIT…</div>
+ if(!b||!team)return <div style={{margin:60,color:'#9fe9d9'}}>Connecting to Nexus…</div>
  return <Orbit.Provider value={{db,b,team,send,view,setView,selected,select,online,notify,openRun,pending,importOpen,setImportOpen,historyTarget,setHistoryTarget,showHistory,fileFocus,setFileFocus,showFile,inspectRun,mission}}>
   {children}
   {run&&(studio?<StudioRun key={run} id={run} close={()=>openRun('')}/>:<RunModal key={run} id={run} close={()=>openRun('')}/>)}
@@ -322,7 +323,7 @@ function StudioWorker({profile}){
  </div>
 }
 
-export const planningHelp='ORBIT checks committed files without running project code. If no suite fits, your coordinator can use a model turn to plan tests. You decide when to run them.'
+export const planningHelp='Nexus checks committed files without running project code. If no suite fits, your coordinator can use a model turn to plan tests. You decide when to run them.'
 export function verificationHint(b:any){
  const status=b.verification?.status
  if(status==='scanning')return 'Looking for tests in tracked files…'
@@ -358,13 +359,13 @@ export function Extras(){
  const Contents=({
   tasks:Tasks,agents:Profiles,active:ActiveRuns,attention:Attention,review:Review,merged:Review,
   timeline:RoadmapView,execution:Execution,history:HistoryView,files:FilesView,resources:Resources,memory:Memory,
-  settings:Settings,deployments:Deployments,appearance:Appearance,help:Tutorial,
+  settings:Settings,deployments:Deployments,connections:Connections,appearance:Appearance,help:Tutorial,
  } as any)[view]
  return <div key={view==='history'?historyTarget.revision||0:view} className="views"><Suspense fallback={<p>Loading…</p>}><Contents/></Suspense></div>
 }
 export function Heading({children,caption}:{children:any,caption:string}){
  const {b}=useOrbit()
- return <div className="heading"><span className="eyebrow">{b.name} / ORBIT 3.5</span><h1>{children}</h1><p>{caption}</p></div>
+ return <div className="heading"><span className="eyebrow">{b.name} / Nexus 3.6</span><h1>{children}</h1><p>{caption}</p></div>
 }
 const hue=(status:string)=>status==='Succeeded'?'green':status==='Planned'?'blue':status==='Running'||status==='Retrying'?'gold':'red'
 function Tasks(){
@@ -419,7 +420,7 @@ function Attention(){
  {list.map(r=><div key={r.id} className="panel stack">
   <div className="row spread"><h2>{titleOf(b,r)}</h2><span className="gold">{r.approvals?.length||r.approvalCount?'Permission requested':r.status}</span></div>
   <p>{friendly(r)} · {stamp(r.finished||r.time)}</p>
-  {studio&&r.approvalCount>0&&<p>Open ORBIT on the paired PC to review the requested permission.</p>}
+  {studio&&r.approvalCount>0&&<p>Open Nexus on the paired PC to review the requested permission.</p>}
   {!studio&&r.approvals?.map(req=><div key={req.id} className="stack"><pre>{req.text}</pre>
    <div className="row"><button onClick={()=>send('permit',{id:r.id,key:req.id,allow:false})}>Deny</button>
    <button className="danger" onClick={()=>confirm('Allow this one sandbox exception? Review the exact command and scope first.')&&send('permit',{id:r.id,key:req.id,allow:true})}>Allow once</button></div>

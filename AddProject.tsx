@@ -20,7 +20,7 @@ export function ProjectChoices({choose}:{choose:(value:ProjectChoice)=>void}){
         <span className="space"><strong>{title}</strong><small id={'project-hint-'+id}>{detail}</small></span>
         <ChevronRight/>
       </button>)}
-    {studio?<div className="import-note"><Monitor/><span>For local folders, open ORBIT on the paired computer and choose <b>Remote → Connect this PC</b>.</span></div>
+    {studio?<div className="import-note"><Monitor/><span>For local folders, open Nexus on the paired computer and choose <b>Remote → Connect this PC</b>.</span></div>
       :<small>Already have the code on this PC? Open its folder to avoid creating a second copy.</small>}
   </div>
 }
@@ -55,8 +55,8 @@ export function LocalProjectForm({create,close,busy,setBusy}:{
     }finally{setBusy(false)}
   }
   return <form className="stack" onSubmit={submit} autoComplete="off">
-    <p>{create?'Choose a new folder inside an existing directory. ORBIT initializes Git on main with an empty first commit.':
-      'Use the project’s root folder. ORBIT works in this checkout and detects its GitHub origin.'}</p>
+    <p>{create?'Choose a new folder inside an existing directory. Nexus initializes Git on main with an empty first commit.':
+      'Use the project’s root folder. Nexus works in this checkout and detects its GitHub origin.'}</p>
     <label>{create?'New folder path':'Project folder'}
       <input name="root" autoFocus required maxLength={500} placeholder="C:\AIProjects\MyGame" spellCheck={false} disabled={busy}/>
       <small>{create?'Include the new folder name in the path.':'In File Explorer, right-click the folder and choose Copy as path.'}</small>
@@ -67,7 +67,7 @@ export function LocalProjectForm({create,close,busy,setBusy}:{
     {!create&&<label className="row"><input type="checkbox" name="init" disabled={busy}/>Initialize Git if needed</label>}
     <GitHubFields mode={create?'new':'local'} disabled={busy}/>
     <label className="row"><input type="checkbox" name="review" disabled={busy}/>Review project settings after adding</label>
-    <div className="import-note"><Monitor/><span>Agents start from committed files. ORBIT checks for verification tests when the project is added.</span></div>
+    <div className="import-note"><Monitor/><span>Agents start from committed files. Nexus checks for verification tests when the project is added.</span></div>
     {!online&&<small role="status" className="gold">Waiting for the PC to reconnect…</small>}
     {error&&<p role="alert" className="red">{error}</p>}
     <button className="primary" type="submit" disabled={!online||busy}>

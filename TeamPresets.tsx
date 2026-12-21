@@ -141,7 +141,7 @@ function diffTeams(from:Team,to:Team):Change[]{
  for(const req of PROTECTED){
   const has=(t:Team)=>t.profiles.some(p=>p.name===req.name&&p.role===req.role)
   if(!has(to))out.push({key:'protected:'+req.name,area:req.name,label:'Required profile',before:has(from)?roleLabels[req.role]:'Missing',after:'Missing',
-   sensitive:'ORBIT requires a '+req.name+' profile with the '+roleLabels[req.role]+' role. Work that depends on it cannot run.'})
+   sensitive:'Nexus requires a '+req.name+' profile with the '+roleLabels[req.role]+' role. Work that depends on it cannot run.'})
  }
  return out
 }
@@ -234,12 +234,12 @@ function sanitizeTeam(raw:any,choices:Choice[]):{team:Team|null,errors:string[]}
  return errors.length?{team:null,errors}:{team:{...workers,coordinator,profiles},errors}
 }
 function parseImport(source:string,choices:Choice[]){
- if(source.length>MAX_SOURCE)return {team:null,errors:['The preset is too large. Team presets must fit ORBIT’s '+limitText+'-character request limit.'],name:''}
+ if(source.length>MAX_SOURCE)return {team:null,errors:['The preset is too large. Team presets must fit Nexus’s '+limitText+'-character request limit.'],name:''}
  let raw:any
  try{raw=JSON.parse(source)}catch{return {team:null,errors:['The file is not valid JSON.'],name:''}}
  if(!raw||typeof raw!=='object'||Array.isArray(raw))return {team:null,errors:['The file must contain one team preset object.'],name:''}
- if(raw.format!=null&&raw.format!==FORMAT)return {team:null,errors:['Unsupported file format. Export the preset from ORBIT and try again.'],name:''}
- if(raw.format===FORMAT&&raw.version!==1)return {team:null,errors:['This preset was exported by an unsupported ORBIT version.'],name:''}
+ if(raw.format!=null&&raw.format!==FORMAT)return {team:null,errors:['Unsupported file format. Export the preset from Nexus and try again.'],name:''}
+ if(raw.format===FORMAT&&raw.version!==1)return {team:null,errors:['This preset was exported by an unsupported Nexus version.'],name:''}
  const body=raw.format===FORMAT?raw.team:raw
  const label=typeof raw.name==='string'?raw.name:typeof body?.name==='string'?body.name:''
  const name=controls.test(label)||secretPattern.test(label)?'':label.trim().slice(0,60)
@@ -589,7 +589,7 @@ export default function TeamPresets(){
   const file=e.target.files?.[0]
   e.target.value=''
   if(!file)return
-  if(file.size>MAX_FILE_BYTES)return fail('Import rejected. The file is too large. Team presets must fit ORBIT’s '+limitText+'-character request limit.')
+  if(file.size>MAX_FILE_BYTES)return fail('Import rejected. The file is too large. Team presets must fit Nexus’s '+limitText+'-character request limit.')
   let content=''
   try{content=await file.text()}catch{return fail('Could not read '+file.name+'.')}
   startImport(content,file.name)
@@ -619,15 +619,15 @@ export default function TeamPresets(){
   {header}
   <div className="tp-current stack tp-gap" role="status">
    <div className="row tp-wrap"><b>Active · {available?activeName:remoteName||'Unknown'}</b>{available&&working&&badge}</div>
-   <p className="tp-note tp-icon"><Lock aria-hidden="true"/>Remote access shows the active preset only. Open ORBIT on This PC to preview, apply, save, import or export team presets.</p>
+   <p className="tp-note tp-icon"><Lock aria-hidden="true"/>Remote access shows the active preset only. Open Nexus on This PC to preview, apply, save, import or export team presets.</p>
   </div>
  </section>
 
  return <section className="team-presets stack" aria-labelledby={headingId} aria-busy={!!busy}>
   {header}
-  {!available&&<p className="tp-note gold" role="status">Team presets need the updated ORBIT engine on this PC. You can still export the current global team.</p>}
-  {available&&!working&&<p className="tp-note gold" role="status">This project has no working team yet. Restart ORBIT on this PC to finish the update.</p>}
-  {!online&&<p className="tp-note gold" role="status">Waiting for ORBIT to reconnect…</p>}
+  {!available&&<p className="tp-note gold" role="status">Team presets need the updated Nexus engine on this PC. You can still export the current global team.</p>}
+  {available&&!working&&<p className="tp-note gold" role="status">This project has no working team yet. Restart Nexus on this PC to finish the update.</p>}
+  {!online&&<p className="tp-note gold" role="status">Waiting for Nexus to reconnect…</p>}
 
   <div className="tp-current stack" aria-label="Working team">
    <div className="row spread tp-wrap">

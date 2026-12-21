@@ -147,7 +147,7 @@ function Brand(){
       <ellipse rx="18" ry="8" transform="rotate(45)"/>
       <circle r="3" fill="currentColor" stroke="none"/>
     </svg>
-    <strong>ORBIT</strong>
+    <strong>NEXUS</strong>
   </>
   return hosted?<button className="brand row" title="Open Studio navigation" aria-label="Open Studio navigation" aria-haspopup="dialog" onClick={toggleStudio}>{identity}</button>:<div className="brand row">{identity}</div>
 }
@@ -157,7 +157,7 @@ function Connection({online}:{online:boolean}){
   useEffect(()=>{
     const listen=(e:MessageEvent)=>{
       if(e.source!==parent||e.origin!==location.origin||e.data?.type!=='orbit:unavailable')return
-      setMessage('Local connection unavailable. Check that you are on the paired PC and that this browser allows a local connection to ORBIT.')
+      setMessage('Local connection unavailable. Check that you are on the paired PC and that this browser allows a local connection to Nexus.')
     }
     window.addEventListener('message',listen)
     return ()=>window.removeEventListener('message',listen)
@@ -169,7 +169,7 @@ function Connection({online}:{online:boolean}){
     <div popover="auto" id="connection-info">
       <div className="stack">
         <strong>{desktop?'This PC · Full local access':'Remote · Limited access'}</strong>
-        <p>{desktop?'Files, permission decisions and project settings stay on this PC. ORBIT starts in the background when you sign in to Windows.':'On the paired PC, connect to use local folders, approvals, patches and all settings. Your browser may ask to allow access to this PC.'}</p>
+        <p>{desktop?'Files, permission decisions and project settings stay on this PC. Nexus starts in the background when you sign in to Windows.':'On the paired PC, connect to use local folders, approvals, patches and all settings. Your browser may ask to allow access to this PC.'}</p>
         <button onClick={()=>{
           if(desktop){if(confirm('Switch to remote controls? Unsaved edits in this view will close.'))tellStudio('orbit:remote')}
           else{setMessage('Checking for your paired engine…');tellStudio('orbit:connect')}
@@ -369,7 +369,7 @@ function AddProject(){
   </Modal>
   return <Modal key="github" title="Import from GitHub" id="github-import" close={close} back={pending?undefined:back}>
     <form className="stack" onSubmit={submit} autoComplete="off">
-      <p>ORBIT clones the repository on your PC. The new project appears automatically in the owner’s Studio dashboard.</p>
+      <p>Nexus clones the repository on your PC. The new project appears automatically in the owner’s Studio dashboard.</p>
       <label>GitHub repository URL<input type="url" required autoFocus id="github-url" name="url" maxLength={512}
         disabled={pending} placeholder="https://github.com/owner/repo" spellCheck={false} autoCapitalize="none"/></label>
       <label>Display name <small>(optional)</small><input id="github-name" name="name" disabled={pending}

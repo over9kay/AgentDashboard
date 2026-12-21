@@ -4,7 +4,7 @@ import {project,requireThat as check} from './core.ts'
 import {cloneGitHub,parseGitHub,GitHubImportError} from './import-github.ts'
 
 const key=(value:string)=>value.toLowerCase()
-const interrupted='ORBIT stopped during import. Check your GitHub folder on the PC before retrying.'
+const interrupted='Nexus stopped during import. Check your GitHub folder on the PC before retrying.'
 export function displayName(value:unknown){
  check(typeof value==='string'&&!/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u.test(value),'Enter a project name without control characters')
  const label=(value as string).trim()
@@ -34,7 +34,7 @@ export function projectImports(store:any,clone=cloneGitHub,onProject?:(board:any
   // Repeated clicks and lost acknowledgements must not start another clone.
   const pending=db.imports.find(j=>j.status==='cloning'&&j.source===source)
   if(pending)return {id:pending.id}
-  check(!db.boards.some(b=>b.github&&key(b.github)===source),'This GitHub repository is already in ORBIT')
+  check(!db.boards.some(b=>b.github&&key(b.github)===source),'This GitHub repository is already in Nexus')
   check(active.size<2,'Two imports are in progress. Wait for one to finish.')
   let title=name||repo.slice(0,80)
   if(!name&&used(title))title=(owner+' · '+repo).slice(0,80)

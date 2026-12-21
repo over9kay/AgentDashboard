@@ -46,7 +46,7 @@ export async function githubStatus(root:string, expectedOrigin?:string, deps={or
     })
     return {url,pulls,syncedAt:Date.now()}
   } catch (e:any) {
-    if (e.code==='ENOENT') throw Error('Install GitHub CLI (gh), sign in with gh auth login and restart ORBIT.')
+    if (e.code==='ENOENT') throw Error('Install GitHub CLI (gh), sign in with gh auth login and restart Nexus.')
     if (e.killed) throw Error('GitHub sync timed out. Check your connection and try again.')
     throw Error('Could not read pull requests. Check GitHub CLI authentication, repository access and connectivity.')
   }

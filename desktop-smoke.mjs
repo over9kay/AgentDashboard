@@ -75,7 +75,7 @@ try{
  page.on('requestfailed',r=>{if(r.url()===local+'/desktop')console.warn('Loopback request failed',r.failure()?.errorText)})
  await page.goto(origin+'/orbit')
  const frame=page.frameLocator('#orbit-frame')
- await page.locator('#orbit-frame[title="ORBIT on this PC"]').waitFor()
+ await page.locator('#orbit-frame[title="Nexus on this PC"]').waitFor()
  await frame.getByRole('button',{name:'This PC',exact:true}).waitFor()
  const picker=frame.locator('#project')
  await picker.selectOption({label:'+ Add project'})
@@ -92,6 +92,47 @@ try{
  await frame.locator('.rail [data-section=settings]').click()
  await frame.getByRole('heading',{name:'Project settings'}).waitFor()
  await frame.locator('a[href="https://github.com/orbit-smoke/orbit-project"]').first().waitFor()
+ // Exercise both transports on the disposable PC. Proposing and rejecting cannot start work.
+ await frame.locator('#tab-connections').click()
+ const inbox=frame.getByRole('region',{name:'Proposal inbox'})
+ const toggle=async (label,enabled)=>{
+   const button=frame.getByRole('switch',{name:label+' access'})
+   page.once('dialog',d=>d.accept())
+   await button.click()
+   await frame.locator('[role="switch"][aria-label="'+label+' access"][aria-checked="'+enabled+'"]').waitFor()
+ }
+ const rpc=(tool,args={})=>({id:42,jsonrpc:'2.0',method:'tools/call',params:{name:tool,arguments:args}})
+ const ask=async (client,packet)=>{
+   const reply=once(child,'message')
+   child.send({op:'nexusMcp',client,rpc:packet,connectionId:'00000000-0000-4000-8000-000000000001'})
+   return (await reply)[0]
+ }
+ const stdio=(packet,headers={})=>fetch(local+'/nexus-local',{method:'POST',
+    headers:{'Content-Type':'application/json','X-Nexus-Transport':'stdio',...headers},body:JSON.stringify(packet)})
+ assert.equal((await stdio(rpc('nexus_projects'),{Origin:local})).status,403)
+ assert.equal((await stdio(rpc('nexus_projects'),{'X-Nexus-Transport':'browser'})).status,403)
+ assert.equal((await stdio({method:'notifications/initialized',jsonrpc:'2.0'})).status,202)
+ assert.equal((await ask('local',rpc('nexus_projects'))).error,'invalid')
+ await toggle('Local clients',true)
+ const listed=await (await stdio(rpc('nexus_projects'))).json()
+ assert.match(listed.result.content[0].text,/Desktop sample/)
+ assert.doesNotMatch(listed.result.content[0].text,/LOCAL_PRIVATE|Kugelbrause/)
+ await toggle('Local clients',false)
+ await toggle('ChatGPT',true)
+ const proposal=rpc('nexus_propose',{project:name,title:'Check route rendering',detail:'LOCAL_PRIVATE_PROPOSAL'})
+ assert.equal((await ask('claude',proposal)).rpc.result.isError,true)
+ const result=(await ask('chatgpt',proposal)).rpc.result
+ assert.equal(result.isError,false)
+ const {proposalId}=JSON.parse(result.content[0].text)
+ await inbox.getByText('LOCAL_PRIVATE_PROPOSAL').waitFor()
+ const start=rpc('nexus_start',{project:name,proposalId})
+ assert.equal((await ask('chatgpt',start)).rpc.result.isError,true)
+ await inbox.getByRole('button',{name:'Reject'}).click()
+ await inbox.getByText('LOCAL_PRIVATE_PROPOSAL').waitFor({state:'hidden'})
+ assert.equal((await ask('chatgpt',start)).rpc.result.isError,true)
+ await toggle('ChatGPT',false)
+ await frame.locator('#tab-settings').click()
+ console.log('PASS Nexus access switches, transport boundaries, proposal inbox and approval enforcement')
  // This PC manages team presets. A private profile edit stays in the project's working team.
  const agents=async()=>{
   await frame.locator('.rail [data-section=agents]').click()
@@ -136,7 +177,7 @@ try{
  assert.ok(monitor>0)
  assert.deepEqual(leaks,[])
  await page.reload()
- await page.locator('#orbit-frame[title="ORBIT on this PC"]').waitFor()
+ await page.locator('#orbit-frame[title="Nexus on this PC"]').waitFor()
  await frame.getByRole('button',{name:'This PC'}).waitFor()
  assert.equal(await picker.inputValue(),name)
  await frame.locator('.rail [data-section=project]').click()
@@ -173,7 +214,7 @@ try{
  denied=true
  await page.reload()
  await frame.getByText(/PC offline/).first().waitFor()
- const unverified=page.frameLocator('iframe[title="ORBIT on this PC"]')
+ const unverified=page.frameLocator('iframe[title="Nexus on this PC"]')
  await unverified.locator('#root').waitFor({state:'attached'})
  assert.equal(await unverified.locator('#root').innerHTML(),'')
  expired=true

@@ -10,8 +10,8 @@ const git=windows?'C:/Program Files/Git/cmd/git.exe':'git'
 const env=Object.fromEntries(Object.entries(process.env).filter(([key])=>!/^GIT_/i.test(key)))
 const exists='This folder already exists. Open the existing folder or choose a new path.'
 const invalid='Choose an absolute local project folder, for example C:\\AIProjects\\MyGame.'
-const collision='This GitHub repository is already in ORBIT.'
-const conflict='This folder already has an origin. ORBIT left it unchanged.'
+const collision='This GitHub repository is already in Nexus.'
+const conflict='This folder already has an origin. Nexus left it unchanged.'
 const uncertain='Could not confirm private repository creation. Check GitHub before retrying.'
 const login='Sign in to GitHub with Git Credential Manager on this PC and try again.'
 

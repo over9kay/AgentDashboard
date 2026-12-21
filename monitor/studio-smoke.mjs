@@ -36,7 +36,7 @@ try{
  page.setDefaultTimeout(7500)
  await page.goto(origin+'/orbit/app')
  await page.getByText('PC offline',{exact:false}).first().waitFor()
- assert.equal(await page.getByRole('link',{name:'Start ORBIT on this PC'}).getAttribute('href'),'orbit-desktop://start')
+ assert.equal(await page.getByRole('link',{name:'Start Nexus on this PC'}).getAttribute('href'),'orbit-desktop://start')
  await page.getByText(/AgentDashboard|orbit-studio-private/).first().waitFor()
  const card=page.locator('.watch-card').first()
  await card.getByRole('button',{name:'Check now'}).click()

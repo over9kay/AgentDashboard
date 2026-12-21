@@ -29,7 +29,7 @@ for (const dir of [app, repo, extra, linked, engineMain, engineOther]) fs.mkdirS
 for (const file of ['server.mjs','desktop-proof.mjs','performance.ts','remote-bridge.mjs','sync.ts','git2.ts','github.ts','core.ts','store.ts','control.ts','runtime.ts','codex.mjs','claude.ts','projects.ts','import-github.ts','verification.ts','verification-detect.ts','dependencies.ts','dependencies-npm.ts','dependencies-python.ts','graph.ts','orbit-actions.js','archive.ts','project-files.ts','roadmap.ts','team-presets.ts']) {
   fs.copyFileSync(path.join(import.meta.dirname, file), path.join(app, file))
 }
-for(const file of ['local-project.ts','publishing.ts','cloud.ts','cloud-client.ts','cloud-types.ts','cloud-detect.ts','cf-setup.ts','cf-ops.ts','cf-cli-setup.ts','cf-cli-ops.ts'])
+for(const file of ['nexus-mcp.ts','local-project.ts','publishing.ts','cloud.ts','cloud-client.ts','cloud-types.ts','cloud-detect.ts','cf-setup.ts','cf-ops.ts','cf-cli-setup.ts','cf-cli-ops.ts'])
   fs.copyFileSync(path.join(import.meta.dirname,file),path.join(app,file))
 const uiDist=path.resolve(import.meta.dirname,process.env.ORBIT_TEST_DIST||'dist')
 fs.cpSync(uiDist,path.join(app,'dist'),{recursive:true})

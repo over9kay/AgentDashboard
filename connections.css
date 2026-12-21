@@ -1,0 +1,23 @@
+.nx-connections {container-type:inline-size}
+.nx-connections :is(h2,h3,strong,code) {overflow-wrap:anywhere;white-space:normal}
+.nx-stack,.nx-proposal,.nx-client {display:grid;grid-template-columns:minmax(0,1fr);gap:12px}
+.nx-clients {display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px}
+.nx-client,.nx-proposal {background:var(--bg);border:1px solid var(--line);border-radius:11px;padding:15px;align-content:start}
+.nx-client {gap:6px;grid-template-rows:auto 1fr auto}
+.nx-client .row svg,.nx-stack h2 svg {color:var(--mint)}
+.nx-client button[role=switch] {justify-self:start;margin-top:8px;display:inline-flex;align-items:center;gap:7px;background:none;border-color:transparent;padding:4px 3px}
+.nx-client [role=switch] span {display:flex;width:33px;padding:3px;background:var(--surface);border:1px solid var(--line);border-radius:14px}
+.nx-client [role=switch] span:before {content:'';width:12px;height:12px;background:var(--dim);border-radius:50%}
+.nx-client [aria-checked=true] {color:var(--mint)}
+.nx-client [aria-checked=true] span {background:var(--mint);justify-content:flex-end}
+.nx-client [aria-checked=true] span:before {background:#0b211f}
+.nx-stack .row {flex-wrap:wrap}
+.nx-snippet {display:grid;grid-template-columns:minmax(0,1fr) auto;gap:12px;align-items:center;border:1px solid var(--line);border-radius:9px;padding:9px 12px;background:var(--bg)}
+.nx-snippet code,.nx-proposal .nx-detail {user-select:text;white-space:pre-wrap;font:13px/1.55 var(--mono);overflow-wrap:anywhere}
+.nx-proposal .nx-detail {padding:10px;border-left:2px solid var(--gold);max-height:300px;overflow:auto;background:var(--panel)}
+.nx-stack details {min-width:0}
+.nx-stack summary {cursor:pointer;padding:8px 0;color:var(--mint)}
+.nx-stack details p {margin:8px 0}
+.nx-stack a {width:fit-content;max-width:100%;color:var(--mint)}
+.nx-proposal>button {justify-self:start}
+@container(max-width:620px){.nx-clients {grid-template-columns:minmax(0,1fr)}.nx-client {grid-template-columns:minmax(0,1fr) auto;grid-template-rows:auto auto}.nx-client button[role=switch] {margin:0;grid-column:2;grid-row:1/3;align-self:center}}

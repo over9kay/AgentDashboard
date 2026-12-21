@@ -16,7 +16,7 @@ export const sections = [
   ]},
   {key:'settings', label:'Settings', tabs:[
     {view:'settings', label:'General'}, {view:'deployments', label:'Deployments'},
-    {view:'appearance', label:'Appearance'}, {view:'help', label:'Help & Tutorial'}
+    {view:'connections',label:'Connections'}, {view:'appearance', label:'Appearance'}, {view:'help', label:'Help & Tutorial'}
   ]}
 ] as const
 

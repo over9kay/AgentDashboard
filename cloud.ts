@@ -84,7 +84,7 @@ export function manager(store:any,advice:(b:any,info:any)=>Promise<any>,deps={de
     if(saved&&saved.worker!==plan.worker)
      return decline('This project already has a production Worker. Disconnect its Cloudflare build before changing targets to avoid a second deployment.')
     if(store.db.boards.some(other=>other!==b&&other.cloudPlan?.repo===repo&&other.cloudPlan.worker!==plan.worker))
-     return decline('Another ORBIT project already connects this repository to a different production Worker.')
+     return decline('Another Nexus project already connects this repository to a different production Worker.')
     if(saved?.worker===plan.worker){plan.tag=saved.tag;plan.previewTag=saved.previewTag}
     if(apply&&b.runs.some(r=>r.live))return decline('Wait for active work before connecting production.')
     const result=await deps.configure(plan,apply)

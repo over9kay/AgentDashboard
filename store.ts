@@ -19,7 +19,7 @@ export function ownerPayload(db:any,choices:any[],resources:any){
  // Projects added since the last load receive their Default working copy before they are shown.
  for(const b of db.boards)teamOf(db,b)
  const boards=db.boards.map(activeBoard).map(b=>({...b,events:b.events.slice(0,100),runs:b.runs.map(({prompt,checkOutput,result,action,diffText,report,message,setupLog,...r})=>({...r,action:action?.slice(-500),result:result?.slice(0,600)}))}))
- return JSON.stringify({...db,boards,models:choices,resources})
+ return JSON.stringify({...db,boards,models:choices,resources,nexusPath:import.meta.dirname+'/nexus-stdio.mjs'})
 }
 
 export function openStore(base:string){

@@ -67,7 +67,7 @@ export default function ActiveRuns(){
   // Independent review runs share their builder's slot.
   const occupied=live.filter(r=>!r.parentRun).length
   return <section className="active-runs">
-    <Heading caption={studio?'Track agent progress here. Open ORBIT on the PC for working files, logs and permissions.':'See what each agent is working on. Open a run to inspect activity, send guidance or stop it.'}>Active Runs</Heading>
+    <Heading caption={studio?'Track agent progress here. Open Nexus on the PC for working files, logs and permissions.':'See what each agent is working on. Open a run to inspect activity, send guidance or stop it.'}>Active Runs</Heading>
     <div className="row active-load">
       <strong className="row"><Activity/>{live.length} active</strong>
       <span>{occupied} / {b.slots} project slots</span>

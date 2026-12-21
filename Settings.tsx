@@ -193,14 +193,14 @@ export function Verification(){
   <div className="verify-grid">
    <div className="stack">
     <b>{current}</b>
-    <p>{message||(custom?'Your custom settings stay in place until you apply a replacement.':'ORBIT scans tracked files without running project code. When no checks are configured, it applies the recommended suite.')}</p>
+    <p>{message||(custom?'Your custom settings stay in place until you apply a replacement.':'Nexus scans tracked files without running project code. When no checks are configured, it applies the recommended suite.')}</p>
     <div className="row verify-actions">
      {starters&&<button className="primary" id="verification-assist" disabled={disabled} onClick={()=>request('assist')}>Ask coordinator</button>}
      {setupTask&&<button className="primary" id="verification-create" disabled={disabled} onClick={()=>request('create')}>Create &amp; verify tests</button>}
      <button id="verification-scan" disabled={disabled} onClick={()=>request('scan')}>Detect tests</button>
      <button id="verification-test" disabled={disabled||(!selected&&!approved)||status==='stale'} onClick={()=>request('test')}>Test now</button>
     </div>
-    <small>Test now runs the {approved?'approved custom check':'applied ORBIT suite'} in a sandbox. ORBIT prepares supported public npm packages and Python wheels automatically in isolated environments. Private registries, native builds and missing runtimes may require setup on the PC.</small>
+    <small>Test now runs the {approved?'approved custom check':'applied Nexus suite'} in a sandbox. Nexus prepares supported public npm packages and Python wheels automatically in isolated environments. Private registries, native builds and missing runtimes may require setup on the PC.</small>
     {starters&&<small>Ask coordinator uses your coordinator model to plan a test task. You choose when to start it.</small>}
    </div>
    <div className="stack">
@@ -214,7 +214,7 @@ export function Verification(){
     {choice?.reason&&<small>{choice.reason}</small>}
     {(bootstrap||starters)&&<p>Choose a test runner, apply it, then ask the coordinator to write the first tests. At least one test must run and the suite must pass before merging.</p>}
     <small>Applying a suite enables automatic merges after tests and independent review pass.</small></>:
-    <p>{custom?'Detect tests to see available ORBIT suites. Applying one replaces your custom configuration.':'Verified merges require passing tests and independent review. Detect tests to find a suite or choose a runner for your first tests.'}</p>}
+    <p>{custom?'Detect tests to see available Nexus suites. Applying one replaces your custom configuration.':'Verified merges require passing tests and independent review. Detect tests to find a suite or choose a runner for your first tests.'}</p>}
    </div>
   </div>
   {!online&&<small className="gold">Waiting for the PC to reconnect…</small>}
@@ -235,7 +235,7 @@ export function Publishing(){
    if(!info)return
    if(!info.target)return notify('Use a checked-out GitHub branch with one matching fetch and push origin.')
    const {url,branch}=info.target
-   if(!confirm('Publish future verified merges for '+b.name+' to '+url+' on '+branch+'? '+(deploy?'ORBIT will also update orbit-deploy for release changes. Configured Cloudflare targets will go live.':'ORBIT will only push the project branch. Existing automation on that branch may deploy.')))return
+   if(!confirm('Publish future verified merges for '+b.name+' to '+url+' on '+branch+'? '+(deploy?'Nexus will also update orbit-deploy for release changes. Configured Cloudflare targets will go live.':'Nexus will only push the project branch. Existing automation on that branch may deploy.')))return
    await send('publishing',{action:'enable',url,branch,deploy})
   }finally{setBusy(false)}
  }
@@ -245,8 +245,8 @@ export function Publishing(){
   <label className="row"><input id="publish-push" type="checkbox" checked={!!cfg?.enabled} disabled={cfg?.enabled?busy:locked} onChange={e=>change(e.target.checked)}/>Push verified merges to GitHub</label>
   <label className="row"><input id="publish-deploy" type="checkbox" checked={!!cfg?.deploy} disabled={!cfg?.enabled||locked} onChange={e=>change(true,e.target.checked)}/>Trigger deployment when needed</label>
   {cfg?.enabled&&['https://github.com/over9kay/SuperFunkyBall','https://github.com/over9kay/AgentDashboard'].includes(cfg.url)?
-   <p>Cloudflare builds every update to <code>orbit-deploy</code> for {cfg.url.endsWith('/SuperFunkyBall')?'Super Funky Ball production':'owner-only stats dashboard'}. Your PC can go offline after the push. ORBIT skips recognized tests and docs. Direct pushes to that branch always trigger a build.</p>:
-  <p>Point your host or workflow at <code>orbit-deploy</code>. ORBIT updates it after a successful push and skips changes limited to recognized tests and docs. Hosting rules on other branches still apply.</p>}
+   <p>Cloudflare builds every update to <code>orbit-deploy</code> for {cfg.url.endsWith('/SuperFunkyBall')?'Super Funky Ball production':'owner-only stats dashboard'}. Your PC can go offline after the push. Nexus skips recognized tests and docs. Direct pushes to that branch always trigger a build.</p>:
+  <p>Point your host or workflow at <code>orbit-deploy</code>. Nexus updates it after a successful push and skips changes limited to recognized tests and docs. Hosting rules on other branches still apply.</p>}
   {locked&&!busy&&<small>Enable verified merging and finish active runs to turn publishing on.</small>}
   {b.publishStatus&&<strong role="status">{b.publishStatus}</strong>}
   {view==='settings'&&<button onClick={()=>setView('deployments')}>Manage deployments <ArrowUpRight/></button>}

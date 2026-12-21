@@ -8,6 +8,7 @@ import {activeBoard} from './graph.ts'
 import {validWorkspaceAction} from './orbit-actions.js'
 import {validAction} from './verification.ts'
 import {teamFor} from './team-presets.ts'
+import {nexusRpc} from './nexus-mcp.ts'
 
 const endpoint='wss://stats.liquidbrain.games/orbit/device'
 const projects=new Map([
@@ -53,7 +54,7 @@ function trace(b,runs,tasks){
   if(e.title==='Local Git sync')msg=/^Both local branches are at [a-f0-9]{10}\.$/.test(e.msg)?e.msg:'Local sync status updated'
   if(e.title==='Coordinator'&&/^All \d+ assigned steps completed\.$/.test(e.msg))msg=e.msg
   if(e.type==='merge')msg=/^(Merged [a-f0-9]{10}|No changes|Awaiting approval)(?: · |$)/.exec(e.msg)?.[1]||msg
-  const label=['Git','Local Git sync','Operator','Coordinator','Scheduler','Budget'].includes(e.title)?e.title:run?.profile||'ORBIT'
+  const label=['Git','Local Git sync','Operator','Coordinator','Scheduler','Budget'].includes(e.title)?e.title:run?.profile||'Nexus'
   return {seq:num(e.seq),time:num(e.time),run:run?.id,task:task?.id,type:e.type,
    title:label,
    msg:task?msg+' · '+task.title.slice(0,100):msg}
@@ -146,6 +147,11 @@ export async function remoteRequest(store,engine,msg){
  const allowed=db.boards.filter(b=>paired(b)&&db.boards.filter(a=>a.name.toLowerCase()===b.name.toLowerCase()).length===1)
  if(!msg||typeof msg!=='object')return {error:'invalid'}
  const {op,board,id,profile}=msg
+ if(op==='nexusMcp'){
+  if(!['chatgpt','claude'].includes(msg.client)||!Object.hasOwn(msg,'rpc'))return {error:'invalid'}
+  try{return {rpc:await nexusRpc(store,engine,msg.client,msg.rpc,allowed,msg.connectionId)}}
+  catch{return {error:'invalid'}}
+ }
  const b=(op==='state'||op==='dashboard')&&!board?allowed[0]:allowed.find(a=>a.name===board)
  if(!b)return {error:'project'}
  if(op==='dashboard')return {dashboard:dashboard(store,allowed,b)}
@@ -257,7 +263,7 @@ export async function remoteRequest(store,engine,msg){
   return {ok:true}
  }catch(e){
   if(op==='importGitHub'){
-   if(e.message==='This GitHub repository is already in ORBIT')return {error:'alreadyImported'}
+   if(e.message==='This GitHub repository is already in Nexus')return {error:'alreadyImported'}
    if(e.message?.startsWith('Project name already'))return {error:'nameTaken'}
    if(e.message?.startsWith('Two imports'))return {error:'importBusy'}
   }
@@ -281,7 +287,7 @@ function deviceCredential(){
 
 export function startRemote(store,engine){
  let key
- try{key=deviceCredential()}catch{console.warn('ORBIT remote pairing is unavailable for this account.')}
+ try{key=deviceCredential()}catch{console.warn('Nexus remote pairing is unavailable for this account.')}
  if(!key)return
  // Only the paired production server installs this hook. The registration
  // payload comes from the confirmed setup, never directly from a browser.

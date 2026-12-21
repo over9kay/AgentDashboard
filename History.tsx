@@ -92,7 +92,7 @@ function RecordView({data,tab,open,onPage,back,mutate,disabled}){
     {run&&<>
      {r.tokens>0&&<small>{r.tokens.toLocaleString()} tokens</small>}
      {r.taskId&&<button onClick={()=>open('tasks',r.taskId)}><ListChecks/>View task</button>}
-     {studio?<small>Open ORBIT on the PC for complete reports, logs and diffs.</small>:
+     {studio?<small>Open Nexus on the PC for complete reports, logs and diffs.</small>:
       <button className="primary" onClick={()=>openRun(r.id)}><FileText/>Inspect run evidence</button>}
     </>}
     {r.conversationId&&<button onClick={()=>open('conversations',r.conversationId)}><MessageSquare/>View conversation</button>}
@@ -217,7 +217,7 @@ export default function History(){
      <Archive/>Archive completed</button>
    </>}
   </div>}
-  {!online?<p role="status">Waiting for ORBIT to reconnect.</p>:data===undefined?<p role="status">Loading history…</p>:
+  {!online?<p role="status">Waiting for Nexus to reconnect.</p>:data===undefined?<p role="status">Loading history…</p>:
    !data?<div className="row"><p>Couldn’t load this history.</p>{entry&&<button onClick={back}>Back</button>}<button onClick={reload}>Try again</button></div>:
    entry?<RecordView key={entry.id} tab={entry.tab} data={data} {...{open,onPage,back,mutate,disabled}}/>:
    data.total?<><RecordList rows={data.items} tab={tab} open={open}/><Pages data={data} onPage={onPage}/></>:

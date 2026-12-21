@@ -7,6 +7,7 @@ import {controller} from './control.ts'
 import {startRemote} from './remote-bridge.mjs'
 import {createTickets} from './desktop-proof.mjs'
 import {startLocalSync} from './sync.ts'
+import {nexusAdmin,nexusRpc} from './nexus-mcp.ts'
 
 process.chdir(import.meta.dirname)
 const port=Number(process.env.ORBIT_PORT||4782)
@@ -30,6 +31,25 @@ const server=http.createServer(async(req,res)=>{
    store.listeners.add(send);res.on('close',()=>store.listeners.delete(send));send()
    return
   }
+  if(req.url==='/nexus-local'){
+   // Only the local stdio transport. Browser requests, including preflights, are denied.
+   if(req.method!=='POST'||req.headers.origin!==undefined||req.headers.cookie!==undefined||
+      req.headers['sec-fetch-site']!==undefined||req.headers['x-nexus-transport']!=='stdio'||
+      req.headers['content-type']!=='application/json'){
+    res.writeHead(403);return res.end()
+   }
+   let body='';req.setEncoding('utf8')
+   for await(const part of req){body+=part;if(Buffer.byteLength(body)>40000)throw Error('Request too large')}
+   let rpc
+   try{rpc=JSON.parse(body)}catch{
+    res.writeHead(400,{'Content-Type':'application/json'})
+    return res.end(JSON.stringify({jsonrpc:'2.0',id:null,error:{code:-32700,message:'Parse error'}}))
+   }
+   const reply=await nexusRpc(store,engine,'local',rpc,store.db.boards).catch(()=>({jsonrpc:'2.0',id:null,error:{code:-32603,message:'Request failed'}}))
+   if(reply===null){res.writeHead(202);return res.end()}
+   res.writeHead(200,{'Content-Type':'application/json'})
+   return res.end(JSON.stringify(reply))
+  }
   if(req.method==='POST'&&['/api','/desktop/challenge','/desktop/claim'].includes(req.url)&&same(req)&&req.headers['content-type']==='application/json'){
    let body='';req.setEncoding('utf8')
    for await(const part of req){body+=part;if(body.length>128000)throw Error('Request too large')}
@@ -41,7 +61,13 @@ const server=http.createServer(async(req,res)=>{
     if(!ok)res.statusCode=403
     return res.end(JSON.stringify({ok}))
    }
-   const result=await engine.handle(JSON.parse(body))
+   const request=JSON.parse(body)
+   if(request.op==='nexus'){
+    const board=store.db.boards.find(b=>b.name===request.board)
+    if(!board)throw Error('Unknown project')
+    return res.end(JSON.stringify(await nexusAdmin(store,board,request)))
+   }
+   const result=await engine.handle(request)
    return res.end(JSON.stringify(result))
   }
   const route=req.url.split('?')[0]

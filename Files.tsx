@@ -138,7 +138,7 @@ function FileActions({file,close,reveal}){
   <div className="stack">
    <div className="row spread"><span className="row label" style={{color:tone(file)}}><File/>{file.type} · {bytes(file.size)}</span><button className="icon" aria-label="Close file actions" onClick={close}><X/></button></div>
    <h2>{file.path}</h2>
-   {file.type==='Git'?<p>Git storage includes {file.count.toLocaleString()} files. ORBIT reports their combined size only.</p>:<>
+   {file.type==='Git'?<p>Git storage includes {file.count.toLocaleString()} files. Nexus reports their combined size only.</p>:<>
     <p>Modified {stamp(file.modified)}</p>
     <button className="primary" disabled={busy||!scopeOK} onClick={add}><PackagePlus/>Create optimization task</button>
     {!scopeOK&&<small>This filename contains a separator or extra spaces that the task scope cannot represent.</small>}
