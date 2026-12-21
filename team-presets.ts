@@ -1,4 +1,3 @@
-import {randomUUID as uid} from 'node:crypto'
 import {isDeepStrictEqual} from 'node:util'
 import {line,number,profiles as defaultProfiles,requireThat} from './core.ts'
 
@@ -6,8 +5,15 @@ import {line,number,profiles as defaultProfiles,requireThat} from './core.ts'
 // built-ins are derived from it deterministically and every board edits its own deep copy.
 const ASTRA='gpt-6.3-astra',OPUS='claude-opus',FABLE='claude-fable'
 const ROLES=['Coordinator','Builder','Reviewer','Researcher']
+const READ_ONLY=['Reviewer','Researcher']
 const REQUIRED=[['Coordinator','Coordinator'],['Developer','Builder'],['Reviewer','Reviewer']]
 const MAX_PROFILES=40,MAX_CUSTOM=50,PROMPT=10000
+// server.mjs rejects request bodies over 128000 characters. The browser sends {...data,board,op}
+// as JSON, so the complete wrapped request is measured. A stored preset must also fit an import
+// request with any valid preset name (60 characters, at most 120 once JSON-escaped) and project
+// name (80 characters without quotes or backslashes), which IMPORT_RESERVE covers.
+// TeamPresets.tsx mirrors both constants and the measurement.
+export const MAX_REQUEST=128000,IMPORT_RESERVE=200
 
 type Scheme={id:string,name:string,coordinator:string[],worker:string[],reviewer:string[],mixed:boolean,focus:Record<string,string>}
 const SCHEMES:Scheme[]=[
@@ -193,19 +199,50 @@ function sanitizeTeam(raw:any,choices:any[]){
  for(const [name,role] of REQUIRED)requireThat(list.some(p=>p.name===name&&p.role===role),'The team needs a '+name+' profile with the '+role+' role')
  return {model,effort,coordinator:{model:cm,effort:ce,mixed:c.mixed},profiles:list}
 }
-// Lists enforced profiles that would be dropped, stop enforcing or gain paths outside their old scope.
+// Lists profiles of the current team whose protection the proposed team would remove or weaken:
+// enforced scopes that are dropped, stop enforcing or gain paths outside the old scope, required
+// profiles that go missing, and read-only profiles that gain write access.
+// TeamPresets.tsx mirrors this rule in restrictionLoss() so the UI asks for the same confirmation.
 function weakened(before:any,after:any){
  const names:string[]=[]
+ const key=(p:any)=>text(p?.name).trim().toLowerCase()
  const next=(Array.isArray(after?.profiles)?after.profiles:[]).filter(isObject)
  for(const p of Array.isArray(before?.profiles)?before.profiles:[]){
-  if(!isObject(p)||p.enforce!==true)continue
+  if(!isObject(p))continue
   const name=text(p.name).trim()
-  const q=next.find(a=>text(a.name).trim().toLowerCase()===name.toLowerCase())
-  const allowed=scopePaths(p.scope),paths=q?scopePaths(q.scope):[]
-  if(!q||q.enforce!==true||!paths.length||!paths.every(x=>allowed.some(o=>x===o||x.startsWith(o+'/'))))
-   names.push(name||'an unnamed profile')
+  const label=name||'an unnamed profile'
+  const q=next.find(a=>key(a)===key(p))
+  if(p.enforce===true){
+   const allowed=scopePaths(p.scope),paths=q?scopePaths(q.scope):[]
+   if(!q||q.enforce!==true||!paths.length||!paths.every(x=>allowed.some(o=>x===o||x.startsWith(o+'/'))))names.push(label)
+  }
+  if(REQUIRED.some(([n,r])=>n===name&&r===p.role)&&!next.some(a=>text(a.name).trim()===name&&a.role===p.role))names.push(label)
+  if(q&&READ_ONLY.includes(p.role)&&q.role==='Builder')names.push(label)
  }
  return [...new Set(names)]
+}
+const NAME_CONTROLS=/[\u0000-\u001f\u007f]/
+function presetName(value:any){
+ const name=line(value,60)
+ requireThat(!NAME_CONTROLS.test(name),'Remove control characters from the preset name')
+ return name
+}
+// Length of the import request that would carry this sanitized team, plus the name and project reserve.
+export function presetSize(body:any){
+ return JSON.stringify({action:'import',team:{name:'',...body},board:'',op:'preset'}).length+IMPORT_RESERVE
+}
+function fits(body:any){
+ const size=presetSize(body)
+ requireThat(size<=MAX_REQUEST,'This team is too large to export and import again ('+size+' of '+MAX_REQUEST+
+  ' characters including the request). Shorten instructions or remove profiles.')
+}
+// Measures the complete request exactly as the browser serializes it for server.mjs.
+function requestSize(d:any,b:any){
+ try{
+  return JSON.stringify({...d,board:typeof d.board==='string'?d.board:text(b?.name),op:typeof d.op==='string'?d.op:'preset'}).length
+ }catch{
+  throw new Error('Invalid team request')
+ }
 }
 
 const ACTIONS=['apply','reset','save','rename','delete','import']
@@ -213,10 +250,14 @@ export function presetAction(db:any,b:any,d:any,choices:any[]){
  requireThat(isObject(d),'Invalid team request')
  requireThat(ACTIONS.includes(d.action),'Unsupported team action')
  requireThat(d.confirm==null||typeof d.confirm==='boolean','Confirm with true or false')
+ const size=requestSize(d,b)
+ requireThat(size<=MAX_REQUEST,'This team request is too large ('+size+' of '+MAX_REQUEST+' characters). Shorten instructions or remove profiles.')
  requireThat(Array.isArray(choices)&&choices.every(c=>isObject(c)&&typeof c.name==='string'&&Array.isArray(c.levels)),'Model choices are unavailable')
  // Nothing is stored until a branch has validated completely and calls commit().
  const {list:presets,commit}=library(db)
  const current=working(presets,b)
+ // Only identity metadata is returned for library changes. The library itself reaches the UI through state.
+ const meta=(p:any)=>({preset:{id:p.id,name:p.name,builtin:false}})
  const find=(id:any)=>{
   requireThat(typeof id==='string'&&id,'Choose a team preset')
   const p=presets.find(a=>a.id===id)
@@ -231,15 +272,22 @@ export function presetAction(db:any,b:any,d:any,choices:any[]){
  const unique=(name:string,except?:any)=>requireThat(!presets.some(p=>p!==except&&text(p.name).trim().toLowerCase()===name.toLowerCase()),
   'A team preset named '+name+' already exists')
  const capacity=()=>requireThat(presets.filter(p=>!BUILTIN_IDS.has(p.id)).length<MAX_CUSTOM,'Delete a custom team preset first')
+ // Random ids never reuse a library id or an id that any working team still references, so a
+ // deleted preset can never be accidentally restored as the source of an old working copy.
  const freshId=()=>{
-  let id='custom-'+uid()
-  while(presets.some(p=>p.id===id))id='custom-'+uid()
-  return id
+  const taken=new Set<string>(presets.map(p=>p.id))
+  for(const board of [b,...(Array.isArray(db.boards)?db.boards:[])])if(isObject(board?.team)&&typeof board.team.id==='string')taken.add(board.team.id)
+  for(let i=0;i<16;i++){
+   const id='custom-'+globalThis.crypto.randomUUID()
+   if(!taken.has(id))return id
+  }
+  throw new Error('Could not create a unique team preset id. Try again.')
  }
- // Replacing the working team must not silently drop or loosen an enforced scope.
+ // Replacing the working team must not silently drop or loosen a protection. Only a strict
+ // boolean true, sent after the UI's specific restriction acknowledgement, confirms it.
  const protect=(next:any)=>{
   const names=weakened(current,next)
-  requireThat(!names.length||d.confirm===true,'This change would weaken scope protection for '+names.join(', ')+'. Confirm to continue.')
+  requireThat(!names.length||d.confirm===true,'This change would weaken protections for '+names.join(', ')+'. Confirm the restriction change to continue.')
  }
  // Every branch validates completely before its first mutation.
  switch(d.action){
@@ -259,43 +307,54 @@ export function presetAction(db:any,b:any,d:any,choices:any[]){
   }
   case 'save':{
    const target=d.presetId==null||d.presetId===''?null:custom(d.presetId)
-   const name=d.name==null&&target?target.name:line(d.name,60)
+   const name=d.name==null&&target?target.name:presetName(d.name)
    unique(name,target)
    if(!target)capacity()
-   const preset={id:target?target.id:freshId(),name,builtin:false,...sanitizeTeam(current,choices)}
+   const body=sanitizeTeam(current,choices)
+   fits(body)
+   const preset={id:target?target.id:freshId(),name,builtin:false,...body}
    const list=commit()
    if(target)list[list.indexOf(target)]=preset
    else list.push(preset)
    if(b.team!==current)b.team=current
    Object.assign(current,{id:preset.id,name,builtin:false})
-   return {preset:structuredClone(preset)}
+   return meta(preset)
   }
   case 'rename':{
    const target=custom(d.presetId)
-   const name=line(d.name,60)
+   const name=presetName(d.name)
    unique(name,target)
    commit()
    target.name=name
-   return {preset:structuredClone(target)}
+   // Only this project's working copy follows the new name. Its settings and other projects stay as they are.
+   if(current.id===target.id){
+    if(b.team!==current)b.team=current
+    current.name=name
+   }
+   return meta(target)
   }
   case 'delete':{
+   // Working copies keep their settings and their old id. freshId() never hands that id out again,
+   // and the UI shows such a team as unlinked until it is saved.
    const target=custom(d.presetId)
    const list=commit()
    list.splice(list.indexOf(target),1)
    return {deleted:target.id}
   }
   case 'import':{
-   // Imports and duplicates only add a new custom library entry. Supplied ids and built-in flags
-   // are ignored, and activation needs a separate apply after preview.
+   // Imports and duplicates only add a new custom library entry. Supplied ids, built-in flags and
+   // unknown fields such as credentials or provider settings are ignored. Activation needs a
+   // separate preview and apply.
    const raw=d.team
    requireThat(isObject(raw),'Choose a team to import')
-   const name=line(raw.name,60)
+   const name=presetName(raw.name)
    const body=sanitizeTeam(raw,choices)
+   fits(body)
    unique(name)
    capacity()
    const preset={id:freshId(),name,builtin:false,...body}
    commit().push(preset)
-   return {preset:structuredClone(preset)}
+   return meta(preset)
   }
   default:
    throw new Error('Unsupported team action')

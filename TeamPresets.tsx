@@ -20,9 +20,18 @@ type Pending=
 const DEFAULT_ID='default'
 const FORMAT='orbit-team-preset'
 const ROLES=['Coordinator','Builder','Reviewer','Researcher']
+const READ_ONLY=['Reviewer','Researcher']
 const EFFORTS=['low','medium','high','xhigh','max','ultra']
-const MAX_FILE=200000
+// Mirrors team-presets.ts. server.mjs rejects request bodies over 128000 characters, measured on the
+// complete {...data,board,op} wrapper that send() serializes. IMPORT_RESERVE covers any valid preset
+// name and project name, so a preset that fits can be imported again into any project.
+const MAX_REQUEST=128000
+const IMPORT_RESERVE=200
+// Generous pre-parse guards for pretty-printed files. The exact limit is checked after parsing.
+const MAX_SOURCE=MAX_REQUEST*2
+const MAX_FILE_BYTES=MAX_REQUEST*4
 const MAX_PROFILES=40
+const limitText=MAX_REQUEST.toLocaleString()
 const roleLabels:Record<string,string>={Coordinator:'Coordinator',Builder:'Worker · writes',Researcher:'Worker · read-only',Reviewer:'Reviewer · read-only'}
 const roleOrder:Record<string,number>={Coordinator:0,Builder:1,Researcher:2,Reviewer:3}
 const controls=/[\u0000-\u001f\u007f]/
@@ -35,14 +44,40 @@ const secretPattern=/sk-(?:ant-)?[A-Za-z0-9_-]{16,}|gh[pousr]_[A-Za-z0-9]{20,}|g
 const PROTECTED=[{name:'Coordinator',role:'Coordinator'},{name:'Developer',role:'Builder'},{name:'Reviewer',role:'Reviewer'}]
 
 const text=(value:any)=>typeof value==='string'?value:''
-// Scope tokens are separated by commas, semicolons or new lines.
-const scopeParts=(scope:string)=>scope.split(/[,;\r\n]+/).map(s=>s.trim()).filter(Boolean)
-const scopePath=(part:string)=>part.replace(/\\/g,'/').replace(/^(?:\.\/)+/,'').replace(/\/+$/,'').toLowerCase()||'.'
-const scopeKey=(scope:string)=>Array.from(new Set(scopeParts(scope).map(scopePath))).sort().join('\n')
-// True when a path in the new scope is not covered by any path in the old scope.
-function scopeBroadens(before:string,after:string){
- const old=scopeParts(before).map(scopePath)
- return scopeParts(after).map(scopePath).some(path=>!old.some(base=>base==='.'||path===base||path.startsWith(base+'/')))
+// Same normalization as the engine's scopePaths(). Paths stay case sensitive, like the engine's check.
+const scopeList=(scope:string)=>text(scope).split(/[,;\n]/).map(s=>s.trim().replace(/\\/g,'/').replace(/^\.\//,'').replace(/\/+$/,'')).filter(Boolean)
+const scopeKey=(scope:string)=>Array.from(new Set(scopeList(scope))).sort().join('\n')
+const covered=(paths:string[],allowed:string[])=>paths.length>0&&paths.every(x=>allowed.some(o=>x===o||x.startsWith(o+'/')))
+// True when the new scope is empty or has a path outside the old scope.
+const scopeBroadens=(before:string,after:string)=>!covered(scopeList(after),scopeList(before))
+// Mirrors weakened() in team-presets.ts: the profiles whose protection the proposed team removes or
+// loosens. The engine rejects apply and reset for these unless the request carries confirm:true.
+function restrictionLoss(from:Team,to:Team){
+ const names:string[]=[]
+ const key=(p:Profile)=>p.name.trim().toLowerCase()
+ for(const p of from.profiles){
+  const name=p.name.trim(),label=name||'an unnamed profile'
+  const q=to.profiles.find(a=>key(a)===key(p))
+  if(p.enforce&&(!q||!q.enforce||!covered(scopeList(q.scope),scopeList(p.scope))))names.push(label)
+  if(PROTECTED.some(r=>r.name===name&&r.role===p.role)&&!to.profiles.some(a=>a.name.trim()===name&&a.role===p.role))names.push(label)
+  if(q&&READ_ONLY.includes(p.role)&&q.role==='Builder')names.push(label)
+ }
+ return Array.from(new Set(names))
+}
+// Length of the import request for this team, measured like presetSize() in team-presets.ts.
+function presetSize(t:Team){
+ const c=t.coordinator
+ const profiles=t.profiles.map(p=>{
+  const lead=p.role==='Coordinator',model=lead?c.model:p.model
+  return {name:p.name.trim(),role:p.role,prompt:p.prompt.trim(),model,effort:lead?c.effort:model?p.effort:'',scope:p.scope.trim(),enforce:p.enforce,minutes:p.minutes}
+ })
+ const body={model:t.model,effort:t.effort,coordinator:{model:c.model,effort:c.effort,mixed:c.mixed},profiles}
+ return JSON.stringify({action:'import',team:{name:'',...body},board:'',op:'preset'}).length+IMPORT_RESERVE
+}
+function sizeError(t:Team){
+ const size=presetSize(t)
+ return size>MAX_REQUEST?'This team is too large to export and import again: '+size.toLocaleString()+' of '+limitText+
+  ' characters including the request. Shorten instructions or remove profiles.':''
 }
 const route=(model:string,effort:string,fallback='Not set')=>model?modelName(model)+' · '+effortName(model,effort):fallback
 const minutesLabel=(minutes:number)=>minutes?minutes+' min':'Project default'
@@ -182,10 +217,9 @@ function sanitizeTeam(raw:any,choices:Choice[]):{team:Team|null,errors:string[]}
    const pinned=role==='Coordinator'?{model:'',effort:''}:routing(p.model,p.effort,label,true)
    const scope=str(p.scope,label+' file scope',2000,true,true)
    const enforce=flag(p.enforce,label+' scope restriction')
-   const parts=scopeParts(scope)
-   if(parts.some(part=>/^(?:[a-z]:|[\\/~])/i.test(part)||part.includes(':')||part.split(/[\\/]/).includes('..')))
-    fail(label+' file scope must use project-relative paths separated by commas, semicolons or new lines.')
-   else if(enforce&&(!parts.length||parts.some(part=>/[*?]/.test(part))))fail(label+' needs explicit project-relative paths to restrict merges.')
+   // Same rule as the engine: an enforced scope needs explicit project-relative paths.
+   if(enforce&&(!scope||/[*?:]|\.\./.test(scope)||scope.split(/[,;\n]/).some(part=>/^[\\/]/.test(part.trim()))))
+    fail(label+' needs explicit project-relative paths to restrict merges, without wildcards, drive letters, “..” or leading slashes.')
    let minutes=0
    if(p.minutes!=null){
     if(Number.isSafeInteger(p.minutes)&&p.minutes>=0&&p.minutes<=1440)minutes=p.minutes
@@ -204,7 +238,7 @@ function sanitizeTeam(raw:any,choices:Choice[]):{team:Team|null,errors:string[]}
  return errors.length?{team:null,errors}:{team:{...workers,coordinator,profiles},errors}
 }
 function parseImport(source:string,choices:Choice[]){
- if(source.length>MAX_FILE)return {team:null,errors:['The file is larger than 200 KB.'],name:''}
+ if(source.length>MAX_SOURCE)return {team:null,errors:['The preset is too large. Team presets must fit ORBIT’s '+limitText+'-character request limit.'],name:''}
  let raw:any
  try{raw=JSON.parse(source)}catch{return {team:null,errors:['The file is not valid JSON.'],name:''}}
  if(!raw||typeof raw!=='object'||Array.isArray(raw))return {team:null,errors:['The file must contain one team preset object.'],name:''}
@@ -213,7 +247,10 @@ function parseImport(source:string,choices:Choice[]){
  const body=raw.format===FORMAT?raw.team:raw
  const label=typeof raw.name==='string'?raw.name:typeof body?.name==='string'?body.name:''
  const name=controls.test(label)||secretPattern.test(label)?'':label.trim().slice(0,60)
- return {...sanitizeTeam(body,choices),name}
+ const result=sanitizeTeam(body,choices)
+ const tooLarge=result.team?sizeError(result.team):''
+ if(tooLarge)return {team:null,errors:[tooLarge],name}
+ return {...result,name}
 }
 function nameError(name:string,presets:Preset[],except=''){
  const value=name.trim()
@@ -224,11 +261,16 @@ function nameError(name:string,presets:Preset[],except=''){
  return ''
 }
 function uniqueName(base:string,presets:Preset[]){
- const stem=(base.trim()||'Custom team').slice(0,52)
+ const stem=(base.trim()||'Custom team').slice(0,60).trimEnd()
  const taken=(name:string)=>presets.some(p=>p.name.trim().toLowerCase()===name.toLowerCase())
+ // Suffixes never push the name past the 60-character limit.
+ const withSuffix=(suffix:string)=>stem.slice(0,60-suffix.length).trimEnd()+suffix
  if(!taken(stem))return stem
- for(let i=2;i<100;i++)if(!taken(stem+' ('+i+')'))return stem+' ('+i+')'
- return stem+' '+Date.now().toString(36)
+ for(let i=2;i<100;i++){
+  const name=withSuffix(' ('+i+')')
+  if(!taken(name))return name
+ }
+ return withSuffix(' '+Date.now().toString(36))
 }
 
 function facts(t:Team){
@@ -314,7 +356,9 @@ type Run=(payload:Record<string,any>,done:string,failure:string)=>Promise<boolea
 function PresetDialog({pending,team,source,modified,presets,project,busy,close,run}:{pending:Pending,team:Team,source:Preset|null,modified:boolean,
  presets:Preset[],project:string,busy:boolean,close:()=>void,run:Run}){
  const nameId=useId(),hintId=useId()
- const [acks,setAcks]=useState<Record<string,boolean>>({})
+ // Acknowledgements belong to the exact content they were given for. If the working team, the
+ // preset or the list of confirmations changes, the basis changes and every box is cleared.
+ const [acks,setAcks]=useState<{basis:string,keys:Record<string,boolean>}>({basis:'',keys:{}})
  const [name,setName]=useState(()=>pending.kind==='rename'?pending.preset.name:pending.kind==='import'?pending.name:
   pending.kind==='saveAs'?uniqueName(source?source.name+' variant':'Custom team',presets):'')
  const [touched,setTouched]=useState(false)
@@ -322,12 +366,17 @@ function PresetDialog({pending,team,source,modified,presets,project,busy,close,r
  const nameIssue=naming?nameError(name,presets,pending.kind==='rename'?pending.preset.id:''):''
  const required:{key:string,label:string}[]=[]
  let title='',body:ReactNode=null,action='',payload:Record<string,any>|null=null,done='',failure='',danger=false,blocked=''
+ let subject:Team|null=null
 
  if(pending.kind==='apply'||pending.kind==='reset'){
   const target=pending.preset
+  subject=target
   const changes=diffTeams(team,target)
   const routes=newClaudeRoutes(team,target)
-  const sensitive=changes.filter(c=>c.sensitive&&c.key!=='mixed')
+  const lost=restrictionLoss(team,target)
+  const lostKeys=new Set(lost.map(n=>n.toLowerCase()))
+  // Highlighted changes that the restriction acknowledgement does not already cover.
+  const sensitive=changes.filter(c=>c.sensitive&&c.key!=='mixed'&&!lostKeys.has(c.area.trim().toLowerCase()))
   const same=source?.id===target.id&&!modified
   title=pending.kind==='reset'?'Reset to '+target.name:'Apply '+target.name
   action=pending.kind==='reset'?'Reset team':'Apply preset'
@@ -335,13 +384,17 @@ function PresetDialog({pending,team,source,modified,presets,project,busy,close,r
   done=target.name+' applied to '+project
   failure='Could not apply '+target.name+'. The working team was not confirmed as changed.'
   if(same)blocked='This preset is already active without changes.'
+  // Each check has its own acknowledgement: Claude consent, weakened protections, other highlighted
+  // changes and unsaved edits. Only the restriction acknowledgement sends confirm:true.
   if(routes.length)required.push({key:'claude',label:disclosure+' Allow Claude for '+routes.join(', ')+' in '+project+'.'})
-  if(sensitive.length)required.push({key:'sensitive',label:'I reviewed and accept the '+plural(sensitive.length,'highlighted change')+
-   ' to roles, required profiles, scopes or restrictions for '+project+'.'})
+  if(lost.length)required.push({key:'restrict',label:'Remove or loosen protections for '+lost.join(', ')+' in '+project+
+   '. Enforced scopes, read-only access or required profiles will no longer block what they blocked before.'})
+  if(sensitive.length)required.push({key:'sensitive',label:'I reviewed and accept the '+plural(sensitive.length,(lost.length?'other ':'')+'highlighted change')+
+   ' to roles, profiles or scopes for '+project+'.'})
   if(modified)required.push({key:'discard',label:'Replace the unsaved changes in the working team for '+project+'.'})
-  // The engine refuses scope weakening on apply and reset without confirm:true. Submit stays
-  // disabled until every acknowledgement above is checked, so confirm is never sent unacknowledged.
-  if(required.length)payload={...payload,confirm:true}
+  // Submit stays disabled until every acknowledgement is checked, so the strict boolean is never
+  // sent without the specific restriction acknowledgement.
+  if(lost.length)payload={...payload,confirm:true}
   body=<>
    <p className="tp-note">Replaces the working team for <b>{project}</b> only. Other projects keep their own teams. Running agents keep their current settings and changes apply to new work.</p>
    <ChangeList changes={changes} empty={'The working team already matches '+target.name+'.'}/>
@@ -349,6 +402,7 @@ function PresetDialog({pending,team,source,modified,presets,project,busy,close,r
   </>
  }else if(pending.kind==='update'){
   const target=pending.preset
+  subject=target
   title='Update '+target.name
   action='Update preset'
   danger=true
@@ -356,6 +410,7 @@ function PresetDialog({pending,team,source,modified,presets,project,busy,close,r
   done=target.name+' updated from the working team'
   failure='Could not update '+target.name+'. The saved preset was not changed.'
   if(target.builtin)blocked='Built-in presets are protected. Save the working team as a new preset instead.'
+  else blocked=sizeError(team)
   required.push({key:'overwrite',label:'Overwrite '+target.name+' in the library. Projects that already applied it keep their current teams.'})
   body=<>
    <p className="tp-note">Saves the current working team of <b>{project}</b> over this custom preset.</p>
@@ -367,6 +422,7 @@ function PresetDialog({pending,team,source,modified,presets,project,busy,close,r
   payload={action:'save',name:name.trim()}
   done='Saved '+name.trim()+' to the preset library'
   failure='Could not save the preset. Check the name and try again.'
+  blocked=sizeError(team)
   body=<details className="tp-more"><summary>Team to save</summary><Facts team={team}/><TeamTable team={team} caption="Working team to save"/></details>
  }else if(pending.kind==='rename'){
   const target=pending.preset
@@ -377,6 +433,7 @@ function PresetDialog({pending,team,source,modified,presets,project,busy,close,r
   failure='Could not rename '+target.name+'.'
   if(target.builtin)blocked='Built-in presets are protected.'
   else if(name.trim()===target.name)blocked='Enter a different name.'
+  body=<p className="tp-note">Renames the library preset{source?.id===target.id?' and the working team of '+project:''}. Settings, overrides and other projects’ working teams stay as they are.</p>
  }else if(pending.kind==='delete'){
   const target=pending.preset
   title='Delete '+target.name+'?'
@@ -386,16 +443,21 @@ function PresetDialog({pending,team,source,modified,presets,project,busy,close,r
   done='Deleted '+target.name
   failure='Could not delete '+target.name+'. The preset was kept.'
   if(target.builtin)blocked='Built-in presets are protected.'
-  body=<p className="tp-note">This permanently removes the preset from the library. Projects that applied it keep their current working teams{source?.id===target.id?', including '+project+', which becomes an unsaved custom team':''}.</p>
+  body=<p className="tp-note">This permanently removes the preset from the library. Projects that applied it keep their current working teams and settings{source?.id===target.id?', including '+project+', which becomes an unsaved custom team':''}. Deleted presets cannot be restored, but you can save a working team as a new preset.</p>
  }else if(pending.kind==='import'){
   const imported=pending.team
+  subject=imported
+  const lost=restrictionLoss(team,imported)
   title='Add imported preset'
   action='Add to library'
+  // A new custom library entry with a fresh id. Nothing is applied, so no confirmation is sent.
   payload={action:'import',team:{name:name.trim(),...plainTeam(imported)}}
   done='Added '+name.trim()+' to the preset library'
   failure='Could not add the imported preset. The library was not changed.'
+  blocked=sizeError(imported)
   body=<>
-   <p className="tp-note">Source · {pending.origin}. Only team settings were read. Credentials, identifiers and other data are discarded. Importing does not change any project until you apply the preset.</p>
+   <p className="tp-note">Source · {pending.origin}. Only team settings were read. Credentials, identifiers, provider settings and other data are discarded. Adding it does not change any project or enable any model provider. Preview and apply it separately to use it.</p>
+   {lost.length>0&&<p className="tp-note gold">Applying this preset to {project} later would loosen protections for {lost.join(', ')}. You will be asked to confirm that separately.</p>}
    <details className="tp-more" open><summary>Imported team</summary><Facts team={imported}/><TeamTable team={imported} caption="Imported team"/></details>
    <details className="tp-more"><summary>Differences from the working team</summary><ChangeList changes={diffTeams(team,imported)} empty="Matches the working team."/></details>
   </>
@@ -404,7 +466,11 @@ function PresetDialog({pending,team,source,modified,presets,project,busy,close,r
   body=source?<ChangeList changes={diffTeams(source,team)} empty="No changes."/>:<p className="tp-note">This working team is not linked to a saved preset. Save it to keep it in the library.</p>
  }
 
- const ready=!!payload&&!blocked&&!nameIssue&&required.every(r=>acks[r.key])
+ const basis=JSON.stringify([pending.kind,'preset' in pending?pending.preset.id:'',canonical(team),subject?canonical(subject):'',
+  modified,source?.id||'',required.map(r=>r.key+':'+r.label)])
+ const checked=(key:string)=>acks.basis===basis&&acks.keys[key]===true
+ const acknowledge=(key:string,value:boolean)=>setAcks(old=>({basis,keys:{...(old.basis===basis?old.keys:{}),[key]:value}}))
+ const ready=!!payload&&!blocked&&!nameIssue&&required.every(r=>checked(r.key))
  async function submit(e:FormEvent){
   e.preventDefault()
   setTouched(true)
@@ -424,7 +490,7 @@ function PresetDialog({pending,team,source,modified,presets,project,busy,close,r
    {required.length>0&&<fieldset className="tp-acks">
     <legend>Confirm before continuing</legend>
     {required.map(r=><label key={r.key} className="row tp-ack">
-     <input type="checkbox" checked={!!acks[r.key]} disabled={busy} onChange={e=>setAcks(old=>({...old,[r.key]:e.target.checked}))}/>
+     <input type="checkbox" checked={checked(r.key)} disabled={busy} onChange={e=>acknowledge(r.key,e.target.checked)}/>
      <span>{r.label}</span>
     </label>)}
    </fieldset>}
@@ -442,9 +508,14 @@ function PresetDialog({pending,team,source,modified,presets,project,busy,close,r
 function download(name:string,team:Team){
  const {team:clean,errors}=sanitizeTeam(plainTeam(team),[])
  if(!clean)return errors
+ // Exports must be importable again within the server's wrapped request limit.
+ const tooLarge=sizeError(clean)
+ if(tooLarge)return [tooLarge]
  const data={format:FORMAT,version:1,name:name.trim().slice(0,60),exported:new Date().toISOString(),team:clean}
+ const content=JSON.stringify(data,null,2)+'\n'
+ if(content.length>MAX_SOURCE)return ['The export file would be too large to import again. Shorten instructions or remove profiles.']
  const file=(name.trim().toLowerCase().replace(/[^a-z0-9]+/g,'-').replace(/^-+|-+$/g,'').slice(0,48)||'team')+'.orbit-team.json'
- const url=URL.createObjectURL(new Blob([JSON.stringify(data,null,2)+'\n'],{type:'application/json'}))
+ const url=URL.createObjectURL(new Blob([content],{type:'application/json'}))
  const link=document.createElement('a')
  link.href=url;link.download=file;link.rel='noopener'
  document.body.append(link);link.click();link.remove()
@@ -482,11 +553,22 @@ export default function TeamPresets(){
  const libraryDisabled=!local||!online||!available||!!busy
  const disabled=libraryDisabled||!working
  const activeName=source?.name||(working?remoteName||'Custom team':'Global settings')
+ // The working team still names a preset that is no longer in the library, for example after deletion.
+ const orphan=available&&!!working&&!!activeId&&!source
+ // Dialogs always show the current library version of their preset and close if it disappears.
+ const presetIds=presets.map(p=>p.id).join('\n')
+ const livePending:Pending|null=pending&&'preset' in pending?{...pending,preset:presets.find(p=>p.id===pending.preset.id)||pending.preset}:pending
+ useEffect(()=>{
+  if(pending&&'preset' in pending&&available&&!presetIds.split('\n').includes(pending.preset.id))setPending(null)
+ },[pending,presetIds,available])
 
  function fail(message:string,list:string[]=[]){setStatus('');setError(message);setDetails(list)}
  const run:Run=async(payload,done,failure)=>{
   if(busy||libraryDisabled)return false
-  if(['apply','reset','save'].includes(String(payload.action))&&!working)return false
+  if(['apply','reset','save'].includes(String(payload.action))&&!working){fail(failure+' This project has no working team yet.');return false}
+  // send() wraps the payload as {...payload,board,op}. Measure that exact request against server.mjs's cap.
+  const size=JSON.stringify({...payload,board:b?.name,op:'preset'}).length
+  if(size>MAX_REQUEST){fail(failure+' The request is too large: '+size.toLocaleString()+' of '+limitText+' characters. Shorten instructions or remove profiles.');return false}
   setBusy(String(payload.action));setError('');setDetails([]);setStatus('')
   try{
    const result=await send('preset',payload)
@@ -508,7 +590,7 @@ export default function TeamPresets(){
   const file=e.target.files?.[0]
   e.target.value=''
   if(!file)return
-  if(file.size>MAX_FILE)return fail('Import rejected. The file is larger than 200 KB.')
+  if(file.size>MAX_FILE_BYTES)return fail('Import rejected. The file is too large. Team presets must fit ORBIT’s '+limitText+'-character request limit.')
   let content=''
   try{content=await file.text()}catch{return fail('Could not read '+file.name+'.')}
   startImport(content,file.name)
@@ -557,7 +639,8 @@ export default function TeamPresets(){
     {source&&modified&&<button type="button" onClick={()=>open({kind:'review'})}>Review {plural(changes.length,'change')}</button>}
    </div>
    {team&&<Facts team={team}/>}
-   <small>{!source&&working?'Not linked to a saved preset. Save it to keep these settings.':
+   <small>{orphan?'The preset this team came from is no longer in the library. Its settings are unchanged. Save it as a new preset to keep them.':
+    !source&&working?'Not linked to a saved preset. Save it to keep these settings.':
     source&&modified?'Edits made in Agent profiles are not saved to '+source.name+' yet.':
     'Edit model overrides, prompts and scopes in Agent profiles. Changes apply to new work.'}
     {b?.runs?.some((r:any)=>r.live)?' Running agents keep their current settings.':''}</small>
@@ -610,7 +693,7 @@ export default function TeamPresets(){
     <summary>Paste JSON instead</summary>
     <div className="stack tp-gap">
      <label htmlFor={pasteId}>Preset JSON</label>
-     <textarea id={pasteId} rows={6} spellCheck={false} value={paste} maxLength={MAX_FILE} disabled={libraryDisabled} onChange={e=>setPaste(e.target.value)}/>
+     <textarea id={pasteId} rows={6} spellCheck={false} value={paste} maxLength={MAX_SOURCE} disabled={libraryDisabled} onChange={e=>setPaste(e.target.value)}/>
      <div className="row end"><button type="button" disabled={libraryDisabled||!paste.trim()} onClick={()=>startImport(paste,'Pasted JSON')}>Check import</button></div>
     </div>
    </details>
@@ -622,7 +705,7 @@ export default function TeamPresets(){
    {details.length>0&&<ul>{details.map(item=><li key={item}>{item}</li>)}</ul>}
   </div>}
 
-  {pending&&team&&<PresetDialog key={pending.kind+(('preset' in pending)?':'+pending.preset.id:'')} pending={pending} team={team} source={source}
+  {livePending&&team&&<PresetDialog key={livePending.kind+(('preset' in livePending)?':'+livePending.preset.id:'')} pending={livePending} team={team} source={source}
    modified={modified} presets={presets} project={project} busy={!!busy} close={()=>setPending(null)} run={run}/>}
  </section>
 }
