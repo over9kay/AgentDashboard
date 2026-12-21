@@ -1,11 +1,11 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {archiveAction,autoArchive,historySummary,validArchive} from './archive.ts'
-import {makeTask,migrate,project,profiles,validateGraph,blockedBy} from './core.ts'
+import {bindThread,makeTask,migrate,project,profiles,teamKey,threadFor,validateGraph,blockedBy} from './core.ts'
 
 function fixture(){
  const b:any=project('Sample','unused')
- const db={boards:[b],profiles:profiles(),coordinator:{model:'demo'}}
+ const db:any={boards:[b],profiles:profiles(),coordinator:{model:'demo'}}
  const saved:any[]=[]
  const store={log:()=>saved.push(structuredClone(b))}
  const send=(action:string,data:any={},remote=false)=>archiveAction(db,b,{action,...data},store,remote)
@@ -46,6 +46,145 @@ test('new and continued conversations preserve the old chat, provider handle and
  assert.equal(b.coordinatorThread,null)
  assert.equal(b.chat[0].text,'Another topic')
  assert.equal(b.sessions[0].id,original)
+})
+
+const ASTRA='gpt-6.3-astra',FABLE='claude-fable'
+const team=(coordinator:string)=>({id:'default',name:'Default',model:ASTRA,effort:'low',
+ coordinator:{model:coordinator,effort:'high',mixed:false},profiles:profiles()})
+
+test('archived conversations record the project coordinator model rather than the global setting',()=>{
+ const {db,b,send}=fixture()
+ b.team=team(ASTRA)
+ b.chat=[{who:'You',text:'Plan the feature'}]
+ b.coordinatorThread='astra-thread'
+ send('fresh')
+ const first=b.sessions[0]
+ assert.equal(first.model,ASTRA)
+ assert.notEqual(first.model,db.coordinator.model)
+ // Global settings no longer drive the coordinator, so changing them cannot drop a valid handle.
+ db.coordinator.model='global-change'
+ send('continue',{id:first.id})
+ assert.equal(b.coordinatorThread,'astra-thread')
+ assert.equal(b.chat[0].text,'Plan the feature')
+ assert.equal(db.coordinator.model,'global-change')
+ assert.equal(b.team.coordinator.model,ASTRA)
+})
+
+test('changing the coordinator between Astra and Claude Fable keeps chat text but never revives the old handle',()=>{
+ const {b,send}=fixture()
+ b.team=team(ASTRA)
+ b.chat=[{who:'You',text:'Astra request'},{who:'Coordinator',text:'Astra reply'}]
+ b.coordinatorThread='astra-thread'
+ send('fresh')
+ const astra=b.sessions[0].id
+ // Astra to Fable: the text continues and the coordinator starts a fresh provider session.
+ b.team.coordinator.model=FABLE
+ send('continue',{id:astra})
+ assert.equal(b.sessionId,astra)
+ assert.equal(b.coordinatorThread,null)
+ assert.deepEqual(b.chat.map(m=>m.text),['Astra request','Astra reply'])
+ b.chat.push({who:'You',text:'Fable follow-up'})
+ b.coordinatorThread='fable-handle'
+ send('fresh')
+ assert.equal(b.sessions[0].id,astra)
+ assert.equal(b.sessions[0].model,FABLE)
+ assert.equal(b.sessions[0].coordinatorThread,'fable-handle')
+ // Fable to Astra: the Fable handle is not reused by the Astra coordinator.
+ b.team.coordinator.model=ASTRA
+ send('continue',{id:astra})
+ assert.equal(b.coordinatorThread,null)
+ assert.deepEqual(b.chat.map(m=>m.text),['Astra request','Astra reply','Fable follow-up'])
+ // A fresh compatible session created after the change continues under the same model.
+ b.coordinatorThread='astra-fresh'
+ send('fresh')
+ assert.equal(b.sessions[0].model,ASTRA)
+ send('continue',{id:astra})
+ assert.equal(b.coordinatorThread,'astra-fresh')
+ assert.equal(b.chat.length,3)
+ // Switching back to Fable again still refuses the Astra handle.
+ send('fresh')
+ b.team.coordinator.model=FABLE
+ send('continue',{id:astra})
+ assert.equal(b.coordinatorThread,null)
+ assert.equal(b.chat[2].text,'Fable follow-up')
+})
+
+test('same-model continuation restores the handle and the team binding guard still applies',()=>{
+ const {b,send}=fixture()
+ b.team=team(ASTRA)
+ b.chat=[{who:'You',text:'Bound work'}]
+ b.coordinatorThread='bound-thread'
+ const key=teamKey(b.team)
+ bindThread(b,'bound-thread',key)
+ send('fresh')
+ assert.equal(threadFor(b,key),undefined)
+ send('continue',{id:b.sessions[0].id})
+ assert.equal(b.coordinatorThread,'bound-thread')
+ assert.equal(threadFor(b,key),'bound-thread')
+ // Same coordinator model but a different team: the handle is kept with the text and
+ // threadFor still refuses to resume it under the changed team.
+ send('fresh')
+ b.team.model='claude-opus'
+ send('continue',{id:b.sessions[0].id})
+ assert.equal(b.coordinatorThread,'bound-thread')
+ assert.equal(threadFor(b,teamKey(b.team)),undefined)
+ assert.equal(threadFor(b,key),'bound-thread')
+})
+
+test('projects without a working team keep the global coordinator fallback',()=>{
+ for(const unusable of [undefined,{coordinator:{model:FABLE}},{profiles:[],coordinator:null},{profiles:[],coordinator:{model:''}}]){
+  const {db,b,send}=fixture()
+  if(unusable)b.team=unusable
+  b.chat=[{who:'You',text:'Legacy'}]
+  b.coordinatorThread='legacy-thread'
+  send('fresh')
+  assert.equal(b.sessions[0].model,'demo')
+  assert.deepEqual(b.team,unusable,'switching never creates or repairs a team')
+  send('continue',{id:b.sessions[0].id})
+  assert.equal(b.coordinatorThread,'legacy-thread')
+  send('fresh')
+  db.coordinator.model=FABLE
+  send('continue',{id:b.sessions[0].id})
+  assert.equal(b.coordinatorThread,null)
+  assert.equal(b.chat[0].text,'Legacy')
+ }
+ const {db,b,send}=fixture()
+ delete db.coordinator
+ db.model=ASTRA
+ b.chat=[{who:'You',text:'Oldest'}]
+ send('fresh')
+ assert.equal(b.sessions[0].model,ASTRA)
+})
+
+test('switching conversations in one project leaves other projects histories and session IDs untouched',()=>{
+ const {db,b,send}=fixture()
+ const other:any=project('Other','unused')
+ db.boards.push(other)
+ b.team=team(ASTRA)
+ other.team=team(FABLE)
+ Object.assign(other,{sessionId:'other-current',chat:[{who:'You',text:'Other current'}],coordinatorThread:'other-thread',
+  sessions:[{id:'other-saved',title:'Other saved',chat:[{who:'You',text:'Other saved'}],coordinatorThread:'other-old',model:FABLE,archivedAt:1}]})
+ const before=structuredClone(other)
+ b.sessionId='mine'
+ b.chat=[{who:'You',text:'Mine'}]
+ b.coordinatorThread='my-thread'
+ send('fresh')
+ assert.throws(()=>send('continue',{id:'other-saved'}),/unavailable/)
+ send('continue',{id:'mine'})
+ assert.equal(b.coordinatorThread,'my-thread')
+ send('fresh')
+ b.team.coordinator.model=FABLE
+ send('continue',{id:'mine'})
+ assert.equal(b.coordinatorThread,null)
+ assert.deepEqual(other,before)
+ assert.ok(!b.sessions.some(s=>s.id.startsWith('other')))
+ archiveAction(db,other,{action:'continue',id:'other-saved'},{log(){}})
+ assert.equal(other.coordinatorThread,'other-old')
+ assert.equal(other.sessionId,'other-saved')
+ assert.equal(other.sessions[0].id,'other-current')
+ assert.equal(other.sessions[0].model,FABLE)
+ assert.equal(b.sessionId,'mine')
+ assert.equal(b.chat[0].text,'Mine')
 })
 
 test('empty chats do not fill history and a live coordinator cannot switch or lose messages',()=>{
