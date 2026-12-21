@@ -456,11 +456,13 @@ test('a running job, its retry and its runtime limit keep the original team afte
   await send('queue')
   assert.deepEqual(route(jobs[0].options),astra)
   assert.match(jobs[0].options.prompt,/Original researcher focus/)
-  const swapped = {name:'Swapped',...opus,coordinator:{model:'claude-fable',effort:'max',mixed:true},profiles:[
-    {name:'Coordinator',role:'Coordinator',prompt:'Lead.'},{name:'Developer',role:'Builder',prompt:'Build.'},
-    {name:'Reviewer',role:'Reviewer',prompt:'Review.'},{name:'Researcher',role:'Researcher',prompt:'Swapped focus',minutes:600}]}
-  await send('preset',{action:'import',team:swapped})
-  assert.equal(teamFor(db,b).name,'Swapped')
+  // Switch the project to another team while the job is running, then edit the new team's Researcher.
+  await send('preset',{action:'apply',presetId:'ui-design'})
+  await send('profile',{name:'Researcher',role:'Researcher',prompt:'Swapped focus',scope:'',model:'',effort:'',minutes:600})
+  const swapped = teamFor(db,b)
+  assert.equal(swapped.name,'UI & design')
+  assert.deepEqual(route(swapped),opus)
+  assert.equal(swapped.profiles.find(p=>p.name==='Researcher').minutes,600)
   jobs[0].emit({type:'thread',text:'session'})
   jobs[0].fail('temporary connection failure')
   await setImmediate()
