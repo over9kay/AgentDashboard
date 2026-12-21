@@ -32,7 +32,9 @@ function fixture(t: TestContext) {
     }
   }
   const jobs: ReturnType<typeof launch>[] = []
-  const store = {db, choices:[{name:db.model, levels:['low','medium']}],
+  const store = {db, choices:[{name:db.model, levels:['low','medium']},
+    {name:'claude-sonnet',levels:['low','medium']},{name:'claude-opus',levels:['low','high']},
+    {name:'gpt-6.3-sol',levels:['low']}],
     flush() {}, log(_b:any, title:string, text:string) { b.events.push({title,text}) }}
   const c = controller(store, (options: RuntimeOptions) => {
     const job = launch(options)
@@ -42,7 +44,7 @@ function fixture(t: TestContext) {
   t.after(() => c.shutdown())
   const send = async (op: string, fields: object = {}) => c.handle({board:b.name, op, ...fields}) as Promise<any>
   const add = async (title: string, fields: object = {}) => (await send('add',{title, profile:'Researcher', ...fields})).id
-  return {c, b, db, jobs, send, add}
+  return {c, b, db, jobs, send, add, choices:store.choices}
 }
 
 test('dependency and parent edits are atomic, incomplete prerequisites and overlaps block work', async t => {
@@ -253,4 +255,126 @@ test('runtime and stalled activity limits each stop a live worker', async t => {
   assert.equal(c.active.size,0)
   assert.match(b.runs[0].result,/Runtime limit/)
   assert.match(b.runs[1].result,/stall limit/)
+})
+
+const astra = {model:'gpt-6.3-astra',effort:'low'}
+const sonnet = {model:'claude-sonnet',effort:'medium'}
+const opus = {model:'claude-opus',effort:'high'}
+const route = (value:any) => ({model:value.model,effort:value.effort})
+const proposal = (...steps:object[]) => JSON.stringify({reply:'Ready',steps})
+
+test('migration seeds the coordinator once from its pinned profile or legacy worker defaults', () => {
+  const root = process.cwd()
+  const legacy = migrate({...astra,effort:'medium'},root)
+  assert.deepEqual(legacy.coordinator,{...astra,effort:'medium',mixed:false})
+  const coordinator = legacy.profiles.find(p=>p.role==='Coordinator')!
+  Object.assign(coordinator,sonnet)
+  const pinned = migrate({profiles:legacy.profiles,...astra},root)
+  assert.deepEqual(pinned.coordinator,{...sonnet,mixed:false})
+  const restored = migrate({...pinned,coordinator:{...opus,mixed:true}},root)
+  assert.deepEqual(restored.coordinator,{...opus,mixed:true})
+  assert.deepEqual(route(restored.profiles.find(p=>p.role==='Coordinator')),opus)
+  assert.deepEqual(route(restored),astra)
+  assert.equal(migrate({...restored,coordinator:{...opus,mixed:'true'}},root).coordinator.mixed,false)
+})
+
+test('worker defaults and profile saves leave coordinator settings and threads independent', async t => {
+  const {db,b,jobs,send} = fixture(t)
+  const other:any = project('other',process.cwd())
+  db.boards.push(other)
+  b.coordinatorThread='first'
+  other.coordinatorThread='second'
+  await send('workerModel',{profile:'',...opus})
+  assert.deepEqual(route(db),opus)
+  assert.deepEqual(db.coordinator,{...astra,mixed:false})
+  await send('coordinator',{...astra,effort:'medium',mixed:true})
+  assert.deepEqual([b.coordinatorThread,other.coordinatorThread],['first','second'])
+  await send('coordinator',{...sonnet,mixed:true})
+  assert.deepEqual([b.coordinatorThread,other.coordinatorThread],[null,null])
+  await send('profile',{name:'Coordinator',prompt:'Updated prompt',scope:'',minutes:0,...astra})
+  const profile=db.profiles.find(p=>p.role==='Coordinator')!
+  assert.equal(profile.prompt,'Updated prompt')
+  assert.deepEqual(route(profile),sonnet)
+  assert.deepEqual(db.coordinator,{...sonnet,mixed:true})
+  await send('settings',astra)
+  assert.deepEqual(route(db),astra)
+  b.coordinatorThread='old-codex-session'
+  await send('chat',{text:'plan'})
+  assert.deepEqual(route(jobs[0].options),sonnet)
+  assert.equal(jobs[0].options.threadId,undefined)
+  await assert.rejects(send('coordinator',{...astra,mixed:false}),/finish/)
+  jobs[0].complete(proposal())
+  await setImmediate()
+  await send('coordinator',{...astra,mixed:false})
+  assert.equal(b.coordinatorThread,null)
+})
+
+test('unsupported model pairs, partial resets and unauthorized profile targets fail closed', async t => {
+  const {db,b,jobs,send,add} = fixture(t)
+  const before = structuredClone(db.profiles)
+  for(const pair of [{...sonnet,model:'unknown'},{...opus,effort:'unsupported'},{model:'',effort:'high'},{model:opus.model,effort:''}]){
+    await assert.rejects(send('coordinator',{...pair,mixed:true}),/Unsupported/)
+    for(const profile of ['', 'Researcher'])await assert.rejects(send('workerModel',{profile,...pair}),/Unsupported/)
+  }
+  await assert.rejects(send('workerModel',{profile:'',model:'',effort:''}),/Unsupported/)
+  for(const profile of ['Coordinator','missing'])await assert.rejects(send('workerModel',{profile,...opus}),/worker profile/)
+  await assert.rejects(send('coordinator',{...sonnet,mixed:'yes'}),/mixed/)
+  assert.deepEqual(db.profiles,before)
+  assert.deepEqual(route(db),astra)
+  assert.deepEqual(db.coordinator,{...astra,mixed:false})
+  const id=await add('stale route')
+  Object.assign(b.tasks[0],{...sonnet,effort:'unsupported'})
+  await assert.rejects(send('deploy',{id,profile:'Researcher'}),/Unsupported/)
+  assert.equal(jobs.length,0)
+  assert.equal(b.runs.length,0)
+})
+
+test('mixed plans route new steps independently and pinned workers win at planning and launch', async t => {
+  const {db,b,jobs,send,add} = fixture(t)
+  await add('preexisting')
+  await send('coordinator',{...astra,mixed:true})
+  await send('workerModel',{profile:'Architect',...opus})
+  await send('chat',{text:'plan only'})
+  assert.match(jobs[0].options.prompt,/Mixed routing is enabled/)
+  jobs[0].complete(proposal(
+    {title:'inspect',profile:'Researcher',...sonnet},
+    {title:'design',profile:'Architect',...sonnet},
+    {title:'audit',profile:'Researcher',...opus},
+    {title:'standard',profile:'Researcher'}
+  ))
+  await setImmediate()
+  assert.equal(b.tasks.length,5)
+  const [existing,inspect,design,audit,standard]=b.tasks
+  assert.deepEqual(route(inspect),sonnet)
+  assert.deepEqual(route(audit),opus)
+  for(const task of [existing,design,standard])assert.ok(!task.model&&!task.effort)
+  async function deploy(task:any,expected:typeof astra){
+    await send('deploy',{id:task.id,profile:task.profile})
+    const job=jobs.at(-1)!
+    assert.deepEqual(route(job.options),expected)
+    job.complete()
+    await setImmediate()
+  }
+  await deploy(inspect,sonnet)
+  await deploy(design,opus)
+  await send('workerModel',{profile:'Researcher',...sonnet})
+  await deploy(audit,sonnet)
+  await send('workerModel',{profile:'Researcher',model:'',effort:''})
+  assert.deepEqual(route(db.profiles.find(p=>p.name==='Researcher')),{model:'',effort:''})
+  await deploy(standard,astra)
+})
+
+test('disabled mixed routing ignores suggestions, enabled routing rejects invalid plans atomically', async t => {
+  const {db,b,send,choices} = fixture(t)
+  const step={title:'read',profile:'Researcher',...sonnet}
+  const {added}=createPlan(db,b,proposal(step),choices)
+  assert.ok(!added[0].model&&!added[0].effort)
+  await send('coordinator',{...astra,mixed:true})
+  for(const invalid of [{model:'missing'},{model:'gpt-6.3-sol',effort:'low'},{effort:'invalid'},{effort:undefined},{model:undefined}]){
+    assert.throws(()=>createPlan(db,b,proposal(step,{...step,...invalid}),choices),/Unsupported model or effort/)
+    assert.deepEqual(b.tasks,added)
+  }
+  const task=createPlan(db,b,proposal(step),choices).added[0]
+  await send('assign',{id:task.id,profile:'Architect'})
+  assert.ok(!task.model&&!task.effort)
 })

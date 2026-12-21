@@ -2,6 +2,7 @@ import {spawn, type ChildProcessWithoutNullStreams} from 'node:child_process'
 import path from 'node:path'
 import {createInterface} from 'node:readline'
 import {launchCodex} from './codex.mjs'
+import {runClaude} from './claude.ts'
 
 type Backend = 'app-server' | 'cli'
 type Json = Record<string, any>
@@ -24,7 +25,7 @@ export interface RuntimeOptions {
 }
 export interface RuntimeResult {
   text: string
-  backend: Backend
+  backend: Backend | 'claude'
   threadId?: string
   tokens?: number
 }
@@ -87,6 +88,7 @@ function rpc(child: ChildProcessWithoutNullStreams) {
 // A run owns its process for the entire turn, including steering and approvals.
 // The optional launcher allows deterministic protocol tests with in-memory streams.
 export function runAgent(options: RuntimeOptions, launch: Launch = launchCodex): AgentRun {
+  if(options.model.startsWith('claude-'))return runClaude(options)
   const {cwd, model, effort, write, prompt} = options
   const emit = (type: string, text: string, data?: Json) => options.onEvent({type, text, data})
   const sandbox = write ? 'workspace-write' : 'read-only'

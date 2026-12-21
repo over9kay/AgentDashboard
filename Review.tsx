@@ -266,7 +266,7 @@ function Detail({summary:s,close}:{summary:any,close:()=>void}){
   }
   const enabled=builder && !r.live && !r.cleaned && !r.merge && !!r.dir && !!task && needsReview(r)
   const ready=enabled && r.mode==='manual' && r.status==='Awaiting approval' && !!r.candidate
-  const canSteer=r.live && !r.stop && ['Implementing','Inspecting','Planning'].includes(r.phase) && r.backend!=='cli'
+  const canSteer=r.live && !r.stop && ['Implementing','Inspecting','Planning'].includes(r.phase) && r.backend!=='cli' && !r.model?.startsWith('claude-')
   const canResume=!!task && !r.live && !r.parentRun && !r.merge && !r.cleaned && r.role!=='Coordinator'
   const canMessage=canSteer||canResume
   const matching=info?.withDiff && evidence?.candidate===r.candidate && evidence?.attempt===r.attempt && evidence?.finished===r.finished
@@ -337,7 +337,7 @@ function Detail({summary:s,close}:{summary:any,close:()=>void}){
         </div>
       </form>}
       {r.live && <div className="row spread">
-        <small>{r.stop || (r.backend==='cli'?'Live guidance requires the app server.':r.phase)}</small>
+        <small>{r.stop || (r.backend==='cli'||r.backend==='claude'?'Live guidance requires the Codex app server.':r.phase)}</small>
         <button className="danger" disabled={busy||!!r.stop} onClick={()=>action('stop')}><Square/>Stop run</button>
       </div>}
       {enabled && <div className="row rv-wrap">

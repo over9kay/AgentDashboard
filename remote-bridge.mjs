@@ -65,7 +65,7 @@ function dashboard(store,allowed,selected){
   }
   board.tasks=b.tasks.slice(-250).reverse().map(t=>({
    id:identifier(t.id),title:clean(t.title,360),detail:bounded(t.detail,12000),criteria:bounded(t.criteria,4000),
-   scope:'',status:clean(t.status,40),profile:clean(t.profile),priority:num(t.priority),attempts:num(t.attempts),
+   scope:'',status:clean(t.status,40),profile:clean(t.profile),model:clean(t.model),effort:clean(t.effort),priority:num(t.priority),attempts:num(t.attempts),
    parent:identifier(t.parent),depends:t.depends.slice(0,64).map(identifier).filter(Boolean),retryAt:num(t.retryAt)
   })).reverse()
   board.auto=b.auto.slice(0,250).map(identifier).filter(Boolean)
@@ -91,7 +91,11 @@ function dashboard(store,allowed,selected){
   }
   return board
  })
- return {board:selected.name,boards,profiles,model,effort,models:[{name:model,levels:[effort]}],slots:num(db.slots),
+ const models=(store.choices||[{name:model,levels:[effort]}]).slice(0,64)
+  .map(m=>({name:identifier(m.name),levels:m.levels.slice(0,12).map(identifier).filter(Boolean)}))
+  .filter(m=>m.name&&m.levels.length)
+ const coordinator={model:identifier(db.coordinator?.model)||model,effort:identifier(db.coordinator?.effort)||effort,mixed:db.coordinator?.mixed===true}
+ return {board:selected.name,boards,profiles,model,effort,models,coordinator,slots:num(db.slots),
   resources:{...sample(s),total:num(s.total),history:s.history.slice(-31).map(sample)}}
 }
 
@@ -118,6 +122,20 @@ export async function remoteRequest(store,engine,msg){
  // Do not pass incoming objects to the controller. An operation must opt in here.
  if(!['pause','stop'].includes(op)&&(b.mode!=='verified'||!b.check?.trim()))return {error:'verification'}
  switch(op){
+  case 'coordinator':
+  case 'workerModel':{
+   const {model,effort,mixed}=msg
+   const reset=op==='workerModel'&&profiles.includes(profile)&&model===''&&effort===''
+   if(!reset&&!store.choices?.some(m=>m.name===model&&m.levels.includes(effort)))return {error:'invalid'}
+   if(op==='coordinator'){
+    if(typeof mixed!=='boolean')return {error:'invalid'}
+    request.mixed=mixed
+   }else{
+    if(profile!==''&&!profiles.includes(profile))return {error:'invalid'}
+    request.profile=profile
+   }
+   request.model=model;request.effort=effort;break
+  }
   case 'chat':
    if(!field(msg.text,6000))return {error:'invalid'}
    request.text=msg.text;request.auto=msg.auto===true;break

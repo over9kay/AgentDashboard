@@ -16,7 +16,7 @@ const repo = path.join(tmp, 'Kugelbrause')
 const extra = path.join(tmp, 'Extra project')
 console.log('Fixture:', tmp)
 for (const dir of [app, repo, extra]) fs.mkdirSync(dir)
-for (const file of ['server.mjs','performance.ts','remote-bridge.mjs','sync.ts','git2.ts','github.ts','core.ts','store.ts','control.ts','runtime.ts','codex.mjs']) {
+for (const file of ['server.mjs','performance.ts','remote-bridge.mjs','sync.ts','git2.ts','github.ts','core.ts','store.ts','control.ts','runtime.ts','codex.mjs','claude.ts']) {
   fs.copyFileSync(path.join(import.meta.dirname, file), path.join(app, file))
 }
 for (const dir of ['dist','node_modules/ws']) {
@@ -94,6 +94,22 @@ async function taskChecks() {
   assert.equal(await page.inputValue('#model'),'gpt-6.3-astra')
   assert.equal(await page.inputValue('#effort'),'low')
   await act('settings',()=>page.selectOption('#effort','medium'))
+  assert.equal(await page.inputValue('#coordinator-effort'),'low')
+  const sonnet=()=>page.selectOption('#coordinator-model','claude-sonnet')
+  await confirmAction(/Anthropic/,sonnet,false)
+  assert.equal(await page.inputValue('#coordinator-model'),'gpt-6.3-astra')
+  await act('coordinator',()=>confirmAction(/Anthropic/,sonnet))
+  await act('coordinator',()=>page.selectOption('#coordinator-effort','high'))
+  await act('coordinator',()=>confirmAction(/Anthropic/,()=>page.check('#coordinator-mixed')))
+  assert.equal(await page.inputValue('#model'),'gpt-6.3-astra')
+  assert.equal(await page.inputValue('#effort'),'medium')
+  await act('settings',()=>confirmAction(/Anthropic/,()=>page.selectOption('#model','claude-opus')))
+  await act('settings',()=>page.selectOption('#effort','max'))
+  assert.equal(await page.inputValue('#coordinator-model'),'claude-sonnet')
+  assert.equal(await page.inputValue('#coordinator-effort'),'high')
+  assert(await page.isChecked('#coordinator-mixed'))
+  await act('settings',()=>page.selectOption('#effort','medium'))
+  await act('settings',()=>page.selectOption('#model','gpt-6.3-astra'))
   await page.locator('.graph-action').first().click()
   // The graph opens the coordinator and focuses it on the next animation frame.
   await page.waitForFunction(()=>document.activeElement?.id==='message',null,{timeout:3000})
@@ -160,7 +176,7 @@ async function agentChecks() {
   await page.fill('[name=prompt]','Check for regressions')
   await page.fill('[name=scope]','tests')
   await page.fill('[name=minutes]','12')
-  await page.locator('.pair select').first().selectOption('gpt-6.3-astra')
+  await confirmAction(/Anthropic/,()=>page.locator('.pair select').first().selectOption('claude-opus'))
   await page.selectOption('[name=effort]','medium')
   await act('profile',()=>click('Save profile'))
   await page.locator('.role-line').filter({hasText:'Inspector'}).waitFor()
@@ -267,7 +283,7 @@ try {
   // Pass through real calls, but fail closed if a control starts an agent.
   await context.route(origin+'/api',route=>{
     const op=route.request().postDataJSON().op
-    if (['add','assign','config','done','edit','github','history','memory','move','profile','project','remove','reset','resetBudget','settings'].includes(op)) {
+    if (['add','assign','config','coordinator','done','edit','github','history','memory','move','profile','project','remove','reset','resetBudget','settings'].includes(op)) {
       return route.continue()
     }
     failures.push('Unexpected request: '+op)
@@ -287,6 +303,10 @@ try {
   await page.goto(origin)
   await status('0 / 2 completed').waitFor()
   assert.equal(await page.inputValue('#effort'),'medium')
+  assert.equal(await page.inputValue('#coordinator-model'),'claude-sonnet')
+  assert.equal(await page.inputValue('#coordinator-effort'),'high')
+  assert(await page.isChecked('#coordinator-mixed'))
+  assert.equal(await page.inputValue('#model'),'gpt-6.3-astra')
   assert.deepEqual(await page.locator('.step-body b').allTextContents(),['Design','Build interface'])
   await task('Build interface').filter({hasText:'Inspector'}).waitFor()
   await view('settings')
@@ -298,6 +318,8 @@ try {
   assert.equal(await page.inputValue('.views textarea'),'Revised note')
   await view('agents')
   await page.locator('.role-line').filter({hasText:'Inspector'}).click()
+  assert.equal(await page.locator('.pair select').first().inputValue(),'claude-opus')
+  assert.equal(await page.inputValue('[name=effort]'),'medium')
   assert.equal(await page.inputValue('[name=prompt]'),'Check for accessibility regressions')
   await historyChecks()
   const sql=new DatabaseSync(path.join(app,'.state-orbit.sqlite'),{readOnly:true})

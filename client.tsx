@@ -136,19 +136,75 @@ function StudioRun({id,close}){
   </div>
  </dialog>
 }
+export const claude=(model:string)=>model?.startsWith('claude-')
+export const effortName=(model:string,level:string)=>!level?'—':level==='low'&&!claude(model)?'Lite':level.charAt(0).toUpperCase()+level.slice(1)
+export const modelName=(model:string)=>model==='claude-sonnet'?'Claude Sonnet':model==='claude-opus'?'Claude Opus':model
+export const disclosure='Claude sends prompts and project data, which may include source code, to Anthropic.'
+
+export function confirmWorker(previous:string,next:string){
+ return !claude(next)||claude(previous)||confirm(disclosure+'\n\nUse Claude for this worker setting across all projects?')
+}
+
+export function useWorkerModel(profile?:any){
+ const {db,online,send,notify}=useOrbit()
+ const [pending,setPending]=useState<{model:string,effort:string}|null>(null)
+ const current=profile||db
+ const model=pending?.model??current.model??''
+ const effort=pending?.effort??current.effort??''
+ const models=(db.models||[]).filter(m=>m.levels?.length)
+ const levels=models.find(m=>m.name===model)?.levels||[]
+ const confirmed=pending&&pending.model===(current.model||'')&&pending.effort===(current.effort||'')
+ useEffect(()=>{
+  if(!pending)return
+  if(confirmed){setPending(null);return}
+  const timer=setTimeout(()=>{
+   setPending(null)
+   notify('Could not confirm the worker model. Check the current setting.')
+  },20000)
+  return ()=>clearTimeout(timer)
+ },[pending,confirmed])
+ async function change(name:string,level=effort){
+  const choices=models.find(m=>m.name===name)?.levels
+  if(pending||(!name&&!profile)||(name&&!choices))return
+  if(!confirmWorker(model||db.model,name||db.model))return
+  const next={model:name,effort:name?(choices.includes(level)?level:choices[0]):''}
+  setPending(next)
+  const result=studio?await send('workerModel',{profile:profile?.name||'',...next}):await send('settings',next)
+  if(!result)setPending(value=>value===next?null:value)
+ }
+ return {models,model,effort,levels,change,disabled:!!pending||!online||!models.length}
+}
+
+function StudioWorker({profile}){
+ const {db}=useOrbit()
+ const {models,model,effort,levels,change,disabled}=useWorkerModel(profile)
+ return <div className="panel stack">
+  <b>{profile.name} · {profile.role}</b>
+  <div className="pair">
+   <label>Model<select aria-label={profile.name+' model'} disabled={disabled} value={model} onChange={e=>change(e.target.value)}>
+    <option value="">Default ({modelName(db.model)})</option>
+    {models.map(m=><option key={m.name} value={m.name}>{modelName(m.name)}</option>)}
+   </select></label>
+   <label>Effort<select aria-label={profile.name+' effort'} disabled={disabled||!levels.length} value={model?effort:''} onChange={e=>change(model,e.target.value)}>
+    {model?levels.map(l=><option key={l} value={l}>{effortName(model,l)}</option>):<option value="">{effortName(db.model,db.effort)}</option>}
+   </select></label>
+  </div>
+ </div>
+}
+
 function StudioInfo({view}){
  const {db,b}=useOrbit()
  const captions={
   settings:['Settings','Execution policy and project connections are managed on the PC.'],
-  agents:['Agent profiles','Select a profile on the mission map to deploy an agent. Edit profiles on the PC.'],
+  agents:['Agent profiles','Worker models apply across all projects. Change the coordinator model on the mission map.'],
   memory:['Shared memory','Project notes and saved versions stay on the PC.'],
   review:['Review','Review patches and approve changes on the PC.']
  }
  const [heading,caption]=captions[view]
  return <><Heading caption={caption}>{heading}</Heading>
-  {view==='settings'&&<div className="panel stack"><b>{b.name} · {b.mode} merge</b><p>{db.model} · {db.effort} · {b.slots} project slots</p>
+  {view==='settings'&&<div className="panel stack"><b>{b.name} · {b.mode} merge</b><p>{modelName(db.model)} · {effortName(db.model,db.effort)} · {b.slots} project slots</p>
    {b.localSync&&<p>Git {b.localSync.state} · {b.localSync.message}</p>}</div>}
-  {view==='agents'&&db.profiles.map(a=><div className="panel row spread" key={a.name}><b>{a.name}</b><p>{a.role} · {a.model||db.model} · {a.effort||db.effort}</p></div>)}
+  {view==='agents'&&<div className="stack">{db.profiles.filter(a=>a.role!=='Coordinator').map(a=><StudioWorker key={a.name} profile={a}/>)}</div>}
   {view==='review'&&<Attention/>}
  </>
 }

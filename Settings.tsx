@@ -1,34 +1,49 @@
 import {useState} from 'react'
 import {Bot,Plus,FolderGit2,ShieldCheck,ArrowUpRight,Save} from 'lucide-react'
-import {Heading,useOrbit} from './client'
+import {Heading,useOrbit,modelName,effortName,confirmWorker} from './client'
 import {GitHub} from './GitHub.tsx'
 
 function field(label:string,name:string,value:any,min=0,max=1440){
  return <label>{label}<input type="number" required name={name} defaultValue={value} min={min} max={max}/></label>
 }
+function profileLabel(db:any,p:any){
+ const choice=p.role==='Coordinator'?db.coordinator:p
+ const model=choice?.model||db.model
+ return modelName(model)+' / '+effortName(model,choice?.effort||db.effort)
+}
 export function Profiles(){
  const {db,b,send,notify}=useOrbit()
  const [selected,choose]=useState('Developer')
  const p=db.profiles.find(a=>a.name===selected)||{name:'',model:'',role:'Builder'}
- const [model,override]=useState(p.model)
+ const [model,override]=useState(p.model||'')
+ const coordinator=p.role==='Coordinator'
+ const models=(db.models||[]).filter(m=>m.levels?.length)
+ const levels=models.find(m=>m.name===model)?.levels||[]
  const switchTo=(name:string)=>{choose(name);override(db.profiles.find(p=>p.name===name)?.model||'')}
  async function save(e:any){
   e.preventDefault()
   const data=Object.fromEntries(new FormData(e.target))
-  if(await send('profile',{...data,name:p.name||data.name,minutes:Number(data.minutes),enforce:!!data.enforce,model,effort:model?data.effort:''})){
+  if(!coordinator&&model&&!levels.includes(data.effort))return notify('Choose a supported model and effort.')
+  const choice=coordinator?{}:{model,effort:model?data.effort:''}
+  if(await send('profile',{...data,name:p.name||data.name,minutes:Number(data.minutes),enforce:!!data.enforce,...choice})){
    notify('Profile saved');choose(p.name||data.name)
   }
  }
  return <><Heading caption="Profiles apply across projects. Drag a worker from the mission map onto a task to deploy it.">Agent profiles</Heading>
  <div className="settings-grid">
-  <div className="stack">{db.profiles.map(a=><button className="role-line" aria-pressed={a.name===selected} key={a.name} onClick={()=>switchTo(a.name)}><Bot/><span>{a.name}<small>{a.role} · {a.model||db.model} / {a.effort||db.effort}</small></span><i>{b.runs.filter(r=>r.live&&r.profile===a.name).length||''}</i></button>)}
+  <div className="stack">{db.profiles.map(a=><button className="role-line" aria-pressed={a.name===selected} key={a.name} onClick={()=>switchTo(a.name)}><Bot/><span>{a.name}<small>{a.role} · {profileLabel(db,a)}</small></span><i>{b.runs.filter(r=>r.live&&r.profile===a.name).length||''}</i></button>)}
    <button onClick={()=>switchTo('')}><Plus/>New profile</button></div>
   <form className="panel stack" key={selected} onSubmit={save}>
    <h2>{p.name||'New profile'}</h2>
    {!p.name&&<><label>Name<input name="name" required maxLength={60}/></label><label>Role<select name="role"><option>Builder</option><option>Reviewer</option><option>Researcher</option></select></label></>}
    <p>{p.role==='Builder'?'Workspace writes within an isolated Git worktree.':'Read-only access. Reviewers inspect the assigned worktree.'}</p>
-   <div className="pair"><label>Model<select value={model} onChange={e=>override(e.target.value)}><option value="">Use header defaults</option>{db.models.map(m=><option key={m.name}>{m.name}</option>)}</select></label>
-    <label>Effort<select key={model} name="effort" disabled={!model} defaultValue={p.effort||'low'}>{model?db.models.find(m=>m.name===model)?.levels.map(l=><option key={l} value={l}>{l==='low'?'Lite':l}</option>):<option>{db.effort}</option>}</select></label></div>
+   {coordinator?<p>{profileLabel(db,p)} · Change the model and effort in the Coordinator pane on the mission map.</p>:
+   <div className="pair"><label>Model<select value={model} onChange={e=>{
+    if(confirmWorker(model||db.model,e.target.value||db.model))override(e.target.value)
+   }}><option value="">Use header defaults</option>{models.map(m=><option key={m.name} value={m.name}>{modelName(m.name)}</option>)}</select></label>
+    <label>Effort<select key={model} name="effort" disabled={!model} defaultValue={levels.includes(p.effort)?p.effort:levels[0]}>
+     {model?levels.map(l=><option key={l} value={l}>{effortName(model,l)}</option>):<option>{effortName(db.model,db.effort)}</option>}
+    </select></label></div>}
    <label>Instructions<textarea name="prompt" defaultValue={p.prompt} rows={6} required maxLength={10000}/></label>
    <label>Default file scope<input name="scope" defaultValue={p.scope} placeholder="src/ui, tests/ui"/></label>
    <small>Relative file or folder paths for scheduling. This does not restrict filesystem access.</small>

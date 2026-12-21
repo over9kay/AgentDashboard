@@ -1,0 +1,129 @@
+import {spawn,type ChildProcessWithoutNullStreams} from 'node:child_process'
+import {homedir} from 'node:os'
+import {join} from 'node:path'
+import {createInterface} from 'node:readline'
+import type {AgentRun,RuntimeOptions,RuntimeResult} from './runtime.ts'
+
+export function claudeModels(){
+ return [
+  {name:'claude-sonnet',levels:['low','medium','high','xhigh','max']},
+  {name:'claude-opus',levels:['low','medium','high','xhigh','max']}
+ ]
+}
+
+type Launch=(cwd:string,args:string[])=>ChildProcessWithoutNullStreams
+const launchCli:Launch=(cwd,args)=>{
+ // Pin the native user installation. Never resolve a project-local executable or
+ // inherit API keys, endpoint overrides, debug flags or project credentials.
+ const exe=join(homedir(),'.local','bin',process.platform==='win32'?'claude.exe':'claude')
+ const env:NodeJS.ProcessEnv={}
+ for(const key of ['SystemRoot','WINDIR','USERPROFILE','HOME','LOCALAPPDATA','APPDATA','TEMP','TMP','PATH','LANG']){
+  if(process.env[key])env[key]=process.env[key]
+ }
+ return spawn(exe,args,{cwd,env,windowsHide:true,shell:false,stdio:'pipe'})
+}
+const required=['--restricted','--safe-mode','--strict-mcp-config','--disable-slash-commands','--no-session-persistence',
+ '--permission-prompts','--permission-mode','--tools','--effort']
+const builtins=new Set(['cc-plugin-agents-md','cc-plugin-telemetry','cc-plugin-privacy','cc-plugin-plugin-authoring','cc-plugin-verbs'])
+const empty=(value:unknown)=>Array.isArray(value)&&value.length===0
+
+export function runClaude(opts:RuntimeOptions,launch:Launch=launchCli):AgentRun{
+ let current:ChildProcessWithoutNullStreams|undefined,stopped=false
+ const cancelled='Claude Code run stopped'
+ function execute(args:string[],input:string,line:(text:string)=>void){
+  return new Promise<void>((resolve,reject)=>{
+   let child:ChildProcessWithoutNullStreams
+   try{child=launch(opts.cwd,args)}catch{return reject(Error('Could not launch the native Claude Code installation'))}
+   current=child
+   let failure:string|undefined
+   const fail=(reason:string)=>{
+    if(failure)return
+    failure=reason
+    child.kill()
+   }
+   const lines=createInterface({input:child.stdout})
+   lines.on('line',text=>{
+    if(stopped||failure||!text.trim())return
+    try{line(text)}catch{fail('Invalid Claude Code stream event')}
+   })
+   lines.on('error',()=>fail('Could not read the Claude Code stream'))
+   child.stderr.resume()
+   child.stderr.on('error',()=>fail('Claude Code stream disconnected'))
+   child.stdin.on('error',()=>fail('Claude Code refused prompt input'))
+   child.on('error',()=>reject(Error('Could not start or control the native Claude Code installation')))
+   child.once('close',code=>{
+    current=undefined
+    lines.close()
+    if(stopped)reject(Error(cancelled))
+    else if(failure)reject(Error(failure))
+    else if(code!==0)reject(Error('Claude Code exited unsuccessfully. Check local sign-in and restricted mode support.'))
+    else resolve()
+   })
+   child.stdin.end(input)
+  })
+ }
+ async function run():Promise<RuntimeResult>{
+  const model=claudeModels().find(m=>m.name===opts.model)
+  if(!model?.levels.includes(opts.effort))throw Error('Unsupported Claude model or effort')
+  const tools=['Read','Glob','Grep']
+  if(opts.write===true&&!opts.coordinator)tools.push('Edit','Write')
+  const mode=tools.includes('Edit')?'acceptEdits':'dontAsk'
+  // Probe without input before disclosing the task to an older installation.
+  const supported=new Set<string>()
+  await execute(['--help'],'',line=>{
+   for(const flag of line.match(/--[a-z-]+/g)||[])supported.add(flag)
+  })
+  if(stopped)throw Error(cancelled)
+  if(required.some(flag=>!supported.has(flag)))throw Error('Claude Code lacks required restricted mode options. Update the CLI.')
+  const args=['--print','--verbose','--output-format','stream-json','--input-format','text',
+   '--restricted','--safe-mode','--strict-mcp-config','--disable-slash-commands','--no-session-persistence',
+   '--permission-prompts','none','--permission-mode',mode,'--tools',tools.join(','),
+   '--model',model.name.slice('claude-'.length),'--effort',opts.effort]
+  let initialized=false,answer:RuntimeResult|undefined,problem=''
+  const rejectRun=(reason:string)=>{
+   if(!problem){problem=reason;current?.kill()}
+  }
+  opts.onEvent({type:'backend',text:'claude'})
+  if(stopped)throw Error(cancelled)
+  try{
+   await execute(args,opts.prompt,line=>{
+    const packet=JSON.parse(line)
+    if(problem)return
+    if(packet.type==='system'&&packet.subtype==='init'){
+     if(initialized||packet.permissionMode!==mode||!Array.isArray(packet.tools)||
+      !new RegExp('^'+model.name+'-[0-9]+(?:-[0-9]+)*$').test(packet.model)||
+      packet.tools.some((name:string)=>!tools.includes(name))||!empty(packet.mcp_servers)||
+      !empty(packet.skills)||!empty(packet.slash_commands)||!Array.isArray(packet.plugins)||
+      packet.plugins.some(p=>!builtins.has(p.name)||p.source!==p.name+'@builtin')){
+      return rejectRun('Claude Code did not confirm the requested tool and permission restrictions')
+     }
+     initialized=true
+    }else if(packet.type==='assistant'){
+     if(!initialized)return rejectRun('Claude Code did not confirm restricted initialization')
+     for(const part of packet.message.content){
+      if(part.type!=='tool_use')continue
+      if(!tools.includes(part.name))return rejectRun('Claude Code requested a disabled tool')
+      opts.onEvent({type:'info',text:'Claude Code · '+part.name})
+     }
+    }else if(packet.type==='result'){
+     if(packet.permission_denials?.length)return rejectRun('Claude Code was denied a required permission. Review the assignment locally.')
+     if(packet.is_error||packet.subtype!=='success')return rejectRun('Claude Code reported a failed turn. Check sign-in, plan limits and permissions.')
+     if(!initialized||answer||typeof packet.result!=='string'||!packet.result.trim())return rejectRun('Invalid or unconfirmed Claude Code result')
+     const usage=packet.usage||{}
+     const tokens=['input_tokens','output_tokens','cache_creation_input_tokens','cache_read_input_tokens']
+      .reduce((sum,key)=>sum+(Number.isSafeInteger(usage[key])&&usage[key]>=0?usage[key]:0),0)
+     answer={text:packet.result,backend:'claude',tokens}
+    }
+   })
+  }catch(error){throw problem&&!stopped?Error(problem):error}
+  if(stopped)throw Error(cancelled)
+  if(!answer)throw Error('Claude Code closed without a final result')
+  opts.onEvent({type:'usage',text:'Claude Code usage',data:{tokens:answer.tokens}})
+  return answer
+ }
+ return {result:run(),
+  stop(){if(!stopped){stopped=true;current?.kill()}},
+  async steer(){throw Error('Claude Code does not support live steering in restricted print mode')},
+  async approve(){throw Error('Claude Code permission prompts are disabled')}
+ }
+}

@@ -5,7 +5,7 @@ import fs from 'node:fs'
 import {tmpdir} from 'node:os'
 import path from 'node:path'
 import {after,test} from 'node:test'
-import {diff, github, integrate, prepare, rollback, runCheck, type IntegrationOptions} from './git2.ts'
+import {diff, reviewPatch, github, integrate, prepare, rollback, runCheck, type IntegrationOptions} from './git2.ts'
 
 // One disposable parent includes all worktrees, outside TEMP on Windows so that
 // the sandbox check can also exercise denial of writes to sibling directories.
@@ -55,6 +55,23 @@ function fixture() {
   }
   return {root,head,start}
 }
+
+test('Claude review receives a complete candidate diff or stops before approval',async()=>{
+  const {root}=fixture()
+  function commit(value:string){
+    write(root,'alpha',value)
+    git(root,'add','alpha')
+    git(root,'commit','-m','Candidate')
+  }
+  commit('review me')
+  assert.match(await reviewPatch(root),/\+review me/)
+  git(root,'commit','--allow-empty','-m','No diff')
+  await assert.rejects(reviewPatch(root),/complete text patch/)
+  commit('x'.repeat(185000))
+  await assert.rejects(reviewPatch(root),/complete text patch/)
+  commit('a\0b')
+  await assert.rejects(reviewPatch(root),/complete text patch/)
+})
 
 test('a scoped builder cannot merge an unrelated file even in direct mode',async()=>{
   const {root,head,start}=fixture()

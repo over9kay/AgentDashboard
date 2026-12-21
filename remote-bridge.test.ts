@@ -19,6 +19,37 @@ function fixture(){
  return {b,store,calls,send}
 }
 
+test('owner model controls accept only advertised pairs and preserve verification settings',async()=>{
+ const {b,store}=fixture()
+ const choices=[{name:'fixture',levels:['low']},{name:'claude-sonnet',levels:['low','high']}]
+ const context={...store,choices}
+ const engine=controller(context)
+ const send=(data:any)=>remoteRequest(context,engine,{board,...data})
+ const plan={op:'coordinator',model:'claude-sonnet',effort:'high',mixed:true}
+ const worker={op:'workerModel',profile:'Developer',model:'claude-sonnet',effort:'low'}
+ try{
+  for(const bad of [{...plan,mixed:1},{...plan,effort:'ultra'},{...plan,model:'other'},{...worker,profile:'Coordinator'},
+   {...worker,profile:'missing'},{...worker,profile:'',model:'',effort:''},{...worker,effort:''}]){
+   assert.deepEqual(await send(bad),{error:'invalid'})
+  }
+  assert.deepEqual(await send({...plan,check:'unsafe',mode:'direct'}),{ok:true})
+  assert.deepEqual(await send(worker),{ok:true})
+  const {dashboard}=await send({op:'dashboard'})
+  assert.deepEqual(dashboard.models,choices)
+  assert.deepEqual(dashboard.coordinator,{model:plan.model,effort:'high',mixed:true})
+  assert.equal(dashboard.profiles[1].model,worker.model)
+  assert.equal(dashboard.model,'fixture')
+  assert.deepEqual(await send({...worker,model:'',effort:''}),{ok:true})
+  assert.deepEqual(await send({...worker,profile:''}),{ok:true})
+  assert.equal((await send({op:'dashboard'})).dashboard.profiles[1].model,'')
+  assert.equal(store.db.model,worker.model)
+  assert.equal(b.mode,'verified')
+  assert.equal(b.check,'private-command')
+  b.mode='manual'
+  assert.deepEqual(await send(plan),{error:'verification'})
+ }finally{engine.shutdown()}
+})
+
 test('remote state requires both the configured project name and its paired root',async()=>{
  const {store,send,calls}=fixture()
  for(const name of ['Other','AgentDashboard','Missing']){

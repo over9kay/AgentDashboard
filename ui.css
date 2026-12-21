@@ -318,3 +318,9 @@ dialog::backdrop {background:#03060aaa;backdrop-filter:blur(4px)}
 @media(max-width:395px) {
   .topbar .online {font-size:0;gap:0;min-width:14px}
 }
+.coord-settings {flex:none;padding:12px 16px 0}
+.coord-settings .row {gap:6px}
+.coord-settings select {height:32px;padding:4px 5px;font-size:12px}
+.coord-settings label {font-size:12px;cursor:pointer}
+.coord-settings small {display:block;margin-top:6px}
+@media(max-width:360px){.coord-settings {padding-inline:10px}}

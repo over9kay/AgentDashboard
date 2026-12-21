@@ -320,6 +320,15 @@ export async function integrate(root: string, r: any, opts: IntegrationOptions):
 }
 
 const patchArgs = ['diff','--patch','--no-color','--no-ext-diff','--no-textconv']
+// A file-only reviewer must receive the full candidate patch before approving.
+export async function reviewPatch(cwd:string){
+ const patch=await git(cwd,...patchArgs,'HEAD^1','HEAD','--')
+ if(!patch.trim()||patch.includes(shortened)||Buffer.byteLength(patch)>180000||
+    /^(?:Binary files .* differ|GIT binary patch|Submodule |[+-]Subproject commit )/m.test(patch)){
+  throw Error('Claude review requires a complete text patch up to 180 KB. Use a Codex reviewer for this change.')
+ }
+ return patch
+}
 export async function diff(root: string, r: any): Promise<string> {
   if (r.merge) return git(root,...patchArgs,oid(r.merge)+'^1',r.merge,'--')
   if (r.cleaned) return ''

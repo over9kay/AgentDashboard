@@ -7,7 +7,7 @@ import {
   ListChecks, ListOrdered, MessageSquare, Network, PanelRight, Pause, PencilLine, Play, Plus, Rocket,
   Settings2, ShieldCheck, Square, Terminal, Trash2, Users, X,
 } from 'lucide-react'
-import { Extras, Provider, useOrbit } from './client'
+import { Extras, Provider, useOrbit, claude, disclosure, modelName, effortName, useWorkerModel } from './client'
 import {studio,toggleStudio} from './studio'
 import MonitorStrip from './MonitorStrip'
 import MissionMap, { tone } from './Map'
@@ -27,6 +27,86 @@ function policy(b:any) {
 }
 const workerProfiles=(db:any)=>db.profiles.filter((p:any)=>p.role!=='Coordinator')
 
+function workerLabel(db:any,task:any,profile:any){
+  const route=profile?.model?profile:task?.model&&task.profile===profile?.name?task:db
+  const {model,effort}=route
+  return modelName(model)+' · '+effortName(model,effort)
+}
+
+type Routing={model:string,effort:string,mixed:boolean}
+const routingHelp='For each new task, the coordinator can choose the default worker model, Astra, Claude Sonnet or Claude Opus. A model pinned in the worker profile takes priority. Turning Mixed off keeps choices already saved on planned tasks.'
+
+function CoordinatorSettings({locked,onPending}:{locked:boolean,onPending:(saving:boolean)=>void}){
+  const {db,online,send}=useOrbit()
+  const request=useRef(0)
+  const [pending,setPending]=useState<Routing|null>(null)
+  const [error,setError]=useState('')
+  const saved:Routing=db.coordinator||{model:db.model,effort:db.effort,mixed:false}
+  const {model,effort,mixed}=pending||saved
+  const models:{name:string,levels:string[]}[]=(db.models||[]).filter(m=>m.levels?.length)
+  const levels=models.find(m=>m.name===model)?.levels||[]
+  const disabled=locked||!online||!!pending||!models.length
+  const confirmed=pending&&saved.model===pending.model&&saved.effort===pending.effort&&!!saved.mixed===pending.mixed
+  useEffect(()=>{
+    if(!pending)return
+    if(confirmed){
+      request.current++
+      setPending(null)
+      onPending(false)
+      return
+    }
+    const timer=setTimeout(()=>{
+      request.current++
+      setError('Save unconfirmed. Check the current settings before sending.')
+      setPending(null)
+      onPending(false)
+    },20000)
+    return ()=>clearTimeout(timer)
+  },[pending,confirmed,onPending])
+  async function save(next:Routing){
+    const enableMixed=next.mixed&&!mixed
+    if((enableMixed||claude(next.model)&&!claude(model))&&!confirm(
+      (enableMixed?routingHelp+'\n\n':'')+disclosure+'\n\nApply this setting across all projects?'
+    ))return
+    setError('')
+    setPending(next)
+    onPending(true)
+    const ticket=++request.current
+    const result=await send('coordinator',next)
+    if(!result&&ticket===request.current){
+      setError('Could not save coordinator settings. Please try again.')
+      setPending(null)
+      onPending(false)
+    }
+  }
+  return <div className="coord-settings" role="group" aria-label="Coordinator settings for all projects" aria-busy={!!pending}>
+    <div className="row">
+      <select className="space" id="coordinator-model" aria-label="Coordinator model" title="Coordinator model for all projects" disabled={disabled}
+        value={model} onChange={e=>{
+          const name=e.target.value
+          const choices=models.find(m=>m.name===name)!.levels
+          save({model:name,effort:choices.includes(effort)?effort:choices[0],mixed})
+        }}>
+        {!levels.length&&<option value={model} disabled>Unavailable</option>}
+        {models.map(m=><option key={m.name} value={m.name}>{modelName(m.name)}</option>)}
+      </select>
+      <select id="coordinator-effort" aria-label="Coordinator effort" title="Coordinator reasoning effort"
+        disabled={disabled||!levels.length} value={effort} onChange={e=>save({model,effort:e.target.value,mixed})}>
+        {!levels.includes(effort)&&<option value={effort} disabled>—</option>}
+        {levels.map(level=><option key={level} value={level}>{effortName(model,level)}</option>)}
+      </select>
+      <label className="row" title={routingHelp}>
+        <input type="checkbox" id="coordinator-mixed" aria-label="Mixed worker models" checked={mixed}
+          disabled={disabled||!levels.includes(effort)} onChange={e=>save({model,effort,mixed:e.target.checked})}/>Mixed
+      </label>
+    </div>
+    {error?<small className="red" role="alert">{error}</small>:pending?<small role="status">Saving settings…</small>:
+      !levels.length?<small role="status">Coordinator model unavailable</small>:
+      mixed?<small>New tasks can use the default, Astra or Claude. Pinned profiles take priority.</small>:
+      claude(model)?<small>Coordinator requests go to Anthropic.</small>:null}
+  </div>
+}
+
 function Brand(){
   const identity=<>
     <svg viewBox="-20 -20 40 40" fill="none" stroke="currentColor" strokeWidth="1.8" aria-hidden="true">
@@ -41,7 +121,7 @@ function Brand(){
 
 function Topbar({onNew}:{onNew:()=>void}){
   const {db,b,send,online}=useOrbit()
-  const effort=db.models.find((m:any)=>m.name===db.model)?.levels||[db.effort]
+  const {models,model,effort,levels,change,disabled}=useWorkerModel()
   return <header className={studio?'row topbar studio-topbar':'row topbar'}>
     <Brand/>
     <label className="top-select row project">
@@ -56,21 +136,17 @@ function Topbar({onNew}:{onNew:()=>void}){
     <div className="row defaults">
       <label className="row top-select">
         <CircuitBoard/>
-        <select id="model" disabled={studio} title={studio?'Set the default model on the PC':'Default agent model'} aria-label="Default agent model" value={db.model}
-          onChange={e=>{
-            const model=e.target.value
-            const levels=db.models.find((m:any)=>m.name===model).levels
-            send('settings',{model,effort:levels.includes(db.effort)?db.effort:levels[0]})
-          }}>
-          {db.models.map((m:any)=><option key={m.name}>{m.name}</option>)}
+        <select id="model" disabled={disabled} title="Default worker model across all projects" aria-label="Default agent model" value={model}
+          onChange={e=>change(e.target.value)}>
+          {models.map((m:any)=><option key={m.name} value={m.name}>{modelName(m.name)}</option>)}
         </select>
         <ChevronDown/>
       </label>
       <label className="row top-select">
         <BrainCircuit/>
-        <select id="effort" disabled={studio} title={studio?'Set reasoning effort on the PC':'Default reasoning effort'} aria-label="Default reasoning effort" value={db.effort}
-          onChange={e=>send('settings',{model:db.model,effort:e.target.value})}>
-          {effort.map((level:string)=><option key={level} value={level}>{level==='low'?'Lite':level[0].toUpperCase()+level.slice(1)}</option>)}
+        <select id="effort" disabled={disabled||!levels.length} title="Default worker effort across all projects" aria-label="Default reasoning effort" value={effort}
+          onChange={e=>change(model,e.target.value)}>
+          {levels.map((level:string)=><option key={level} value={level}>{effortName(model,level)}</option>)}
         </select>
         <ChevronDown/>
       </label>
@@ -200,7 +276,7 @@ function Deployment({draft,close}:{draft:DeployState,close:()=>void}){
         {workerProfiles(db).map((p:any)=><option key={p.name} value={p.name}>{p.name} · {p.role}</option>)}
       </select></label>
       {profile && <>
-        <p>{profile.model||db.model} · {profile.effort||db.effort}<br/>
+        <p>{workerLabel(db,task,profile)}<br/>
         {profile.role==='Builder'?'This agent can edit files in an isolated worktree. '+policy(b):'This agent has read-only access.'}</p>
         <label>Focus for immediate deployment<textarea rows={3} value={text} onChange={e=>setText(e.target.value)} placeholder="Optional instructions for this run"/></label>
       </>}
@@ -214,6 +290,7 @@ function Deployment({draft,close}:{draft:DeployState,close:()=>void}){
 
 function Chat(){
   const {b,send,openRun}=useOrbit()
+  const [saving,setSaving]=useState(false)
   const [auto,setAuto]=useState(false)
   const [text,setText]=useState('')
   const [busy,setBusy]=useState(false)
@@ -225,13 +302,14 @@ function Chat(){
   },[b.chat.length,plan?.id,studio?b.chat.at(-1)?.text:null])
   async function submit(e:FormEvent<HTMLFormElement>){
     e.preventDefault()
-    if(!text.trim() || plan || busy)return
+    if(!text.trim() || plan || busy || saving)return
     if(auto && !confirm('Start the proposed plan automatically in '+b.name+'? '+policy(b)))return
     setBusy(true)
     if(await send('chat',{text,auto}))setText('')
     setBusy(false)
   }
   return <>
+    <CoordinatorSettings locked={busy} onPending={setSaving}/>
     <div ref={history} className="history" role="log" aria-label="Coordinator conversation">
       {!b.chat.length && <motion.div initial={{opacity:0,y:8}} animate={{opacity:1,y:0}} className="welcome">
         <div className="welcome-icon"><Bot/></div>
@@ -256,7 +334,7 @@ function Chat(){
           value={text} onChange={e=>setText(e.target.value)} disabled={busy}
           onKeyDown={e=>{if(e.key==='Enter' && !e.shiftKey && !e.nativeEvent.isComposing){e.preventDefault();e.currentTarget.form?.requestSubmit()}}}/>
         <div className="row spread"><small>{auto?'Auto-start enabled':'Review before running'}</small>
-          <button className="primary icon" title="Send message" disabled={busy||!!plan||!text.trim()}><ArrowUp/></button>
+          <button className="primary icon" title="Send message" disabled={busy||saving||!!plan||!text.trim()}><ArrowUp/></button>
         </div>
       </div>
     </form>
@@ -271,7 +349,11 @@ function RunRow({run:r}:{run:any}){
     <button className="run" onClick={()=>openRun(r.id)} title={r.action||'Open report'}>
       <span className="row">
         <Bot size={16}/>
-        <b className="truncate">{r.profile||r.role}</b><span className="space"/>
+        <b className="truncate">{r.profile||r.role}</b>
+        {r.model&&<small className="muted truncate" title={modelName(r.model)+' · '+effortName(r.model,r.effort)}>
+          {modelName(r.model).replace(/^gpt-[\d.]+-astra$/,'Astra')} · {effortName(r.model,r.effort)}
+        </small>}
+        <span className="space"/>
         <span className="truncate" style={{color:tone(r.status)}}
           title={verified?'Tests and independent review passed for merge '+r.merge.trim().slice(0,10):undefined}>
           {verified?'Verified':r.live && r.phase || r.status}
@@ -321,7 +403,7 @@ function LiveFeed(){
 }
 
 function Details({task:t,edit,deploy}:{task:any,edit:(draft:EditState)=>void,deploy:(d:DeployState)=>void}){
-  const {b,select,send}=useOrbit()
+  const {b,db,select,send}=useOrbit()
   const tasks=b.tasks
   const index=tasks.indexOf(t)
   const runs=b.runs.filter((r:any)=>r.task===t.id)
@@ -347,6 +429,7 @@ function Details({task:t,edit,deploy}:{task:any,edit:(draft:EditState)=>void,dep
     </div>}
     <div className="assignment stack">
       <div className="row"><Bot/><b>{t.profile}</b><span className="space"/><small>Priority {t.priority}</small></div>
+      <small>{workerLabel(db,t,workerProfiles(db).find((p:any)=>p.name===t.profile))}</small>
       <button className="primary" onClick={()=>deploy({id:t.id,profile:t.profile})}><Rocket/>Assign or deploy agent</button>
     </div>
     {t.scope && <div><h3>File scope</h3><p>{t.scope}</p></div>}
