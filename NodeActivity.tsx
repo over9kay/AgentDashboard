@@ -1,25 +1,15 @@
 import {memo,useEffect,useMemo,useState} from 'react'
-import {BUCKETS,BUCKET_MS,activityIndex,liveClock,summarizeActivity,type ActivitySummary} from './node-activity'
+import {BUCKETS,activityIndex,createTicker,liveClock,summarizeActivity,type ActivitySummary} from './node-activity'
 import './node-activity.css'
 
 // One timer for every node. It runs only while some node shows a live,
 // changing window, fires on bucket edges and stops with the last subscriber.
-const listeners=new Set<()=>void>()
-let timer:ReturnType<typeof setTimeout>|undefined
-function schedule(){
-  timer=setTimeout(()=>{
-    if(typeof document==='undefined'||!document.hidden)for(const fn of [...listeners])fn()
-    schedule()
-  },BUCKET_MS-Date.now()%BUCKET_MS+25)
-}
-function subscribe(fn:()=>void){
-  listeners.add(fn)
-  if(!timer)schedule()
-  return ()=>{
-    listeners.delete(fn)
-    if(!listeners.size&&timer){clearTimeout(timer);timer=undefined}
-  }
-}
+const ticker=createTicker({
+  now:()=>Date.now(),
+  set:(fn,ms)=>setTimeout(fn,ms),
+  clear:id=>clearTimeout(id),
+  hidden:()=>typeof document!=='undefined'&&document.hidden,
+})
 
 const W=100,H=20,TOP=2,BOTTOM=H-1.5
 const x=(i:number)=>(i+.5)*W/BUCKETS
@@ -64,7 +54,7 @@ function NodeActivity({board,task,status,reduced}:Props){
   const a=useMemo(()=>summarizeActivity(index,task,status,clock),[index,task,status,clock])
   useEffect(()=>{
     if(!a.ticking)return
-    return subscribe(()=>redraw(liveClock(Date.now())))
+    return ticker.subscribe(()=>redraw(liveClock(Date.now())))
   },[a.ticking])
   const last=a.buckets.at(-1)
   const dot=a.state==='active'&&last!==null

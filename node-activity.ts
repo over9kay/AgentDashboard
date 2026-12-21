@@ -11,9 +11,10 @@ export const ACTIVE_MS=15000
 // Hard bounds on work per board update, independent of payload size.
 export const MAX_EVENTS=400
 export const MAX_RUNS=400
-// The smallest feed ORBIT sends (Studio Remote keeps 80 events, This PC 100).
-// A feed this long may have dropped older events, so only its span is covered.
-export const FEED_LIMIT=80
+// Coverage: a feed is the newest events the host still holds, so it vouches
+// only for the span from its oldest timed event onward. Its length proves
+// nothing. Studio Remote keeps 80 activity events from 300 in-memory events
+// of every type, so a short remote feed may already have lost older activity.
 
 // The same lifecycle and work types Studio Remote forwards, so This PC and
 // remote clients report the same rate. Bookkeeping such as token usage,
@@ -26,7 +27,7 @@ export type ActivityTone='gold'|'violet'|'mint'|'blue'|'amber'|'red'|'dim'
 type Mark={time:number,status:string}
 export type ActivityTrack={times:number[],starts:number[],marks:Mark[],untimed:number,runs:any[]}
 export type ActivityIndex={
-  valid:boolean,complete:boolean,oldest:number,newest:number,skew:number,scanned:number,
+  valid:boolean,oldest:number,newest:number,skew:number,scanned:number,
   tracks:Map<string,ActivityTrack>
 }
 export type ActivitySummary={
@@ -59,9 +60,13 @@ export function buildActivityIndex(board:any,at=Date.now()):ActivityIndex{
     return t
   }
   const owner=new Map<string,string>()
+  // Every host timestamp is at or before the host's current time.
+  let host=0
   for(let i=0,n=Math.min(runs.length,MAX_RUNS);i<n;i++){
     const r=runs[i]
-    const task=key(r?.task)
+    if(!r||typeof r!=='object')continue
+    host=Math.max(host,stamp(r.last),stamp(r.time),stamp(r.finished))
+    const task=key(r.task)
     if(!task)continue
     if(key(r.id))owner.set(r.id,task)
     track(task).runs.push(r)
@@ -93,12 +98,15 @@ export function buildActivityIndex(board:any,at=Date.now()):ActivityIndex{
     t.times.reverse().sort((a,b)=>a-b)
     t.starts.reverse().sort((a,b)=>a-b)
   }
+  if(timed)host=Math.max(host,newest)
   return {
-    valid:!!events&&(limit===0||timed>0),
-    complete:!!events&&events.length<FEED_LIMIT,
+    valid:!!events,
+    // With no timed event the feed covers nothing, not everything.
     oldest:timed?oldest:NaN,newest:timed?newest:NaN,
-    // When the source clock runs ahead of this one, align to its newest event.
-    skew:timed?Math.max(0,newest-at):0,
+    // A host timestamp ahead of this clock proves the host runs ahead, so align
+    // to it. The payload has no host "now", so a host running behind cannot be
+    // told apart from a pause in activity and is deliberately not corrected.
+    skew:host?Math.max(0,host-at):0,
     scanned,tracks,
   }
 }
@@ -169,7 +177,8 @@ const plural=(n:number,word:string)=>n+' '+word+(n===1?'':'s')
 
 /**
  * Summarize one task over (end - 60 s, end]. Live windows end at the shared
- * clock. Terminal windows end at the observed completion or failure time.
+ * bucket edge at or after now, so they hold every event observed so far.
+ * Terminal windows end at the observed completion or failure time.
  */
 export function summarizeActivity(index:ActivityIndex,task:any,status:string,clock:number):ActivitySummary{
   const id=key(task?.id)
@@ -190,7 +199,8 @@ export function summarizeActivity(index:ActivityIndex,task:any,status:string,clo
   }
   if(!frozen)end=liveClock(clock+index.skew)
   const start=end-WINDOW_MS
-  const covered=index.complete?-Infinity:index.oldest
+  // NaN for an empty feed, which makes every window unavailable.
+  const covered=index.oldest
   const unavailable=missing||!index.valid||!(covered<=end)||(track.untimed>0&&!track.times.length)
   const partial=!unavailable&&covered>start
   const buckets:(number|null)[]=[]
@@ -214,16 +224,19 @@ export function summarizeActivity(index:ActivityIndex,task:any,status:string,clo
   }
   let peak=0
   for(const v of buckets)if(v!==null&&v>peak)peak=v
-  // Recency uses the unquantized time so the active state does not linger for a bucket.
-  const reference=frozen?end:clock+index.skew
+  // Recency is measured to the window end. Live windows end at the shared
+  // bucket edge at or after now, so active lasts 12 to 15 s past the last event.
+  const reference=end
   const state:ActivityState=unavailable?'unavailable':kind==='running'?
     (last&&reference-last<=ACTIVE_MS?'active':'quiet'):kind
   const label=shownPhase||(s==='Retrying'?'Retry pending':s==='Succeeded'?'Completed':s||'No status')
   const rate=unavailable?'—':(partial?'≥':'')+count+'/min'
   const summary:ActivitySummary={
-    state,tone:toneOf(state,s),status:s,label,phase:shownPhase,buckets,count,peak,rate,partial,frozen,end,starts,
+    // Nothing is frozen when the history itself is unavailable.
+    state,tone:toneOf(state,s),status:s,label,phase:shownPhase,buckets,count,peak,rate,partial,frozen:frozen&&!unavailable,end,starts,
     attempt,untimed:track.untimed,
-    ticking:!frozen&&index.valid&&(kind==='running'||count>0),text:'',
+    // Only a live window whose content changes as time passes needs the clock.
+    ticking:!unavailable&&!frozen&&(kind==='running'||count>0||partial),text:'',
   }
   summary.text=describe(summary)
   return summary
@@ -247,4 +260,33 @@ export function describe(a:ActivitySummary){
     a.untimed?plural(a.untimed,'event')+' without a timestamp':'',
   ].filter(Boolean).join('; ')
   return 'Task activity: '+[parts,body,extra].filter(Boolean).join('. ')+'.'
+}
+
+export type TickerHost={now:()=>number,set:(fn:()=>void,ms:number)=>unknown,clear:(id:any)=>void,hidden:()=>boolean}
+/**
+ * One shared timer for every node. It is armed only while someone listens,
+ * fires just after each bucket edge, skips work in hidden documents and is
+ * never re-armed once the last listener leaves, even from inside a callback.
+ */
+export function createTicker(host:TickerHost){
+  const listeners=new Set<()=>void>()
+  let timer:unknown
+  const arm=()=>{timer=host.set(fire,BUCKET_MS-host.now()%BUCKET_MS+25)}
+  function fire(){
+    timer=undefined
+    if(!host.hidden())for(const fn of [...listeners])if(listeners.has(fn))fn()
+    if(listeners.size&&timer===undefined)arm()
+  }
+  return {
+    subscribe(fn:()=>void){
+      listeners.add(fn)
+      if(timer===undefined)arm()
+      return ()=>{
+        listeners.delete(fn)
+        if(!listeners.size&&timer!==undefined){host.clear(timer);timer=undefined}
+      }
+    },
+    get listeners(){return listeners.size},
+    get armed(){return timer!==undefined},
+  }
 }

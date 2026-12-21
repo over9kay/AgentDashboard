@@ -1,14 +1,18 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {
-  ACTIVE_MS,BUCKETS,BUCKET_MS,FEED_LIMIT,MAX_EVENTS,WINDOW_MS,
-  activityIndex,buildActivityIndex,liveClock,scrub,summarizeActivity,
+  ACTIVE_MS,BUCKETS,BUCKET_MS,MAX_EVENTS,WINDOW_MS,
+  activityIndex,buildActivityIndex,createTicker,liveClock,scrub,summarizeActivity,
 } from './node-activity.ts'
 
 // A fixed instant aligned to a bucket edge. No test reads the real clock.
 const T=1_800_000_000_000
 const newestFirst=(events:any[])=>[...events].sort((a,b)=>(b?.time||0)-(a?.time||0))
-const board=(events:any[],runs:any[]=[])=>({events:newestFirst(events),runs})
+// A timed bookkeeping event two hours back proves the feed reaches that far.
+const ANCHOR={time:T-7_200_000,type:'usage',msg:'tokens'}
+// board() is a feed with proven coverage; feed() is exactly what was sent, nothing assumed.
+const board=(events:any[],runs:any[]=[])=>({events:newestFirst([...events,ANCHOR]),runs})
+const feed=(events:any[],runs:any[]=[])=>({events:newestFirst(events),runs})
 const at=(b:any,task:any,status=task.status,clock=T)=>summarizeActivity(buildActivityIndex(b,T),task,status,clock)
 const phase=(time:number,extra:any={})=>({time,type:'phase',msg:'Implementing',...extra})
 
@@ -72,9 +76,8 @@ test('rates are counts over the covered minute and say so when coverage is parti
   assert.equal(s.peak,2)
   assert.ok(s.buckets.every(v=>v===1||v===2))
 
-  // A full feed that only reaches 44.5 s back cannot vouch for the start of the minute.
-  const burst=board(Array.from({length:90},(_,k)=>phase(T-500*k,{task:'p'})))
-  assert.ok(burst.events.length>=FEED_LIMIT)
+  // A feed that only reaches 44.5 s back cannot vouch for the start of the minute.
+  const burst=feed(Array.from({length:90},(_,k)=>phase(T-500*k,{task:'p'})))
   const p=at(burst,{id:'p',status:'Running'})
   assert.equal(p.partial,true)
   assert.equal(p.count,90)
@@ -83,6 +86,15 @@ test('rates are counts over the covered minute and say so when coverage is parti
   assert.equal(typeof p.buckets[5],'number')
   assert.match(p.text,/at least 90 events/)
   assert.match(p.text,/earlier events are not available/)
+
+  // A short feed is not a complete one: five events reaching 10 s back vouch only for those 10 s.
+  const short=at(feed(Array.from({length:5},(_,k)=>phase(T-2500*k,{task:'s'}))),{id:'s',status:'Running'})
+  assert.equal(short.partial,true)
+  assert.equal(short.count,5)
+  assert.equal(short.rate,'≥5/min')
+  assert.ok(short.buckets.slice(0,16).every(v=>v===null))
+  assert.deepEqual(short.buckets.slice(16),[1,1,1,2])
+  assert.equal(short.ticking,true)
 })
 
 test('completed history freezes at the actual completion time',()=>{
@@ -114,6 +126,42 @@ test('completed history freezes at the actual completion time',()=>{
   assert.equal(marker.count,5)
 })
 
+test('a short remote feed that lost the end of a completed task is unavailable, not empty',()=>{
+  const C=T-600000
+  const runs=[{id:'r',task:'d',main:true,status:'Succeeded',finished:C}]
+  // Twenty activity events from the last 40 s: far fewer than 80, yet the host
+  // already dropped the task's final minute to make room for bookkeeping events.
+  const recent=feed(Array.from({length:20},(_,k)=>phase(T-2000*k,{task:'other'})),runs)
+  const lost=at(recent,{id:'d',status:'Succeeded'})
+  assert.equal(lost.state,'unavailable')
+  assert.equal(lost.rate,'—')
+  assert.equal(lost.frozen,false)
+  assert.equal(lost.ticking,false)
+  assert.ok(lost.buckets.every(v=>v===null))
+  assert.match(lost.text,/Activity history unavailable/)
+  assert.doesNotMatch(lost.text,/0 events|history frozen/)
+
+  // An empty feed covers nothing for finished work either.
+  for(const status of ['Succeeded','Failed']){
+    const empty=at(feed([],[{...runs[0],status}]),{id:'d',status})
+    assert.equal(empty.state,'unavailable')
+    assert.ok(empty.buckets.every(v=>v===null))
+  }
+
+  // Coverage that begins inside the final minute is shown as a lower bound.
+  const mid=feed([phase(C-20000,{task:'other'}),phase(C-10000,{run:'r'}),{time:C,type:'state',run:'r',msg:'Succeeded · Ship'},
+    phase(T,{task:'other'})],runs)
+  const part=at(mid,{id:'d',status:'Succeeded'})
+  assert.equal(part.state,'completed')
+  assert.equal(part.frozen,true)
+  assert.equal(part.partial,true)
+  assert.equal(part.count,2)
+  assert.equal(part.rate,'≥2/min')
+  assert.ok(part.buckets.slice(0,13).every(v=>v===null))
+  assert.equal(part.buckets[13],0)
+  assert.match(part.text,/at least 2 events in the final 60 seconds/)
+})
+
 test('finished tasks without an observable end or feed coverage are unavailable, not empty',()=>{
   const unknown=at(board([phase(T-1000,{task:'x'})]),{id:'x',status:'Succeeded'})
   assert.equal(unknown.state,'unavailable')
@@ -122,7 +170,7 @@ test('finished tasks without an observable end or feed coverage are unavailable,
   assert.equal(unknown.ticking,false)
 
   // The feed holds only the last 100 s, so a completion ten minutes ago is out of reach.
-  const recent=board(Array.from({length:100},(_,k)=>phase(T-1000*k,{task:'other'})))
+  const recent=feed(Array.from({length:100},(_,k)=>phase(T-1000*k,{task:'other'})))
   const old=at(recent,{id:'x',status:'Succeeded',completedAt:T-600000})
   assert.equal(old.state,'unavailable')
   assert.match(old.text,/Activity history unavailable/)
@@ -178,6 +226,27 @@ test('running work is active only with a recent event, otherwise quiet',()=>{
   const review=at(board([phase(T-2000,{run:'r'})],run),{id:'q',status:'Reviewing'})
   assert.equal(review.state,'active')
   assert.equal(review.tone,'violet')
+
+  // Busy work whose activity was pushed out by bookkeeping events is unknown, never quiet.
+  const flooded=at(feed([],[{...run[0],last:T-500}]),{id:'q',status:'Running'})
+  assert.equal(flooded.state,'unavailable')
+  assert.equal(flooded.label,'Inspecting')
+  assert.equal(flooded.ticking,false)
+})
+
+test('a host clock ahead of this one is aligned from any host timestamp',()=>{
+  const live=(last:number)=>[{id:'r',task:'q',live:true,main:true,phase:'Implementing',last}]
+  // The run's last output proves the host is 30 s ahead even though the newest activity event is older.
+  const ahead=feed([phase(T+20000,{run:'r'}),phase(T-120000,{task:'other'})],live(T+30000))
+  assert.equal(buildActivityIndex(ahead,T).skew,30000)
+  const a=at(ahead,{id:'q',status:'Running'})
+  assert.equal(a.end,T+30000)
+  assert.equal(a.state,'active')
+  assert.equal(a.count,1)
+  const older=at(feed([phase(T+5000,{run:'r'}),phase(T-120000,{task:'other'})],live(T+30000)),{id:'q',status:'Running'})
+  assert.equal(older.state,'quiet')
+  // Host timestamps in the past cannot prove the host runs behind, so no correction is made.
+  assert.equal(buildActivityIndex(feed([phase(T-20000,{run:'r'})],live(T-20000)),T).skew,0)
 })
 
 test('waiting and blocked states are distinct and never invent activity',()=>{
@@ -199,6 +268,11 @@ test('waiting and blocked states are distinct and never invent activity',()=>{
   assert.equal(review.state,'blocked')
   assert.equal(review.frozen,true)
   assert.equal(at(empty,{id:'w',status:'Awaiting approval'}).state,'waiting')
+  // With no timed event at all the feed covers nothing, so not even zero is claimed.
+  const uncovered=at(feed([]),{id:'w',status:'Planned'})
+  assert.equal(uncovered.state,'unavailable')
+  assert.equal(uncovered.label,'Planned')
+  assert.ok(uncovered.buckets.every(v=>v===null))
 })
 
 test('missing boards, timestamps and redacted remote events are handled honestly',()=>{
@@ -216,6 +290,8 @@ test('missing boards, timestamps and redacted remote events are handled honestly
   assert.equal(none.state,'unavailable')
   assert.equal(none.untimed,2)
   assert.match(none.text,/2 events without a timestamp/)
+  // A feed of only untimed events covers nothing.
+  assert.equal(at(feed([{time:0,type:'phase',task:'u'}]),{id:'v',status:'Planned'}).state,'unavailable')
 
   const mixed=at(board([phase(T-1000,{task:'u'}),{time:0,type:'phase',task:'u'},{time:NaN,type:'phase',task:'u'},
     phase(T-2000,{task:'v'}),{time:0,type:'phase',task:'w'}]),{id:'u',status:'Running'})
@@ -228,7 +304,7 @@ test('missing boards, timestamps and redacted remote events are handled honestly
   // Sanitized remote events: generic messages, ids only, junk rows skipped.
   const redacted=board([null,'x',{time:T-3000,seq:9,run:'r',type:'command',title:'Developer',msg:'Command activity'},
     {time:T-4000,seq:8,type:'state',title:'ORBIT',msg:'Run updated'}],
-    [{id:'r',task:'z',live:true,main:true,phase:'Implementing',status:'Running'}])
+    [null,{id:'r',task:'z',live:true,main:true,phase:'Implementing',status:'Running'}])
   const z=at(redacted,{id:'z',status:'Running'})
   assert.equal(z.count,1)
   assert.equal(z.state,'active')
@@ -249,6 +325,8 @@ test('processing is bounded and one cached index serves every node',()=>{
   const b={events,runs:[]}
   const index=activityIndex(b,T)
   assert.equal(index.scanned,MAX_EVENTS)
+  // Coverage comes from the events actually processed, not the whole payload.
+  assert.equal(index.oldest,T-(MAX_EVENTS-1)*10)
   // Many nodes on one update share the single pass instead of rescanning the feed per node.
   let total=0
   for(let n=0;n<300;n++){
@@ -262,5 +340,64 @@ test('processing is bounded and one cached index serves every node',()=>{
   const next={events:[phase(T,{task:'t0'}),...events],runs:b.runs}
   assert.notEqual(activityIndex(next,T),index)
   assert.notEqual(activityIndex({events,runs:[]},T),index)
-  assert.ok(index.complete===false)
+})
+
+test('one shared ticker runs only while listened to and never outlives its last listener',()=>{
+  let now=T+1000,hidden=false,seq=0
+  const pending=new Map<number,{fn:()=>void,due:number}>()
+  const ticker=createTicker({
+    now:()=>now,
+    set:(fn,ms)=>{pending.set(++seq,{fn,due:now+ms});return seq},
+    clear:id=>{pending.delete(id)},
+    hidden:()=>hidden,
+  })
+  // Fire the earliest pending timer at its due time.
+  const advance=()=>{
+    const [id,t]=[...pending].sort((a,b)=>a[1].due-b[1].due)[0]
+    pending.delete(id)
+    now=t.due
+    t.fn()
+  }
+  const calls:string[]=[]
+  assert.equal(ticker.armed,false)
+  const offA=ticker.subscribe(()=>calls.push('a'))
+  const offB=ticker.subscribe(()=>calls.push('b'))
+  // Many nodes share one timer, due just after the next bucket edge.
+  assert.equal(pending.size,1)
+  assert.equal([...pending.values()][0].due,T+BUCKET_MS+25)
+  advance()
+  assert.deepEqual(calls,['a','b'])
+  assert.equal(pending.size,1)
+  assert.equal([...pending.values()][0].due,T+2*BUCKET_MS+25)
+  // A hidden document keeps the edge but does no work.
+  hidden=true
+  advance()
+  assert.deepEqual(calls,['a','b'])
+  hidden=false
+  offA()
+  assert.equal(ticker.armed,true)
+  offB()
+  assert.equal(ticker.armed,false)
+  assert.equal(pending.size,0)
+
+  // The last listener leaving from inside its own callback stops the timer.
+  let offC=()=>{}
+  offC=ticker.subscribe(()=>{calls.push('c');offC()})
+  advance()
+  assert.equal(calls.at(-1),'c')
+  assert.equal(ticker.listeners,0)
+  assert.equal(ticker.armed,false)
+  assert.equal(pending.size,0)
+
+  // A listener removed earlier in the same tick is not called, and the survivor keeps one timer.
+  let offE=()=>{}
+  const offD=ticker.subscribe(()=>{calls.push('d');offE()})
+  offE=ticker.subscribe(()=>calls.push('e'))
+  advance()
+  assert.equal(calls.at(-1),'d')
+  assert.equal(ticker.listeners,1)
+  assert.equal(pending.size,1)
+  offD()
+  assert.equal(pending.size,0)
+  assert.equal(ticker.armed,false)
 })
