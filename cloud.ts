@@ -40,13 +40,9 @@ export function manager(store:any,advice:(b:any,info:any)=>Promise<any>,deps={de
   const baseline=b.cloudBaseline
   b.releases=recent
   if(prod?.status==='success'&&prod.id!==b.checkedRelease){
-   const check=!!last&&!p.private
-   if(check){
-    const status=await deps.operate(p,{action:'health',automatic:!!p.autoRollback,previousId:baseline,id:prod.id})
-    if(closed)return result
-    b.cloudAlert=status.healthy?'':status.message
-    log(b,'Cloudflare',status.message,undefined,'info')
-   }else b.cloudAlert=''
+   // Only the private cloud monitor owns automatic rollback. This poll is
+   // display-only, including on PCs upgrading from an older release.
+   b.cloudAlert=''
    b.checkedRelease=prod.id
   }
   if(changed){
@@ -97,6 +93,12 @@ export function manager(store:any,advice:(b:any,info:any)=>Promise<any>,deps={de
      b.cloudPlan={...plan,existing:true,tag:result.tag,trigger:result.trigger,url:result.url,previewTag:result.previewTag}
      log(b,'Cloudflare','Connected '+plan.worker+' to '+repo+' · orbit-deploy',undefined,'info')
      flush()
+     const registered=await store.registerMonitor?.(b.cloudPlan).catch(()=>false)
+     if(!registered){
+      result.message+=' Cloud monitoring not confirmed. Check the private service binding or reconnect the Worker.'
+      b.cloudAlert='Cloud monitoring not confirmed for '+plan.worker+'.'
+      flush()
+     }else if(b.cloudAlert?.startsWith('Cloud monitoring not confirmed')){b.cloudAlert='';flush()}
     }
     return {...result,plan}
    }

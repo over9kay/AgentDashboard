@@ -1,0 +1,15 @@
+{
+ "name": "orbit-watch-private",
+ "main": "worker.mjs",
+ "compatibility_date": "2026-12-01",
+ "workers_dev": false,
+ "preview_urls": false,
+ "durable_objects": {"bindings":[{"name":"WATCH","class_name":"Watch"}]},
+ "migrations": [{"tag":"watch-v1","new_sqlite_classes":["Watch"]}],
+ "triggers": {"crons":["*/5 * * * *"]},
+ "vars": {"ACCOUNT": "79fa085ad59d06bdef3f25f0d6ca490c"},
+ "services": [
+  {"binding": "DASHBOARD", "service": "orbit-studio-private"},
+  {"binding": "GAME", "service": "kugelbrause"}
+ ]
+}

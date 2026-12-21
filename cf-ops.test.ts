@@ -111,14 +111,12 @@ test('unverified domains, redirects and ordinary checks never roll back',async t
  assert.equal(probe.mock.callCount(),1)
  assert.deepEqual(writes,[])
 })
-test('repeated server errors restore only the pre-build deployment',async t=>{
+test('legacy automatic flags cannot cause a second rollback from the PC',async t=>{
  const {cf,writes}=mock()
  const probe=t.mock.method(globalThis,'fetch',async()=>new Response(null,{status:503}))
- const input={action:'health',automatic:true,id:'build',previousId:'before'}
- const [ok,stale]=await Promise.all([operations(cf,plan,input),operations(cf,plan,{...input,previousId:'older'})])
- assert.equal(probe.mock.callCount(),6)
- assert.equal(ok.rolledBack,true)
- assert.ok(!stale.rolledBack)
- assert.deepEqual(writes,[{method:'POST',path:'/workers/scripts/app/deployments',body:{
-  strategy:'percentage',versions:[{version_id:'before-version',percentage:100}]}}])
+ const result=await operations(cf,plan,{action:'health',automatic:true,id:'build',previousId:'before'})
+ assert.equal(probe.mock.callCount(),1)
+ assert.equal(result.healthy,false)
+ assert.ok(!result.rolledBack)
+ assert.deepEqual(writes,[])
 })

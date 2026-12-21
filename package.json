@@ -6,7 +6,7 @@
     "build": "vite build",
     "check": "tsc --noEmit",
     "start": "node server.mjs",
-    "test": "node --test *.test.ts",
+    "test": "node --test *.test.ts monitor/*.test.mjs",
     "test:ui": "node ui-smoke.mjs",
     "test:live": "node integration.mjs",
     "test:workflow": "node integration.mjs --workflow",

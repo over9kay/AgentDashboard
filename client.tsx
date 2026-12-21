@@ -8,6 +8,7 @@ import Appearance from './Appearance'
 import ActiveRuns from './ActiveRuns'
 import {Profiles,Settings,Verification,Publishing} from './Settings'
 import {studio,watchStudio,studioAction,toggleStudio} from './studio'
+import CloudHealth from './CloudHealth'
 
 const Orbit=createContext<any>(null)
 export const useOrbit=()=>useContext(Orbit)
@@ -52,6 +53,29 @@ export function Provider({children}){
  function notify(message:string){
   clearTimeout(timer.current);setToast(message);timer.current=setTimeout(()=>setToast(''),5500)
  }
+ useEffect(()=>{
+  if(!studio||!online)return
+  const seen=new Map<string,number>()
+  let closed=false
+  async function checkIncidents(){
+   if(document.hidden)return
+   try{
+    const response=await fetch('/orbit/monitor?summary',{cache:'no-store',signal:AbortSignal.timeout(9000)})
+    if(!response.ok||closed)return
+    const {events}=await response.json()
+    const notices:string[]=[]
+    for(const event of events){
+     const last=seen.get(event.worker)??Date.now()-60000
+     if(event.at>last)notices.push(event.worker+' · '+event.message)
+     seen.set(event.worker,event.at)
+    }
+    if(!closed&&notices.length)notify(notices.join(' · '))
+   }catch{/* The Deployments panel reports service errors. */}
+  }
+  void checkIncidents()
+  const poll=setInterval(checkIncidents,30000)
+  return ()=>{closed=true;clearInterval(poll)}
+ },[online])
  useEffect(()=>{
   if(!studio)return
   const channel=watchStudio(project,update,connect,notice)
@@ -137,10 +161,11 @@ export function Provider({children}){
   prev.current=pending
   document.title=(pending?'('+pending+') ':'')+b.name+' · ORBIT'
  },[pending,b?.name])
- if(!b&&studio)return <div className="studio-wait stack">
+ if(studio&&(!b||!online))return <div className="studio-wait stack">
    <button className="brand row" aria-label="Open Studio navigation" onClick={toggleStudio}>ORBIT</button>
    <p role="status">{waiting}</p>
    <button onClick={()=>relay.current?.refresh()}>Reconnect</button>
+   <CloudHealth standalone/>
  </div>
  if(!b)return <div style={{margin:60,color:'#9fe9d9'}}>Connecting to ORBIT…</div>
  return <Orbit.Provider value={{db,b,send,view,setView,selected,select,online,notify,openRun,pending,importOpen,setImportOpen,historyTarget,setHistoryTarget,showHistory,fileFocus,setFileFocus,showFile,inspectRun,mission}}>
@@ -263,7 +288,7 @@ export function Extras(){
 }
 export function Heading({children,caption}:{children:any,caption:string}){
  const {b}=useOrbit()
- return <div className="heading"><span className="eyebrow">{b.name} / ORBIT 3.2</span><h1>{children}</h1><p>{caption}</p></div>
+ return <div className="heading"><span className="eyebrow">{b.name} / ORBIT 3.3</span><h1>{children}</h1><p>{caption}</p></div>
 }
 const hue=(status:string)=>status==='Succeeded'?'green':status==='Planned'?'blue':status==='Running'||status==='Retrying'?'gold':'red'
 function Tasks(){

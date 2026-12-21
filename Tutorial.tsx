@@ -311,6 +311,8 @@ const lessons:Chapter[]=[
       <>Open <b>Settings → Deployments</b> or select the setup option during GitHub import. Check the detected repository, template and commands. Only connect code you trust.</>,
       <>Choose a new or existing Worker. Review its domain, access and preview settings before connecting. A private GitHub repository can still publish a public site.</>,
       <>For ongoing updates, enable verified merging, then turn on both switches under <b>Automatic publishing</b>. Check deployment history and logs after a release.</>,
+      <>In the owner’s Studio, open <b>Settings → Deployments</b> to see uptime and incidents. Choose a safe read-only path such as <b>/health</b> and a short piece of text a healthy response always contains. Check it before enabling automatic rollback.</>,
+      <>If your PC is offline, open ORBIT in Studio to see cloud checks for all monitored projects. Rollback restores a previous Worker version. Database changes stay in place.</>,
     ],
   },
   {
@@ -500,7 +502,7 @@ function Guide({close,start}:{close:()=>void,start:Page}){
   },[index,section])
   return <dialog id="orbit-tutorial" aria-labelledby="guide-label" ref={ref} onCancel={close}>
     <header>
-      <CircleHelp/><h2 id="guide-label">Help &amp; Tutorial <span className="guide-version">3.2</span></h2>
+      <CircleHelp/><h2 id="guide-label">Help &amp; Tutorial <span className="guide-version">3.3</span></h2>
       <small>{studio?'Studio':'Local dashboard'}</small>
       <button id="tutorial-close" aria-label="Close tutorial" onClick={close}><X/></button>
     </header>
@@ -526,7 +528,7 @@ function Guide({close,start}:{close:()=>void,start:Page}){
         </figure>
         <ol>{topic.steps.map((step,i)=><li key={i}>{step}</li>)}</ol>
         {index===0&&section===0&&<div className="guide-jump">
-          <h3>Explore ORBIT 3.2</h3>
+          <h3>Explore ORBIT 3.3</h3>
           <div className="guide-pages">{[navigation,appearance,nodes,layout,templates,archive,roadmap,files].map(page=>
             <button key={page.name} onClick={()=>jump(page)}>{page.name}<ChevronRight/></button>)}
           </div>

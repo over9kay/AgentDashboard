@@ -55,7 +55,8 @@ dialog::backdrop {background:#03060aaa;backdrop-filter:blur(4px)}
 .studio-topbar button.brand,.studio-wait button.brand {border:0;padding:0;background:none;color:var(--text);font:inherit;font-size:19px;border-radius:4px;box-shadow:none}
 .studio-topbar button.brand:hover,.studio-wait button.brand:hover {color:var(--mint)}
 .studio-topbar select:disabled {opacity:1;color:var(--text);-webkit-text-fill-color:var(--text);cursor:default}
-.studio-wait {max-width:420px;padding:24px;margin:12vh auto}
+.studio-wait {width:min(100%,1040px);padding:clamp(12px,3vw,32px);margin:auto;height:100dvh;overflow:auto;align-items:stretch}
+.studio-wait>button{align-self:flex-start;flex-shrink:0}
 .studio-wait .brand{color:var(--mint)}
 .top-select {position:relative;min-width:0;color:var(--dim)}
 .top-select>svg {position:absolute;pointer-events:none;z-index:1;left:11px}

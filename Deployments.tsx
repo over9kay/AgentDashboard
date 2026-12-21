@@ -4,6 +4,8 @@ import {Heading,ImportButton,useOrbit} from './client'
 import {Publishing} from './Settings'
 import type {Plan,Release} from './cloud-types'
 import './deployments.css'
+import CloudHealth from './CloudHealth'
+import {studio} from './studio'
 
 type Detection={plan:Plan,configured:boolean,ready:boolean,framework:string,warnings:string[],supported:boolean,authorization:string}
 type Inspection={connected:boolean,ready?:boolean,message:string,workers:string[],trigger?:string,url?:string,githubUrl?:string,plan?:Plan}
@@ -138,6 +140,9 @@ function ProjectDeployments(){
  return <div className="deployments">
   <Heading caption="Connect GitHub to Cloudflare Workers and track releases for this project.">Deployments</Heading>
   <div className="stack">
+   {configured&&target?.worker&&(studio?<CloudHealth worker={target.worker}/>:<p className="panel stack cloud-summary">
+    Cloudflare checks releases even when this PC is offline. Manage monitoring and rollback in <Site url="https://stats.liquidbrain.games/orbit" label="Owner Studio → Settings → Deployments"/>.
+   </p>)}
    <section className="panel stack cloud-summary">
     <div className="row spread">
      <h2 className="row"><Cloud/>Cloudflare Workers</h2>
@@ -198,7 +203,7 @@ function ProjectDeployments(){
        {draft.private&&<p>Private setup requires public domains, workers.dev and previews to be disabled. Verify access controls separately.</p>}
        <label className="row"><input type="checkbox" disabled={draft.private} checked={draft.preview} onChange={e=>change({preview:e.target.checked})}/>Enable previews from orbit-preview</label>
        <label className="row"><input type="checkbox" disabled={draft.private} checked={draft.autoRollback} onChange={e=>change({autoRollback:e.target.checked})}/>Automatically roll back after repeated server errors</label>
-       {draft.autoRollback&&<p>The paired PC checks production every 90 seconds while ORBIT is running. Rollback requires three server errors and a verified previous version.</p>}
+       {draft.autoRollback&&<p>Cloudflare checks the new release even when this PC is offline. Three failed probes and a verified healthy previous version are required. After setup, manage this policy in Studio.</p>}
       </>}
       {step!==2&&<dl className="cloud-spec">
        <dt>Repository</dt><dd>{draft.repo||'Unavailable'}</dd>
@@ -286,7 +291,7 @@ function Production({records,plan}:{records?:Records,plan:Plan}){
  const latest=records?.history.find(item=>item.branch==='orbit-deploy')
  const successful=records?.history.find(item=>item.branch==='orbit-deploy'&&item.status==='success')
  return <>
-  <p>{plan.worker} · {plan.private?'Private':'Public'} · Auto rollback {plan.autoRollback?'on':'off'}</p>
+  <p>{plan.worker} · {plan.private?'Private':'Public'} · Production history</p>
   <dl className="cloud-spec">
    <dt>Deployment</dt><dd>{records?.deployment||'Unconfirmed'}</dd>
    <dt>Last successful commit</dt><dd><code>{successful?.sha||'Unconfirmed'}</code></dd>

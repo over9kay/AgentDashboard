@@ -1,5 +1,4 @@
 import {stripVTControlCharacters} from 'node:util'
-import {setTimeout as delay} from 'node:timers/promises'
 import type {CF,Plan,Release} from './cloud-types.ts'
 
 const production='orbit-deploy'
@@ -98,29 +97,15 @@ async function rollback(cf:CF,script:string,current:Deployment,previous:Deployme
  return {message:'Restored the previous Worker version.',rolledBack:true}
 }
 
-async function health(cf:CF,p:Plan,script:string,d:any){
+// The PC can run a manual diagnostic but never initiates automatic restores.
+async function health(cf:CF,p:Plan,script:string){
  const url=await publicUrl(cf,p,script)
  if(!url)throw Error('No verified public Worker URL for a health check')
- const automatic=d.automatic===true&&p.autoRollback&&d.previousId&&d.id
- for(let attempt=0;attempt<3;attempt++){
-  if(attempt)await delay(1500)
-  let response:Response
-  try{
-   response=await fetch(url,{redirect:'manual',signal:AbortSignal.timeout(6000),cache:'no-store'})
-   await response.body?.cancel()
-  }catch{return {healthy:false,message:'Could not reach the Worker. Deployment unchanged.'}}
-  if(response.ok)return {healthy:true,message:'Worker responded with HTTP '+response.status+'.'}
-  if(!automatic||response.status<500)return {healthy:false,message:'HTTP '+response.status+'. Deployment unchanged.'}
- }
- // Only restore the exact baseline captured before this successful production build.
- const latest=(await builds(cf,p)).find(b=>b.branch===production)
- const [current,previous]=await deployments(cf,script)
- const elapsed=Date.parse(current?.created_on)-Date.parse(latest?.at)
- if(latest?.id!==d.id||latest.status!=='success'||previous?.id!==d.previousId||
-  !(elapsed>=0&&elapsed<=(latest.duration+1)*1000)){
-  return {healthy:false,message:'Repeated server errors. Could not match the live deployment to this build, so it was left unchanged.'}
- }
- return {healthy:false,...await rollback(cf,script,current,previous)}
+ try{
+  const response=await fetch(url,{redirect:'manual',signal:AbortSignal.timeout(6000),cache:'no-store'})
+  await response.body?.cancel()
+  return {healthy:response.ok,message:'Worker responded with HTTP '+response.status+'.'}
+ }catch{return {healthy:false,message:'Could not reach the Worker. Deployment unchanged.'}}
 }
 
 export async function operations(cf:CF,p:Plan,d:any):Promise<any>{
@@ -144,7 +129,7 @@ export async function operations(cf:CF,p:Plan,d:any):Promise<any>{
    const [current,previous]=await deployments(cf,script)
    return rollback(cf,script,current,previous)
   }
-  case 'health':return health(cf,p,script,d)
+  case 'health':return health(cf,p,script)
   case 'secret':{
    if(typeof d.name!=='string'||!/^[_A-Za-z][_A-Za-z0-9]{0,127}$/.test(d.name)||typeof d.value!=='string'||!d.value)throw Error('Enter a valid secret name and a non-empty value')
    try{await cf.request(script+'/secrets','PUT',{name:d.name,type:'secret_text',text:d.value})}

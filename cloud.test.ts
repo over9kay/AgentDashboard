@@ -36,11 +36,12 @@ test('public and private plans isolate previews and refuse overlapping workflows
  writeFileSync(join(root,'.github/workflows/live.yml'),'on: [push]\nrun: wrangler deploy')
  assert.equal(detect(root,repo).supported,false)
 })
-test('manager stores no secret values, associates deployments and checks each successful rollout once',async t=>{
+test('manager registers a confirmed deployment, stores no secrets and leaves automatic checks to Cloudflare',async t=>{
  const b:any={root:fixture(t),name:'demo',runs:[],mode:'verified'}
  const ops:any[]=[],log:any[]=[]
  let id='1'
- const engine=manager({db:{boards:[b]},flush(){},log(_,who,message){log.push(message)}},async()=>({}),{
+ const registrations:any[]=[]
+ const engine=manager({db:{boards:[b]},async registerMonitor(plan){registrations.push(plan.tag);return true},flush(){},log(_,who,message){log.push(message)}},async()=>({}),{
   async destination(){return target},async configure(){return {connected:true,message:'ok',workers:[],tag:'tag'}},
   async operate(p,d){
    if(d.action==='secret')return {message:'Saved'}
@@ -60,8 +61,9 @@ test('manager stores no secret values, associates deployments and checks each su
  id='2'
  await engine.monitor()
  await engine.monitor()
- assert.deepEqual(ops.filter(d=>d.action==='health'),[{action:'health',automatic:true,previousId:'dep1',id:'2'}])
- assert.equal(b.cloudAlert,'Rollback')
+ assert.deepEqual(registrations,['tag'])
+ assert.deepEqual(ops.filter(d=>d.action==='health'),[])
+ assert.equal(b.cloudAlert,'')
  assert.doesNotMatch(JSON.stringify({b,log}),/secret-value/)
 })
 test('manual release requires a synchronized revision and skips identical pushes',async()=>{

@@ -271,6 +271,16 @@ export function startRemote(store,engine){
  let key
  try{key=deviceCredential()}catch{console.warn('ORBIT remote pairing is unavailable for this account.')}
  if(!key)return
+ // Only the paired production server installs this hook. The registration
+ // payload comes from the confirmed setup, never directly from a browser.
+ store.registerMonitor=async({worker,repo,tag,domain,autoRollback,private:restricted})=>{
+  const res=await fetch('https://stats.liquidbrain.games/orbit/device-monitor',{
+   method:'POST',redirect:'error',signal:AbortSignal.timeout(16000),
+   headers:{Authorization:'Bearer '+key,'Content-Type':'application/json'},
+   body:JSON.stringify({worker,repo,tag,domain,autoRollback,private:restricted})
+  })
+  return res.ok&&(await res.json()).ok===true
+ }
  let socket,timer,pulse,stopped=false,delay=1500,lastPong=0,connected=false
  function connect(){
   const ws=socket=new WebSocket(endpoint,{headers:{Authorization:'Bearer '+key},followRedirects:false,
