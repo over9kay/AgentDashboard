@@ -1,8 +1,26 @@
 import {activeBoard} from './graph.ts'
 import {DatabaseSync} from 'node:sqlite'
 import fs from 'node:fs'
-import {migrate,models} from './core.ts'
+import {migrate,migrateTeams,models,teamOf} from './core.ts'
 import {performanceSampler} from './performance.ts'
+
+// Saved workspace document. Team presets, each project's team and the snapshots
+// held by retained runs persist with it. Events live in their own table.
+export function serialize(db:any){
+ return JSON.stringify({...db,boards:db.boards.map(b=>({...b,events:[]}))})
+}
+// Reload path. Migration is idempotent, keeps persisted teams and initializes missing ones.
+export function restore(doc:string|null,base:string){
+ return migrateTeams(migrate(doc==null?null:JSON.parse(doc),base))
+}
+// Owner SSE payload for This PC only. It carries the preset library and every project's
+// effective team. Long evidence is fetched per run to keep broadcasts bounded.
+export function ownerPayload(db:any,choices:any[],resources:any){
+ // Projects added since the last load receive their Default working copy before they are shown.
+ for(const b of db.boards)teamOf(db,b)
+ const boards=db.boards.map(activeBoard).map(b=>({...b,events:b.events.slice(0,100),runs:b.runs.map(({prompt,checkOutput,result,action,diffText,report,message,setupLog,...r})=>({...r,action:action?.slice(-500),result:result?.slice(0,600)}))}))
+ return JSON.stringify({...db,boards,models:choices,resources})
+}
 
 export function openStore(base:string){
  // Hold the lock on a separate DB so the WAL remains readable for local diagnostics.
@@ -14,8 +32,7 @@ export function openStore(base:string){
  const sql=new DatabaseSync('.state-orbit.sqlite')
  sql.exec('PRAGMA journal_mode=WAL; PRAGMA busy_timeout=3000; CREATE TABLE IF NOT EXISTS workspace(id INTEGER PRIMARY KEY,doc TEXT NOT NULL); CREATE TABLE IF NOT EXISTS events(seq INTEGER PRIMARY KEY,board TEXT NOT NULL,doc TEXT NOT NULL); CREATE INDEX IF NOT EXISTS board_events ON events(board,seq)')
  const row:any=sql.prepare('SELECT doc FROM workspace WHERE id=1').get()
- const raw=row?JSON.parse(row.doc):fs.existsSync('.state.json')?JSON.parse(fs.readFileSync('.state.json','utf8')):null
- const db=migrate(raw,base)
+ const db=restore(row?row.doc:fs.existsSync('.state.json')?fs.readFileSync('.state.json','utf8'):null,base)
  const insert=sql.prepare('INSERT INTO events(board,doc) VALUES(?,?)')
  const save=sql.prepare('INSERT OR REPLACE INTO workspace VALUES(1,?)')
  const listeners=new Set<()=>void>()
@@ -25,7 +42,7 @@ export function openStore(base:string){
  function flush(){
   if(timer)clearTimeout(timer)
   timer=null
-  save.run(JSON.stringify({...db,boards:db.boards.map(b=>({...b,events:[]}))}))
+  save.run(serialize(db))
   for(const send of listeners)send()
  }
  function history(b:any,before=Number.MAX_SAFE_INTEGER,count=250){
@@ -46,9 +63,7 @@ export function openStore(base:string){
  }
  flush()
  function payload(){
-  // Long evidence is fetched per run. Keep broadcasts bounded as histories grow.
-  const boards=db.boards.map(activeBoard).map(b=>({...b,events:b.events.slice(0,100),runs:b.runs.map(({prompt,checkOutput,result,action,diffText,report,message,setupLog,...r})=>({...r,action:action?.slice(-500),result:result?.slice(0,600)}))}))
-  return JSON.stringify({...db,boards,models:choices,resources:performance.snapshot()})
+  return ownerPayload(db,choices,performance.snapshot())
  }
  const tick=setInterval(()=>{
   performance.sample(listeners.size>0)

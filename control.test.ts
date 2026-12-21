@@ -3,6 +3,7 @@ import test, {type TestContext} from 'node:test'
 import {setImmediate} from 'node:timers/promises'
 import {controller} from './control.ts'
 import {blockedBy, createPlan, migrate, project, scopeOverlap} from './core.ts'
+import {teamFor} from './team-presets.ts'
 import type {RuntimeOptions, RuntimeResult} from './runtime.ts'
 
 // Only reader and coordinator runs are launched in these tests. No project,
@@ -32,10 +33,12 @@ function fixture(t: TestContext) {
     }
   }
   const jobs: ReturnType<typeof launch>[] = []
-  const store = {db, choices:[{name:db.model, levels:['low','medium']},
-    {name:'claude-sonnet',levels:['low','medium']},{name:'claude-opus',levels:['low','high']},
+  const counter = {flushes:0}
+  const claude = ['low','medium','high','xhigh','max']
+  const store = {db, choices:[{name:db.model, levels:['low','medium','high','xhigh','max','ultra']},
+    {name:'claude-sonnet',levels:claude},{name:'claude-opus',levels:claude},{name:'claude-fable',levels:claude},
     {name:'gpt-6.3-sol',levels:['low']}],
-    flush() {}, log(_b:any, title:string, text:string) { b.events.push({title,text}) }}
+    flush() { counter.flushes++ }, log(_b:any, title:string, text:string) { b.events.push({title,text}) }}
   const c = controller(store, (options: RuntimeOptions) => {
     const job = launch(options)
     jobs.push(job)
@@ -44,7 +47,7 @@ function fixture(t: TestContext) {
   t.after(() => c.shutdown())
   const send = async (op: string, fields: object = {}) => c.handle({board:b.name, op, ...fields}) as Promise<any>
   const add = async (title: string, fields: object = {}) => (await send('add',{title, profile:'Researcher', ...fields})).id
-  return {c, b, db, jobs, send, add, choices:store.choices}
+  return {c, b, db, jobs, send, add, counter, choices:store.choices}
 }
 
 test('dependency and parent edits are atomic, incomplete prerequisites and overlaps block work', async t => {
@@ -305,40 +308,54 @@ test('migration seeds the coordinator once from its pinned profile or legacy wor
   assert.equal(migrate({...restored,coordinator:{...opus,mixed:'true'}},root).coordinator.mixed,false)
 })
 
-test('worker defaults and profile saves leave coordinator settings and threads independent', async t => {
+const globals = (db:any) => structuredClone({model:db.model,effort:db.effort,coordinator:db.coordinator,profiles:db.profiles,presets:db.presets})
+
+test('worker defaults, coordinator and profile saves update only this project team and its thread', async t => {
   const {db,b,jobs,send} = fixture(t)
   const other:any = project('other',process.cwd())
   db.boards.push(other)
+  const mine = teamFor(db,b), theirs = teamFor(db,other)
+  const before = globals(db), untouched = structuredClone(theirs)
   b.coordinatorThread='first'
   other.coordinatorThread='second'
   await send('workerModel',{profile:'',...opus})
-  assert.deepEqual(route(db),opus)
-  assert.deepEqual(db.coordinator,{...astra,mixed:false})
-  await send('coordinator',{...astra,effort:'medium',mixed:true})
-  assert.deepEqual([b.coordinatorThread,other.coordinatorThread],['first','second'])
+  assert.deepEqual(route(mine),opus)
+  assert.deepEqual(mine.coordinator,{...astra,mixed:false})
+  // Any change to the effective team ends only this project's coordinator thread.
+  assert.deepEqual([b.coordinatorThread,other.coordinatorThread],[null,'second'])
+  b.coordinatorThread='first'
+  await send('workerModel',{profile:'',...opus})
+  assert.equal(b.coordinatorThread,'first','an unchanged team keeps its thread')
   await send('coordinator',{...sonnet,mixed:true})
-  assert.deepEqual([b.coordinatorThread,other.coordinatorThread],[null,null])
+  assert.deepEqual([b.coordinatorThread,other.coordinatorThread],[null,'second'])
   await send('profile',{name:'Coordinator',prompt:'Updated prompt',scope:'',minutes:0,...astra})
-  const profile=db.profiles.find(p=>p.role==='Coordinator')!
+  const profile=mine.profiles.find(p=>p.role==='Coordinator')!
   assert.equal(profile.prompt,'Updated prompt')
   assert.deepEqual(route(profile),sonnet)
-  assert.deepEqual(db.coordinator,{...sonnet,mixed:true})
+  assert.deepEqual(mine.coordinator,{...sonnet,mixed:true})
+  await send('profile',{name:'Docs',role:'Researcher',prompt:'Write docs',scope:'',minutes:0})
+  assert.ok(mine.profiles.some(p=>p.name==='Docs'))
   await send('settings',astra)
-  assert.deepEqual(route(db),astra)
+  assert.deepEqual(route(mine),astra)
+  assert.deepEqual(theirs,untouched)
+  assert.deepEqual(globals(db),before,'global settings are never changed by project configuration')
   b.coordinatorThread='old-codex-session'
   await send('chat',{text:'plan'})
   assert.deepEqual(route(jobs[0].options),sonnet)
   assert.equal(jobs[0].options.threadId,undefined)
-  await assert.rejects(send('coordinator',{...astra,mixed:false}),/finish/)
+  assert.match(jobs[0].options.prompt,/Updated prompt/)
+  assert.match(jobs[0].options.prompt,/Docs \(Researcher\)/)
+  // Switching during coordinator work is allowed. The running plan keeps its snapshot.
+  await send('coordinator',{...astra,mixed:false})
   jobs[0].complete(proposal())
   await setImmediate()
-  await send('coordinator',{...astra,mixed:false})
-  assert.equal(b.coordinatorThread,null)
+  assert.deepEqual(mine.coordinator,{...astra,mixed:false})
 })
 
 test('unsupported model pairs, partial resets and unauthorized profile targets fail closed', async t => {
   const {db,b,jobs,send,add} = fixture(t)
-  const before = structuredClone(db.profiles)
+  const team = teamFor(db,b)
+  const before = structuredClone(team), saved = globals(db)
   for(const pair of [{...sonnet,model:'unknown'},{...opus,effort:'unsupported'},{model:'',effort:'high'},{model:opus.model,effort:''}]){
     await assert.rejects(send('coordinator',{...pair,mixed:true}),/Unsupported/)
     for(const profile of ['', 'Researcher'])await assert.rejects(send('workerModel',{profile,...pair}),/Unsupported/)
@@ -346,9 +363,11 @@ test('unsupported model pairs, partial resets and unauthorized profile targets f
   await assert.rejects(send('workerModel',{profile:'',model:'',effort:''}),/Unsupported/)
   for(const profile of ['Coordinator','missing'])await assert.rejects(send('workerModel',{profile,...opus}),/worker profile/)
   await assert.rejects(send('coordinator',{...sonnet,mixed:'yes'}),/mixed/)
-  assert.deepEqual(db.profiles,before)
-  assert.deepEqual(route(db),astra)
-  assert.deepEqual(db.coordinator,{...astra,mixed:false})
+  assert.deepEqual(team,before)
+  assert.equal(b.team,team)
+  assert.deepEqual(globals(db),saved)
+  assert.deepEqual(route(team),astra)
+  assert.deepEqual(team.coordinator,{...astra,mixed:false})
   const id=await add('stale route')
   Object.assign(b.tasks[0],{...sonnet,effort:'unsupported'})
   await assert.rejects(send('deploy',{id,profile:'Researcher'}),/Unsupported/)
@@ -387,7 +406,7 @@ test('mixed plans route new steps independently and pinned workers win at planni
   await send('workerModel',{profile:'Researcher',...sonnet})
   await deploy(audit,sonnet)
   await send('workerModel',{profile:'Researcher',model:'',effort:''})
-  assert.deepEqual(route(db.profiles.find(p=>p.name==='Researcher')),{model:'',effort:''})
+  assert.deepEqual(route(teamFor(db,b).profiles.find(p=>p.name==='Researcher')),{model:'',effort:''})
   await deploy(standard,astra)
 })
 
@@ -404,4 +423,135 @@ test('disabled mixed routing ignores suggestions, enabled routing rejects invali
   const task=createPlan(db,b,proposal(step),choices).added[0]
   await send('assign',{id:task.id,profile:'Architect'})
   assert.ok(!task.model&&!task.effort)
+})
+
+const fable = {model:'claude-fable',effort:'xhigh'}
+
+test('each project dispatches with its own team and new projects start from Default', async t => {
+  const {c,db,b,jobs,send,add} = fixture(t)
+  const other:any = project('other',process.cwd())
+  db.boards.push(other)
+  await send('preset',{action:'apply',presetId:'ui-design'})
+  const mine = teamFor(db,b)
+  assert.equal(mine.name,'UI & design')
+  const id = await add('inspect')
+  const remoteId = (await c.handle({board:'other',op:'add',title:'inspect',profile:'Researcher'}) as any).id
+  await send('deploy',{id,profile:'Researcher'})
+  await c.handle({board:'other',op:'deploy',id:remoteId,profile:'Researcher'})
+  assert.deepEqual(route(jobs[0].options),opus)
+  assert.match(jobs[0].options.prompt,/UI & design focus/)
+  assert.deepEqual(route(jobs[1].options),astra)
+  assert.doesNotMatch(jobs[1].options.prompt,/UI & design focus/)
+  assert.deepEqual(teamFor(db,other),db.presets[0])
+  assert.notEqual(teamFor(db,other),db.presets[0])
+  assert.notEqual(teamFor(db,other).profiles,mine.profiles)
+})
+
+test('a running job, its retry and its runtime limit keep the original team after a switch', async t => {
+  const {c,db,b,jobs,send,add} = fixture(t)
+  db.backend = 'cli'
+  b.retries = 1
+  Object.assign(teamFor(db,b).profiles.find(p=>p.name==='Researcher'),{prompt:'Original researcher focus',minutes:5})
+  await add('inspect')
+  await send('queue')
+  assert.deepEqual(route(jobs[0].options),astra)
+  assert.match(jobs[0].options.prompt,/Original researcher focus/)
+  // Switch the project to another team while the job is running, then edit the new team's Researcher.
+  await send('preset',{action:'apply',presetId:'ui-design'})
+  await send('profile',{name:'Researcher',role:'Researcher',prompt:'Swapped focus',scope:'',model:'',effort:'',minutes:600})
+  const swapped = teamFor(db,b)
+  assert.equal(swapped.name,'UI & design')
+  assert.deepEqual(route(swapped),opus)
+  assert.equal(swapped.profiles.find(p=>p.name==='Researcher').minutes,600)
+  jobs[0].emit({type:'thread',text:'session'})
+  jobs[0].fail('temporary connection failure')
+  await setImmediate()
+  assert.equal(b.tasks[0].status,'Retrying')
+  b.tasks[0].retryAt = Date.now()-1
+  c.monitor()
+  assert.equal(jobs.length,2)
+  assert.deepEqual(route(jobs[1].options),astra)
+  assert.equal(jobs[1].options.threadId,'session')
+  assert.match(jobs[1].options.prompt,/Original researcher focus/)
+  assert.doesNotMatch(jobs[1].options.prompt,/Swapped focus/)
+  // The original five minute limit applies, not the new team's 600 minutes.
+  b.runs[0].time -= 60_000 * 6
+  c.monitor()
+  await setImmediate()
+  assert.match(b.runs[0].result,/Runtime limit/)
+  const next = await add('fresh')
+  await send('deploy',{id:next,profile:'Researcher'})
+  assert.deepEqual(route(jobs.at(-1)!.options),opus)
+  assert.match(jobs.at(-1)!.options.prompt,/Swapped focus/)
+  assert.doesNotMatch(jobs.at(-1)!.options.prompt,/Original researcher focus/)
+})
+
+test('a running coordinator plans with its original team, Fable routes in Mixed and threads never cross teams', async t => {
+  const {db,b,jobs,send} = fixture(t)
+  await send('coordinator',{...astra,mixed:true})
+  await send('chat',{text:'plan'})
+  assert.match(jobs[0].options.prompt,/Mixed routing is enabled/)
+  assert.match(jobs[0].options.prompt,/"claude-fable","levels":\["low","medium","high","xhigh","max"\]/)
+  jobs[0].emit({type:'thread',text:'mixed-thread'})
+  await send('preset',{action:'reset'})
+  assert.equal(teamFor(db,b).coordinator.mixed,false)
+  jobs[0].complete(proposal({title:'draft',profile:'Researcher',...fable}))
+  await setImmediate()
+  assert.deepEqual(route(b.tasks[0]),fable,'the plan follows the Mixed team it started with')
+  assert.equal(b.coordinatorThread,'mixed-thread')
+  await send('chat',{text:'next'})
+  assert.equal(jobs[1].options.threadId,undefined,'a thread from another team is never resumed')
+  assert.doesNotMatch(jobs[1].options.prompt,/Mixed routing is enabled/)
+  jobs[1].emit({type:'thread',text:'default-thread'})
+  jobs[1].complete(proposal())
+  await setImmediate()
+  await send('chat',{text:'again'})
+  assert.equal(jobs[2].options.threadId,'default-thread')
+  jobs[2].complete(proposal())
+  await setImmediate()
+  await send('deploy',{id:b.tasks[0].id,profile:'Researcher'})
+  const worker = jobs.at(-1)!.options
+  assert.deepEqual(route(worker),fable)
+  assert.equal(worker.write,false)
+  assert.equal(worker.coordinator,false)
+  assert.match(worker.prompt,/Use only permitted project file tools/)
+})
+
+test('Mixed plans reject unadvertised Fable efforts atomically and pinned workers still win', async t => {
+  const {db,b,send,choices} = fixture(t)
+  await send('coordinator',{...astra,mixed:true})
+  for(const effort of ['low','medium','high','xhigh','max']){
+    const {added}=createPlan(db,b,proposal({title:'fable '+effort,profile:'Researcher',model:'claude-fable',effort}),choices)
+    assert.deepEqual(route(added[0]),{model:'claude-fable',effort})
+  }
+  const count=b.tasks.length
+  assert.throws(()=>createPlan(db,b,proposal({title:'bad',profile:'Researcher',model:'claude-fable',effort:'ultra'}),choices),/Unsupported model or effort/)
+  assert.equal(b.tasks.length,count)
+  await send('workerModel',{profile:'Researcher',...opus})
+  const {added}=createPlan(db,b,proposal({title:'pinned',profile:'Researcher',...fable}),choices)
+  assert.ok(!added[0].model&&!added[0].effort)
+})
+
+test('team presets are owner-only, flushed when they succeed and persist through reload', async t => {
+  const {c,db,b,send,counter} = fixture(t)
+  await assert.rejects(c.handle({board:b.name,op:'preset',action:'reset'},true),/This PC/)
+  const flushed = counter.flushes
+  const {preset} = await send('preset',{action:'save',name:'Mine'})
+  assert.equal(counter.flushes,flushed+1)
+  assert.equal(db.presets.at(-1).id,preset.id)
+  await assert.rejects(send('preset',{action:'delete',presetId:'default'}),/Built-in/)
+  await assert.rejects(send('preset',{action:'explode'}),/Unsupported team action/)
+  assert.equal(counter.flushes,flushed+1,'rejected actions are not flushed')
+  await send('preset',{action:'rename',presetId:preset.id,name:'Ours'})
+  assert.equal(db.presets.at(-1).name,'Ours')
+  await send('preset',{action:'apply',presetId:'maximum-quality'})
+  const team = teamFor(db,b)
+  assert.deepEqual(team.coordinator,{model:'claude-fable',effort:'max',mixed:true})
+  assert.ok(team.profiles.filter(p=>p.role==='Builder').every(p=>!p.model&&!p.effort))
+  await send('preset',{action:'delete',presetId:preset.id})
+  assert.equal(counter.flushes,flushed+4)
+  const reloaded = migrate(JSON.parse(JSON.stringify(db)),process.cwd())
+  assert.deepEqual(reloaded.presets,db.presets)
+  assert.deepEqual(reloaded.boards[0].team,team)
+  assert.notEqual(reloaded.boards[0].team.profiles,reloaded.presets[8].profiles)
 })

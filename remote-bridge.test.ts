@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 import {remoteRequest} from './remote-bridge.mjs'
 import {controller} from './control.ts'
 import {project,makeTask} from './core.ts'
+import {teamFor} from './team-presets.ts'
 
 const board='Kugelbrause'
 const root='C:\\AIProjects\\Kugelbrause'
@@ -56,11 +57,61 @@ test('owner model controls accept only advertised pairs and preserve verificatio
   assert.deepEqual(await send({...worker,model:'',effort:''}),{ok:true})
   assert.deepEqual(await send({...worker,profile:''}),{ok:true})
   assert.equal((await send({op:'dashboard'})).dashboard.profiles[1].model,'')
-  assert.equal(store.db.model,worker.model)
+  // Remote model controls change only the selected project's team, never the global settings.
+  assert.equal(teamFor(store.db,b).model,worker.model)
+  assert.equal((await send({op:'dashboard'})).dashboard.model,worker.model)
+  assert.equal(store.db.model,'fixture')
+  assert.equal(teamFor(store.db,store.db.boards[2]).model,'fixture')
   assert.equal(b.mode,'verified')
   assert.equal(b.check,'private-command')
   b.mode='manual'
   assert.deepEqual(await send(plan),{error:'verification'})
+ }finally{engine.shutdown()}
+})
+
+test('remote clients cannot manage team presets and see only a safe label and effective routing',async()=>{
+ const {b,store,calls,send}=fixture()
+ for(const action of ['apply','reset','save','rename','delete','import']){
+  assert.deepEqual(await send({op:'preset',board,action,presetId:'economy',name:'Mine',team:{name:'x'},confirm:true}),{error:'invalid'})
+ }
+ assert.deepEqual(calls,[])
+ const second=store.db.boards[2]
+ second.root='C:\\AIProjects\\AgentDashboard'
+ const team=teamFor(store.db,b)
+ Object.assign(team,{name:'Private C:\\Users\\owner\\team',model:'claude-fable',effort:'max'})
+ team.coordinator={model:'claude-fable',effort:'high',mixed:true}
+ Object.assign(team.profiles[1],{prompt:'private-team-prompt',scope:'private-scope',enforce:true,minutes:7,apiKey:'private-key'})
+ ;(store.db as any).presets.push({id:'custom-private',name:'private-preset',builtin:false,model:'private-model',effort:'low',
+  coordinator:{model:'private-model',effort:'low',mixed:false},profiles:[]})
+ Object.assign(teamFor(store.db,second),{name:'Second team label'})
+ const {dashboard}=await send({op:'dashboard'})
+ assert.equal(dashboard.team,'Private [path]')
+ assert.deepEqual([dashboard.model,dashboard.effort],['claude-fable','max'])
+ assert.deepEqual(dashboard.coordinator,{model:'claude-fable',effort:'high',mixed:true})
+ assert.deepEqual(dashboard.profiles[1],{name:'Developer',role:'Builder',model:'',effort:''})
+ assert.equal('presets' in dashboard,false)
+ const text=JSON.stringify(dashboard)
+ assert.doesNotMatch(text,/private-|custom-private|Users|owner|Second team label/)
+ const {state}=await send({op:'state'})
+ assert.equal(state.team,'Private [path]')
+ assert.deepEqual([state.model,state.effort],['claude-fable','max'])
+ assert.deepEqual(state.profiles,['Developer'])
+ assert.doesNotMatch(JSON.stringify(state),/private-|custom-private|Users|Second team label/)
+ const other=(await send({op:'dashboard',board:second.name})).dashboard
+ assert.equal(other.team,'Second team label')
+ assert.deepEqual([other.model,other.coordinator.mixed],['fixture',false])
+ assert.deepEqual(calls,[])
+})
+
+test('the real controller refuses remote preset management',async()=>{
+ const {b,store}=fixture()
+ const choices=[{name:'fixture',levels:['low']}]
+ const engine=controller({...store,choices})
+ try{
+  const before=structuredClone(teamFor(store.db,b))
+  await assert.rejects(engine.handle({op:'preset',board,action:'reset'},true),/This PC/)
+  assert.deepEqual(await remoteRequest({...store,choices},engine,{op:'preset',board,action:'reset'}),{error:'invalid'})
+  assert.deepEqual((b as any).team,before)
  }finally{engine.shutdown()}
 })
 

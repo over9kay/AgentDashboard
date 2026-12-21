@@ -7,6 +7,7 @@ import {displayName} from './projects.ts'
 import {activeBoard} from './graph.ts'
 import {validWorkspaceAction} from './orbit-actions.js'
 import {validAction} from './verification.ts'
+import {teamFor} from './team-presets.ts'
 
 const endpoint='wss://stats.liquidbrain.games/orbit/device'
 const projects=new Map([
@@ -21,6 +22,9 @@ const paired=b=>{
  return !!expected&&resolve(b.root).toLowerCase()===resolve(expected).toLowerCase()
 }
 const canRun=b=>b.mode==='verified'&&!!b.check?.trim()
+// Remote clients see only the active team label and the effective routing metadata they need.
+// The preset library, prompts, scopes, enforcement and timeouts stay on This PC.
+const teamLabel=team=>clean(team?.name,60).trim()||'Custom team'
 
 const num=value=>Number.isFinite(value)?value:0
 const shortHash=value=>typeof value==='string'&&/^[a-f0-9]{7,64}$/i.test(value)?value.slice(0,12):''
@@ -59,8 +63,9 @@ function dashboard(store,allowed,selected){
  const {db}=store
  const s=JSON.parse(store.payload()).resources
  const sample=p=>({at:num(p.at),cpu:Number.isFinite(p.cpu)?p.cpu:null,gpu:Number.isFinite(p.gpu)?p.gpu:null,ram:num(p.ram)})
- const model=clean(db.model),effort=clean(db.effort)
- const profiles=db.profiles.slice(0,64).map(p=>({name:clean(p.name),role:identifier(p.role),model:clean(p.model),effort:clean(p.effort)}))
+ const team=teamFor(db,selected)
+ const model=clean(team.model),effort=clean(team.effort)
+ const profiles=team.profiles.slice(0,64).map(p=>({name:clean(p.name),role:identifier(p.role),model:clean(p.model),effort:clean(p.effort)}))
  const boards=allowed.map(b=>{
   const board={name:b.name,canRun:canRun(b),root:'',memory:'',memoryLog:[],mode:identifier(b.mode),paused:!!b.paused,
    slots:num(b.slots),feedSince:num(b.feedSince),used:num(b.used),budget:num(b.budget),parallel:!!b.parallel,tasks:[],events:[],chat:[],auto:[],
@@ -123,11 +128,11 @@ function dashboard(store,allowed,selected){
  const models=(store.choices||[{name:model,levels:[effort]}]).slice(0,64)
   .map(m=>({name:identifier(m.name),levels:m.levels.slice(0,12).map(identifier).filter(Boolean)}))
   .filter(m=>m.name&&m.levels.length)
- const coordinator={model:identifier(db.coordinator?.model)||model,effort:identifier(db.coordinator?.effort)||effort,mixed:db.coordinator?.mixed===true}
+ const coordinator={model:identifier(team.coordinator?.model)||model,effort:identifier(team.coordinator?.effort)||effort,mixed:team.coordinator?.mixed===true}
  const imports=(db.imports||[]).slice(0,8).map(job=>({
   id:identifier(job.id),name:clip(job.name,80),status:identifier(job.status),error:clean(job.error,360)
  }))
- return {board:selected.name,boards,profiles,model,effort,models,coordinator,imports,slots:num(db.slots),
+ return {board:selected.name,boards,team:teamLabel(team),profiles,model,effort,models,coordinator,imports,slots:num(db.slots),
   resources:{...sample(s),total:num(s.total),history:s.history.slice(-31).map(sample)}}
 }
 
@@ -144,11 +149,14 @@ export async function remoteRequest(store,engine,msg){
  const b=(op==='state'||op==='dashboard')&&!board?allowed[0]:allowed.find(a=>a.name===board)
  if(!b)return {error:'project'}
  if(op==='dashboard')return {dashboard:dashboard(store,allowed,b)}
- const profiles=db.profiles.filter(p=>p.role!=='Coordinator').map(p=>p.name)
+ // Team presets are managed only on This PC. Never forward any part of such a request.
+ if(op==='preset')return {error:'invalid'}
+ const team=teamFor(db,b)
+ const profiles=team.profiles.filter(p=>p.role!=='Coordinator').map(p=>p.name)
  if(op==='state'){
   const {total,history}=JSON.parse(store.payload()).resources
-  return {state:{boards:allowed.map(a=>a.name),board:b.name,profiles,mode:b.mode,paused:b.paused,
-   model:db.model,effort:db.effort,resources:{total,history:history.map(({at,cpu,gpu,ram})=>({at,cpu,gpu,ram}))},
+  return {state:{boards:allowed.map(a=>a.name),board:b.name,profiles,mode:b.mode,paused:b.paused,team:teamLabel(team),
+   model:clean(team.model),effort:clean(team.effort),resources:{total,history:history.map(({at,cpu,gpu,ram})=>({at,cpu,gpu,ram}))},
    tasks:b.tasks.filter(t=>!t.archivedAt).map(t=>({id:t.id,title:clip(t.title,240),detail:clip(t.detail,320),status:t.status,profile:t.profile,depends:t.depends})),
    runs:b.runs.filter((r,i)=>r.live||i<24).map(r=>({id:r.id,task:r.task,profile:r.profile,status:r.status,live:!!r.live,phase:clip(r.phase,140)})),
    chat:b.chat.slice(-12).map(m=>({who:m.who,text:clip(m.text,2400)}))}}

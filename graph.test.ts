@@ -4,7 +4,7 @@ import {tmpdir} from 'node:os'
 import path from 'node:path'
 import test from 'node:test'
 import {setImmediate,setTimeout} from 'node:timers/promises'
-import {blockedBy,migrate,project,readyTask} from './core.ts'
+import {blockedBy,migrate,project,readyTask,teamOf} from './core.ts'
 import {activeBoard,graphAction,runnable} from './graph.ts'
 import {validWorkspaceAction} from './orbit-actions.js'
 import {controller} from './control.ts'
@@ -188,11 +188,31 @@ test('custom templates are reusable snapshots and built-ins have ordered, typed 
     assert.equal(node(child).detail,'Initial context')
     assert.equal(node(child).parent,root)
   }
-  db.profiles=db.profiles.filter(p=>p.name!=='Researcher')
+  // Templates are validated against this project's team, not the global settings.
+  db.profiles=[]
+  act('applyTemplate',{id:'bug'})
+  b.team.profiles=b.team.profiles.filter(p=>p.name!=='Researcher')
   reject('applyTemplate',{id},/profiles/)
   act('removeTemplate',{id})
   assert(!act('templates').items.some(t=>t.id===id))
-  assert.equal(b.tasks.length,10)
+  assert.equal(b.tasks.length,13)
+})
+
+test('graph edits use the project team and the owner projection omits internal team records',()=>{
+  const {b,db,act,reject}=fixture()
+  const other:any=project('Other','in-memory')
+  db.boards.push(other)
+  teamOf(db,b).profiles.push({name:'Writer',role:'Builder',prompt:'Write',model:'',effort:'',scope:'',minutes:0})
+  const {id}=act('save',{kind:'task',title:'Docs',profile:'Writer'})
+  assert.equal(b.tasks.find(t=>t.id===id).profile,'Writer')
+  assert.throws(()=>graphAction(db,other,{op:'graph',board:other.name,action:'save',kind:'task',title:'Docs',profile:'Writer'},{flush(){},log(){}}),/worker profile/)
+  b.team.profiles=b.team.profiles.filter(p=>p.name!=='Writer')
+  reject('save',{kind:'task',title:'Again',profile:'Writer'},/worker profile/)
+  Object.assign(b,{snapshots:{key:{model:'private'}},threadTeams:[['thread','key']]})
+  const view=activeBoard(b)
+  assert.equal(view.snapshots,undefined)
+  assert.equal(view.threadTeams,undefined)
+  assert.deepEqual(view.team,b.team)
 })
 
 test('active projection hides archived references, templates and stale coordinates without editing history',()=>{
