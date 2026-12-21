@@ -269,7 +269,8 @@ async function taskChecks() {
   await page.getByLabel('Filter by agent, step or path').clear()
   await view('tasks')
   await page.getByPlaceholder('Filter by title or agent').fill('')
-  await act('move',()=>cards.first().dragTo(cards.last()))
+  await cards.nth(1).filter({hasText:'Design'}).waitFor()
+  await act('move',()=>cards.first().dragTo(cards.nth(1),{steps:8}))
   await cards.first().filter({hasText:'Design'}).waitFor()
   await click('Design')
   await act('done',()=>click('Mark done'))
@@ -333,7 +334,7 @@ async function tutorialChecks(mobile) {
   assert.equal(await picker.isVisible(),mobile)
   const topics=await picker.locator('option').allTextContents()
   const areas=['Add a project','Map & dependencies','Roles & assignment','Models & effort','Tests & setup',
-    'First tests','Run the plan','Review & merge','Trace & recovery','Git & sync','Budget & history','Studio & the PC','Troubleshooting']
+    'First tests','Run the plan','Review & merge','Trace & recovery','Activity','Git & sync','Budget & history','Studio & the PC','Connections','Troubleshooting']
   for(const name of areas) {
     const index=topics.findIndex(text=>text.endsWith('. '+name))
     assert(index>=0,name)
@@ -348,9 +349,15 @@ async function tutorialChecks(mobile) {
     if(name==='Tests & setup')assert.match(await guide.innerText(),/public npm or Python/)
     if(name==='First tests')assert.match(await guide.innerText(),/Ask coordinator/)
     if(name==='Budget & history')assert(await guide.locator('figure svg').isVisible())
+    if(name==='Activity')assert.match(await guide.innerText(),/60 seconds/)
+    if(name==='Connections')assert.match(await guide.innerText(),/Approve once/)
   }
   await guide.locator('#tutorial-previous').click()
+  assert.match(await guide.locator('#tutorial-title').innerText(),/chat to use Nexus/)
+  await guide.locator('#tutorial-previous').click()
   assert.match(await guide.locator('#tutorial-title').innerText(),/owner dashboard/)
+  await guide.locator('#tutorial-next').click()
+  assert.match(await guide.locator('#tutorial-title').innerText(),/chat to use Nexus/)
   await guide.locator('#tutorial-next').click()
   assert.equal(await guide.locator('#tutorial-next').innerText(),'Done')
   await guide.locator('#tutorial-next').click()
