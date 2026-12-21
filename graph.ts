@@ -1,5 +1,5 @@
 import {randomUUID} from 'node:crypto'
-import {editTask,makeTask,requireThat as check,validateGraph,blockedBy} from './core.ts'
+import {editTask,makeTask,requireThat as check,validateGraph,blockedBy,teamOf} from './core.ts'
 import {validWorkspaceAction} from './orbit-actions.js'
 
 const mapControls=new Set(['coordinator','chat','create','agents'])
@@ -7,7 +7,8 @@ const mapControls=new Set(['coordinator','chat','create','agents'])
 // Payloads contain only active work. Archive queries page through the full
 // local records, including completed prerequisites and coordinator sessions.
 export function activeBoard(board:any){
- const {sessions,templates,fileHistory,...b}=board
+ // Run snapshots and coordinator thread bindings are internal execution records.
+ const {sessions,templates,fileHistory,snapshots,threadTeams,...b}=board
  const hidden=new Set(b.tasks.filter(t=>t.archivedAt).map(t=>t.id))
  const live=new Set(b.tasks.filter(t=>!t.archivedAt).map(t=>t.id))
  b.tasks=b.tasks.filter(t=>live.has(t.id)).map(t=>({...t,
@@ -56,7 +57,9 @@ export function graphAction(db:any,b:any,d:any,store:any,remote=false){
  const templates=[...library,...(b.templates||[])]
  if(a==='templates')return {items:templates.map(({id,name,nodes})=>({id,name,count:nodes.length,custom:!library.some(t=>t.id===id),titles:nodes.map(n=>n.title.slice(0,120))}))}
  const tasks=b.tasks.map(t=>({...t,depends:[...t.depends]}))
- const graph={tasks},map=new Map<string,any>(tasks.filter(t=>!t.archivedAt).map(t=>[t.id,t]))
+ // Graph generation validates profiles against this project's effective team.
+ const team=teamOf(db,b)
+ const graph={tasks,team},map=new Map<string,any>(tasks.filter(t=>!t.archivedAt).map(t=>[t.id,t]))
  const get=(id:string)=>{const t=map.get(id);check(t,'Node unavailable');return t}
  const free=(t:any)=>{
   check(!b.auto.includes(t.id)&&!b.runs.some(r=>r.task===t.id&&(r.live||r.status==='Awaiting approval'))&&!['Running','Retrying','Awaiting approval'].includes(t.status),'Wait for this step to finish')
@@ -105,7 +108,7 @@ export function graphAction(db:any,b:any,d:any,store:any,remote=false){
   }
   case 'duplicate':case 'applyTemplate':{
    const src=a==='duplicate'?ids.map(get):templates.find(t=>t.id===id)?.nodes
-   check(src?.length&&src.every(t=>db.profiles.some(p=>p.name===t.profile&&p.role!=='Coordinator')),'Check the template and its worker profiles')
+   check(src?.length&&src.every(t=>team.profiles.some(p=>p.name===t.profile&&p.role!=='Coordinator')),'Check the template and its worker profiles')
    const created=copyNodes(src)
    created.forEach((t,i)=>{
     const point=d.positions?.[src[i].id]
