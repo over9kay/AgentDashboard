@@ -27,12 +27,15 @@ export default function Resources(){
  const {db,b,send,setView,openRun}=useOrbit()
  const s=db.resources
  const done=b.runs.filter(r=>r.finished)
+ const merges=b.runs.filter(r=>r.role==='Builder'&&r.merge?.trim())
+ const verified=merges.filter(r=>r.mode==='verified'&&r.checkStatus==='passed'&&r.reviewStatus==='passed')
  const active=db.boards.flatMap(b=>b.runs).filter(r=>r.live&&!r.parentRun)
  const metrics=[
  ['Global slots',active.length+' / '+db.slots,'Includes active integrations'],
  ['Project tokens',fmt(b.used),b.budget?'of '+fmt(b.budget)+' since reset':'No quota configured'],
  ['Host CPU',s.cpu+'%','System-wide sample'],
  ['Host RAM',gib(s.ram),'of '+gib(s.total)],
+ ['Verified merges',merges.length?verified.length+' / '+merges.length:'No merges','Project Builder merges'],
  ['Mean duration',done.length?fmt(done.reduce((n,r)=>n+r.finished-r.time,0)/done.length/1000)+' s':'—','Completed attempts']]
  return <><Heading caption="Live machine metrics and token counts reported by Codex. Project limits pause new work, so active turns may exceed the threshold.">Resources</Heading>
  <div className="metrics">{metrics.map(([label,value,note])=><div key={label} className="panel"><small>{label}</small><h2>{value}</h2><small>{note}</small></div>)}</div>
