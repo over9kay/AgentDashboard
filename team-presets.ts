@@ -97,7 +97,9 @@ function derive(base:any,s:Scheme){
   coordinator:{model:s.coordinator[0],effort:s.coordinator[1],mixed:s.mixed},profiles:list}
 }
 
-export function ensureTeams(db:any){
+// Computes the repaired library without changing db. commit() stores it, so callers can
+// validate a request against the library first and leave db untouched when it is rejected.
+function library(db:any){
  requireThat(isObject(db),'Invalid settings')
  const saved=Array.isArray(db.presets)?db.presets:[]
  // Default is captured once. A persisted Default is never regenerated from later settings.
@@ -106,16 +108,22 @@ export function ensureTeams(db:any){
   const fresh=derive(base,s),old=saved.find(p=>isObject(p)&&p.id===s.id)
   return freeze(old&&isDeepStrictEqual(old,fresh)?old:fresh)
  })
- const ids=new Set<string>(),custom=[]
+ const ids=new Set<string>(),custom:any[]=[]
  for(const p of saved){
   if(!isObject(p)||typeof p.id!=='string'||!p.id||BUILTIN_IDS.has(p.id)||ids.has(p.id))continue
   ids.add(p.id)
-  if(p.builtin!==false)p.builtin=false
   custom.push(p)
  }
- const next=[base,...builtins,...custom]
- if(!(Array.isArray(db.presets)&&db.presets.length===next.length&&next.every((p,i)=>db.presets[i]===p)))db.presets=next
- return db.presets
+ const list=[base,...builtins,...custom]
+ const commit=()=>{
+  for(const p of custom)if(p.builtin!==false)p.builtin=false
+  if(!(Array.isArray(db.presets)&&db.presets.length===list.length&&list.every((p,i)=>db.presets[i]===p)))db.presets=list
+  return db.presets as any[]
+ }
+ return {list,commit}
+}
+export function ensureTeams(db:any){
+ return library(db).commit()
 }
 
 function collect(value:any,into:Set<any>){
@@ -132,13 +140,17 @@ function shares(value:any,objects:Set<any>):boolean{
 function usable(team:any){
  return isObject(team)&&Array.isArray(team.profiles)&&isObject(team.coordinator)
 }
-export function teamFor(db:any,b:any){
- const presets=ensureTeams(db)
+// Returns the board's effective working team without storing it.
+function working(presets:any[],b:any){
  requireThat(isObject(b),'Choose a project')
- if(!usable(b.team))b.team=structuredClone(presets[0])
+ if(!usable(b.team))return structuredClone(presets[0])
  // Repair a working copy that aliases preset data so edits can never leak into a preset.
- else if(shares(b.team,collect(presets,new Set())))b.team=structuredClone(b.team)
- return b.team
+ return shares(b.team,collect(presets,new Set()))?structuredClone(b.team):b.team
+}
+export function teamFor(db:any,b:any){
+ const team=working(ensureTeams(db),b)
+ if(b.team!==team)b.team=team
+ return team
 }
 
 function route(choices:any[],model:any,effort:any,label:string){
@@ -181,23 +193,30 @@ function sanitizeTeam(raw:any,choices:any[]){
  for(const [name,role] of REQUIRED)requireThat(list.some(p=>p.name===name&&p.role===role),'The team needs a '+name+' profile with the '+role+' role')
  return {model,effort,coordinator:{model:cm,effort:ce,mixed:c.mixed},profiles:list}
 }
+// Lists enforced profiles that would be dropped, stop enforcing or gain paths outside their old scope.
 function weakened(before:any,after:any){
- const names=[]
+ const names:string[]=[]
+ const next=(Array.isArray(after?.profiles)?after.profiles:[]).filter(isObject)
  for(const p of Array.isArray(before?.profiles)?before.profiles:[]){
   if(!isObject(p)||p.enforce!==true)continue
-  const q=after.profiles.find(a=>a.name.toLowerCase()===text(p.name).trim().toLowerCase())
-  if(!q)continue
-  const allowed=scopePaths(p.scope)
-  if(!q.enforce||!scopePaths(q.scope).every(x=>allowed.some(o=>x===o||x.startsWith(o+'/'))))names.push(q.name)
+  const name=text(p.name).trim()
+  const q=next.find(a=>text(a.name).trim().toLowerCase()===name.toLowerCase())
+  const allowed=scopePaths(p.scope),paths=q?scopePaths(q.scope):[]
+  if(!q||q.enforce!==true||!paths.length||!paths.every(x=>allowed.some(o=>x===o||x.startsWith(o+'/'))))
+   names.push(name||'an unnamed profile')
  }
- return names
+ return [...new Set(names)]
 }
 
+const ACTIONS=['apply','reset','save','rename','delete','import']
 export function presetAction(db:any,b:any,d:any,choices:any[]){
  requireThat(isObject(d),'Invalid team request')
+ requireThat(ACTIONS.includes(d.action),'Unsupported team action')
+ requireThat(d.confirm==null||typeof d.confirm==='boolean','Confirm with true or false')
  requireThat(Array.isArray(choices)&&choices.every(c=>isObject(c)&&typeof c.name==='string'&&Array.isArray(c.levels)),'Model choices are unavailable')
- const presets=ensureTeams(db)
- const current=teamFor(db,b)
+ // Nothing is stored until a branch has validated completely and calls commit().
+ const {list:presets,commit}=library(db)
+ const current=working(presets,b)
  const find=(id:any)=>{
   requireThat(typeof id==='string'&&id,'Choose a team preset')
   const p=presets.find(a=>a.id===id)
@@ -211,25 +230,43 @@ export function presetAction(db:any,b:any,d:any,choices:any[]){
  }
  const unique=(name:string,except?:any)=>requireThat(!presets.some(p=>p!==except&&text(p.name).trim().toLowerCase()===name.toLowerCase()),
   'A team preset named '+name+' already exists')
+ const capacity=()=>requireThat(presets.filter(p=>!BUILTIN_IDS.has(p.id)).length<MAX_CUSTOM,'Delete a custom team preset first')
+ const freshId=()=>{
+  let id='custom-'+uid()
+  while(presets.some(p=>p.id===id))id='custom-'+uid()
+  return id
+ }
+ // Replacing the working team must not silently drop or loosen an enforced scope.
+ const protect=(next:any)=>{
+  const names=weakened(current,next)
+  requireThat(!names.length||d.confirm===true,'This change would weaken scope protection for '+names.join(', ')+'. Confirm to continue.')
+ }
  // Every branch validates completely before its first mutation.
  switch(d.action){
   case 'apply':{
    const p=find(d.presetId)
-   sanitizeTeam(p,choices)
+   protect(sanitizeTeam(p,choices))
+   commit()
    b.team=structuredClone(p)
    return {team:b.team}
   }
-  case 'reset':
+  case 'reset':{
+   // Reset skips the model check so the original setup can always be restored exactly.
+   protect(presets[0])
+   commit()
    b.team=structuredClone(presets[0])
    return {team:b.team}
+  }
   case 'save':{
    const target=d.presetId==null||d.presetId===''?null:custom(d.presetId)
    const name=d.name==null&&target?target.name:line(d.name,60)
    unique(name,target)
-   if(!target)requireThat(presets.filter(p=>!BUILTIN_IDS.has(p.id)).length<MAX_CUSTOM,'Delete a custom team preset first')
-   const preset={id:target?target.id:'custom-'+uid(),name,builtin:false,...sanitizeTeam(current,choices)}
-   if(target)presets[presets.indexOf(target)]=preset
-   else presets.push(preset)
+   if(!target)capacity()
+   const preset={id:target?target.id:freshId(),name,builtin:false,...sanitizeTeam(current,choices)}
+   const list=commit()
+   if(target)list[list.indexOf(target)]=preset
+   else list.push(preset)
+   if(b.team!==current)b.team=current
    Object.assign(current,{id:preset.id,name,builtin:false})
    return {preset:structuredClone(preset)}
   }
@@ -237,23 +274,28 @@ export function presetAction(db:any,b:any,d:any,choices:any[]){
    const target=custom(d.presetId)
    const name=line(d.name,60)
    unique(name,target)
+   commit()
    target.name=name
    return {preset:structuredClone(target)}
   }
   case 'delete':{
    const target=custom(d.presetId)
-   presets.splice(presets.indexOf(target),1)
+   const list=commit()
+   list.splice(list.indexOf(target),1)
    return {deleted:target.id}
   }
   case 'import':{
+   // Imports and duplicates only add a new custom library entry. Supplied ids and built-in flags
+   // are ignored, and activation needs a separate apply after preview.
    const raw=d.team
    requireThat(isObject(raw),'Choose a team to import')
+   const name=line(raw.name,60)
    const body=sanitizeTeam(raw,choices)
-   const name=raw.name==null?'Imported team':line(raw.name,60)
-   const weaker=weakened(current,body)
-   requireThat(!weaker.length||d.confirm===true,'Import would weaken scope protection for '+weaker.join(', ')+'. Confirm to continue.')
-   b.team={id:'imported',name,builtin:false,...body}
-   return {team:b.team}
+   unique(name)
+   capacity()
+   const preset={id:freshId(),name,builtin:false,...body}
+   commit().push(preset)
+   return {preset:structuredClone(preset)}
   }
   default:
    throw new Error('Unsupported team action')
