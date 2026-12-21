@@ -210,6 +210,30 @@ test('project-only task, change and run records paginate and link to source conv
  assert.throws(()=>fixture().send('detail',{tab:'tasks',id:t.id}),/unavailable/)
 })
 
+test('owner changes search finds an archived merge by status and commit prefix without leaking its report',()=>{
+ const {b,send,add}=fixture()
+ const t=add('Succeeded')
+ const run={id:'run-one',role:'Builder',task:t.id,profile:'Developer',status:'Succeeded',
+  merge:'abcdef12'+'3'.repeat(32),checkStatus:'passed',reviewStatus:'passed',report:'private-local-report'}
+ const tab='changes'
+ assert.equal(send('list',{tab,q:'Merged'},true).total,0)
+ b.runs.push(run)
+ send('archiveTask',{id:t.id})
+ assert.ok(t.archivedAt)
+ for(const q of ['Merged',run.merge.slice(0,7)]){
+  const page=send('list',{tab,q},true)
+  assert.equal(page.total,1)
+  const item=page.items[0]
+  assert.equal(item.id,run.id)
+  const result=send('detail',{tab,id:item.id},true)
+  assert.ok(!JSON.stringify([page,result]).includes(run.report))
+  assert.equal(item.status,'Merged')
+  assert.equal(result.detail.merge,run.merge)
+  assert.equal(result.detail.checks,'passed')
+ }
+ assert.equal(send('list',{tab,q:run.report},true).total,0)
+})
+
 test('owner pages omit paths, local reports, provider IDs and logs even when searching',()=>{
  const {b,send,add}=fixture()
  const secret='private-marker'
