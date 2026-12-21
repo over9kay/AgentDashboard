@@ -1,0 +1,10 @@
+<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Orbit / Agent control</title><link rel="stylesheet" href="/style.css">
+<header><svg width="36" height="36" viewBox="-20 -20 40 40" fill="none" stroke="#75fada" stroke-width="2"><ellipse rx="18" ry="8" transform="rotate(-45)"/><ellipse rx="18" ry="8" transform="rotate(45)"/><circle r="3" fill="#75fada"/></svg><strong>ORBIT</strong><select id="project" aria-label="Project"></select><span class="space"></span><small id="live">Connecting</small><select id="model" title="Model for all new agents"></select><select id="effort" title="Effort for all new agents"></select><button class="primary" data-op="new">+ New task</button></header>
+<main><section><div class="bar"><h2>Mission map</h2><small id="stats"></small><span class="space"></span><button id="queue"></button></div>
+<div id="map"><div id="field"></div></div><div class="bar foot" id="legend"></div></section>
+<aside><div class="bar"><button data-op="home" id="home">Coordinator</button><button data-op="inspect" id="inspect">Task details</button></div><article id="details"></article>
+<form id="chat"><textarea required id="message" rows="3" placeholder="Give the coordinator a goal…"></textarea><div class="row"><small>Plans require your start</small><button class="primary">Send ↗</button></div></form></aside>
+<section><div class="bar"><h2>Execution trace</h2><small>Latest first</small></div><div id="trace"></div></section>
+<section><div class="bar"><h2>Agent runs</h2><small id="count"></small></div><div id="runs"></div></section></main>
+<dialog id="modal"><form id="editor"><h2 id="heading"></h2><input required id="title" placeholder="Task title"><textarea rows="7" id="detail" placeholder="Scope, files and success criteria"></textarea><div class="row"><button type="button" data-op="close">Cancel</button><button class="primary">Save task</button></div></form></dialog>
+<dialog id="report"><div class="row"><h2>Agent report</h2><button data-op="close">Close</button></div><pre id="output"></pre></dialog><div id="toast" hidden></div><script src="/app.js"></script></html>
