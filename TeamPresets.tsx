@@ -27,9 +27,23 @@ const roleLabels:Record<string,string>={Coordinator:'Coordinator',Builder:'Worke
 const roleOrder:Record<string,number>={Coordinator:0,Builder:1,Researcher:2,Reviewer:3}
 const controls=/[\u0000-\u001f\u007f]/
 const multilineControls=/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/
-const secretPattern=/sk-(?:ant-)?[A-Za-z0-9_-]{16,}|gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|AKIA[0-9A-Z]{16}|xox[abprs]-[A-Za-z0-9-]{10,}|AIza[0-9A-Za-z_-]{35}|-----BEGIN [A-Z ]*PRIVATE KEY-----|\b(?:password|passwd|secret|api[_-]?key|access[_-]?token|auth[_-]?token|client[_-]?secret)\s*[:=]\s*['"]?[^\s'"]{8,}/i
+// Known token formats, plus a labelled assignment only when the value looks like a real key:
+// 12 or more key characters that include both letters and digits. Ordinary prose such as
+// "never print the password: ask the user" is not treated as a credential.
+const secretPattern=/sk-(?:ant-)?[A-Za-z0-9_-]{16,}|gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|AKIA[0-9A-Z]{16}|xox[abprs]-[A-Za-z0-9-]{10,}|AIza[0-9A-Za-z_-]{35}|-----BEGIN [A-Z ]*PRIVATE KEY-----|\b(?:password|passwd|secret|api[_-]?key|access[_-]?token|auth[_-]?token|client[_-]?secret)\s*[:=]\s*['"]?(?=[A-Za-z0-9_\-+\/=]*[0-9])(?=[A-Za-z0-9_\-+\/=]*[A-Za-z])[A-Za-z0-9_\-+\/=]{12,}/i
+// Profiles the engine requires in every team. Names are case sensitive.
+const PROTECTED=[{name:'Coordinator',role:'Coordinator'},{name:'Developer',role:'Builder'},{name:'Reviewer',role:'Reviewer'}]
 
 const text=(value:any)=>typeof value==='string'?value:''
+// Scope tokens are separated by commas, semicolons or new lines.
+const scopeParts=(scope:string)=>scope.split(/[,;\r\n]+/).map(s=>s.trim()).filter(Boolean)
+const scopePath=(part:string)=>part.replace(/\\/g,'/').replace(/^(?:\.\/)+/,'').replace(/\/+$/,'').toLowerCase()||'.'
+const scopeKey=(scope:string)=>Array.from(new Set(scopeParts(scope).map(scopePath))).sort().join('\n')
+// True when a path in the new scope is not covered by any path in the old scope.
+function scopeBroadens(before:string,after:string){
+ const old=scopeParts(before).map(scopePath)
+ return scopeParts(after).map(scopePath).some(path=>!old.some(base=>base==='.'||path===base||path.startsWith(base+'/')))
+}
 const route=(model:string,effort:string,fallback='Not set')=>model?modelName(model)+' · '+effortName(model,effort):fallback
 const minutesLabel=(minutes:number)=>minutes?minutes+' min':'Project default'
 const plural=(count:number,word:string)=>count+' '+word+(count===1?'':'s')
@@ -60,7 +74,7 @@ function plainTeam(t:Team):Team{
 // The coordinator profile mirrors the coordinator routing, so only the routing is compared.
 function canonical(t:Team){
  const profiles=t.profiles.map(p=>[p.name.trim().toLowerCase(),p.role,p.prompt.trim(),p.role==='Coordinator'?'':p.model,
-  p.role==='Coordinator'||!p.model?'':p.effort,p.scope.trim(),p.minutes,p.enforce]).sort((a,b)=>String(a[0]).localeCompare(String(b[0])))
+  p.role==='Coordinator'||!p.model?'':p.effort,scopeKey(p.scope),p.minutes,p.enforce]).sort((a,b)=>String(a[0]).localeCompare(String(b[0])))
  return JSON.stringify([t.model,t.effort,t.coordinator.model,t.coordinator.effort,t.coordinator.mixed,profiles])
 }
 function diffTeams(from:Team,to:Team):Change[]{
@@ -81,14 +95,22 @@ function diffTeams(from:Team,to:Team):Change[]{
     sensitive:p.role==='Builder'?p.name+' can write in its isolated worktree.':undefined})
    continue
   }
-  add({key:'role:'+id,area:p.name,label:'Role',before:roleLabels[old.role]||old.role,after:roleLabels[p.role]||p.role,
-   sensitive:p.role==='Builder'&&old.role!=='Builder'?p.name+' gains write access in its isolated worktree.':undefined})
+  if(old.role!==p.role)out.push({key:'role:'+id,area:p.name,label:'Role',before:roleLabels[old.role]||old.role||'None',after:roleLabels[p.role]||p.role||'None',
+   sensitive:p.role==='Builder'?p.name+' gains write access in its isolated worktree.':'The permissions and responsibilities of '+p.name+' change.'})
   if(p.role!=='Coordinator')add({key:'model:'+id,area:p.name,label:'Model override',before:route(old.model,old.effort,'Team default'),after:route(p.model,p.effort,'Team default')})
   add({key:'prompt:'+id,area:p.name,label:'Instructions',before:old.prompt.trim(),after:p.prompt.trim(),long:true})
-  add({key:'scope:'+id,area:p.name,label:'File scope',before:old.scope.trim()||'None',after:p.scope.trim()||'None'})
+  if(scopeKey(old.scope)!==scopeKey(p.scope))out.push({key:'scope:'+id,area:p.name,label:'File scope',before:old.scope.trim()||'None',after:p.scope.trim()||'None',
+   sensitive:old.enforce&&p.enforce?scopeBroadens(old.scope,p.scope)?
+    'The enforced scope of '+p.name+' becomes broader. Merges in more paths will be allowed.':
+    'The enforced scope of '+p.name+' changes. Check that the new paths are intended.':undefined})
   add({key:'enforce:'+id,area:p.name,label:'Scope restriction',before:old.enforce?'Enforced':'Not enforced',after:p.enforce?'Enforced':'Not enforced',
    sensitive:old.enforce&&!p.enforce?'Merges outside the scope of '+p.name+' will no longer be blocked.':undefined})
   add({key:'minutes:'+id,area:p.name,label:'Runtime limit',before:minutesLabel(old.minutes),after:minutesLabel(p.minutes)})
+ }
+ for(const req of PROTECTED){
+  const has=(t:Team)=>t.profiles.some(p=>p.name===req.name&&p.role===req.role)
+  if(!has(to))out.push({key:'protected:'+req.name,area:req.name,label:'Required profile',before:has(from)?roleLabels[req.role]:'Missing',after:'Missing',
+   sensitive:'ORBIT requires a '+req.name+' profile with the '+roleLabels[req.role]+' role. Work that depends on it cannot run.'})
  }
  return out
 }
@@ -160,9 +182,10 @@ function sanitizeTeam(raw:any,choices:Choice[]):{team:Team|null,errors:string[]}
    const pinned=role==='Coordinator'?{model:'',effort:''}:routing(p.model,p.effort,label,true)
    const scope=str(p.scope,label+' file scope',2000,true,true)
    const enforce=flag(p.enforce,label+' scope restriction')
-   const parts=scope.split(/[,;\n]/).map(s=>s.trim()).filter(Boolean)
-   if(parts.some(part=>/^(?:[a-z]:|[\\/~])/i.test(part)||part.split(/[\\/]/).includes('..')))fail(label+' file scope must use project-relative paths.')
-   else if(enforce&&(!parts.length||/[*?:]/.test(scope)))fail(label+' needs explicit project-relative paths to restrict merges.')
+   const parts=scopeParts(scope)
+   if(parts.some(part=>/^(?:[a-z]:|[\\/~])/i.test(part)||part.includes(':')||part.split(/[\\/]/).includes('..')))
+    fail(label+' file scope must use project-relative paths separated by commas, semicolons or new lines.')
+   else if(enforce&&(!parts.length||parts.some(part=>/[*?]/.test(part))))fail(label+' needs explicit project-relative paths to restrict merges.')
    let minutes=0
    if(p.minutes!=null){
     if(Number.isSafeInteger(p.minutes)&&p.minutes>=0&&p.minutes<=1440)minutes=p.minutes
@@ -170,8 +193,13 @@ function sanitizeTeam(raw:any,choices:Choice[]):{team:Team|null,errors:string[]}
    }
    profiles.push({name,role,prompt,...pinned,scope,minutes,enforce})
   }
-  if(profiles.filter(p=>p.role==='Coordinator').length>1)fail('Use at most one Coordinator profile.')
-  if(!profiles.some(p=>p.role&&p.role!=='Coordinator'))fail('Add at least one worker or reviewer profile.')
+  // Mirror the engine: exactly one Coordinator, Developer and Reviewer with fixed roles.
+  for(const req of PROTECTED){
+   const found=profiles.filter(p=>p.name===req.name)
+   if(found.length!==1)fail('Include exactly one profile named “'+req.name+'” (case sensitive).')
+   else if(found[0].role!==req.role)fail(req.name+' must use the '+req.role+' role.')
+  }
+  for(const p of profiles)if(p.role==='Coordinator'&&p.name!=='Coordinator')fail((p.name||'A profile')+' cannot use the Coordinator role. Only the profile named “Coordinator” coordinates.')
  }
  return errors.length?{team:null,errors}:{team:{...workers,coordinator,profiles},errors}
 }
@@ -251,7 +279,7 @@ function ChangeList({changes,empty}:{changes:Change[],empty:string}){
  return <div className="stack tp-gap">
   <p className="tp-note" role="note">{plural(changes.length,'change')}{review?' · '+review+' to review':''}</p>
   <ul className="tp-changes" aria-label="Changes">
-   {changes.map(c=><li key={c.key} data-sensitive={c.sensitive?'true':undefined}>
+   {changes.map((c,i)=><li key={c.key+':'+i} data-sensitive={c.sensitive?'true':undefined}>
     <div className="tp-change-head"><b>{c.area}</b><span>{c.label}</span>{c.sensitive&&<span className="tp-badge" data-tone="modified">Review</span>}</div>
     {c.long?<details><summary>Compare instructions</summary><div className="tp-compare">
      <div><small>Before</small><pre>{c.before||'None'}</pre></div>
@@ -308,8 +336,12 @@ function PresetDialog({pending,team,source,modified,presets,project,busy,close,r
   failure='Could not apply '+target.name+'. The working team was not confirmed as changed.'
   if(same)blocked='This preset is already active without changes.'
   if(routes.length)required.push({key:'claude',label:disclosure+' Allow Claude for '+routes.join(', ')+' in '+project+'.'})
-  if(sensitive.length)required.push({key:'sensitive',label:'I reviewed the '+plural(sensitive.length,'highlighted permission or restriction change')+'.'})
+  if(sensitive.length)required.push({key:'sensitive',label:'I reviewed and accept the '+plural(sensitive.length,'highlighted change')+
+   ' to roles, required profiles, scopes or restrictions for '+project+'.'})
   if(modified)required.push({key:'discard',label:'Replace the unsaved changes in the working team for '+project+'.'})
+  // The engine refuses scope weakening on apply and reset without confirm:true. Submit stays
+  // disabled until every acknowledgement above is checked, so confirm is never sent unacknowledged.
+  if(required.length)payload={...payload,confirm:true}
   body=<>
    <p className="tp-note">Replaces the working team for <b>{project}</b> only. Other projects keep their own teams. Running agents keep their current settings and changes apply to new work.</p>
    <ChangeList changes={changes} empty={'The working team already matches '+target.name+'.'}/>
@@ -569,7 +601,7 @@ export default function TeamPresets(){
 
   {available&&<div className="tp-import stack tp-gap">
    <h3>Import</h3>
-   <small>Only team settings are read: models, efforts, Mixed routing, roles, prompts, overrides, restrictions, scopes and runtimes. Credentials, project paths and other data are discarded. Imports are added as new custom presets.</small>
+   <small>Only team settings are read: models, efforts, Mixed routing, roles, prompts, overrides, restrictions, scopes and runtimes. Credentials, project paths and other data are discarded. Teams need exactly one Coordinator, Developer and Reviewer profile. Imports are added as new custom presets and are not applied.</small>
    <div className="tp-actions">
     <input ref={fileRef} id={fileId} className="tp-sr" type="file" accept=".json,application/json" tabIndex={-1} aria-hidden="true" onChange={readFile}/>
     <button type="button" disabled={libraryDisabled} onClick={()=>fileRef.current?.click()}><Upload/>Import JSON file</button>
