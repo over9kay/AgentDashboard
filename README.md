@@ -1,6 +1,16 @@
-# ORBIT 3.3
+# ORBIT 3.4
 
-A local Windows dashboard for supervising parallel Codex agents. Open [ORBIT](http://127.0.0.1:4782/) or double-click **Start Dashboard.cmd**. On a fresh checkout use Windows x64, Node 26, Git with a configured commit identity, a signed-in Codex installation and Microsoft Edge for tests. Run `npm ci`, `npm run build` and `npm start`. The app uses the Codex account on this computer. Real agent runs consume account quota.
+Use [Studio → ORBIT](https://stats.liquidbrain.games/orbit) as your everyday dashboard. Windows starts the engine in the background when you sign in. The supervisor restarts a crashed engine. The computer must be awake for local work. Cloudflare checks and rollback continue independently.
+
+- **This PC** gives the owner the complete local dashboard inside Studio. Local folders, approvals, logs, project memory, configuration and patches use the loopback connection. Click the ORBIT logo for the Studio menu.
+- **Remote** keeps the existing limited controls. On the paired PC, select **Remote → Connect this PC** and allow the browser's local connection prompt if needed. The connection choice is remembered in this browser.
+- **PC offline** keeps cloud monitoring available. Use **Start ORBIT on this PC** to start the installed engine. You can also double-click **Start Dashboard.cmd** in this folder. Pass `--no-browser` to start silently or `--local` for the [offline interface](http://127.0.0.1:4782/).
+
+On a fresh checkout use Windows x64, Node 26 installed in Program Files, Git with a configured commit identity, a signed-in Codex installation and Microsoft Edge for tests. Run `npm ci`, `npm run build` and `npm start`. The app uses the Codex account on this computer. Real agent runs consume account quota.
+
+On the paired PC run `.\desktop-setup.ps1` from the trusted, fixed installation directory to register the current user's sign-in action and the `orbit-desktop` launch link. Both use a fixed hidden launcher that ignores all URL arguments. Run `.\desktop-setup.ps1 -Uninstall` before moving the folder or to remove both registrations. Sign out to stop the background processes. Do not edit startup files from an untrusted branch.
+
+Studio frames only `/desktop` on 127.0.0.1 port 4782. Every 30 seconds the frame requests a fresh random challenge. The owner route exchanges it with the paired engine for a single-use grant valid for 30 seconds, bound to that challenge. Without a valid grant the frame never mounts. Failed renewal closes local access after 95 seconds. The browser sends no local controller commands through Studio. To check this flow, build both editions and run `node desktop-smoke.mjs` with the website checkout alongside this repository.
 
 ## Find your way around
 

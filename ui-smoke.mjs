@@ -18,7 +18,7 @@ const repo = path.join(tmp, 'Kugelbrause')
 const extra = path.join(tmp, 'Extra project')
 console.log('Fixture:', tmp)
 for (const dir of [app, repo, extra]) fs.mkdirSync(dir)
-for (const file of ['server.mjs','performance.ts','remote-bridge.mjs','sync.ts','git2.ts','github.ts','core.ts','store.ts','control.ts','runtime.ts','codex.mjs','claude.ts','projects.ts','import-github.ts','verification.ts','verification-detect.ts','dependencies.ts','dependencies-npm.ts','dependencies-python.ts','graph.ts','orbit-actions.js','archive.ts','project-files.ts','roadmap.ts']) {
+for (const file of ['server.mjs','desktop-proof.mjs','performance.ts','remote-bridge.mjs','sync.ts','git2.ts','github.ts','core.ts','store.ts','control.ts','runtime.ts','codex.mjs','claude.ts','projects.ts','import-github.ts','verification.ts','verification-detect.ts','dependencies.ts','dependencies-npm.ts','dependencies-python.ts','graph.ts','orbit-actions.js','archive.ts','project-files.ts','roadmap.ts']) {
   fs.copyFileSync(path.join(import.meta.dirname, file), path.join(app, file))
 }
 for(const file of ['publishing.ts','cloud.ts','cloud-client.ts','cloud-types.ts','cloud-detect.ts','cf-setup.ts','cf-ops.ts','cf-cli-setup.ts','cf-cli-ops.ts'])

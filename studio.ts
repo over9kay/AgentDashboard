@@ -1,7 +1,10 @@
 // The standard build keeps its loopback SSE/WebSocket transport. Only the Studio
 // build can use the owner routes, and only the owner can load that build.
+import {desktop,tellStudio} from './desktop'
 export const studio=import.meta.env.MODE==='studio'
+export const hosted=studio||desktop
 export function toggleStudio(){
+ if(desktop)return tellStudio('orbit:toggle-studio')
  if(window.parent===window)location.assign('/orbit')
  else window.parent.postMessage({type:'orbit:toggle-studio'},location.origin)
 }
@@ -30,7 +33,7 @@ export function watchStudio(project:string,update:(value:any)=>void,connect:(val
   }catch{
    if(closed||controller!==current)return
    connect(false)
-   notice('Waiting for this PC to reconnect. Keep ORBIT running on the PC.')
+   notice('PC offline · Waiting for the paired engine to reconnect.')
   }finally{
    clearTimeout(timeout)
    if(!closed&&controller===current)timer=setTimeout(refresh,document.hidden?15000:2000)

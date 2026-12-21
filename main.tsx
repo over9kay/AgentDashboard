@@ -8,7 +8,8 @@ import {
   ShieldCheck, Square, Terminal, Trash2, Users, X, History, Archive, Pin, MessageSquarePlus,
 } from 'lucide-react'
 import { Extras, Provider, useOrbit, claude, disclosure, modelName, effortName, useWorkerModel, planningHelp, verificationHint } from './client'
-import {studio,toggleStudio} from './studio'
+import {studio,hosted,toggleStudio} from './studio'
+import {desktop,startDesktop,tellStudio} from './desktop'
 import MonitorStrip from './MonitorStrip'
 import MissionMap, { tone } from './Map'
 import '@xyflow/react/dist/style.css'
@@ -137,13 +138,41 @@ function Brand(){
     </svg>
     <strong>ORBIT</strong>
   </>
-  return studio?<button className="brand row" title="Open Studio navigation" aria-label="Open Studio navigation" aria-haspopup="dialog" onClick={toggleStudio}>{identity}</button>:<div className="brand row">{identity}</div>
+  return hosted?<button className="brand row" title="Open Studio navigation" aria-label="Open Studio navigation" aria-haspopup="dialog" onClick={toggleStudio}>{identity}</button>:<div className="brand row">{identity}</div>
+}
+
+function Connection({online}:{online:boolean}){
+  const [message,setMessage]=useState('')
+  useEffect(()=>{
+    const listen=(e:MessageEvent)=>{
+      if(e.source!==parent||e.origin!==location.origin||e.data?.type!=='orbit:unavailable')return
+      setMessage('Local connection unavailable. Check that you are on the paired PC and that this browser allows a local connection to ORBIT.')
+    }
+    window.addEventListener('message',listen)
+    return ()=>window.removeEventListener('message',listen)
+  },[])
+  if(!hosted)return <span role="status" className={'row online '+(online?'green':'gold')}><i className="signal"/>{online?'Live':'Reconnecting'}</span>
+  const label=desktop?(online?'This PC':'Reconnecting'):'Remote'
+  return <div className="online connection">
+    <button className={'row ghost '+(online?'green':'gold')} popoverTarget="connection-info" title={desktop?'Full local access':'Connect this PC'}><i className="signal"/>{label}</button>
+    <div popover="auto" id="connection-info">
+      <div className="stack">
+        <strong>{desktop?'This PC · Full local access':'Remote · Limited access'}</strong>
+        <p>{desktop?'Files, permission decisions and project settings stay on this PC. ORBIT starts in the background when you sign in to Windows.':'On the paired PC, connect to use local folders, approvals, patches and all settings. Your browser may ask to allow access to this PC.'}</p>
+        <button onClick={()=>{
+          if(desktop){if(confirm('Switch to remote controls? Unsaved edits in this view will close.'))tellStudio('orbit:remote')}
+          else{setMessage('Checking for your paired engine…');tellStudio('orbit:connect')}
+        }}>{desktop?'Switch to remote controls':'Connect this PC'}</button>
+        {message&&<small role="status">{message}</small>}
+      </div>
+    </div>
+  </div>
 }
 
 function Topbar({onNew}:{onNew:()=>void}){
   const {db,b,send,online,setImportOpen}=useOrbit()
   const {models,model,effort,levels,change,disabled}=useWorkerModel()
-  return <header className={studio?'row topbar studio-topbar':'row topbar'}>
+  return <header className={hosted?'row topbar studio-topbar':'row topbar'}>
     <Brand/>
     <label className="top-select row project">
       <FolderGit2/>
@@ -154,7 +183,7 @@ function Topbar({onNew}:{onNew:()=>void}){
       <ChevronDown/>
     </label>
     <MonitorStrip/>
-    <span role="status" title={online?'Live':'Reconnecting'} className={'row online '+(online?'green':'gold')}><i className="signal"/>{online?'Live':'Reconnecting'}</span>
+    <Connection online={online}/>
     <div className="row defaults">
       <label className="row top-select">
         <CircuitBoard/>
@@ -721,4 +750,4 @@ function Shell(){
     {deployment && <Deployment draft={deployment} close={()=>deploy(null)}/>}
   </div></MotionConfig>
 }
-createRoot(document.getElementById('root')!).render(<Provider><Shell/></Provider>)
+startDesktop(()=>createRoot(document.getElementById('root')!).render(<Provider><Shell/></Provider>))

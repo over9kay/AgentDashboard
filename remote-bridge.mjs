@@ -133,6 +133,10 @@ function dashboard(store,allowed,selected){
 
 // Exclude settings, logs, project memory and patches. Task/chat text remains private owner data.
 export async function remoteRequest(store,engine,msg){
+ if(msg?.op==='desktop'){
+  if(!store.desktop?.challenges.consume(msg.challenge))return {error:'declined'}
+  return {grant:store.desktop.grants.issue(msg.challenge)}
+ }
  const {db}=store
  const allowed=db.boards.filter(b=>paired(b)&&db.boards.filter(a=>a.name.toLowerCase()===b.name.toLowerCase()).length===1)
  if(!msg||typeof msg!=='object')return {error:'invalid'}

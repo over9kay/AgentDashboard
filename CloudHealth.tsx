@@ -1,6 +1,7 @@
 import {useEffect,useRef,useState} from 'react'
 import {Activity,Cloud,Settings2,ShieldCheck} from 'lucide-react'
 import './cloudHealth.css'
+import {monitorRequest} from './desktop'
 
 type Probe={path:string,expect:string,status:number,enabled:boolean,autoRollback:boolean,revision:number}
 type Sample={at:number,ok:boolean,ms:number,code:number}
@@ -42,7 +43,7 @@ function Monitor({project:s,now,reload}:{project:Project,now:number,reload:()=>P
    !confirm('Allow Cloudflare to restore a healthy Worker version after three failures on a new release? Stored data stays unchanged.'))return
   setBusy(true);setNote('')
   try{
-   const r=await fetch('/orbit/monitor',{method:'POST',headers:{'Content-Type':'application/json'},
+   const r=await monitorRequest('',{method:'POST',headers:{'Content-Type':'application/json'},
     body:JSON.stringify({action,worker:s.worker,...(action==='configure'?draft:{})}),signal:AbortSignal.timeout(30000)})
    if(!r.ok||!(await r.json()).ok)throw Error()
    if(action==='configure')edit(undefined)
@@ -91,7 +92,7 @@ export default function CloudHealth({worker,standalone=false}:{worker?:string,st
  async function reload(){
   const n=++seq.current
   try{
-   const response=await fetch('/orbit/monitor'+(worker?'?worker='+encodeURIComponent(worker):''),{cache:'no-store',signal:AbortSignal.timeout(10000)})
+   const response=await monitorRequest(worker?'?worker='+encodeURIComponent(worker):'',{cache:'no-store',signal:AbortSignal.timeout(10000)})
    const result=await response.json()
    if(!response.ok||!Array.isArray(result.projects))throw Error()
    if(n===seq.current){setData(result);warn(false)}

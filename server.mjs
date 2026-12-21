@@ -5,6 +5,7 @@ import {WebSocketServer} from 'ws'
 import {openStore} from './store.ts'
 import {controller} from './control.ts'
 import {startRemote} from './remote-bridge.mjs'
+import {createTickets} from './desktop-proof.mjs'
 import {startLocalSync} from './sync.ts'
 
 process.chdir(import.meta.dirname)
@@ -29,17 +30,27 @@ const server=http.createServer(async(req,res)=>{
    store.listeners.add(send);res.on('close',()=>store.listeners.delete(send));send()
    return
   }
-  if(req.method==='POST'&&req.url==='/api'&&same(req)&&req.headers['content-type']==='application/json'){
+  if(req.method==='POST'&&['/api','/desktop/challenge','/desktop/claim'].includes(req.url)&&same(req)&&req.headers['content-type']==='application/json'){
    let body='';req.setEncoding('utf8')
    for await(const part of req){body+=part;if(body.length>128000)throw Error('Request too large')}
-   const result=await engine.handle(JSON.parse(body))
    res.setHeader('Content-Type','application/json')
+   if(req.url==='/desktop/challenge')return res.end(JSON.stringify({challenge:store.desktop.challenges.issue()}))
+   if(req.url==='/desktop/claim'){
+    const {grant,challenge}=JSON.parse(body)
+    const ok=store.desktop.grants.consume(grant,challenge)
+    if(!ok)res.statusCode=403
+    return res.end(JSON.stringify({ok}))
+   }
+   const result=await engine.handle(JSON.parse(body))
    return res.end(JSON.stringify(result))
   }
   const route=req.url.split('?')[0]
-  if(req.method!=='GET'||!(route==='/'||/^\/assets\/[\w.-]+\.(js|css|woff2|svg)$/.test(route)))throw Error('Unknown route')
-  const file=path.join('dist',route==='/'?'index.html':route)
+  const desktop=req.url==='/desktop'
+  if(req.method!=='GET'||!(desktop||route==='/'||/^\/assets\/[\w.-]+\.(js|css|woff2|svg)$/.test(route)))throw Error('Unknown route')
+  if(desktop)res.setHeader('Content-Security-Policy',res.getHeader('Content-Security-Policy').replace("frame-ancestors 'none'","frame-ancestors https://stats.liquidbrain.games"))
+  const file=path.join('dist',desktop||route==='/'?'index.html':route)
   const data=await fs.promises.readFile(file)
+  if(desktop&&!data.includes('data-orbit-desktop="1"'))throw Error('Rebuild ORBIT before connecting to Studio.')
   res.setHeader('Content-Type',({'.html':'text/html;charset=utf-8','.js':'text/javascript;charset=utf-8','.css':'text/css;charset=utf-8','.woff2':'font/woff2','.svg':'image/svg+xml'})[path.extname(file)])
   res.end(data)
  }catch(e){if(!res.headersSent)res.writeHead(400,{'Content-Type':'application/json'});res.end(JSON.stringify({error:e.message}))}
@@ -61,6 +72,7 @@ server.on('upgrade',(req,socket,head)=>{
 })
 server.listen(port,'127.0.0.1',()=>{
  store=openStore(import.meta.dirname)
+ store.desktop={challenges:createTickets(),grants:createTickets()}
  stopSync=startLocalSync(store)
  engine=controller(store)
  if(port===4782&&process.cwd().toLowerCase()==='c:\\aiprojects\\agentdashboard')remote=startRemote(store,engine)
@@ -78,3 +90,4 @@ async function shutdown(){
  process.exit()
 }
 process.once('SIGINT',shutdown);process.once('SIGTERM',shutdown)
+if(process.send)process.on('message',message=>{if(message?.type==='shutdown')void shutdown()})

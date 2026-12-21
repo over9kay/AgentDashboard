@@ -1,0 +1,114 @@
+// Run after both builds, with the website checkout alongside AgentDashboard.
+// Exercise the real child frame, local server and Studio shell on disposable data.
+import assert from 'node:assert/strict'
+import {chromium} from 'playwright-core'
+import {execFileSync,fork} from 'node:child_process'
+import {once} from 'node:events'
+import fs from 'node:fs'
+import {tmpdir} from 'node:os'
+import {join} from 'node:path'
+import {layout} from '../liquidbrain-start/report.js'
+import {orbitView,orbitScript} from '../liquidbrain-start/orbit-view.js'
+import service from './orbit-worker.mjs'
+
+const origin='https://stats.liquidbrain.games',port=String(18000+Math.floor(Math.random()*10000)),local='http://127.0.0.1:'+port
+const root=fs.mkdtempSync(join(tmpdir(),'orbit-desktop-')),dir=join(root,'AgentDashboard'),repo=join(root,'Kugelbrause')
+fs.mkdirSync(dir)
+fs.mkdirSync(repo)
+for(const file of fs.readdirSync('.').filter(f=>/\.(mjs|ts|js)$/.test(f)&&!f.includes('test.'))) fs.copyFileSync(file,join(dir,file))
+for(const folder of ['dist','node_modules/ws'])fs.cpSync(folder,join(dir,folder),{recursive:true})
+const git=(...args)=>execFileSync('git',args,{cwd:repo,windowsHide:true})
+git('init','-b','main')
+git('-c','user.name=Test','-c','user.email=test@example.invalid','commit','--allow-empty','-m','Initial')
+fs.appendFileSync(join(dir,'server.mjs'),"\nimport {remoteRequest} from './remote-bridge.mjs'\nprocess.on('message',async msg=>process.send(await remoteRequest(store,engine,msg)))\n")
+const child=fork('server.mjs',[],{cwd:dir,silent:true,windowsHide:true,env:{...process.env,ORBIT_PORT:port}})
+let browser
+try{
+ child.stderr.on('data',d=>process.stderr.write(d))
+ await Promise.race([once(child.stdout,'data'),once(child,'exit').then(()=>{throw Error('Local engine failed')})])
+ const html=layout(orbitView({role:'owner',email:'test@example.invalid',can:()=>true},null))
+ const headers={'Content-Security-Policy':"default-src 'none'; script-src 'self'; connect-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' data:; form-action 'self'; base-uri 'none'; frame-ancestors 'none'; frame-src 'self' "+local+"/desktop"}
+ const wrong=await fetch(local+'/desktop/challenge',{method:'POST',headers:{Origin:origin,'Content-Type':'application/json'},body:'{}'})
+ assert.equal(wrong.status,400)
+ assert.equal(wrong.headers.get('access-control-allow-origin'),null)
+ assert.match((await fetch(local)).headers.get('content-security-policy'),/frame-ancestors 'none'/)
+ browser=await chromium.launch({channel:'msedge',headless:true})
+ const ctx=await browser.newContext({reducedMotion:'reduce'})
+ // Model the owner's permission in this disposable, intercepted browser only.
+ await ctx.grantPermissions(['local-network-access'],{origin})
+ let denied=false,expired=false,monitor=0
+ const errors=[],leaks=[]
+ await ctx.route('**/*',async route=>{
+  const req=route.request(),url=new URL(req.url()),path=url.pathname
+  if(url.origin===local)return route.continue()
+  if(url.origin!==origin)return route.abort()
+  if(req.postData()?.includes('LOCAL_PRIVATE'))leaks.push(path)
+  if(path==='/orbit')return route.fulfill({contentType:'text/html',headers,body:html})
+  if(path==='/orbit/live.js')return route.fulfill({contentType:'text/javascript',body:orbitScript.replaceAll('127.0.0.1:4782','127.0.0.1:'+port)})
+  if(path==='/orbit/desktop'){
+   if(expired)return route.fulfill({status:403,json:{}})
+   if(denied)return route.fulfill({status:503,json:{}})
+   const next=once(child,'message')
+   child.send({op:'desktop',challenge:req.postDataJSON().challenge})
+   const [r]=await next
+   return route.fulfill({json:r})
+  }
+  if(path==='/orbit/data')return route.fulfill({status:503,json:{}})
+  if(path==='/orbit/monitor'){
+   if(url.searchParams.has('summary'))monitor++
+   return route.fulfill({json:{events:[],projects:[],now:Date.now()}})
+  }
+  if(path==='/')return route.fulfill({contentType:'text/html',body:'Signed out'})
+  if(!path.startsWith('/orbit/'))return route.fulfill({status:204})
+  const result=await service.fetch(new Request(url))
+  return route.fulfill({status:result.status,headers:Object.fromEntries(result.headers),body:Buffer.from(await result.arrayBuffer())})
+ })
+ const page=await ctx.newPage()
+ page.setDefaultTimeout(14000)
+ page.on('pageerror',err=>errors.push(err.message))
+ page.on('requestfailed',r=>{if(r.url()===local+'/desktop')console.warn('Loopback request failed',r.failure()?.errorText)})
+ await page.goto(origin+'/orbit')
+ const frame=page.frameLocator('#orbit-frame')
+ await page.locator('#orbit-frame[title="ORBIT on this PC"]').waitFor()
+ await frame.getByRole('button',{name:'This PC',exact:true}).waitFor()
+ await frame.locator('.rail [data-section=settings]').click()
+ await frame.getByPlaceholder('Absolute folder path').waitFor()
+ await frame.getByRole('button',{name:'Open Studio navigation'}).click()
+ await page.locator('html.studio-open').waitFor()
+ await page.keyboard.press('Escape')
+ await frame.locator('.rail [data-section=project]').click()
+ await frame.locator('#tab-memory').click()
+ const note=frame.getByPlaceholder('Project knowledge…')
+ await note.fill('LOCAL_PRIVATE')
+ await frame.getByRole('button',{name:'Save notes'}).click()
+ await frame.getByText('Project memory saved').waitFor()
+ assert.ok(monitor>0)
+ assert.deepEqual(leaks,[])
+ await page.reload()
+ await page.locator('#orbit-frame[title="ORBIT on this PC"]').waitFor()
+ await frame.getByRole('button',{name:'This PC'}).waitFor()
+ await frame.locator('.rail [data-section=project]').click()
+ await frame.locator('#tab-memory').click()
+ assert.equal(await note.inputValue(),'LOCAL_PRIVATE')
+ await frame.getByRole('button',{name:'This PC'}).click()
+ let confirmed=false
+ page.once('dialog',async d=>{confirmed=true;await d.accept()})
+ await frame.getByRole('button',{name:'Switch to remote controls'}).click()
+ await frame.getByText(/PC offline/).first().waitFor()
+ assert.ok(confirmed)
+ assert.deepEqual(errors,[])
+ await page.evaluate(()=>localStorage.removeItem('orbit.desktop'))
+ denied=true
+ await page.reload()
+ await frame.getByText(/PC offline/).first().waitFor()
+ const unverified=page.frameLocator('iframe[title="ORBIT on this PC"]')
+ await unverified.locator('#root').waitFor({state:'attached'})
+ assert.equal(await unverified.locator('#root').innerHTML(),'')
+ expired=true
+ await page.reload()
+ await page.waitForURL(origin+'/')
+ console.log('PASS paired iframe, local settings, Studio navigation, real memory write and reload, monitor bridge, switch to remote, refused access and owner sign-out')
+}finally{
+ await browser?.close()
+ child.kill()
+}

@@ -502,7 +502,7 @@ function Guide({close,start}:{close:()=>void,start:Page}){
   },[index,section])
   return <dialog id="orbit-tutorial" aria-labelledby="guide-label" ref={ref} onCancel={close}>
     <header>
-      <CircleHelp/><h2 id="guide-label">Help &amp; Tutorial <span className="guide-version">3.3</span></h2>
+      <CircleHelp/><h2 id="guide-label">Help &amp; Tutorial <span className="guide-version">3.4</span></h2>
       <small>{studio?'Studio':'Local dashboard'}</small>
       <button id="tutorial-close" aria-label="Close tutorial" onClick={close}><X/></button>
     </header>
@@ -528,7 +528,8 @@ function Guide({close,start}:{close:()=>void,start:Page}){
         </figure>
         <ol>{topic.steps.map((step,i)=><li key={i}>{step}</li>)}</ol>
         {index===0&&section===0&&<div className="guide-jump">
-          <h3>Explore ORBIT 3.3</h3>
+          <h3>Explore ORBIT 3.4</h3>
+          <p>Open stats.liquidbrain.games/orbit each day. This PC gives you full controls. If you see Remote on the paired computer, choose Remote → Connect this PC. If the engine is offline, use Start ORBIT on this PC or double-click Start Dashboard.cmd in the AgentDashboard folder.</p>
           <div className="guide-pages">{[navigation,appearance,nodes,layout,templates,archive,roadmap,files].map(page=>
             <button key={page.name} onClick={()=>jump(page)}>{page.name}<ChevronRight/></button>)}
           </div>

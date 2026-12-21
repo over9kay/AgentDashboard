@@ -7,7 +7,13 @@ import Tutorial from './Tutorial'
 import Appearance from './Appearance'
 import ActiveRuns from './ActiveRuns'
 import {Profiles,Settings,Verification,Publishing} from './Settings'
-import {studio,watchStudio,studioAction,toggleStudio} from './studio'
+import {studio,hosted,watchStudio,studioAction,toggleStudio} from './studio'
+import {monitorRequest,tellStudio} from './desktop'
+// Third-party storage can be disabled when the local app runs in Studio.
+function saved(key:string,value?:string){
+ try{if(value!==undefined)localStorage.setItem(key,value);return localStorage.getItem(key)}
+ catch{return null}
+}
 import CloudHealth from './CloudHealth'
 
 const Orbit=createContext<any>(null)
@@ -38,7 +44,7 @@ function RunModal({id,close}){
 }
 export function Provider({children}){
  const [db,update]=useState<any>(),[view,setView]=useState('map'),[online,connect]=useState(false)
- const [selected,select]=useState<string>(null),[project,setProject]=useState(studio?new URLSearchParams(location.search).get('board')||'':localStorage.board)
+ const [selected,select]=useState<string>(null),[project,setProject]=useState(studio?new URLSearchParams(location.search).get('board')||'':saved('board'))
  const [historyTarget,setHistoryTarget]=useState<any>({tab:'tasks'})
  const [fileFocus,setFileFocus]=useState('')
  const showHistory=(tab='tasks',id='',q='')=>{
@@ -54,13 +60,13 @@ export function Provider({children}){
   clearTimeout(timer.current);setToast(message);timer.current=setTimeout(()=>setToast(''),5500)
  }
  useEffect(()=>{
-  if(!studio||!online)return
+  if(!hosted||!online)return
   const seen=new Map<string,number>()
   let closed=false
   async function checkIncidents(){
    if(document.hidden)return
    try{
-    const response=await fetch('/orbit/monitor?summary',{cache:'no-store',signal:AbortSignal.timeout(9000)})
+    const response=await monitorRequest('?summary',{cache:'no-store',signal:AbortSignal.timeout(9000)})
     if(!response.ok||closed)return
     const {events}=await response.json()
     const notices:string[]=[]
@@ -111,7 +117,7 @@ export function Provider({children}){
   try{
    if(op==='switch'){
     if(studio)connect(false)
-    else localStorage.board=data.name
+    else saved('board',data.name)
     setHistoryTarget({tab:'tasks'});setFileFocus('');setProject(data.name);select(null);openRun('');setView('map')
     return {}
    }
@@ -155,7 +161,7 @@ export function Provider({children}){
  const prev=useRef<number>(null)
  useEffect(()=>{
   if(!b)return
-  if(!studio&&pending&&prev.current!=null&&pending>prev.current&&document.hidden&&localStorage.alerts==='yes'&&window.Notification?.permission==='granted'){
+  if(!studio&&pending&&prev.current!=null&&pending>prev.current&&document.hidden&&saved('alerts')==='yes'&&window.Notification?.permission==='granted'){
    new Notification('ORBIT · '+b.name,{body:pending+' items need your attention',tag:'orbit-'+b.name})
   }
   prev.current=pending
@@ -164,6 +170,10 @@ export function Provider({children}){
  if(studio&&(!b||!online))return <div className="studio-wait stack">
    <button className="brand row" aria-label="Open Studio navigation" onClick={toggleStudio}>ORBIT</button>
    <p role="status">{waiting}</p>
+   {waiting.startsWith('PC offline')&&<div className="stack">
+    <a className="green" href="orbit-desktop://start" onClick={()=>tellStudio('orbit:start')}>Start ORBIT on this PC</a>
+    <small>On the paired Windows PC you can also run Start Dashboard.cmd in the AgentDashboard folder. Cloud monitoring stays online.</small>
+   </div>}
    <button onClick={()=>relay.current?.refresh()}>Reconnect</button>
    <CloudHealth standalone/>
  </div>
@@ -288,7 +298,7 @@ export function Extras(){
 }
 export function Heading({children,caption}:{children:any,caption:string}){
  const {b}=useOrbit()
- return <div className="heading"><span className="eyebrow">{b.name} / ORBIT 3.3</span><h1>{children}</h1><p>{caption}</p></div>
+ return <div className="heading"><span className="eyebrow">{b.name} / ORBIT 3.4</span><h1>{children}</h1><p>{caption}</p></div>
 }
 const hue=(status:string)=>status==='Succeeded'?'green':status==='Planned'?'blue':status==='Running'||status==='Retrying'?'gold':'red'
 function Tasks(){
@@ -329,12 +339,12 @@ function Tasks(){
 function Attention(){
  const {b,openRun,setView,send,notify}=useOrbit()
  const list=issues(b)
- const [alerts,toggle]=useState(localStorage.alerts==='yes')
+ const [alerts,toggle]=useState(saved('alerts')==='yes')
  return <>
  <Heading caption="Review blocked work, permissions and changes ready for approval.">Attention center</Heading>
  <button onClick={async()=>{
   if(!alerts&&(!window.Notification||await Notification.requestPermission()!=='granted'))return notify('Desktop notifications unavailable. Check browser permissions.')
-  localStorage.alerts=alerts?'no':'yes';toggle(!alerts)
+  saved('alerts',alerts?'no':'yes');toggle(!alerts)
  }}><Bell/>{alerts?'Disable':'Enable'} background alerts</button>
  <div className="stack alert-list">
  {b.cloudAlert&&<button className="gold" style={{whiteSpace:'normal'}} onClick={()=>setView('deployments')}>Deployment · {b.cloudAlert} <ChevronRight/></button>}

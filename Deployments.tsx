@@ -5,7 +5,7 @@ import {Publishing} from './Settings'
 import type {Plan,Release} from './cloud-types'
 import './deployments.css'
 import CloudHealth from './CloudHealth'
-import {studio} from './studio'
+import {hosted} from './studio'
 
 type Detection={plan:Plan,configured:boolean,ready:boolean,framework:string,warnings:string[],supported:boolean,authorization:string}
 type Inspection={connected:boolean,ready?:boolean,message:string,workers:string[],trigger?:string,url?:string,githubUrl?:string,plan?:Plan}
@@ -140,7 +140,7 @@ function ProjectDeployments(){
  return <div className="deployments">
   <Heading caption="Connect GitHub to Cloudflare Workers and track releases for this project.">Deployments</Heading>
   <div className="stack">
-   {configured&&target?.worker&&(studio?<CloudHealth worker={target.worker}/>:<p className="panel stack cloud-summary">
+   {configured&&target?.worker&&(hosted?<CloudHealth worker={target.worker}/>:<p className="panel stack cloud-summary">
     Cloudflare checks releases even when this PC is offline. Manage monitoring and rollback in <Site url="https://stats.liquidbrain.games/orbit" label="Owner Studio → Settings → Deployments"/>.
    </p>)}
    <section className="panel stack cloud-summary">
