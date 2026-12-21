@@ -139,6 +139,24 @@ test('dashboard summarizes trace and sync without exposing local data or approva
  assert.doesNotMatch(JSON.stringify(db),/private-|AIProjects|threadId|checkOutput|diffText/)
 })
 
+for(const phase of ['Waiting for npm installer','Retrying npm after a Windows file lock']){
+ test('Studio dashboard safely projects '+phase,async()=>{
+  const {b,send}=fixture()
+  const dir='C:\\Users\\fixture-host\\workspace'
+  const raw='npm ERR! code EPERM unlink '+dir+'\\node_modules\\locked'
+  b.runs.push({id:'r',live:true,status:'Running',phase,dir,checkOutput:raw})
+  b.events.push({run:'r',type:'phase',msg:phase},{run:'r',type:'phase',msg:raw})
+  const {dashboard}=await send({op:'dashboard'})
+  const {runs,events}=dashboard.boards[0]
+  assert.equal(runs[0].phase,phase)
+  assert.deepEqual(events.map(e=>e.msg),[phase,'Phase changed'])
+  for(const output of [runs[0].phase,JSON.stringify(events)]){
+   assert.doesNotMatch(output,/npm ERR!|EPERM|unlink/i)
+   assert.doesNotMatch(output,/[A-Z]:[\\/]|fixture-host|node_modules/i)
+  }
+ })
+}
+
 test('trace retains safe Git and coordinator updates without trailing file lists',async()=>{
  const {b,send}=fixture()
  b.events=[
