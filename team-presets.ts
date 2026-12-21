@@ -1,0 +1,261 @@
+import {randomUUID as uid} from 'node:crypto'
+import {isDeepStrictEqual} from 'node:util'
+import {line,number,profiles as defaultProfiles,requireThat} from './core.ts'
+
+// Team presets are pure data. Default is a one-time snapshot of the original user setup,
+// built-ins are derived from it deterministically and every board edits its own deep copy.
+const ASTRA='gpt-6.3-astra',OPUS='claude-opus',FABLE='claude-fable'
+const ROLES=['Coordinator','Builder','Reviewer','Researcher']
+const REQUIRED=[['Coordinator','Coordinator'],['Developer','Builder'],['Reviewer','Reviewer']]
+const MAX_PROFILES=40,MAX_CUSTOM=50,PROMPT=10000
+
+type Scheme={id:string,name:string,coordinator:string[],worker:string[],reviewer:string[],mixed:boolean,focus:Record<string,string>}
+const SCHEMES:Scheme[]=[
+ {id:'quick-fixes',name:'Quick fixes',coordinator:[ASTRA,'medium'],worker:[ASTRA,'low'],reviewer:[ASTRA,'medium'],mixed:false,focus:{
+  Coordinator:'Plan the smallest safe change. Prefer one or two steps, avoid refactors and stop once the reported problem is fixed.',
+  Builder:'Make the minimal targeted fix in the fewest files. Do not refactor or reformat unrelated code. Run the quickest relevant check.',
+  Reviewer:'Confirm the fix resolves the reported problem without side effects. Flag only concrete regressions.',
+  Researcher:'Locate the exact code path quickly and report the precise files and lines involved.'}},
+ {id:'feature-development',name:'Feature development',coordinator:[ASTRA,'ultra'],worker:[ASTRA,'medium'],reviewer:[OPUS,'high'],mixed:false,focus:{
+  Coordinator:'Break the feature into incremental, independently testable steps with clear interfaces, acceptance criteria and dependencies.',
+  Builder:'Implement the feature end to end following existing patterns. Add or update tests for new behavior and keep public interfaces stable.',
+  Reviewer:'Check the feature against its acceptance criteria, edge cases, error handling and test coverage. Report missing behavior.',
+  Researcher:'Identify the extension points, data flow and existing conventions the feature should follow.'}},
+ {id:'complex-engineering',name:'Complex engineering',coordinator:[FABLE,'max'],worker:[ASTRA,'high'],reviewer:[FABLE,'high'],mixed:false,focus:{
+  Coordinator:'Sequence prerequisite refactors before dependent work, isolate risky changes and define integration checkpoints and rollback points.',
+  Builder:'Preserve invariants and backward compatibility. Reason about concurrency, failure modes and data migrations. Verify with targeted tests.',
+  Reviewer:'Scrutinize correctness under concurrency, partial failure, migrations and boundary conditions. Require evidence for every invariant.',
+  Researcher:'Map module boundaries, invariants, hidden coupling and failure modes before changes are planned.'}},
+ {id:'ui-design',name:'UI & design',coordinator:[OPUS,'max'],worker:[OPUS,'high'],reviewer:[ASTRA,'high'],mixed:false,focus:{
+  Coordinator:'Plan around user flows and reusable components. Separate visual, interaction and accessibility work into reviewable steps.',
+  Builder:'Build accessible, responsive interfaces that match the existing design system, spacing, typography and motion. Support keyboard and screen reader use.',
+  Reviewer:'Review layout across screen sizes, visual consistency, contrast, focus order, labels and loading, empty and error states.',
+  Researcher:'Inventory the existing components, styles, design tokens and interaction patterns to reuse.'}},
+ {id:'game-development',name:'Game development',coordinator:[FABLE,'max'],worker:[ASTRA,'medium'],reviewer:[OPUS,'high'],mixed:true,focus:{
+  Coordinator:'Plan in playable increments. Separate gameplay systems, content, rendering and input, and keep every step verifiable by automated checks.',
+  Builder:'Keep game logic deterministic and frame-rate independent. Separate simulation from rendering and cover rules with automated tests. Never launch the game.',
+  Reviewer:'Check gameplay rules, state transitions, timing, input handling and performance hot paths using automated checks only. Never launch the game.',
+  Researcher:'Map the game loop, state management, asset pipeline and performance budgets.'}},
+ {id:'debugging',name:'Debugging',coordinator:[ASTRA,'ultra'],worker:[ASTRA,'high'],reviewer:[FABLE,'high'],mixed:false,focus:{
+  Coordinator:'Plan reproduce, isolate, fix and prevent steps. Require a failing check before any fix and confirm the root cause.',
+  Builder:'Reproduce the failure with a test first, fix the root cause rather than the symptom and keep the regression test.',
+  Reviewer:'Verify the root cause is addressed, the regression test fails without the fix and related code paths are not still broken.',
+  Researcher:'Trace the failure through logs, history and code paths. Report hypotheses ranked by evidence.'}},
+ {id:'research-planning',name:'Research & planning',coordinator:[FABLE,'max'],worker:[ASTRA,'high'],reviewer:[ASTRA,'ultra'],mixed:true,focus:{
+  Coordinator:'Gather evidence before committing to implementation. Produce options with trade-offs, decision records and a phased roadmap.',
+  Builder:'Build only small isolated prototypes or spikes that answer explicit questions, and document what they prove.',
+  Reviewer:'Challenge assumptions, verify cited evidence and identify gaps, risks and unanswered questions in the plan.',
+  Researcher:'Investigate thoroughly with concrete file references. Compare alternatives and quantify trade-offs.'}},
+ {id:'maximum-quality',name:'Maximum quality',coordinator:[FABLE,'max'],worker:[ASTRA,'max'],reviewer:[FABLE,'max'],mixed:true,focus:{
+  Coordinator:'Plan for correctness first: small verified steps, explicit acceptance criteria and independent review of every change.',
+  Builder:'Produce production-grade code with complete tests, clear naming, robust error handling and notes on non-obvious decisions.',
+  Reviewer:'Perform a rigorous line-by-line review for correctness, security, performance, maintainability and test completeness.',
+  Researcher:'Provide exhaustive, evidence-backed analysis including risks and edge cases.'}},
+ {id:'economy',name:'Economy',coordinator:[ASTRA,'medium'],worker:[ASTRA,'low'],reviewer:[ASTRA,'low'],mixed:false,focus:{
+  Coordinator:'Minimize steps and agent runs. Combine closely related small edits and skip optional work.',
+  Builder:'Make concise, focused edits. Reuse existing code, avoid exploratory work and run only the most relevant check.',
+  Reviewer:'Review efficiently and focus on correctness blockers. Skip stylistic remarks.',
+  Researcher:'Answer the specific question with minimal exploration.'}}
+]
+const BUILTIN_IDS=new Set(['default',...SCHEMES.map(s=>s.id)])
+
+const text=(v:any)=>typeof v==='string'?v:''
+const isObject=(v:any)=>v!==null&&typeof v==='object'&&!Array.isArray(v)
+function freeze(value:any){
+ if(value&&typeof value==='object'){
+  for(const key of Object.keys(value))freeze(value[key])
+  Object.freeze(value)
+ }
+ return value
+}
+function snapshot(db:any){
+ const model=text(db.model)||ASTRA,effort=text(db.effort)||'low'
+ const list=Array.isArray(db.profiles)?db.profiles:defaultProfiles()
+ const lead=list.find(p=>p?.name==='Coordinator')
+ const c=isObject(db.coordinator)?db.coordinator:{}
+ return {id:'default',name:'Default',builtin:true,model,effort,
+  coordinator:{model:text(c.model)||text(lead?.model)||model,effort:text(c.effort)||text(lead?.effort)||effort,mixed:c.mixed===true},
+  profiles:structuredClone(list)}
+}
+function specialize(prompt:any,s:Scheme,role:string){
+ const personal=text(prompt).trimEnd(),focus=s.focus[role]
+ if(!focus)return personal
+ const joined=(personal?personal+'\n\n':'')+s.name+' focus: '+focus
+ return joined.length<=PROMPT?joined:personal
+}
+function derive(base:any,s:Scheme){
+ const list=(Array.isArray(base.profiles)?base.profiles:[]).filter(isObject).map(p=>structuredClone(p))
+ const defaults=defaultProfiles()
+ for(const [name] of REQUIRED)if(!list.some(p=>p.name===name))list.push(defaults.find(p=>p.name===name))
+ for(const p of list){
+  // Built-in schemes pin only the coordinator and Reviewer. Every other worker follows the
+  // scheme default (or mixed routing), while personal prompts and restrictions stay intact.
+  const [model,effort]=p.role==='Coordinator'?s.coordinator:p.name==='Reviewer'?s.reviewer:['','']
+  Object.assign(p,{model,effort,prompt:specialize(p.prompt,s,p.role)})
+ }
+ return {id:s.id,name:s.name,builtin:true,model:s.worker[0],effort:s.worker[1],
+  coordinator:{model:s.coordinator[0],effort:s.coordinator[1],mixed:s.mixed},profiles:list}
+}
+
+export function ensureTeams(db:any){
+ requireThat(isObject(db),'Invalid settings')
+ const saved=Array.isArray(db.presets)?db.presets:[]
+ // Default is captured once. A persisted Default is never regenerated from later settings.
+ const base=freeze(saved.find(p=>isObject(p)&&p.id==='default')||snapshot(db))
+ const builtins=SCHEMES.map(s=>{
+  const fresh=derive(base,s),old=saved.find(p=>isObject(p)&&p.id===s.id)
+  return freeze(old&&isDeepStrictEqual(old,fresh)?old:fresh)
+ })
+ const ids=new Set<string>(),custom=[]
+ for(const p of saved){
+  if(!isObject(p)||typeof p.id!=='string'||!p.id||BUILTIN_IDS.has(p.id)||ids.has(p.id))continue
+  ids.add(p.id)
+  if(p.builtin!==false)p.builtin=false
+  custom.push(p)
+ }
+ const next=[base,...builtins,...custom]
+ if(!(Array.isArray(db.presets)&&db.presets.length===next.length&&next.every((p,i)=>db.presets[i]===p)))db.presets=next
+ return db.presets
+}
+
+function collect(value:any,into:Set<any>){
+ if(value&&typeof value==='object'&&!into.has(value)){
+  into.add(value)
+  for(const key of Object.keys(value))collect(value[key],into)
+ }
+ return into
+}
+function shares(value:any,objects:Set<any>):boolean{
+ if(!value||typeof value!=='object')return false
+ return objects.has(value)||Object.keys(value).some(key=>shares(value[key],objects))
+}
+function usable(team:any){
+ return isObject(team)&&Array.isArray(team.profiles)&&isObject(team.coordinator)
+}
+export function teamFor(db:any,b:any){
+ const presets=ensureTeams(db)
+ requireThat(isObject(b),'Choose a project')
+ if(!usable(b.team))b.team=structuredClone(presets[0])
+ // Repair a working copy that aliases preset data so edits can never leak into a preset.
+ else if(shares(b.team,collect(presets,new Set())))b.team=structuredClone(b.team)
+ return b.team
+}
+
+function route(choices:any[],model:any,effort:any,label:string){
+ requireThat(typeof model==='string'&&typeof effort==='string'&&choices.some(c=>c.name===model&&c.levels.includes(effort)),
+  'Unsupported model or effort for '+label)
+ return [model,effort]
+}
+function scopePaths(scope:any){
+ return text(scope).split(/[,;\n]/).map(s=>s.trim().replace(/\\/g,'/').replace(/^\.\//,'').replace(/\/+$/,'')).filter(Boolean)
+}
+// Validates a team and returns a deep, whitelisted copy. Unknown fields such as credentials are dropped.
+function sanitizeTeam(raw:any,choices:any[]){
+ requireThat(isObject(raw),'Invalid team')
+ const [model,effort]=route(choices,raw.model,raw.effort,'the worker default')
+ const c=raw.coordinator
+ requireThat(isObject(c),'Invalid coordinator settings')
+ const [cm,ce]=route(choices,c.model,c.effort,'the coordinator')
+ requireThat(typeof c.mixed==='boolean','Choose whether to use mixed worker models')
+ requireThat(Array.isArray(raw.profiles)&&raw.profiles.length>0&&raw.profiles.length<=MAX_PROFILES,'A team needs 1 to '+MAX_PROFILES+' profiles')
+ const seen=new Set<string>()
+ const list=raw.profiles.map(p=>{
+  requireThat(isObject(p),'Invalid profile')
+  const name=line(p.name,60),key=name.toLowerCase()
+  requireThat(!seen.has(key),'Duplicate profile '+name)
+  seen.add(key)
+  requireThat(ROLES.includes(p.role),'Invalid role for '+name)
+  requireThat((p.role==='Coordinator')===(name==='Coordinator'),'Only the Coordinator profile can coordinate')
+  const prompt=line(p.prompt,PROMPT)
+  const scope=line(p.scope??'',2000,true)
+  requireThat(p.enforce==null||typeof p.enforce==='boolean','Invalid scope enforcement for '+name)
+  const enforce=p.enforce===true
+  if(enforce)requireThat(scope&&!/[*?:]|\.\./.test(scope)&&scope.split(/[,;\n]/).every(s=>!/^[\\/]/.test(s.trim())),
+   'Use explicit project-relative paths to restrict merges')
+  const minutes=number(p.minutes??0,0,1440)
+  let pm=p.model??'',pe=p.effort??''
+  if(p.role==='Coordinator'){pm=cm;pe=ce}
+  else if(pm!==''||pe!=='')route(choices,pm,pe,name)
+  return {name,role:p.role,prompt,model:pm,effort:pe,scope,enforce,minutes}
+ })
+ for(const [name,role] of REQUIRED)requireThat(list.some(p=>p.name===name&&p.role===role),'The team needs a '+name+' profile with the '+role+' role')
+ return {model,effort,coordinator:{model:cm,effort:ce,mixed:c.mixed},profiles:list}
+}
+function weakened(before:any,after:any){
+ const names=[]
+ for(const p of Array.isArray(before?.profiles)?before.profiles:[]){
+  if(!isObject(p)||p.enforce!==true)continue
+  const q=after.profiles.find(a=>a.name.toLowerCase()===text(p.name).trim().toLowerCase())
+  if(!q)continue
+  const allowed=scopePaths(p.scope)
+  if(!q.enforce||!scopePaths(q.scope).every(x=>allowed.some(o=>x===o||x.startsWith(o+'/'))))names.push(q.name)
+ }
+ return names
+}
+
+export function presetAction(db:any,b:any,d:any,choices:any[]){
+ requireThat(isObject(d),'Invalid team request')
+ requireThat(Array.isArray(choices)&&choices.every(c=>isObject(c)&&typeof c.name==='string'&&Array.isArray(c.levels)),'Model choices are unavailable')
+ const presets=ensureTeams(db)
+ const current=teamFor(db,b)
+ const find=(id:any)=>{
+  requireThat(typeof id==='string'&&id,'Choose a team preset')
+  const p=presets.find(a=>a.id===id)
+  requireThat(p,'Unknown team preset')
+  return p
+ }
+ const custom=(id:any)=>{
+  const p=find(id)
+  requireThat(!BUILTIN_IDS.has(p.id),'Built-in team presets cannot be changed')
+  return p
+ }
+ const unique=(name:string,except?:any)=>requireThat(!presets.some(p=>p!==except&&text(p.name).trim().toLowerCase()===name.toLowerCase()),
+  'A team preset named '+name+' already exists')
+ // Every branch validates completely before its first mutation.
+ switch(d.action){
+  case 'apply':{
+   const p=find(d.presetId)
+   sanitizeTeam(p,choices)
+   b.team=structuredClone(p)
+   return {team:b.team}
+  }
+  case 'reset':
+   b.team=structuredClone(presets[0])
+   return {team:b.team}
+  case 'save':{
+   const target=d.presetId==null||d.presetId===''?null:custom(d.presetId)
+   const name=d.name==null&&target?target.name:line(d.name,60)
+   unique(name,target)
+   if(!target)requireThat(presets.filter(p=>!BUILTIN_IDS.has(p.id)).length<MAX_CUSTOM,'Delete a custom team preset first')
+   const preset={id:target?target.id:'custom-'+uid(),name,builtin:false,...sanitizeTeam(current,choices)}
+   if(target)presets[presets.indexOf(target)]=preset
+   else presets.push(preset)
+   Object.assign(current,{id:preset.id,name,builtin:false})
+   return {preset:structuredClone(preset)}
+  }
+  case 'rename':{
+   const target=custom(d.presetId)
+   const name=line(d.name,60)
+   unique(name,target)
+   target.name=name
+   return {preset:structuredClone(target)}
+  }
+  case 'delete':{
+   const target=custom(d.presetId)
+   presets.splice(presets.indexOf(target),1)
+   return {deleted:target.id}
+  }
+  case 'import':{
+   const raw=d.team
+   requireThat(isObject(raw),'Choose a team to import')
+   const body=sanitizeTeam(raw,choices)
+   const name=raw.name==null?'Imported team':line(raw.name,60)
+   const weaker=weakened(current,body)
+   requireThat(!weaker.length||d.confirm===true,'Import would weaken scope protection for '+weaker.join(', ')+'. Confirm to continue.')
+   b.team={id:'imported',name,builtin:false,...body}
+   return {team:b.team}
+  }
+  default:
+   throw new Error('Unsupported team action')
+ }
+}
