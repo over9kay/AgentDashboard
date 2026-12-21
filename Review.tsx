@@ -46,13 +46,52 @@ function State({run:r}:{run:any}){
   return <span className="rv-state" style={{color:'var(--'+tone(status)+')'}}>{r.live && r.phase || status}</span>
 }
 
+type MergeSummary={id:string,title:string,status:string,meta:string,at:number}
+type MergePage={key:string,rows:MergeSummary[],next:number|null,error?:boolean}
+
+// The live board deliberately excludes archived tasks, and Studio limits older
+// runs. Use History's existing redacted projection for everything outside it.
+function useMergeIndex(enabled:boolean,query:string){
+  const {b,online,send}=useOrbit()
+  const key=JSON.stringify([b.name,b.archiveCount,query])
+  const [page,setPage]=useState<MergePage>()
+  const [request,load]=useState({key,offset:0})
+  const offset=request.key===key?request.offset:0
+  useEffect(()=>{
+    if(!enabled||!online)return
+    if(request.key!==key){load({key,offset:0});return}
+    let stale=false
+    const timer=setTimeout(async()=>{
+      const reply=await send('archive',{action:'list',tab:'changes',q:query||'Merged',offset})
+      if(stale)return
+      setPage(old=>{
+        const prior=offset&&old?.key===key?old.rows:[]
+        if(!reply)return {key,rows:prior,next:offset,error:true}
+        const rows=[...prior,...reply.items.filter((row:MergeSummary)=>row.status==='Merged')]
+        return {key,rows,next:reply.next??null}
+      })
+    },query&&!offset?240:0)
+    return ()=>{stale=true;clearTimeout(timer)}
+  },[enabled,key,online,request])
+  const data=page?.key===key?page:null
+  const loading=enabled&&online&&(!data||data.next===offset&&!data.error)
+  return {
+    rows:data?.rows||[],
+    footer:!enabled?null:!online?<p role="status">Reconnect to load merge history.</p>:
+      loading?<p role="status">Loading merge history…</p>:
+      data?.next!=null?<button onClick={()=>{setPage({...data,error:false});load({key,offset:data.next})}}>
+        {data.error?'Retry merge history':'Load older changes'}
+      </button>:null,
+  }
+}
+
 export function Review(){
-  const {b,view,openRun,setView}=useOrbit()
+  const {b,view,openRun,setView,showHistory}=useOrbit()
   const merged=view==='merged'
   const [filter,setFilter]=useState('All')
   const [query,setQuery]=useState('')
   const runs=b.runs.filter((r:any)=>r.role==='Builder' && !!r.merge===merged)
-  if(merged)runs.sort((a,b)=>(b.finished||b.time)-(a.finished||a.time))
+  const history=useMergeIndex(merged,query.trim())
   const groups={
     'All':runs,
     'Needs review':runs.filter(needsReview),
@@ -65,8 +104,18 @@ export function Review(){
     if(!studio)fields.push(r.branch,r.files,r.workingFiles,r.target,r.commit,r.candidate)
     return fields.join(' ').toLowerCase().includes(term)
   })
+  if(merged){
+    const known=new Set(runs.map(r=>r.id))
+    for(const entry of history.rows){
+      if(known.has(entry.id))continue
+      known.add(entry.id)
+      visible.push({id:entry.id,finished:entry.at,entry})
+    }
+    visible.sort((a,b)=>(b.finished||b.time)-(a.finished||a.time))
+  }
+  const filtered=!!term||filter!=='All'
   const caption=studio
-    ? 'Recent builder runs and check results. Inspect patches and manage merges on the PC.'
+    ? merged?'Completed merges, including archived tasks. Select a record to see details.':'Recent builder runs and check results. Inspect patches and manage merges on the PC.'
     : merged?'Inspect merged commits, check results or prepare a rollback.':'Inspect builder changes, check results and approve local merges.'
   return <section className="review-page stack">
     <div className="row spread rv-wrap">
@@ -74,13 +123,19 @@ export function Review(){
       {!studio && !merged && <button onClick={()=>setView('settings')}><ShieldCheck/>Merge settings</button>}
     </div>
     <div className="row spread rv-wrap">
-      {merged?<span className="row muted"><GitMerge/>{runs.length} {runs.length===1?'merge':'merges'}</span>:
+      {merged?<span className="row muted"><GitMerge/>{visible.length} {visible.length===1?'merge':'merges'} shown</span>:
         <div className="rv-filters row">{Object.entries(groups).map(([name,list])=>
           <button key={name} aria-pressed={name===filter} onClick={()=>setFilter(name)}>{name}<small>{list.length}</small></button>)}</div>}
-      <label className="row rv-search"><Search/><input type="search" aria-label="Search reviews" placeholder={studio?'Task, agent or status':'Task, file or commit'} value={query} onChange={e=>setQuery(e.target.value)}/></label>
+      <label className="row rv-search"><Search/><input type="search" aria-label="Search reviews" maxLength={200} placeholder={studio?'Task, agent or status':'Task, file or commit'} value={query} onChange={e=>setQuery(e.target.value)}/></label>
     </div>
     <div className="rv-list">
       {visible.map((r:any)=>{
+        if(r.entry)return <button className="rv-record" key={r.id} onClick={()=>showHistory('changes',r.id)}>
+          <GitMerge className="green"/>
+          <span className="rv-text"><strong>{r.entry.title}</strong><small>{r.entry.meta}</small></span>
+          <span className="rv-text rv-ident"><small>{time(r.finished)}</small></span>
+          <State run={r.entry}/><ChevronRight/>
+        </button>
         const Icon=merged?GitMerge:r.live?Activity:FileDiff
         const files=runFiles(r).length
         const commit=short(studio?r.merge:r.merge || r.candidate || r.commit)
@@ -98,14 +153,15 @@ export function Review(){
           <State run={r}/><ChevronRight/>
         </button>
       })}
-      {!visible.length && <div className="rv-empty stack">
-        <GitBranch/><h2>{runs.length?'No matching reviews':merged?'No merges yet':'No unmerged runs'}</h2>
-        <p className="muted">{runs.length?'Try a different search or filter.':merged?'Completed builder merges will appear here.':'Builder runs appear here until their changes merge.'}</p>
-        <button onClick={()=>{if(runs.length){setFilter('All');setQuery('')}else setView(merged?'review':'map')}}>
-          {runs.length?'Clear filters':merged?'View changes':'Open mission map'}<ArrowRight/>
+      {!visible.length && !history.footer && <div className="rv-empty stack">
+        <GitBranch/><h2>{filtered?'No matching reviews':merged?'No merges yet':'No unmerged runs'}</h2>
+        <p className="muted">{filtered?'Try a different search or filter.':merged?'Completed builder merges will appear here.':'Builder runs appear here until their changes merge.'}</p>
+        <button onClick={()=>{if(filtered){setFilter('All');setQuery('')}else setView(merged?'review':'map')}}>
+          {filtered?'Clear filters':merged?'View changes':'Open mission map'}<ArrowRight/>
         </button>
       </div>}
     </div>
+    {history.footer}
   </section>
 }
 

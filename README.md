@@ -10,7 +10,7 @@ Hover over the sidebar for labels and use the pin to keep it open. On smaller sc
 | --- | --- |
 | Mission Control | Map and Task Board share the project selection. Switching between them keeps filters and the map view for an unchanged graph. |
 | Agents | Profiles configures workers. Active Runs shows elapsed time, models, effort, queue and slot use. |
-| Review | Attention lists decisions, blocked runs and paused queues. The badge takes priority over the last tab. Changes lists unmerged builders. Merged lists completed integrations. |
+| Review | Attention lists decisions, blocked runs and paused queues. The badge takes priority over the last tab. Changes lists unmerged builders. Merged includes completed integrations for archived tasks and opens historical records in Timeline → History. |
 | Timeline | Roadmap shows Git and planned work. Execution shows live events and replay. History stores conversations, tasks, runs and changes. |
 | Project | Files, Resources and Memory. Select the CPU, GPU or RAM strip to open Resources. Select a changed file to locate it in the current project. |
 | Search | Ctrl+K or Cmd+K finds tabs, actions, tasks, files and conversations. |
