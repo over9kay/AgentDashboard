@@ -402,9 +402,18 @@ function Editor({draft,close}:{draft:EditState,close:()=>void}){
   const special=kind!=='task'
   const nonRunnable=['note','group'].includes(kind)
   const [busy,setBusy]=useState(false)
+  const [profileError,setProfileError]=useState('')
+  // A task assigned to a profile that is no longer in the effective team must be reassigned explicitly.
+  const assigned=task.profile||'Developer'
+  const missing=!workerProfiles(team).some((p:any)=>p.name===assigned)
   async function save(e:FormEvent<HTMLFormElement>){
     e.preventDefault()
     const form=new FormData(e.currentTarget)
+    if(!special&&!workerProfiles(team).some((p:any)=>p.name===form.get('profile'))){
+      setProfileError('Choose a profile from the '+team.name+' team of '+b.name+' before saving.')
+      return
+    }
+    setProfileError('')
     setBusy(true)
     const values:any={...Object.fromEntries(form),depends:form.getAll('depends')}
     const graph=special||task.due||values.due||draft.position||draft.insert||draft.before||draft.id&&studio||task.kind
@@ -437,12 +446,15 @@ function Editor({draft,close}:{draft:EditState,close:()=>void}){
       <label>{nodeKinds[kind]} title<input autoFocus id="title" name="title" defaultValue={task.title} required maxLength={240} placeholder="What needs to change?"/></label>
       <label>Instructions<textarea id="detail" name="detail" defaultValue={task.detail} maxLength={12000} rows={4} placeholder="Describe the goal and constraints"/></label>
       {!special&&<><div className="row">
-        <label className="space">Agent profile<select name="profile" defaultValue={task.profile||'Developer'}>
-          {task.profile&&!workerProfiles(team).some((p:any)=>p.name===task.profile)&&<option value={task.profile}>{task.profile} · not in {team.name}, choose another</option>}
+        <label className="space">Agent profile<select name="profile" defaultValue={missing?'':assigned} required
+          aria-invalid={profileError?true:undefined} aria-describedby={missing||profileError?'editor-profile-hint':undefined} onChange={()=>setProfileError('')}>
+          {missing&&<option value="" disabled>{task.profile?task.profile+' · not in '+team.name+', choose another':'Choose a profile'}</option>}
           {workerProfiles(team).map((p:any)=><option key={p.name} value={p.name}>{p.name} · {p.role}</option>)}
         </select></label>
         <label>Priority<input type="number" min={-10} max={100} name="priority" defaultValue={task.priority??0} required title="Higher numbers run first"/></label>
       </div>
+      {(missing||profileError)&&<small id="editor-profile-hint" className={profileError?'red':'gold'} role={profileError?'alert':undefined}>
+        {profileError||(task.profile?task.profile+' is not in the '+team.name+' team of '+b.name+'. Choose a replacement profile to save this task.':'Choose a profile to save this task.')}</small>}
       <label>File scope<input name="scope" defaultValue={task.scope} placeholder="Relative files or folders, separated by commas"/></label>
       <label>Acceptance criteria<textarea name="criteria" rows={2} defaultValue={task.criteria} placeholder="How should the agent verify the result?"/></label></>}
       {!!options.length && <>

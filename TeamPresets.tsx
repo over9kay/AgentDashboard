@@ -1,6 +1,6 @@
 import {useEffect,useId,useRef,useState,type ChangeEvent,type FormEvent,type ReactNode} from 'react'
 import {AlertCircle,CheckCircle2,Copy,Download,Layers,Lock,PencilLine,RotateCcw,Save,Trash2,Upload,X} from 'lucide-react'
-import {useOrbit,claude,modelName,effortName,disclosure} from './client'
+import {useOrbit,claude,modelName,effortName,disclosure,scopeList,scopeKey,teamSignature,teamPresetId} from './client'
 import {studio} from './studio'
 import './team-presets.css'
 
@@ -44,9 +44,8 @@ const secretPattern=/sk-(?:ant-)?[A-Za-z0-9_-]{16,}|gh[pousr]_[A-Za-z0-9]{20,}|g
 const PROTECTED=[{name:'Coordinator',role:'Coordinator'},{name:'Developer',role:'Builder'},{name:'Reviewer',role:'Reviewer'}]
 
 const text=(value:any)=>typeof value==='string'?value:''
-// Same normalization as the engine's scopePaths(). Paths stay case sensitive, like the engine's check.
-const scopeList=(scope:string)=>text(scope).split(/[,;\n]/).map(s=>s.trim().replace(/\\/g,'/').replace(/^\.\//,'').replace(/\/+$/,'')).filter(Boolean)
-const scopeKey=(scope:string)=>Array.from(new Set(scopeList(scope))).sort().join('\n')
+// scopeList and scopeKey come from client.tsx and match the engine's scopePaths(). Paths stay case
+// sensitive. The mission map and team summary use the same functions, so every status agrees.
 const covered=(paths:string[],allowed:string[])=>paths.length>0&&paths.every(x=>allowed.some(o=>x===o||x.startsWith(o+'/')))
 // True when the new scope is empty or has a path outside the old scope.
 const scopeBroadens=(before:string,after:string)=>!covered(scopeList(after),scopeList(before))
@@ -106,12 +105,9 @@ function plainTeam(t:Team):Team{
  return {model:t.model,effort:t.effort,coordinator:{model:t.coordinator.model,effort:t.coordinator.effort,mixed:t.coordinator.mixed},
   profiles:t.profiles.map(p=>({name:p.name,role:p.role,prompt:p.prompt,model:p.model,effort:p.model?p.effort:'',scope:p.scope,minutes:p.minutes,enforce:p.enforce}))}
 }
-// The coordinator profile mirrors the coordinator routing, so only the routing is compared.
-function canonical(t:Team){
- const profiles=t.profiles.map(p=>[p.name.trim().toLowerCase(),p.role,p.prompt.trim(),p.role==='Coordinator'?'':p.model,
-  p.role==='Coordinator'||!p.model?'':p.effort,scopeKey(p.scope),p.minutes,p.enforce]).sort((a,b)=>String(a[0]).localeCompare(String(b[0])))
- return JSON.stringify([t.model,t.effort,t.coordinator.model,t.coordinator.effort,t.coordinator.mixed,profiles])
-}
+// The coordinator profile mirrors the coordinator routing, so only the routing is compared. Shared with
+// the mission map and team summary through client.tsx.
+const canonical=(t:Team)=>teamSignature(t)
 function diffTeams(from:Team,to:Team):Change[]{
  const out:Change[]=[]
  const add=(change:Change)=>{if(change.before!==change.after)out.push(change)}
@@ -423,7 +419,10 @@ function PresetDialog({pending,team,source,modified,presets,project,busy,close,r
   done='Saved '+name.trim()+' to the preset library'
   failure='Could not save the preset. Check the name and try again.'
   blocked=sizeError(team)
-  body=<details className="tp-more"><summary>Team to save</summary><Facts team={team}/><TeamTable team={team} caption="Working team to save"/></details>
+  body=<>
+   <p className="tp-note">Only settings already saved to the working team of <b>{project}</b> are included. Unsaved edits in the profile editor are not part of the new preset and stay in the editor until you save or discard them.</p>
+   <details className="tp-more"><summary>Team to save</summary><Facts team={team}/><TeamTable team={team} caption="Working team to save"/></details>
+  </>
  }else if(pending.kind==='rename'){
   const target=pending.preset
   title='Rename '+target.name
@@ -543,7 +542,7 @@ export default function TeamPresets(){
  const working=readTeam(b?.team)
  const team:Team=working||readTeam({model:db?.model,effort:db?.effort,coordinator:db?.coordinator||{model:db?.model,effort:db?.effort},profiles:db?.profiles})
  if(!working&&team&&!team.coordinator.model)team.coordinator={...team.coordinator,model:team.model,effort:team.effort}
- const activeId=working?text(b.team.id)||text(b.team.presetId):''
+ const activeId=working?teamPresetId(b.team):''
  const source=presets.find(p=>p.id===activeId)||null
  const modified=!source||canonical(source)!==canonical(team)
  const changes=source&&modified?diffTeams(source,team):[]
