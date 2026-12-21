@@ -38,12 +38,22 @@ export function historySummary(b:any){
  return JSON.stringify({conversations,tasks})
 }
 
+// The coordinator model of the project's effective team. Read without repairing or storing
+// a team, so switching conversations never changes settings. Legacy projects without a
+// working team keep the global coordinator setting.
+function coordinatorModel(db:any,b:any){
+ const team=b?.team
+ const own=team&&typeof team==='object'&&Array.isArray(team.profiles)&&
+  team.coordinator&&typeof team.coordinator==='object'?team.coordinator.model:''
+ return typeof own==='string'&&own?own:db.coordinator?.model||db.model
+}
+
 function switchConversation(db:any,b:any,id?:string){
  check(!b.runs.some(r=>r.role==='Coordinator'&&r.live),'Wait for the coordinator to finish before switching conversations')
  const sessions=b.sessions||[]
  const incoming=id&&sessions.find(s=>s.id===id)
  check(!id||incoming,'Saved conversation unavailable')
- const model=db.coordinator?.model||db.model
+ const model=coordinatorModel(db,b)
  const outgoing=(b.chat.length||b.coordinatorThread)?[{
   id:b.sessionId||randomUUID(),title:firstPrompt(b.chat).slice(0,160),chat:b.chat,
   coordinatorThread:b.coordinatorThread,model,archivedAt:Date.now()
@@ -54,7 +64,8 @@ function switchConversation(db:any,b:any,id?:string){
  b.sessionId=incoming?.id||randomUUID()
  b.feedSince=Date.now()
  b.chat=incoming?.chat||[]
- b.coordinatorThread=incoming?.model===model?incoming.coordinatorThread||null:null
+ // Team binding is checked again by threadFor before a handle is used.
+ b.coordinatorThread=model&&incoming?.model===model?incoming.coordinatorThread||null:null
 }
 
 function taskIndex(b:any){
