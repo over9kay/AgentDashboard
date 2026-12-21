@@ -20,9 +20,9 @@ const names=['alpha','beta']
 const suffix=gitOnly?'verified':randomUUID().slice(0,8)
 for(const x of [...names,'conflict'])fs.writeFileSync(path.join(root,x+'.txt'),'initial-'+suffix+'\n')
 git('add','.');git('commit','-m','Fixture')
-for(const file of ['server.mjs','desktop-proof.mjs','performance.ts','remote-bridge.mjs','sync.ts','git2.ts','github.ts','core.ts','store.ts','control.ts','runtime.ts','codex.mjs','claude.ts','projects.ts','import-github.ts','verification.ts','verification-detect.ts','dependencies.ts','dependencies-npm.ts','dependencies-python.ts','graph.ts','orbit-actions.js','archive.ts','project-files.ts','roadmap.ts'])
+for(const file of fs.readdirSync('.').filter(f=>/\.(mjs|ts|js)$/.test(f)&&!f.includes('test.')))
  fs.copyFileSync(file,path.join(app,file))
-fs.cpSync('dist',path.join(app,'dist'),{recursive:true})
+fs.cpSync(process.env.ORBIT_TEST_DIST||'dist',path.join(app,'dist'),{recursive:true})
 const server=spawn(process.execPath,['server.mjs'],{cwd:app,env:{...process.env,ORBIT_PORT:'14782'},windowsHide:true,stdio:['ignore','pipe','inherit']})
 const origin='http://127.0.0.1:14782'
 let sql

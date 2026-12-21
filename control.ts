@@ -3,13 +3,14 @@ import {manager} from './cloud.ts'
 import {tmpdir} from 'node:os'
 import {prepareDependencies,type Environment} from './dependencies.ts'
 import {randomUUID as uid} from 'node:crypto'
-import {execFile,execFileSync} from 'node:child_process'
+import {execFile} from 'node:child_process'
 import {setTimeout as delay} from 'node:timers/promises'
 import path from 'node:path'
 import fs from 'node:fs'
 import {requireThat as check,line,number,createPlan,editTask,blockedBy,readyTask,guard,promptFor} from './core.ts'
 import * as git from './git2.ts'
-import {projectImports,registeredProject} from './projects.ts'
+import {projectImports} from './projects.ts'
+import {localProjects} from './local-project.ts'
 import {verificationManager,assertSuite,assertTestResults} from './verification.ts'
 import {githubStatus} from './github.ts'
 import {runAgent} from './runtime.ts'
@@ -32,6 +33,7 @@ export function controller(store:any,launch:any=runAgent,clone?:typeof import('.
  const phase=(b:any,r:any,text:string)=>{r.phase=text;r.last=Date.now();log(b,r.profile,text,r,'phase')}
  const verification=verificationManager(store,consult)
  const imports=projectImports(store,clone,verification.register)
+ const local=localProjects(store,imports.busy,verification.register)
  const cloud=manager(store,async(b,info)=>{
   check(!b.paused&&!limit(b)&&!exhausted(b),'Coordinator unavailable')
   const cwd=fs.mkdtempSync(path.join(tmpdir(),'orbit-cloud-'))
@@ -441,27 +443,6 @@ export function controller(store:any,launch:any=runAgent,clone?:typeof import('.
   check(b,'Unknown project')
   return b
  }
- function addProject(d:any){
-  const root=fs.realpathSync.native(line(d.root,500))
-  const name=line(d.name||path.basename(root),80)
-  check(fs.statSync(root).isDirectory()&&path.dirname(root)!==root,'Choose a local project folder')
-  check(!imports.busy(name)&&!db.boards.some(b=>b.name.toLowerCase()===name.toLowerCase()||path.relative(b.root,root)===''),'Project already added')
-  const gitAt=(...args:string[])=>execFileSync('git.exe',args,{cwd:root,windowsHide:true,timeout:10000,encoding:'utf8',stdio:'pipe'}).trim()
-  if(!fs.existsSync(path.join(root,'.git'))){
-   check(d.init===true,'Select initialize to create a Git repository')
-   let parent=''
-   try{parent=gitAt('rev-parse','--show-toplevel')}catch{}
-   check(!parent,'Folder is inside an existing repository')
-   gitAt('init','-b','main')
-   gitAt('commit','--allow-empty','-m','Initialize local ORBIT workspace')
-  }
-  check(!path.relative(root,gitAt('rev-parse','--show-toplevel')),'Select repository root')
-  const b=registeredProject(name,root)
-  db.boards.push(b)
-  verification.register(b)
-  log(b,'Operator','Project added. Commit project files before starting builders.',undefined,'state')
-  return {name}
- }
  async function handle(d:any,remote=false){
   check(!closing,'Orbit is shutting down')
   const b=getBoard(d.board)
@@ -510,7 +491,10 @@ export function controller(store:any,launch:any=runAgent,clone?:typeof import('.
     return result
    }
    case 'verification':return verification.begin(b,d)
-   case 'project':return addProject(d)
+   case 'project':
+   case 'connectGitHub':
+    check(!remote,'Local projects require This PC mode.')
+    return d.op==='project'?local.add(d):local.connect(b,d)
    case 'importGitHub':return imports.begin(d.url,d.name)
    case 'config':{
     check(!b.runs.some(r=>r.live),'Finish active work before updating project execution rules')
@@ -678,7 +662,7 @@ export function controller(store:any,launch:any=runAgent,clone?:typeof import('.
   return {}
  }
  return {handle,monitor,active,imports:imports.active,verifications:verification.active,shutdown(){
-  closing=true;clearInterval(timer);clearInterval(cloudTimer);cloud.stop();imports.stop();verification.stop()
+  closing=true;clearInterval(timer);clearInterval(cloudTimer);cloud.stop();imports.stop();local.stop();verification.stop()
   for(const b of db.boards)if(b.auto.length||b.runs.some(r=>r.live))b.paused=true
   flush()
   for(const slot of active.values())stop(slot.r,'Server shutting down')

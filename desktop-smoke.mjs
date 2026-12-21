@@ -16,10 +16,16 @@ const root=fs.mkdtempSync(join(tmpdir(),'orbit-desktop-')),dir=join(root,'AgentD
 fs.mkdirSync(dir)
 fs.mkdirSync(repo)
 for(const file of fs.readdirSync('.').filter(f=>/\.(mjs|ts|js)$/.test(f)&&!f.includes('test.'))) fs.copyFileSync(file,join(dir,file))
-for(const folder of ['dist','node_modules/ws'])fs.cpSync(folder,join(dir,folder),{recursive:true})
-const git=(...args)=>execFileSync('git',args,{cwd:repo,windowsHide:true})
-git('init','-b','main')
-git('-c','user.name=Test','-c','user.email=test@example.invalid','commit','--allow-empty','-m','Initial')
+fs.cpSync(process.env.ORBIT_TEST_DIST||'dist',join(dir,'dist'),{recursive:true})
+fs.cpSync('node_modules/ws',join(dir,'node_modules/ws'),{recursive:true})
+const checkout=join(root,'LOCAL_PRIVATE_CHECKOUT'),name='Desktop sample'
+fs.mkdirSync(checkout)
+for(const cwd of [repo,checkout]){
+ const git=(...args)=>execFileSync('git',args,{cwd,windowsHide:true})
+ git('init','-b','main')
+ git('-c','user.name=Test','-c','user.email=test@example.invalid','commit','--allow-empty','-m','Initial')
+ if(cwd===checkout)git('remote','add','origin','https://github.com/orbit-smoke/orbit-project.git')
+}
 fs.appendFileSync(join(dir,'server.mjs'),"\nimport {remoteRequest} from './remote-bridge.mjs'\nprocess.on('message',async msg=>process.send(await remoteRequest(store,engine,msg)))\n")
 const child=fork('server.mjs',[],{cwd:dir,silent:true,windowsHide:true,env:{...process.env,ORBIT_PORT:port}})
 let browser
@@ -36,13 +42,13 @@ try{
  const ctx=await browser.newContext({reducedMotion:'reduce'})
  // Model the owner's permission in this disposable, intercepted browser only.
  await ctx.grantPermissions(['local-network-access'],{origin})
- let denied=false,expired=false,monitor=0
+ let denied=false,expired=false,monitor=0,remoteBoard
  const errors=[],leaks=[]
  await ctx.route('**/*',async route=>{
   const req=route.request(),url=new URL(req.url()),path=url.pathname
   if(url.origin===local)return route.continue()
   if(url.origin!==origin)return route.abort()
-  if(req.postData()?.includes('LOCAL_PRIVATE'))leaks.push(path)
+  if(req.url().includes('LOCAL_PRIVATE')||req.postData()?.includes('LOCAL_PRIVATE'))leaks.push(path)
   if(path==='/orbit')return route.fulfill({contentType:'text/html',headers,body:html})
   if(path==='/orbit/live.js')return route.fulfill({contentType:'text/javascript',body:orbitScript.replaceAll('127.0.0.1:4782','127.0.0.1:'+port)})
   if(path==='/orbit/desktop'){
@@ -53,7 +59,7 @@ try{
    const [r]=await next
    return route.fulfill({json:r})
   }
-  if(path==='/orbit/data')return route.fulfill({status:503,json:{}})
+  if(path==='/orbit/data')return route.fulfill(remoteBoard?{json:{dashboard:remoteBoard}}:{status:503,json:{}})
   if(path==='/orbit/monitor'){
    if(url.searchParams.has('summary'))monitor++
    return route.fulfill({json:{events:[],projects:[],now:Date.now()}})
@@ -71,8 +77,27 @@ try{
  const frame=page.frameLocator('#orbit-frame')
  await page.locator('#orbit-frame[title="ORBIT on this PC"]').waitFor()
  await frame.getByRole('button',{name:'This PC',exact:true}).waitFor()
+ const picker=frame.locator('#project')
+ await picker.selectOption({label:'+ Add project'})
+ const dialog=frame.getByRole('dialog')
+ await dialog.getByRole('button',{name:/Import from GitHub/i}).waitFor()
+ await dialog.getByRole('button',{name:/Create new project/i}).waitFor()
+ await dialog.getByRole('button',{name:/Open local folder/i}).click()
+ await dialog.locator('input[name=root]').fill(checkout)
+ await dialog.locator('input[name=name]').fill(name)
+ await dialog.getByRole('button',{name:'Add project',exact:true}).click()
+ await dialog.waitFor({state:'hidden'})
+ await picker.locator('option:checked').filter({hasText:name}).waitFor({state:'attached'})
+ assert.equal(await picker.inputValue(),name)
  await frame.locator('.rail [data-section=settings]').click()
- await frame.getByPlaceholder('Absolute folder path').waitFor()
+ await frame.getByRole('heading',{name:'Project settings'}).waitFor()
+ await frame.locator('a[href="https://github.com/orbit-smoke/orbit-project"]').first().waitFor()
+ // The owner projection exposes the new board without forwarding its local path.
+ const next=once(child,'message')
+ child.send({op:'dashboard',board:name})
+ const [{dashboard}]=await next
+ assert.equal(dashboard.board,name)
+ assert.ok(!JSON.stringify(dashboard).includes('LOCAL_PRIVATE_CHECKOUT'))
  await frame.getByRole('button',{name:'Open Studio navigation'}).click()
  await page.locator('html.studio-open').waitFor()
  await page.keyboard.press('Escape')
@@ -87,6 +112,7 @@ try{
  await page.reload()
  await page.locator('#orbit-frame[title="ORBIT on this PC"]').waitFor()
  await frame.getByRole('button',{name:'This PC'}).waitFor()
+ assert.equal(await picker.inputValue(),name)
  await frame.locator('.rail [data-section=project]').click()
  await frame.locator('#tab-memory').click()
  assert.equal(await note.inputValue(),'LOCAL_PRIVATE')
@@ -96,6 +122,19 @@ try{
  await frame.getByRole('button',{name:'Switch to remote controls'}).click()
  await frame.getByText(/PC offline/).first().waitFor()
  assert.ok(confirmed)
+ // On a remote device the same menu must only accept GitHub imports.
+ remoteBoard=dashboard
+ await frame.getByRole('button',{name:'Remote',exact:true}).waitFor()
+ await picker.selectOption({value:''})
+ for(const label of ['Open local folder','Create new project']){
+   assert(await dialog.getByRole('button',{name:label}).isDisabled())
+ }
+ await dialog.getByText(/Connect this PC/).first().waitFor()
+ await dialog.getByRole('button',{name:'Import from GitHub'}).click()
+ await frame.locator('#github-url').waitFor()
+ assert.equal(await frame.locator('input[name=root]').count(),0)
+ assert.deepEqual(leaks,[])
+ remoteBoard=undefined
  assert.deepEqual(errors,[])
  await page.evaluate(()=>localStorage.removeItem('orbit.desktop'))
  denied=true
@@ -107,7 +146,7 @@ try{
  expired=true
  await page.reload()
  await page.waitForURL(origin+'/')
- console.log('PASS paired iframe, local settings, Studio navigation, real memory write and reload, monitor bridge, switch to remote, refused access and owner sign-out')
+ console.log('PASS paired iframe, local project picker and origin detection, owner projection, local settings, Studio navigation, real memory write and reload, monitor bridge, switch to remote, refused access and owner sign-out')
 }finally{
  await browser?.close()
  child.kill()

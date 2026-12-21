@@ -30,7 +30,7 @@ Appearance and sidebar preferences apply to this browser and site. Reset appeara
 
 ## Start a mission
 
-1. Choose **Import from GitHub** in the project selector or Settings to import a public or private repository by HTTPS URL. On the PC, **Settings → General → Add local project** also accepts a folder path. ORBIT adds an existing local repository or initializes a folder with an empty commit. Review and commit the files you want to share with agents before starting. ORBIT requires a clean branch. Untracked files, ignored dependencies and uncommitted changes do not appear in a new worktree.
+1. Choose **+ Add project** in the top project list or **Settings → General**. Open an existing folder, import from GitHub or create a new project. Review and commit the files you want to share with agents before starting. ORBIT requires a clean branch. Untracked files, ignored dependencies and uncommitted changes do not appear in a new worktree.
 2. **Project → Memory** stores project conventions, design decisions and known issues. Every agent receives those notes. Keep private credentials out of instructions and project files. Use **Agents** to add profiles and configure roles, instructions, effort overrides, maximum runtime and file scope.
 3. Choose the worker model and effort in the header. Set the coordinator separately in **Mission map → Coordinator**. Both default to GPT-6.3 Astra Lite on new installations. These settings apply across projects.
 4. Tell the coordinator what to build. It can answer questions or propose up to 24 new steps. **Start proposed tasks automatically** explicitly authorizes scheduling the resulting plan. Leave it off to inspect first. **Run parallel** schedules independent steps from the plan. **Run in order** starts one worker at a time. Both respect prerequisites and prioritize higher priority numbers. Drag cards on **Mission Control → Task Board** to order equal priorities.
@@ -47,9 +47,21 @@ Appearance and sidebar preferences apply to this browser and site. Reset appeara
 - **Project → Files** — Select a rectangle to inspect a folder or file. Area represents file size. Include dependencies, build output or Git metadata with the filters. Storage snapshots and worktree totals help explain changes. Scans skip links and sensitive names and flag incomplete results. An optimization request creates a task for review.
 - **Search** — Press Ctrl+K to find tasks, conversations, files, bookmarks and commands. The illustrated guide covers each view.
 
-## Importing from GitHub
+## Adding a project
 
-1. On the local dashboard or in owner-only Studio, choose **Import from GitHub**. Paste the repository root URL, for example `https://github.com/octocat/Hello-World`. The `.git` suffix is optional. Give it a display name if desired. URLs for files, branches, other hosts or embedded credentials are rejected.
+| Choice | What happens |
+|---|---|
+| Open local folder | Paste the absolute path of your existing Git root. ORBIT reuses it and detects a GitHub origin. In an unversioned folder, choose **Initialize Git if needed** to create an empty initial commit. |
+| Import from GitHub | Download the repository into a separate checkout on the PC. This also works from Remote mode. |
+| Create new project | Enter an unused full path such as `C:\AIProjects\MyGame` under an existing directory. ORBIT creates that folder and starts an empty Git repository on `main`. |
+
+Use **This PC** for both folder choices. Under **GitHub connection** you can supply an existing repository URL or create an empty private repository using your GitHub sign-in on this PC. ORBIT preserves an existing origin. Linking a URL neither checks access nor transfers files. If GitHub setup fails, the local project stays registered. Retry under **Settings → General → GitHub**.
+
+Commit the files you want agents to use. For an empty GitHub repository, make an initial push from your trusted checkout. If the remote already has commits, check that the histories match before enabling publishing. The automatic push requires a matching branch tip. **Review project settings after adding** opens verification and publishing controls.
+
+### Importing from GitHub
+
+1. On the local dashboard or in owner-only Studio, choose **+ Add project → Import from GitHub**. Paste the repository root URL, for example `https://github.com/octocat/Hello-World`. The `.git` suffix is optional. Give it a display name if desired. URLs for files, branches, other hosts or embedded credentials are rejected.
 2. ORBIT uses the PC's Git for Windows and Git Credential Manager. For a private repository the active account needs read access. Complete any sign-in or organization access approval on the PC before importing. Keep tokens out of URLs and display names.
 3. ORBIT clones the default branch into `C:\AIProjects\GitHub\<owner>\<repo>` on this installation. It uses a numbered folder if needed. The clone runs in the background. Recent imports show progress and failures. Repeating an in-progress request tracks the same job. Repositories already linked to a board are rejected. An empty repository needs an initial commit before worktrees can start.
 4. New projects, including locally added folders, appear automatically in the owner's Studio selector. GitHub imports open once the checkout is ready. An import can use a coordinator turn to plan missing tests. It starts no builders, installs no packages, initializes no submodules and makes no push. Review the project before running checks or tasks. A clone is a local checkout. It does not configure continuous GitHub sync.

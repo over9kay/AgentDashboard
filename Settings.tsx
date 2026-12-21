@@ -1,6 +1,6 @@
 import {useEffect,useState} from 'react'
 import {Bot,Plus,FolderGit2,ShieldCheck,ArrowUpRight,Save} from 'lucide-react'
-import {Heading,useOrbit,modelName,effortName,confirmWorker,ImportButton,planningHelp} from './client'
+import {Heading,useOrbit,modelName,effortName,confirmWorker,AddProjectButton} from './client'
 import {GitHub} from './GitHub.tsx'
 
 function field(label:string,name:string,value:any,min=0,max=1440){
@@ -198,13 +198,6 @@ export function Settings(){
   if((d.setup!==b.setup||d.check!==b.check)&&!confirm('Trust these local commands? They run in a workspace-write sandbox and can execute project code.'))return
   if(await send('config',d))notify('Execution settings saved')
  }
- async function add(e:any){
-  e.preventDefault()
-  const data=Object.fromEntries(new FormData(e.target))
-  if(data.init&&!confirm('If Git is absent, create a local repository and an empty initial commit? No files will be staged.'))return
-  const result=await send('project',{...data,init:!!data.init})
-  if(result)send('switch',{name:result.name})
- }
  return <><Heading caption="Configure execution rules for this workspace. Changes apply to new work.">Project settings</Heading>
  <Verification/>
  <Publishing key={b.name}/>
@@ -233,16 +226,8 @@ export function Settings(){
  <div className="stack">
   <div className="panel stack"><h2><FolderGit2/> {b.name}</h2><code>{b.root}</code>
   </div>
-  <ImportButton/>
+  <AddProjectButton/>
   <GitHub/>
-  <form className="panel stack" onSubmit={add}><h2>Add local project</h2>
-   <small>New projects automatically appear in the owner’s Studio dashboard. {planningHelp}</small>
-   <label>Project folder<input name="root" placeholder="Absolute folder path" required/></label>
-   <label>Display name<input name="name" placeholder="Defaults to folder name"/></label>
-   <label className="row"><input type="checkbox" name="init"/>Initialize Git if needed</label>
-   <p>Commit selected files before starting work. Only tracked files appear in a new worktree.</p>
-   <button><Plus/>Add project</button>
-  </form>
   <div className="panel stack"><h2>Coordinator session</h2><p>Starting fresh saves this conversation to History and keeps your tasks and run reports.</p>
    <button onClick={()=>confirm('Save this chat to History and start a new one?')&&send('fresh')}>New conversation</button></div>
  </div></div></>

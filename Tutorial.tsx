@@ -282,22 +282,23 @@ const lessons:Chapter[]=[
     </Example>,
     caption:'The coordinator plans the work. Workers carry out individual tasks.',
     steps:[
-      <>Choose a project at the top. To bring in a repository, open <b>Import from GitHub</b> in the same list.</>,
+      <>Choose a project at the top, or select <b>+ Add project</b> in the same list.</>,
       <>Open <b>Mission Control → Map</b> and select <b>Coordinator</b>. Describe one outcome and how to check it. If chat is disabled, open <b>Settings → General</b> and check project verification.</>,
       <>Leave <b>Start proposed tasks automatically</b> off for your first plan. Send the message, then inspect each proposed task before running it. Agent requests use account quota.</>,
     ],
   },
   {
-    name:'Add a project',label:'Import',more:[files,storage],title:'Bring a repository into ORBIT',
-    picture:<Example label="Import from GitHub">
-      <div className="lesson-input">https://github.com/example/recipe-book</div>
-      <Line><Chip tone="active"><Import/>Import repository</Chip><ArrowRight/><Chip><Check/>Ready</Chip></Line>
+    name:'Add a project',label:'Projects',more:[files,storage],title:'Where is your project?',
+    picture:<Example label="+ Add project">
+      <Line><Chip tone="active"><FolderGit2/>Open local folder</Chip></Line>
+      <Line><Chip><Import/>Import from GitHub</Chip></Line>
+      <Line><Chip><GitBranch/>Create new project</Chip></Line>
     </Example>,
-    caption:'An import makes a local copy on the PC. New projects appear in the owner’s Studio project list.',
+    caption:'Choose + Add project in the project list or Settings → General. Local folders require This PC mode.',
     steps:[
-      <>Choose <b>Import from GitHub</b> in <b>Settings → General</b> or the project list. Paste the HTTPS repository address, optionally name it, then choose <b>Import repository</b>. ORBIT opens it when ready.</>,
-      <>For a private repository, sign in through Git Credential Manager on the PC first. Keep passwords and tokens out of URLs, names and messages.</>,
-      <>Already have a folder? On the PC, use <b>Settings → General → Add local project</b>. Initialize Git only if needed. Commit the files you want agents to see and start with a clean branch.</>,
+      <>Already have the code? <b>Open local folder</b> uses the folder you paste and detects its GitHub origin. Initialize Git only if needed. Commit the files agents should see.</>,
+      <>Only on GitHub? <b>Import from GitHub</b> clones the HTTPS repository URL. Private repositories use the PC’s Git Credential Manager. Keep tokens out of URLs.</>,
+      <>Starting from scratch? <b>Create new project</b> creates an empty Git repository at a new path. Both folder options can connect a GitHub URL or create a private repository. Make the first push before turning on automatic publishing.</>,
     ],
   },
   {

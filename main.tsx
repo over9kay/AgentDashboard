@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, type ReactNode, type FormEvent } from 'rea
 import { createRoot } from 'react-dom/client'
 import { MotionConfig, motion } from 'motion/react'
 import {
-  Activity, ArrowDown, ArrowRight, ArrowUp, Bot, Boxes, BrainCircuit,
+  Activity, ArrowDown, ArrowLeft, ArrowRight, ArrowUp, Bot, Boxes, BrainCircuit,
   ChevronDown, ChevronRight, CircleCheck, CirclePlus, CircuitBoard, Clock3, FileText, FolderGit2, GitMerge,
   ListChecks, ListOrdered, MessageSquare, Network, PanelRight, Pause, PencilLine, Play, Plus, Rocket,
   ShieldCheck, Square, Terminal, Trash2, Users, X, History, Archive, Pin, MessageSquarePlus,
@@ -11,6 +11,7 @@ import { Extras, Provider, useOrbit, claude, disclosure, modelName, effortName, 
 import {studio,hosted,toggleStudio} from './studio'
 import {desktop,startDesktop,tellStudio} from './desktop'
 import MonitorStrip from './MonitorStrip'
+import {ProjectChoices,LocalProjectForm,type ProjectChoice} from './AddProject'
 import MissionMap, { tone } from './Map'
 import '@xyflow/react/dist/style.css'
 import './ui.css'
@@ -178,7 +179,7 @@ function Topbar({onNew}:{onNew:()=>void}){
       <FolderGit2/>
       <select id="project" aria-label="Project" title={b.root} value={b.name} onChange={e=>e.target.selectedIndex===db.boards.length?setImportOpen(true):send('switch',{name:e.target.value})}>
         {db.boards.map((board:any)=><option key={board.name}>{board.name}</option>)}
-        <option value="">Import from GitHub</option>
+        <option value="">+ Add project</option>
       </select>
       <ChevronDown/>
     </label>
@@ -237,15 +238,19 @@ function MapBar(){
   </div></>
 }
 
-function Modal({children,close,title,id}:{children:ReactNode,close:()=>void,title:string,id:string}){
+function Modal({children,close,title,id,back,busy}:{children:ReactNode,close:()=>void,title:string,id:string,back?:()=>void,busy?:boolean}){
   const dialog=useRef<HTMLDialogElement>(null)
   useEffect(()=>{
     const el=dialog.current!
     el.showModal()
     return ()=>el.close()
   },[])
-  return <dialog id={id} ref={dialog} onCancel={close} className="orbit-modal" aria-label={title}>
-    <div className="row spread modal-bar"><h2>{title}</h2><button className="ghost icon" title="Close" onClick={close}><X/></button></div>
+  return <dialog id={id} ref={dialog} onCancel={e=>busy?e.preventDefault():close()} className="orbit-modal" aria-label={title}>
+    <div className="row modal-bar">
+      {back&&<button className="ghost icon" title="Back" aria-label="Back" disabled={busy} onClick={back}><ArrowLeft/></button>}
+      <h2 className="space">{title}</h2>
+      <button className="ghost icon" title="Close" disabled={busy} onClick={close}><X/></button>
+    </div>
     {children}
   </dialog>
 }
@@ -258,8 +263,10 @@ function rememberImport(id:string){
     else sessionStorage.removeItem(importKey)
   }catch{ /* Storage may be unavailable in an embedded browser. */ }
 }
-function RepositoryImport(){
+function AddProject(){
   const {db,online,send,notify,importOpen,setImportOpen,setView}=useOrbit()
+  const [choice,choose]=useState<ProjectChoice>('choose')
+  const [saving,setSaving]=useState(false)
   const [setupCloud,setSetupCloud]=useState(false)
   const [id,track]=useState(()=>{
     try{return sessionStorage.getItem(importKey)||''}catch{return ''}
@@ -271,6 +278,8 @@ function RepositoryImport(){
   const job=imports.find(item=>item.id===id)
   const ready=job?.status==='ready'&&db.boards.some(board=>board.name===job.name)
   const pending=submitting||!!id
+  const close=()=>{setImportOpen(false);choose('choose')}
+  const back=()=>{setError('');choose('choose')}
   useEffect(()=>{
     if(!id)return
     const timer=setTimeout(()=>setSlow(true),45000)
@@ -281,7 +290,7 @@ function RepositoryImport(){
     rememberImport('')
     track('')
     if(ready){
-      setImportOpen(false)
+      close()
       setError('')
       send('switch',{name:job.name})
       if(setupCloud)setView('deployments')
@@ -290,7 +299,8 @@ function RepositoryImport(){
     }else{
       const reason=job.error||'Import failed. Check the repository URL and GitHub access on your PC.'
       setError(reason)
-      if(!importOpen)notify(reason)
+      if(importOpen)choose('github')
+      else notify(reason)
     }
   },[id,online,ready,job?.status,job?.name,job?.error])
   async function submit(event:FormEvent<HTMLFormElement>){
@@ -320,7 +330,14 @@ function RepositoryImport(){
   if(!importOpen)return pending?<button className="import-progress" onClick={()=>setImportOpen(true)}>
     <FolderGit2/>Importing {job?.name||'repository'}…
   </button>:null
-  return <Modal title="Import from GitHub" id="github-import" close={()=>setImportOpen(false)}>
+  if(!pending&&choice==='choose')return <Modal key="choose" title="Add project" id="add-project" close={close}>
+    <ProjectChoices choose={choose}/>
+  </Modal>
+  if(!pending&&choice!=='github'&&!studio)return <Modal key={choice} title={choice==='new'?'Create new project':'Open local folder'}
+    id="local-project" close={close} back={back} busy={saving}>
+    <LocalProjectForm create={choice==='new'} close={close} busy={saving} setBusy={setSaving}/>
+  </Modal>
+  return <Modal key="github" title="Import from GitHub" id="github-import" close={close} back={pending?undefined:back}>
     <form className="stack" onSubmit={submit} autoComplete="off">
       <p>ORBIT clones the repository on your PC. The new project appears automatically in the owner’s Studio dashboard.</p>
       <label>GitHub repository URL<input type="url" required autoFocus id="github-url" name="url" maxLength={512}
@@ -736,7 +753,7 @@ function Shell(){
   return <MotionConfig reducedMotion={reducedMotion?'always':'user'}><div className="orbit">
     <Topbar onNew={()=>edit({})}/>
     <Rail onSearch={()=>action('palette')}/>
-    <RepositoryImport/>
+    <AddProject/>
     <div key={b.name} className="section-shell">
       {view!=='map'&&<SectionTabs/>}
       <main id="section-panel" role="tabpanel" aria-labelledby={'tab-'+view} key={view} className={view==='map'?'workspace':'extras'}>

@@ -348,7 +348,34 @@ button.performance-strip:not(:disabled):hover {background:var(--surface);border-
 .import-progress {position:fixed;bottom:18px;right:18px;z-index:20;max-width:90vw;white-space:normal;overflow-wrap:anywhere;color:var(--mint);border-color:#2c6259}
 .recent-imports {margin-top:20px;padding-top:16px;border-top:1px solid var(--line);overflow-wrap:anywhere}
 .recent-imports b {min-width:0;font-size:13px}
-#github-import p {font-size:13px}
+#github-import p,#local-project p {font-size:13px}
+.project-choices button {
+  white-space:normal;text-align:left;gap:14px;padding:16px;
+  background:var(--bg);border:1px solid var(--line);border-radius:12px;
+}
+.project-choices button:not(:disabled):hover {
+  background:color-mix(in srgb,var(--mint) 6%,var(--panel));
+  border-color:color-mix(in srgb,var(--mint) 65%,var(--line))
+}
+.project-choices button strong {display:block;font-weight:600;font-size:15px;color:var(--text);margin-bottom:4px}
+.project-choices button small {display:block;line-height:1.45;font-weight:400}
+.project-choices button>svg {color:var(--dim)}
+.project-symbol {
+  display:grid;place-items:center;flex:none;width:40px;height:40px;border-radius:10px;
+  color:var(--mint);background:color-mix(in srgb,currentColor 10%,transparent);
+  border:1px solid color-mix(in srgb,currentColor 22%,transparent)
+}
+.project-symbol.github {color:var(--blue)}
+.project-symbol.new {color:var(--gold)}
+.project-symbol svg {width:21px;height:21px}
+.github-fields {gap:8px}
+#local-project input[name=root]+small {display:block;margin-top:5px}
+@media(max-width:480px){
+  .project-choices button {gap:10px;padding:13px 10px}
+  .project-symbol {width:32px;height:32px}
+  .project-symbol svg {width:17px;height:17px}
+  :is(#add-project,#github-import,#local-project){padding:16px}
+}
 .planning-notice {align-items:center}
 #verification-open {padding:6px 10px;color:var(--gold);background:#372d1d;border-color:#675134}
 @media(max-width:395px) {

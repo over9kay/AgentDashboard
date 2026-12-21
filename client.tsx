@@ -141,7 +141,7 @@ export function Provider({children}){
    if(!res.ok)throw Error(answer.error||'Request failed')
    return answer
   }catch(e){
-   if(op==='importGitHub')return {error:e.message}
+   if(['importGitHub','project','connectGitHub'].includes(op))return {error:e.message}
    notify(e.message)
    return null
   }
@@ -266,9 +266,9 @@ export function verificationHint(b:any){
  if(status==='none')return 'Open Settings to ask the coordinator or choose a test runner.'
  return 'You can add tasks now. Set up verified merges in Settings to run agents.'
 }
-export function ImportButton(){
+export function AddProjectButton(){
  const {setImportOpen}=useOrbit()
- return <button type="button" className="import-button" onClick={()=>setImportOpen(true)}><FolderGit2/>Import from GitHub</button>
+ return <button type="button" className="import-button" onClick={()=>setImportOpen(true)}><Plus/>Add project</button>
 }
 
 function StudioInfo({view}){
@@ -282,7 +282,7 @@ function StudioInfo({view}){
  return <><Heading caption={caption}>{heading}</Heading>
   {view==='settings'&&<><Verification/><Publishing key={b.name}/><div className="panel stack"><b>{b.name} · {b.mode} merge</b><p>{modelName(db.model)} · {effortName(db.model,db.effort)} · {b.slots} project slots</p>
    {b.localSync&&<p>Git {b.localSync.state} · {b.localSync.message}</p>}
-   <ImportButton/></div></>}
+   <AddProjectButton/></div></>}
   {view==='agents'&&<div className="stack">{db.profiles.filter(a=>a.role!=='Coordinator').map(a=><StudioWorker key={a.name} profile={a}/>)}</div>}
  </>
 }

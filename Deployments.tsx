@@ -1,6 +1,6 @@
 import {useEffect,useState,type FormEvent} from 'react'
 import {Activity,ArrowRight,ArrowUpRight,Check,Cloud,GitBranch,History,KeyRound,RefreshCw,RotateCcw,ShieldCheck,Terminal} from 'lucide-react'
-import {Heading,ImportButton,useOrbit} from './client'
+import {Heading,AddProjectButton,useOrbit} from './client'
 import {Publishing} from './Settings'
 import type {Plan,Release} from './cloud-types'
 import './deployments.css'
@@ -165,7 +165,7 @@ function ProjectDeployments(){
      <p>Use an authorized server session or set ORBIT_CF_TOKEN, ORBIT_CF_ACCOUNT and ORBIT_CF_BUILD_TOKEN_ID in the server environment. Restart ORBIT and refresh this page.</p>
      {info.authorization?.startsWith('https://')?<Site url={info.authorization} label="Manage GitHub installations"/>:<small>{info.authorization}</small>}
     </div>}
-    {info&&!target.repo&&<ImportButton/>}
+    {info&&!target.repo&&<AddProjectButton/>}
    </section>
    {draft&&<div className="cloud-columns">
     <div className="stack">

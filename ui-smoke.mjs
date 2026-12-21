@@ -16,22 +16,26 @@ const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'orbit-ui-test-'))
 const app = path.join(tmp, 'AgentDashboard')
 const repo = path.join(tmp, 'Kugelbrause')
 const extra = path.join(tmp, 'Extra project')
+const linked = path.join(tmp, 'Existing checkout')
+const fresh = path.join(tmp, 'New project')
+const freshRemote='https://github.com/orbit-smoke/new-project'
 console.log('Fixture:', tmp)
-for (const dir of [app, repo, extra]) fs.mkdirSync(dir)
+for (const dir of [app, repo, extra, linked]) fs.mkdirSync(dir)
 for (const file of ['server.mjs','desktop-proof.mjs','performance.ts','remote-bridge.mjs','sync.ts','git2.ts','github.ts','core.ts','store.ts','control.ts','runtime.ts','codex.mjs','claude.ts','projects.ts','import-github.ts','verification.ts','verification-detect.ts','dependencies.ts','dependencies-npm.ts','dependencies-python.ts','graph.ts','orbit-actions.js','archive.ts','project-files.ts','roadmap.ts']) {
   fs.copyFileSync(path.join(import.meta.dirname, file), path.join(app, file))
 }
-for(const file of ['publishing.ts','cloud.ts','cloud-client.ts','cloud-types.ts','cloud-detect.ts','cf-setup.ts','cf-ops.ts','cf-cli-setup.ts','cf-cli-ops.ts'])
+for(const file of ['local-project.ts','publishing.ts','cloud.ts','cloud-client.ts','cloud-types.ts','cloud-detect.ts','cf-setup.ts','cf-ops.ts','cf-cli-setup.ts','cf-cli-ops.ts'])
   fs.copyFileSync(path.join(import.meta.dirname,file),path.join(app,file))
-for (const dir of ['dist','node_modules/ws']) {
-  fs.cpSync(path.join(import.meta.dirname, dir), path.join(app, dir), {recursive:true})
-}
+const uiDist=path.resolve(import.meta.dirname,process.env.ORBIT_TEST_DIST||'dist')
+fs.cpSync(uiDist,path.join(app,'dist'),{recursive:true})
+fs.cpSync(path.join(import.meta.dirname,'node_modules/ws'),path.join(app,'node_modules/ws'),{recursive:true})
 const env = Object.fromEntries(Object.entries(process.env).filter(([key])=>!/^GIT_/i.test(key)))
 Object.assign(env, {
   ORBIT_PORT:'15782', GIT_CONFIG_GLOBAL:path.join(tmp,'empty.gitconfig'), GIT_CONFIG_NOSYSTEM:'1',
   GIT_AUTHOR_NAME:'UI Test', GIT_AUTHOR_EMAIL:'ui@example.invalid',
   GIT_COMMITTER_NAME:'UI Test', GIT_COMMITTER_EMAIL:'ui@example.invalid',
 })
+if(!liveGitHub)Object.assign(env,{GIT_ALLOW_PROTOCOL:'file',GIT_TERMINAL_PROMPT:'0'})
 function git(cwd, ...args) {
   return execFileSync('git.exe', args, {cwd, env, windowsHide:true, encoding:'utf8'}).trim()
 }
@@ -39,6 +43,12 @@ git(repo, 'init', '-b', 'main')
 git(repo, 'commit', '--allow-empty', '-m', 'Fixture')
 git(repo, 'remote', 'add', 'origin', 'git@github.com:orbit-smoke/example.git')
 fs.writeFileSync(path.join(extra, 'keep.txt'), 'untracked\n')
+git(linked,'init','-b','existing')
+git(linked,'commit','--allow-empty','-m','Existing checkout')
+const linkedHead=git(linked,'rev-parse','HEAD')
+const linkedOrigin='git@github.com:orbit-smoke/existing.git'
+git(linked,'remote','add','origin',linkedOrigin)
+fs.writeFileSync(path.join(linked,'private.txt'),'untracked\n')
 
 let server, browser, page
 const failures = []
@@ -122,7 +132,9 @@ async function act(op, action, error) {
   assert.equal(res.status(), error ? 400 : 200, op+' '+JSON.stringify(result))
   if (error) {
     assert.match(result.error, error)
-    await page.getByRole('alert').filter({hasText:error}).click()
+    const alert=page.getByRole('alert').filter({hasText:error})
+    if(op==='project')await alert.waitFor()
+    else await alert.click()
   }
   return result
 }
@@ -345,6 +357,104 @@ async function tutorialChecks(mobile) {
   await guide.waitFor({state:'detached'})
   await page.locator('#tutorial-open:focus').waitFor()
 }
+async function addProjectChecks(){
+  const project=page.getByRole('combobox',{name:'Project',exact:true})
+  const modal=page.locator('dialog[open]')
+  const choose=name=>modal.getByRole('button',{name,exact:true}).click()
+  const open=()=>project.selectOption({value:''})
+  const root=modal.locator('input[name=root]')
+  const displayName=modal.locator('input[name=name]')
+  const active=async (name,settings=false)=>{
+    await modal.waitFor({state:'hidden'})
+    await page.waitForFunction(n=>document.querySelector('#project')?.value===n,name)
+    if(settings)await page.locator('#tab-settings[aria-selected="true"]').waitFor()
+    else await status('0 / 0 completed').waitFor()
+  }
+  assert.equal(await page.locator('#project option[value=""]').innerText(),'+ Add project')
+  assert.equal(await page.locator('[name=root]').count(),0)
+  await click('Add project')
+  for(const name of ['Open local folder','Import from GitHub','Create new project']){
+    await choose(name)
+    if(name==='Import from GitHub')await modal.locator('#github-url').waitFor()
+    else await root.waitFor()
+    await choose('Back')
+  }
+  await modal.press('Escape')
+  await modal.waitFor({state:'hidden'})
+  assert.equal(await project.inputValue(),'Kugelbrause')
+  assert(!fs.existsSync(fresh))
+
+  // Creating a project must never reuse or initialize an existing folder.
+  await open()
+  await choose('Create new project')
+  await root.fill(extra)
+  await act('project',()=>choose('Create project'),/already exists/i)
+  assert.deepEqual(fs.readdirSync(extra),['keep.txt'])
+  assert.equal(fs.readFileSync(path.join(extra,'keep.txt'),'utf8'),'untracked\n')
+  await root.fill(fresh)
+  const link=modal.getByLabel('GitHub connection')
+  await link.selectOption('private')
+  await modal.locator('[name=privateRepo]').fill('orbit-smoke')
+  await confirmAction(/Create a private GitHub repository/,()=>choose('Create project'),false)
+  assert(!fs.existsSync(fresh))
+  await link.selectOption('auto')
+  await act('project',()=>choose('Create project'))
+  await active('New project')
+  assert.equal(git(fresh,'branch','--show-current'),'main')
+  assert.equal(git(fresh,'rev-list','--count','HEAD'),'1')
+  assert.equal(git(fresh,'ls-files'),'')
+  assert.equal(git(fresh,'remote'),'')
+  await view('settings')
+  await click('Connect GitHub')
+  await page.fill('input[name=githubUrl]',freshRemote)
+  await act('connectGitHub',()=>confirmAction(/as the Git origin/,()=>click('Connect GitHub')))
+  await page.locator('a[href="'+freshRemote+'"]').waitFor()
+  assert.equal(git(fresh,'remote','get-url','origin'),freshRemote+'.git')
+  assert.equal(git(fresh,'rev-list','--count','HEAD'),'1')
+
+  // An existing checkout is used directly, even with spaces in its path.
+  await open()
+  await choose('Open local folder')
+  await root.fill('"'+linked+'"')
+  await displayName.fill('Linked')
+  await modal.locator('[name=review]').check()
+  const result=await act('project',()=>choose('Add project'))
+  await active('Linked',true)
+  assert.equal(result.github,'https://github.com/orbit-smoke/existing')
+  assert.equal(git(linked,'remote','get-url','origin'),linkedOrigin)
+  assert.equal(git(linked,'branch','--show-current'),'existing')
+  assert.equal(git(linked,'rev-parse','HEAD'),linkedHead)
+  assert.equal(git(linked,'status','--porcelain'),'?? private.txt')
+  await page.locator('a[href="https://github.com/orbit-smoke/existing"]').waitFor()
+
+  await open()
+  await choose('Open local folder')
+  await root.fill(repo)
+  await act('project',()=>choose('Add project'),/already added/i)
+  await root.fill(extra)
+  await displayName.fill('Scratch')
+  await act('project',()=>choose('Add project'),/initialize/i)
+  await modal.locator('[name=init]').check()
+  await confirmAction(/If Git is absent/,()=>choose('Add project'),false)
+  assert(!fs.existsSync(path.join(extra,'.git')))
+  await act('project',()=>confirmAction(/If Git is absent/,()=>choose('Add project')))
+  await active('Scratch')
+  assert.equal(git(extra,'ls-files'),'')
+  assert.equal(git(extra,'status','--porcelain'),'?? keep.txt')
+  await project.selectOption('Kugelbrause')
+  await status('0 / 2 completed').waitFor()
+  console.log('PASS three project choices, Back, cancel, folder safety, origin detection and isolated project creation')
+
+  await page.setViewportSize({width:360,height:740})
+  await open()
+  for(const name of ['Open local folder','Create new project','Import from GitHub']){
+    assert(await modal.evaluate(d=>d.scrollWidth<=d.clientWidth+1&&d.getBoundingClientRect().right<=innerWidth))
+    await choose(name)
+    assert(await modal.evaluate(d=>d.scrollWidth<=d.clientWidth+1&&d.getBoundingClientRect().right<=innerWidth),name)
+    if(name!=='Import from GitHub')await choose('Back')
+  }
+  await page.setViewportSize({width:1440,height:940})
+}
 async function projectChecks() {
   await view('review')
   await view('merged')
@@ -384,21 +494,8 @@ async function projectChecks() {
   await act('config',()=>confirmAction(/Trust these/,()=>click('Save execution settings')))
   await act('github',()=>click('Detect GitHub origin'))
   await page.locator('a[href="https://github.com/orbit-smoke/example"]').waitFor()
-  await page.fill('[name=root]',repo)
-  await act('project',()=>click('Add project'),/already added/)
-  await page.fill('[name=root]',extra)
-  await page.fill('[name=name]','Scratch')
-  await act('project',()=>click('Add project'),/initialize/i)
-  await page.check('[name=init]')
-  await act('project',()=>confirmAction(/If Git is absent/,()=>click('Add project')))
-  await status('0 / 0 completed').waitFor()
-  assert.equal(await page.inputValue('#project'),'Scratch')
-  assert.equal(git(extra,'ls-files'),'')
-  assert.equal(git(extra,'status','--porcelain'),'?? keep.txt')
-  await page.selectOption('#project','Kugelbrause')
-  await status('0 / 2 completed').waitFor()
-  console.log('PASS resources, review and attention, settings, origin detection, local project creation and isolation')
-  await page.selectOption('#project',{label:'Import from GitHub'})
+  console.log('PASS resources, review and attention, settings and origin detection')
+  await addProjectChecks()
   await page.fill('#github-url','https://github.com/octocat/Hello-World?token=forbidden')
   await click('Import repository')
   await page.locator('#github-import [role=alert]').filter({hasText:'HTTPS'}).waitFor()
@@ -415,7 +512,16 @@ async function projectChecks() {
     assert.match(git(root,'rev-parse','HEAD'),/^[a-f0-9]{40}$/)
     await page.selectOption('#project','Kugelbrause')
     console.log('PASS real GitHub URL import, automatic selection and clean default checkout')
-  }else await page.locator('#github-url').press('Escape')
+  }else{
+    await page.fill('#github-url','https://github.com/orbit-smoke/demo.git')
+    await page.fill('#github-name','Sample import')
+    await click('Import repository')
+    await page.locator('#github-import [role=alert]').filter({hasText:'Offline fixture'}).waitFor()
+    await page.locator('#github-url').press('Escape')
+    await page.locator('#github-import').waitFor({state:'hidden'})
+    assert.equal(await page.inputValue('#project'),'Kugelbrause')
+    console.log('PASS mobile project choices, URL validation and offline GitHub import request')
+  }
 }
 
 async function workspaceChecks(){
@@ -493,8 +599,17 @@ try {
   })
   // Pass through real calls, but fail closed if a control starts an agent.
   await context.route(origin+'/api',route=>{
-    const op=route.request().postDataJSON().op
-    if (op==='importGitHub'&&liveGitHub) return route.continue()
+    const {op,privateRepo,root,url,name,githubUrl,board}=route.request().postDataJSON()
+    if(op==='connectGitHub'&&!privateRepo&&githubUrl===freshRemote&&board==='New project')return route.continue()
+    if(op==='project'&&(privateRepo||![fresh,repo,extra,linked].includes(root))){
+      failures.push('Unexpected project destination')
+      return route.abort()
+    }
+    if(op==='importGitHub'){
+      if(liveGitHub)return route.continue()
+      if(url!=='https://github.com/orbit-smoke/demo.git'||name!=='Sample import')failures.push('Unexpected import request')
+      return route.fulfill({status:400,json:{error:'Offline fixture'}})
+    }
     if (['graph','archive','files','roadmap','add','assign','config','coordinator','done','edit','github','history','memory','move','profile','project','remove','reset','resetBudget','settings'].includes(op)) {
       return route.continue()
     }
@@ -542,7 +657,9 @@ try {
     assert(db.boards.every(b=>!b.runs.length&&!b.auto.length))
     assert(db.boards.some(b=>b.name==='Scratch' && b.tasks.length===0))
     const store={db,payload:()=>JSON.stringify({resources:{history:[]}})}
-    for(const board of liveGitHub?['Scratch','Hello-World']:['Scratch']){
+    const added=['Scratch','New project','Linked']
+    if(liveGitHub)added.push('Hello-World')
+    for(const board of added){
       const {dashboard}=await remoteRequest(store,{}, {op:'dashboard',board})
       assert.equal(dashboard.board,board)
       assert.equal(dashboard.boards.find(b=>b.name===board).canRun,false)
