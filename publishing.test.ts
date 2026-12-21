@@ -23,6 +23,12 @@ test('publishing requires a verified builder merge with both approvals and expli
  assert.match(await publish(b,r,async()=>url+'-changed')||'',/paused|could not/)
 })
 
+test('needsRelease includes app changes and public assets but skips nested tests',()=>{
+ assert.equal(needsRelease(['tests/app.ts','src/app.ts','src/app.test.ts']),true)
+ assert.equal(needsRelease(['tests/ui/helpers.ts','src/ui/button.test.tsx','src/api/client.spec.ts']),false)
+ assert.equal(needsRelease(['public/images/logo.svg']),true)
+})
+
 test('verified Git pushes use exact revisions, skip tests and fail closed on unrelated history',async t=>{
  const root=mkdtempSync(join(tmpdir(),'orbit-publish-'))
  t.after(()=>rmSync(root,{recursive:true,force:true}))
