@@ -148,8 +148,8 @@ In Settings, **Automatic publishing** applies only to the selected project. Turn
 
 For **Trigger deployment when needed**, connect your hosting provider or deployment workflow to the `orbit-deploy` branch first. ORBIT advances that branch after a successful push, skipping recognized tests and documentation. Existing workflows watching the project branch still run independently. The host reports the actual rollout. Both options start off. Turning off automatic pushes also disables the deployment trigger.
 
-### Paired Cloudflare releases
+### Cloudflare Builds
 
-Publishing on this PC checks the remote orbit-deploy revision immediately before releasing. Direct GitHub pushes outside ORBIT do not invoke the runner. Only the AgentDashboard main and SuperFunkyBall orbit/kugelbrause pairings use it. Other projects use their existing branch automation.
+ORBIT only pushes Git branches. Cloudflare watches orbit-deploy for AgentDashboard and SuperFunkyBall, including manual updates to that branch. The PC may go offline after the push. Disabling the trigger stops ORBIT from advancing the branch. Check Cloudflare Builds or the GitHub commit check for the deployment result.
 
-The stats build combines the verified dashboard commit with matching clean liquidbrain-start main sources in a temporary directory. Rebuild the website bundle before separate website releases. Wrangler uses the installed cache or ORBIT_WRANGLER_JS. The game uses cf and the private maintenance workflow with an idle race check, preserved phone assets and an admission resume in finally. Both require the signed-in PC and cached build dependencies. Check Settings after a failed release. Git pushes persist even if deployment fails.
+The dashboard build runs node studio-build.mjs --worker and publishes orbit-studio-private with no public routes. Liquid Brain serves its assets through the ORBIT_UI service binding after owner checks. The game release script in SuperFunkyBall verifies the build and phone archive and handles race admission. Keep just one deploy trigger per project. For a new project, select its private repo in the GitHub app, connect its Worker and restrict production builds to orbit-deploy.

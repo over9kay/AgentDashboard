@@ -178,7 +178,7 @@ export function Publishing(){
   <label className="row"><input id="publish-push" type="checkbox" checked={!!cfg?.enabled} disabled={cfg?.enabled?busy:locked} onChange={e=>change(e.target.checked)}/>Push verified merges to GitHub</label>
   <label className="row"><input id="publish-deploy" type="checkbox" checked={!!cfg?.deploy} disabled={!cfg?.enabled||locked} onChange={e=>change(true,e.target.checked)}/>Trigger deployment when needed</label>
   {cfg?.enabled&&['https://github.com/over9kay/SuperFunkyBall','https://github.com/over9kay/AgentDashboard'].includes(cfg.url)?
-   <p>After a successful push, this PC deploys release changes on <code>orbit-deploy</code> to Cloudflare · {cfg.url.endsWith('/SuperFunkyBall')?'Super Funky Ball production':'owner-only stats dashboard'}. Recognized test and documentation changes skip deployment.</p>:
+   <p>Cloudflare builds every update to <code>orbit-deploy</code> for {cfg.url.endsWith('/SuperFunkyBall')?'Super Funky Ball production':'owner-only stats dashboard'}. Your PC can go offline after the push. ORBIT skips recognized tests and docs. Direct pushes to that branch always trigger a build.</p>:
   <p>Point your host or workflow at <code>orbit-deploy</code>. ORBIT updates it after a successful push and skips changes limited to recognized tests and docs. Hosting rules on other branches still apply.</p>}
   {locked&&!busy&&<small>Enable verified merging and finish active runs to turn publishing on.</small>}
   {b.publishStatus&&<strong role="status">{b.publishStatus}</strong>}

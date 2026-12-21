@@ -1,4 +1,3 @@
-import {cloudRelease,releaseTarget} from './cloud-release.ts'
 import {execFile} from 'node:child_process'
 import {promisify} from 'node:util'
 import {parseGitHub} from './import-github.ts'
@@ -51,15 +50,6 @@ export async function publish(b:any,r:any,run=git){
   const paths=(await cmd('diff','--no-ext-diff','--no-renames','--name-only','-z',base,r.merge,'--')).split('\0').filter(Boolean)
   if(!needsRelease(paths))return 'Pushed '+id+'. No deployment changes.'
   await push(release)
-  const target=releaseTarget(b)
-  if(target){
-   try{
-    await cloudRelease(b,r.merge)
-    return 'Pushed '+id+' and deployed '+target+' to Cloudflare.'
-   }catch(e){
-    return 'Pushed '+id+'. Cloudflare deployment unconfirmed for '+target+'. '+(e.message==='Check race admission immediately'?e.message:'Check release logs.')
-   }
-  }
   return 'Pushed '+id+' and updated orbit-deploy. Check your host for rollout status.'
  }catch{
   return pushed?'Pushed '+id+'. Deployment trigger failed. Check orbit-deploy on GitHub.':'Push of '+id+' could not be confirmed. Check GitHub access and branch rules.'
