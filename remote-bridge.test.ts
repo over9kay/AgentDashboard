@@ -11,7 +11,7 @@ function fixture(){
  const db={boards:[b,project('Other',root),project('AgentDashboard','C:\\Other')],
   profiles:[{name:'Coordinator',role:'Coordinator'},{name:'Developer',role:'Builder',prompt:'private-prompt'}],
   model:'fixture',effort:'low',slots:0}
- const resources={total:1024,rss:256,history:[{at:100,cpu:20,gpu:null,ram:512,extra:'private-data'}]}
+ const resources={at:100,cpu:20,gpu:null,ram:512,total:1024,rss:256,history:[{at:100,cpu:20,gpu:null,ram:512,extra:'private-data'}]}
  const store={db,payload:()=>JSON.stringify({resources}),log(){},flush(){}}
  const calls:any[]=[]
  const engine={async handle(d:any){calls.push(d)}}
@@ -35,6 +35,7 @@ test('duplicate local board names never dispatch to an ambiguous project',async(
  const {store,send,calls}=fixture()
  store.db.boards.unshift(project(board,'C:\\Other'))
  assert.deepEqual(await send({op:'pause',board}),{error:'project'})
+ assert.deepEqual(await send({op:'dashboard',board}),{error:'project'})
  assert.deepEqual(calls,[])
 })
 
@@ -58,6 +59,79 @@ test('state exposes bounded dashboard fields and omits local configuration, logs
  assert.doesNotMatch(JSON.stringify(state),/private-|AIProjects/)
 })
 
+test('dashboard hydrates only the selected paired project, even in manual mode',async()=>{
+ const {store,send,calls}=fixture()
+ const other=store.db.boards[2]
+ assert.deepEqual(await send({op:'dashboard',board:other.name}),{error:'project'})
+ other.root='C:\\AIProjects\\AgentDashboard'
+ other.chat.push({who:'You',text:'Only on dashboard'})
+ other.runs.push({live:true,profile:'Other agent'})
+ const {dashboard:db}=await send({op:'dashboard'})
+ assert.equal(db.board,board)
+ assert.deepEqual(db.boards.map(b=>b.name),[board,other.name])
+ assert.deepEqual(db.boards[1].chat,[])
+ assert.deepEqual(db.boards[1].runs,[{live:true,parentRun:''}])
+ assert.equal(db.models[0].name,db.model)
+ assert.deepEqual(db.profiles.map(p=>p.role),['Coordinator','Builder'])
+ const {dashboard:next}=await send({op:'dashboard',board:other.name})
+ assert.equal(next.board,other.name)
+ assert.deepEqual(next.boards[1].chat,other.chat)
+ assert.deepEqual(calls,[])
+})
+
+test('dashboard summarizes trace and sync without exposing local data or approvals',async()=>{
+ const {b,send}=fixture()
+ const t={...makeTask('Fixture'),detail:'Check C:\\private-data\\file.txt',criteria:'Read /home/private-user/file',scope:'private-scope'}
+ b.tasks.push(t)
+ Object.assign(b,{setup:'private-setup',coordinatorThread:'private-thread',memoryLog:[{text:'private-history'}],
+  localSync:{state:'blocked',message:'private-failure',peer:root,checked:42,head:'abcdef1234567890'}})
+ b.runs.push({id:'r',task:t.id,role:'Builder',live:true,profile:'Developer',phase:'Implementing',status:'Running',
+  time:80,tokens:300,threadId:'private-id',approvals:[{id:'private-token',text:'private-request'}],
+  dir:root,checkOutput:'private-log',action:'private-action',diffText:'private-diff',files:'private-files'})
+ b.events.push({time:98,seq:4,run:'r',type:'phase',msg:'Implementing'},
+  {time:97,seq:3,run:'r',type:'state',msg:'Started · private-message'},
+  {time:96,seq:2,run:'r',type:'command',msg:'private-command'},
+  {time:95,seq:1,type:'thread',msg:'private-thread'})
+ b.chat.push({who:'You',text:'Inspect '+root},{who:'Coordinator',text:'See src/private-file.ts'},
+  {who:'You',text:'Read https://example.com/docs and check ' + String.raw`\\private-host\share`})
+ const {dashboard:db}=await send({op:'dashboard'})
+ const a=db.boards[0]
+ assert.equal(a.tasks[0].id,t.id)
+ assert.equal(a.chat.at(-1).text,'Read https://example.com/docs and check [path]')
+ assert.equal(a.runs[0].approvalCount,1)
+ assert.deepEqual(a.runs[0].approvals,[])
+ assert.equal(a.runs[0].tokens,300)
+ assert.equal(a.localSync.state,'blocked')
+ assert.equal(a.localSync.head,'abcdef123456')
+ assert.deepEqual(a.events.map(e=>[e.time,e.msg]),[[98,'Implementing · Fixture'],[97,'Started · Fixture'],[96,'Command activity · Fixture']])
+ assert.deepEqual(db.resources,{at:100,cpu:20,gpu:null,ram:512,total:1024,history:[{at:100,cpu:20,gpu:null,ram:512}]})
+ assert.doesNotMatch(JSON.stringify(db),/private-|AIProjects|threadId|checkOutput|diffText/)
+})
+
+test('trace retains safe Git and coordinator updates without trailing file lists',async()=>{
+ const {b,send}=fixture()
+ b.events=[
+  {title:'Local Git sync',type:'state',msg:'Both local branches are at 1234567890.'},
+  {title:'Coordinator',type:'state',msg:'All 4 assigned steps completed.'},
+  {title:'Git',type:'merge',msg:'Merged abcdef1234 · private/files.txt'},
+  {title:'Local Git sync',type:'state',msg:'Blocked in private/folder'}
+ ]
+ const {dashboard}=await send({op:'dashboard'})
+ assert.deepEqual(dashboard.boards[0].events.map(e=>e.msg),[
+  'Both local branches are at 1234567890.','All 4 assigned steps completed.','Merged abcdef1234','Local sync status updated'
+ ])
+})
+
+test('dashboard bounds chat history and retains recent messages',async()=>{
+ const {b,send}=fixture()
+ b.chat=Array.from({length:100},(_,i)=>({who:'You',text:String(i)+'x'.repeat(16000)}))
+ const {dashboard}=await send({op:'dashboard'})
+ const chat=dashboard.boards[0].chat
+ assert.equal(chat.length,10)
+ assert.equal(chat.at(-1).text.length,12000)
+ assert.match(chat.at(-1).text,/^99/)
+})
+
 test('remote mutations rebuild only supported fields and require literal auto opt-in',async()=>{
  const {b,calls,send}=fixture()
  const {id,profile}=makeTask('Example')
@@ -65,8 +139,8 @@ test('remote mutations rebuild only supported fields and require literal auto op
  b.runs.push({id:'run',live:true})
  const expected=[
   {op:'chat',board,text:'Plan',auto:true},{op:'chat',board,text:'Question',auto:false},
-  {op:'add',board,title:'Example',profile},{op:'deploy',board,id,profile},
-  {op:'queue',board,parallel:true},{op:'pause',board},{op:'resumeQueue',board},{op:'stop',board,id:'run'}
+  {op:'add',board,title:'Example',profile},{op:'deploy',board,id,profile,text:'Read first'},
+  {op:'queue',board,parallel:false},{op:'pause',board},{op:'resumeQueue',board},{op:'stop',board,id:'run'}
  ]
  for(const d of expected){
   const msg={text:'ignore',mode:'direct',check:'ignore',root:'ignore',...d,parallel:false,auto:d.auto||'true'}
@@ -100,6 +174,9 @@ test('invalid input, privileged actions and unknown targets never reach the cont
   {op:'chat',text:'  '},{op:'chat',text:[]},{op:'chat',text:'x'.repeat(6001)},
   {op:'add',title:'x'.repeat(241),profile:'Developer'},{op:'add',title:'Test',profile:'Coordinator'},
   {op:'deploy',id:task.id,profile:'Coordinator'},{op:'deploy',id:'missing',profile:'Developer'},
+  {op:'deploy',id:task.id,profile:'Developer',text:'x'.repeat(12001)},
+  ...[{parent:'missing'},{depends:['missing']},{depends:'wrong'},{priority:101},{priority:[]},{criteria:{}},
+    {scope:0},{detail:'x'.repeat(12001)}].map(data=>({op:'add',profile:'Developer',title:'Test',...data})),
   {op:'stop',id:'done'},{op:'stop',id:'missing'}
  ]
  for(const d of requests)assert.deepEqual(await send({...d,board}),{error:'invalid'})
@@ -113,9 +190,15 @@ test('real controller updates only in-memory queue state and redacts refusals',a
  const engine=controller(store,()=>assert.fail('Unexpected agent launch'))
  const send=(op:string,data={})=>remoteRequest(store,engine,{op,board,...data})
  try{
-  assert.deepEqual(await send('add',{title:'Example',profile:'Developer'}),{ok:true})
+  const result=await send('add',{title:'Example',profile:'Developer'})
+  assert.deepEqual(result,{ok:true,id:b.tasks[0].id})
+  const fields={title:'Child',detail:'Implement',scope:'src',criteria:'Tests pass',parent:b.tasks[0].id,
+   depends:[b.tasks[0].id],profile:'Developer',priority:'3'}
+  const child=await send('add',fields)
+  assert.deepEqual(child,{ok:true,id:b.tasks[1].id})
+  assert.deepEqual(b.tasks[1],{...b.tasks[1],...fields,priority:3})
   assert.deepEqual(await send('queue'),{ok:true})
-  assert.deepEqual(b.auto,[b.tasks[0].id])
+  assert.deepEqual(b.auto,b.tasks.map(t=>t.id))
   assert.equal(b.parallel,true)
   assert.deepEqual(await send('pause'),{ok:true})
   assert.equal(b.paused,true)

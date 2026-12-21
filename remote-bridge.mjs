@@ -12,14 +12,98 @@ const clip=(s,n)=>String(s??'').slice(0,n)
 const field=(s,n)=>typeof s==='string'&&s.trim()&&s.length<=n
 const paired=b=>projects.has(b.name)&&resolve(b.root).toLowerCase()===resolve(projects.get(b.name)).toLowerCase()
 
+const num=value=>Number.isFinite(value)?value:0
+const shortHash=value=>typeof value==='string'&&/^[a-f0-9]{7,64}$/i.test(value)?value.slice(0,12):''
+const identifier=value=>typeof value==='string'&&/^[\w.-]{1,80}$/.test(value)?value:''
+const clean=(value,n=100)=>typeof value==='string'?value.slice(0,n)
+ .replace(/(?:file:\/\/\/|\b[a-z]:[\\/]|\\\\|(?<![\w/:])(?:~|\.\.?)?\/)[^\r\n"<>]*/gi,'[path]')
+ .replace(/(?<![\w./\\-])(?:\.\.?\\|[\w.-]+[\\/])[\w.\\/-]+/g,'[path]'):''
+const phases=new Set(['Starting','Creating worktree','Preparing worktree','Implementing','Planning','Inspecting',
+ 'Waiting for integration','Preparing combined revision','Preparing test environment','Testing combined revision',
+ 'Independent review','Configured check passed','Awaiting approval'])
+const eventLabels=new Map(Object.entries({
+ state:'Run updated',phase:'Phase changed',queue:'Queue updated',task:'Task updated',merge:'Integration updated',
+ file:'Working files updated',guidance:'Guidance received',plan:'Plan updated',message:'Agent replied',
+ approval:'Permission requested',resolved:'Permission resolved',error:'Agent reported an error',command:'Command activity'
+}))
+// The event stream contains raw agent output. Only interpret known lifecycle markers.
+function trace(b,runs,tasks){
+ return b.events.filter(e=>eventLabels.has(e.type)).slice(0,80).map(e=>{
+  const run=runs.get(e.run),task=tasks.get(e.task||run?.task)
+  let msg=eventLabels.get(e.type)
+  if(e.type==='phase'&&phases.has(e.msg))msg=e.msg
+  if(e.type==='state'||e.type==='task'||e.type==='queue'){
+   const marker=/^(Started|Succeeded|Failed|Blocked|Stopped|Needs review|Awaiting approval|Retry scheduled|pause|resumeQueue|queue|add|edit)(?: · |$)/.exec(e.msg)?.[1]
+   if(marker)msg=({pause:'Queue paused',resumeQueue:'Queue resumed',queue:'Tasks queued',add:'Task added',edit:'Task edited'})[marker]||marker
+  }
+  if(e.title==='Local Git sync')msg=/^Both local branches are at [a-f0-9]{10}\.$/.test(e.msg)?e.msg:'Local sync status updated'
+  if(e.title==='Coordinator'&&/^All \d+ assigned steps completed\.$/.test(e.msg))msg=e.msg
+  if(e.type==='merge')msg=/^(Merged [a-f0-9]{10}|No changes|Awaiting approval)(?: · |$)/.exec(e.msg)?.[1]||msg
+  const label=['Git','Local Git sync','Operator','Coordinator','Scheduler','Budget'].includes(e.title)?e.title:run?.profile||'ORBIT'
+  return {seq:num(e.seq),time:num(e.time),run:run?.id,task:task?.id,type:e.type,
+   title:label,
+   msg:task?msg+' · '+task.title.slice(0,100):msg}
+ })
+}
+function dashboard(store,allowed,selected){
+ const {db}=store
+ const s=JSON.parse(store.payload()).resources
+ const sample=p=>({at:num(p.at),cpu:Number.isFinite(p.cpu)?p.cpu:null,gpu:Number.isFinite(p.gpu)?p.gpu:null,ram:num(p.ram)})
+ const model=clean(db.model),effort=clean(db.effort)
+ const profiles=db.profiles.slice(0,64).map(p=>({name:clean(p.name),role:identifier(p.role),model:clean(p.model),effort:clean(p.effort)}))
+ const boards=allowed.map(b=>{
+  const board={name:b.name,root:'',memory:'',memoryLog:[],mode:identifier(b.mode),paused:!!b.paused,
+   slots:num(b.slots),used:num(b.used),budget:num(b.budget),parallel:!!b.parallel,tasks:[],events:[],chat:[],auto:[],
+   runs:b.runs.filter(r=>r.live).slice(0,64).map(r=>({live:true,parentRun:identifier(r.parentRun)}))}
+  if(b!==selected)return board
+  // Keep the newest tasks and messages within a shared per-section text budget.
+  let remaining=240000
+  function bounded(text,max){
+   const result=clean(text,Math.min(max,remaining))
+   remaining=Math.max(0,remaining-result.length)
+   return result
+  }
+  board.tasks=b.tasks.slice(-250).reverse().map(t=>({
+   id:identifier(t.id),title:clean(t.title,360),detail:bounded(t.detail,12000),criteria:bounded(t.criteria,4000),
+   scope:'',status:clean(t.status,40),profile:clean(t.profile),priority:num(t.priority),attempts:num(t.attempts),
+   parent:identifier(t.parent),depends:t.depends.slice(0,64).map(identifier).filter(Boolean),retryAt:num(t.retryAt)
+  })).reverse()
+  board.auto=b.auto.slice(0,250).map(identifier).filter(Boolean)
+  board.runs=b.runs.filter((r,i)=>i<100||r.live).slice(0,164).map(r=>({
+   id:identifier(r.id),task:identifier(r.task),parentRun:identifier(r.parentRun),profile:clean(r.profile),role:identifier(r.role),
+   status:clean(r.status,40),live:!!r.live,phase:phases.has(r.phase)?r.phase:clean(r.status,40),main:!!r.main,
+   time:num(r.time),last:num(r.last),finished:num(r.finished),tokens:num(r.tokens),attempt:num(r.attempt),
+   model:clean(r.model),effort:clean(r.effort),mode:identifier(r.mode),merge:shortHash(r.merge),
+   checkStatus:identifier(r.checkStatus),reviewStatus:identifier(r.reviewStatus),dismissed:!!r.dismissed,
+   approvalCount:Array.isArray(r.approvals)?r.approvals.length:0,approvals:[]
+  }))
+  board.events=trace(b,new Map(board.runs.map(r=>[r.id,r])),new Map(board.tasks.map(t=>[t.id,t])))
+  remaining=120000
+  for(const m of b.chat.slice(-60).reverse()){
+   if(!remaining)break
+   board.chat.unshift({who:m.who==='You'?'You':'Coordinator',text:bounded(m.text,12000)})
+  }
+  const sync=b.localSync
+  if(sync){
+   const state=['synced','checking'].includes(sync.state)?sync.state:'blocked'
+   board.localSync={state,checked:num(sync.checked),head:shortHash(sync.head),peerHead:shortHash(sync.peerHead),
+    message:{synced:'Local branches are synced.',checking:'Checking local branches.',blocked:'Review local Git sync on the host.'}[state]}
+  }
+  return board
+ })
+ return {board:selected.name,boards,profiles,model,effort,models:[{name:model,levels:[effort]}],slots:num(db.slots),
+  resources:{...sample(s),total:num(s.total),history:s.history.slice(-31).map(sample)}}
+}
+
 // Exclude settings, logs, project memory and patches. Task/chat text remains private owner data.
 export async function remoteRequest(store,engine,msg){
  const {db}=store
  const allowed=db.boards.filter(b=>paired(b)&&db.boards.filter(a=>a.name===b.name).length===1)
  if(!msg||typeof msg!=='object')return {error:'invalid'}
  const {op,board,id,profile}=msg
- const b=op==='state'&&!board?allowed[0]:allowed.find(a=>a.name===board)
+ const b=(op==='state'||op==='dashboard')&&!board?allowed[0]:allowed.find(a=>a.name===board)
  if(!b)return {error:'project'}
+ if(op==='dashboard')return {dashboard:dashboard(store,allowed,b)}
  const profiles=db.profiles.filter(p=>p.role!=='Coordinator').map(p=>p.name)
  if(op==='state'){
   const {total,history}=JSON.parse(store.payload()).resources
@@ -30,6 +114,7 @@ export async function remoteRequest(store,engine,msg){
    chat:b.chat.slice(-12).map(m=>({who:m.who,text:clip(m.text,2400)}))}}
  }
  const request={op,board:b.name}
+ const knownTask=value=>typeof value==='string'&&b.tasks.some(t=>t.id===value)
  // Do not pass incoming objects to the controller. An operation must opt in here.
  if(!['pause','stop'].includes(op)&&(b.mode!=='verified'||!b.check?.trim()))return {error:'verification'}
  switch(op){
@@ -38,11 +123,34 @@ export async function remoteRequest(store,engine,msg){
    request.text=msg.text;request.auto=msg.auto===true;break
   case 'add':
    if(!field(msg.title,240)||!profiles.includes(profile))return {error:'invalid'}
+   for(const k of ['detail','scope','criteria']){
+    if(msg[k]===undefined)continue
+    if(typeof msg[k]!=='string'||msg[k].length>12000)return {error:'invalid'}
+    request[k]=msg[k]
+   }
+   if(msg.parent!==undefined){
+    if(msg.parent!==''&&!knownTask(msg.parent))return {error:'invalid'}
+    request.parent=msg.parent
+   }
+   if(msg.depends!==undefined){
+    if(!Array.isArray(msg.depends)||msg.depends.length>250||!msg.depends.every(knownTask))return {error:'invalid'}
+    request.depends=[...new Set(msg.depends)]
+   }
+   if(msg.priority!==undefined){
+    if(typeof msg.priority!=='number'&&!field(msg.priority,5))return {error:'invalid'}
+    const n=Number(msg.priority)
+    if(!Number.isInteger(n)||n< -10||n>100)return {error:'invalid'}
+    request.priority=n
+   }
    request.title=msg.title;request.profile=profile;break
   case 'deploy':
-   if(!profiles.includes(profile)||!b.tasks.some(t=>t.id===id))return {error:'invalid'}
+   if(!profiles.includes(profile)||!knownTask(id))return {error:'invalid'}
+   if(msg.text!==undefined){
+    if(typeof msg.text!=='string'||msg.text.length>12000)return {error:'invalid'}
+    request.text=msg.text
+   }
    request.id=id;request.profile=profile;break
-  case 'queue':request.parallel=true;break
+  case 'queue':request.parallel=msg.parallel!==false;break
   case 'pause':case 'resumeQueue':break
   case 'stop':
    if(!b.runs.some(r=>r.id===id&&r.live))return {error:'invalid'}
@@ -50,7 +158,8 @@ export async function remoteRequest(store,engine,msg){
   default:return {error:'invalid'}
  }
  try{
-  await engine.handle(request)
+  const result=await engine.handle(request)
+  if(op==='add'&&identifier(result?.id))return {ok:true,id:result.id}
   return {ok:true}
  }catch{return {error:'declined'}}
 }

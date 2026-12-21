@@ -8,6 +8,7 @@ import {
   Settings2, ShieldCheck, Square, Terminal, Trash2, Users, X,
 } from 'lucide-react'
 import { Extras, Provider, useOrbit } from './client'
+import {studio,toggleStudio} from './studio'
 import MonitorStrip from './MonitorStrip'
 import MissionMap, { tone } from './Map'
 import '@xyflow/react/dist/style.css'
@@ -27,20 +28,21 @@ function policy(b:any) {
 const workerProfiles=(db:any)=>db.profiles.filter((p:any)=>p.role!=='Coordinator')
 
 function Brand(){
-  return <div className="brand row">
+  const identity=<>
     <svg viewBox="-20 -20 40 40" fill="none" stroke="currentColor" strokeWidth="1.8" aria-hidden="true">
       <ellipse rx="18" ry="8" transform="rotate(-45)"/>
       <ellipse rx="18" ry="8" transform="rotate(45)"/>
       <circle r="3" fill="currentColor" stroke="none"/>
     </svg>
     <strong>ORBIT</strong>
-  </div>
+  </>
+  return studio?<button className="brand row" title="Open Studio navigation" aria-label="Open Studio navigation" aria-haspopup="dialog" onClick={toggleStudio}>{identity}</button>:<div className="brand row">{identity}</div>
 }
 
 function Topbar({onNew}:{onNew:()=>void}){
   const {db,b,send,online}=useOrbit()
   const effort=db.models.find((m:any)=>m.name===db.model)?.levels||[db.effort]
-  return <header className="row topbar">
+  return <header className={studio?'row topbar studio-topbar':'row topbar'}>
     <Brand/>
     <label className="top-select row project">
       <FolderGit2/>
@@ -54,7 +56,7 @@ function Topbar({onNew}:{onNew:()=>void}){
     <div className="row defaults">
       <label className="row top-select">
         <CircuitBoard/>
-        <select id="model" title="Default agent model" aria-label="Default agent model" value={db.model}
+        <select id="model" disabled={studio} title={studio?'Set the default model on the PC':'Default agent model'} aria-label="Default agent model" value={db.model}
           onChange={e=>{
             const model=e.target.value
             const levels=db.models.find((m:any)=>m.name===model).levels
@@ -66,7 +68,7 @@ function Topbar({onNew}:{onNew:()=>void}){
       </label>
       <label className="row top-select">
         <BrainCircuit/>
-        <select id="effort" title="Default reasoning effort" aria-label="Default reasoning effort" value={db.effort}
+        <select id="effort" disabled={studio} title={studio?'Set reasoning effort on the PC':'Default reasoning effort'} aria-label="Default reasoning effort" value={db.effort}
           onChange={e=>send('settings',{model:db.model,effort:e.target.value})}>
           {effort.map((level:string)=><option key={level} value={level}>{level==='low'?'Lite':level[0].toUpperCase()+level.slice(1)}</option>)}
         </select>
@@ -147,7 +149,7 @@ function Editor({draft,close}:{draft:EditState,close:()=>void}){
   }
   return <Modal id="modal" close={close} title={draft.id?'Edit and replan':'New task'}>
     <form id="editor" className="stack" onSubmit={save}>
-      <label>Task title<input autoFocus id="title" name="title" defaultValue={task.title} required maxLength={12000} placeholder="What needs to change?"/></label>
+      <label>Task title<input autoFocus id="title" name="title" defaultValue={task.title} required maxLength={studio?240:12000} placeholder="What needs to change?"/></label>
       <label>Instructions<textarea id="detail" name="detail" defaultValue={task.detail} maxLength={12000} rows={4} placeholder="Describe the goal and constraints"/></label>
       <div className="row">
         <label className="space">Agent profile<select name="profile" defaultValue={task.profile||'Developer'}>
@@ -203,7 +205,7 @@ function Deployment({draft,close}:{draft:DeployState,close:()=>void}){
         <label>Focus for immediate deployment<textarea rows={3} value={text} onChange={e=>setText(e.target.value)} placeholder="Optional instructions for this run"/></label>
       </>}
       <div className="row end">
-        <button disabled={!task||!profile||busy} title="Save this profile for the next queue" onClick={()=>run('assign')}>Assign only</button>
+        {!studio&&<button disabled={!task||!profile||busy} title="Save this profile for the next queue" onClick={()=>run('assign')}>Assign only</button>}
         <button className="primary" disabled={!task||!profile||busy} onClick={()=>run('deploy')}><Rocket/>Deploy now</button>
       </div>
     </div>
@@ -220,7 +222,7 @@ function Chat(){
   useEffect(()=>{
     const el=history.current!
     el.scrollTop=el.scrollHeight
-  },[b.chat.length,plan?.id])
+  },[b.chat.length,plan?.id,studio?b.chat.at(-1)?.text:null])
   async function submit(e:FormEvent<HTMLFormElement>){
     e.preventDefault()
     if(!text.trim() || plan || busy)return
@@ -250,7 +252,7 @@ function Chat(){
     <form id="chat" className="stack" onSubmit={submit}>
       <label className="row"><input type="checkbox" checked={auto} onChange={e=>setAuto(e.target.checked)}/>Start proposed tasks automatically</label>
       <div className="composer">
-        <textarea required id="message" rows={3} placeholder="Give the coordinator a goal…" maxLength={12000}
+        <textarea required id="message" rows={3} placeholder="Give the coordinator a goal…" maxLength={studio?6000:12000}
           value={text} onChange={e=>setText(e.target.value)} disabled={busy}
           onKeyDown={e=>{if(e.key==='Enter' && !e.shiftKey && !e.nativeEvent.isComposing){e.preventDefault();e.currentTarget.form?.requestSubmit()}}}/>
         <div className="row spread"><small>{auto?'Auto-start enabled':'Review before running'}</small>
@@ -330,19 +332,19 @@ function Details({task:t,edit,deploy}:{task:any,edit:(draft:EditState)=>void,dep
     <div className="row">
       <span className="label" style={{color:tone(t.status)}}>{t.status}</span>
       <span className="space"/>
-      <button className="icon ghost" title="Move earlier" disabled={!index} onClick={()=>move(index-1)}><ArrowUp/></button>
+      <button className="icon ghost" title="Move earlier" disabled={studio||!index} onClick={()=>move(index-1)}><ArrowUp/></button>
       <span className="mono muted">{index+1} / {tasks.length}</span>
-      <button className="icon ghost" title="Move later" disabled={index===tasks.length-1} onClick={()=>move(index+1)}><ArrowDown/></button>
+      <button className="icon ghost" title="Move later" disabled={studio||index===tasks.length-1} onClick={()=>move(index+1)}><ArrowDown/></button>
     </div>
     <h2>{t.title}</h2>
     {t.detail && <p>{t.detail}</p>}
-    <div className="row task-actions">
+    {!studio&&<div className="row task-actions">
       <button disabled={running} onClick={()=>edit({id:t.id})}><PencilLine/>Edit</button>
       <button disabled={running} onClick={()=>send(done?'reset':'done',{id:t.id})}><CircleCheck/>{done?'Reopen':'Mark done'}</button>
       <button className="icon danger" disabled={running} title="Remove task" onClick={async()=>{
         if(confirm('Remove this task?') && await send('remove',{id:t.id}))select(null)
       }}><Trash2/></button>
-    </div>
+    </div>}
     <div className="assignment stack">
       <div className="row"><Bot/><b>{t.profile}</b><span className="space"/><small>Priority {t.priority}</small></div>
       <button className="primary" onClick={()=>deploy({id:t.id,profile:t.profile})}><Rocket/>Assign or deploy agent</button>

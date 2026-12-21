@@ -4,6 +4,7 @@ import {AlertCircle,ArrowRight,CheckCircle2,Play,Pause,Plus,ChevronRight,Clock3,
 import {Review,RunDetail} from './Review'
 import './extras.css'
 import {Profiles,Settings} from './Settings'
+import {studio,watchStudio,studioAction,toggleStudio} from './studio'
 
 const Orbit=createContext<any>(null)
 export const useOrbit=()=>useContext(Orbit)
@@ -29,13 +30,22 @@ function RunModal({id,close}){
 }
 export function Provider({children}){
  const [db,update]=useState<any>(),[view,setView]=useState('map'),[online,connect]=useState(false)
- const [selected,select]=useState<string>(null),[project,setProject]=useState(localStorage.board)
+ const [selected,select]=useState<string>(null),[project,setProject]=useState(studio?new URLSearchParams(location.search).get('board')||'':localStorage.board)
+ const [waiting,notice]=useState('Connecting to ORBIT…')
+ const relay=useRef<ReturnType<typeof watchStudio>>(null)
  const [run,openRun]=useState(''),[toast,setToast]=useState('')
  const socket=useRef<WebSocket>(null),pendingCalls=useRef(new Map()),timer=useRef<any>(null)
  function notify(message:string){
   clearTimeout(timer.current);setToast(message);timer.current=setTimeout(()=>setToast(''),5500)
  }
  useEffect(()=>{
+  if(!studio)return
+  const channel=watchStudio(project,update,connect,notice)
+  relay.current=channel
+  return ()=>channel.close()
+ },[project])
+ useEffect(()=>{
+  if(studio)return
   const source=new EventSource('/events')
   let reconnect:any,closed=false
   source.onmessage=e=>{update(JSON.parse(e.data));connect(true)}
@@ -58,11 +68,23 @@ export function Provider({children}){
   start()
   return ()=>{closed=true;clearTimeout(reconnect);source.close();socket.current?.close()}
  },[])
- const b=db?.boards.find(b=>b.name===project)||db?.boards[0]
+ const b=db?.boards.find(b=>b.name===(studio?db.board:project))||db?.boards[0]
  async function send(op:string,data:any={}):Promise<any>{
   try{
-   if(op==='switch'){localStorage.board=data.name;setProject(data.name);select(null);openRun('');setView('map');return {}}
+   if(op==='switch'){
+    if(studio)connect(false)
+    else localStorage.board=data.name
+    setProject(data.name);select(null);openRun('');setView('map')
+    return {}
+   }
    const request={...data,board:b.name,op}
+   if(studio){
+    if(op==='history')return {events:data.before?[]:b.events}
+    if(!online)throw Error('Waiting for ORBIT to reconnect.')
+    const result=await studioAction(request)
+    void relay.current?.refresh()
+    return result
+   }
    if(['stop','steer','permit'].includes(op)&&socket.current?.readyState===WebSocket.OPEN){
     return await new Promise((resolve,reject)=>{
      const key=crypto.randomUUID()
@@ -80,21 +102,59 @@ export function Provider({children}){
  const prev=useRef<number>(null)
  useEffect(()=>{
   if(!b)return
-  if(pending&&prev.current!=null&&pending>prev.current&&document.hidden&&localStorage.alerts==='yes'&&window.Notification?.permission==='granted'){
+  if(!studio&&pending&&prev.current!=null&&pending>prev.current&&document.hidden&&localStorage.alerts==='yes'&&window.Notification?.permission==='granted'){
    new Notification('ORBIT · '+b.name,{body:pending+' items need your attention',tag:'orbit-'+b.name})
   }
   prev.current=pending
   document.title=(pending?'('+pending+') ':'')+b.name+' · ORBIT'
  },[pending,b?.name])
+ if(!b&&studio)return <div className="studio-wait stack">
+   <button className="brand row" aria-label="Open Studio navigation" onClick={toggleStudio}>ORBIT</button>
+   <p role="status">{waiting}</p>
+   <button onClick={()=>relay.current?.refresh()}>Reconnect</button>
+ </div>
  if(!b)return <div style={{margin:60,color:'#9fe9d9'}}>Connecting to ORBIT…</div>
  return <Orbit.Provider value={{db,b,send,view,setView,selected,select,online,notify,openRun,pending}}>
   {children}
-  {run&&<RunModal key={run} id={run} close={()=>openRun('')}/>}
+  {run&&(studio?<StudioRun key={run} id={run} close={()=>openRun('')}/>:<RunModal key={run} id={run} close={()=>openRun('')}/>)}
   {toast&&createPortal(<button role="alert" className="toast2" onClick={()=>setToast('')}>{toast}</button>,document.querySelector('dialog[open]')||document.body)}
  </Orbit.Provider>
 }
+function StudioRun({id,close}){
+ const {b,send}=useOrbit()
+ const ref=useRef<HTMLDialogElement>(null)
+ const r=b.runs.find(a=>a.id===id)
+ useEffect(()=>{const dialog=ref.current;dialog.showModal();return ()=>dialog.close()},[])
+ return <dialog ref={ref} id="run-detail" className="orbit-modal" onCancel={close}>
+  <div className="row spread modal-bar"><h2>{r?.profile||'Run'} · {r?.status||'Archived'}</h2><button onClick={close}>Close</button></div>
+  <div className="stack">
+   {r&&<><h3>{titleOf(b,r)}</h3><p>{r.model} · {r.phase}</p></>}
+   {r?.merge&&<p>Merge {r.merge} · Checks {r.checkStatus} · Review {r.reviewStatus}</p>}
+   {r?.live&&<button className="danger" onClick={()=>{if(confirm('Stop this run?'))send('stop',{id})}}>Stop agent</button>}
+   {b.events.filter(e=>e.run===id).slice(0,20).map(e=><p key={e.seq}>{stamp(e.time)} · {e.title} · {e.msg}</p>)}
+   <small>Full logs, changes and approval controls are available on the PC.</small>
+  </div>
+ </dialog>
+}
+function StudioInfo({view}){
+ const {db,b}=useOrbit()
+ const captions={
+  settings:['Settings','Execution policy and project connections are managed on the PC.'],
+  agents:['Agent profiles','Select a profile on the mission map to deploy an agent. Edit profiles on the PC.'],
+  memory:['Shared memory','Project notes and saved versions stay on the PC.'],
+  review:['Review','Review patches and approve changes on the PC.']
+ }
+ const [heading,caption]=captions[view]
+ return <><Heading caption={caption}>{heading}</Heading>
+  {view==='settings'&&<div className="panel stack"><b>{b.name} · {b.mode} merge</b><p>{db.model} · {db.effort} · {b.slots} project slots</p>
+   {b.localSync&&<p>Git {b.localSync.state} · {b.localSync.message}</p>}</div>}
+  {view==='agents'&&db.profiles.map(a=><div className="panel row spread" key={a.name}><b>{a.name}</b><p>{a.role} · {a.model||db.model} · {a.effort||db.effort}</p></div>)}
+  {view==='review'&&<Attention/>}
+ </>
+}
 export function Extras(){
  const {view}=useOrbit()
+ if(studio&&['settings','memory','agents','review'].includes(view))return <div className="views"><StudioInfo view={view}/></div>
  if(view==='review')return <Review/>
  const Contents=({tasks:Tasks,agents:Profiles,attention:Attention,timeline:Timeline,settings:Settings,memory:Memory,resources:Resources} as any)[view]
  return <div key={view} className="views"><Suspense fallback={<p>Loading…</p>}><Contents/></Suspense></div>
@@ -117,7 +177,7 @@ function Tasks(){
     {tasks.map(t=>{
      const run=b.runs.find(a=>a.task===t.id)
      const blockers=b.tasks.filter(x=>t.depends.includes(x.id)&&x.status!=='Succeeded')
-     return <div key={t.id} className="panel stack" draggable={i===0} onDragStart={e=>e.dataTransfer.setData('task',t.id)} onDragOver={e=>e.preventDefault()} onDrop={e=>{
+     return <div key={t.id} className="panel stack" draggable={!studio&&i===0} onDragStart={e=>e.dataTransfer.setData('task',t.id)} onDragOver={e=>e.preventDefault()} onDrop={e=>{
       const id=e.dataTransfer.getData('task');if(id&&i===0)send('move',{id,target:t.id})
      }}>
       <small className={hue(t.status)}>{t.status} · P{t.priority}</small>
@@ -154,7 +214,7 @@ function Attention(){
   </div>)}
   <p>{r.warning||r.lastError||r.result?.slice(-250)}</p>
   <div className="row"><button className="primary" onClick={()=>openRun(r.id)}>Inspect run <ArrowRight/></button>
-   {!r.live&&r.status!=='Awaiting approval'&&<button onClick={()=>send('dismiss',{id:r.id})}>Dismiss</button>}</div>
+   {!studio&&!r.live&&r.status!=='Awaiting approval'&&<button onClick={()=>send('dismiss',{id:r.id})}>Dismiss</button>}</div>
  </div>)}
  {!list.length&&<div className="panel row"><CheckCircle2 className="green"/>No outstanding run decisions.</div>}
  </div></>
@@ -182,7 +242,7 @@ function Timeline(){
    <button onClick={()=>load()} className={idx<0?'green':''}>Live</button></div>
   {frame&&<><small>{stamp(frame.time)} · {frame.msg.slice(0,120)}</small><div className="row tools">{frame.frame.map(([id,title,status])=><span key={id} className={'chip '+hue(status)}>{title} / {status}</span>)}</div></>}
  </div>
- <div className="row tools"><input placeholder="Filter events" value={query} onChange={e=>filter(e.target.value)}/><button disabled={!events.length} onClick={()=>load(events.at(-1)?.seq)}>Load older</button></div>
+ <div className="row tools"><input placeholder="Filter events" value={query} onChange={e=>filter(e.target.value)}/><button disabled={studio||!events.length} onClick={()=>load(events.at(-1)?.seq)}>Load older</button></div>
  {items.filter(e=>(e.title+' '+e.msg).toLowerCase().includes(query.toLowerCase())).map(e=><details key={e.seq} className="trace-line"><summary><time>{stamp(e.time)}</time> <b>{e.title}</b> {e.msg.slice(0,170)}</summary><pre>{e.msg}</pre>{e.run&&<button onClick={()=>openRun(e.run)}>Open run</button>}</details>)}
  {!items.length&&<p>No events yet.</p>}</>
 }

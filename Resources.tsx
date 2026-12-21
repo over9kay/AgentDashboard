@@ -1,4 +1,5 @@
 import {useEffect,useRef} from 'react'
+import {studio} from './studio'
 import {useOrbit,Heading} from './client'
 import * as chart from 'echarts/core'
 import {GridComponent,TooltipComponent} from 'echarts/components'
@@ -42,7 +43,7 @@ export default function Resources(){
  <div className="panel stack">
   <div className="row spread tools"><h2>Usage by agent · all runs</h2><button onClick={()=>setView('settings')}>Configure limits</button></div>
   {b.runs.length?<Bars runs={b.runs}/>:<p>Token usage appears after the first run.</p>}
-  <div className="row spread tools"><p>Latest account limits · {b.limits?.text||'Not reported yet'}</p><button onClick={()=>confirm('Reset the local project token counter? Run history and account limits are unchanged.')&&send('resetBudget')}>Reset project counter</button></div>
+  <div className="row spread tools"><p>Latest account limits · {b.limits?.text||'Not reported yet'}</p><button disabled={studio} title={studio?'Available on the PC':undefined} onClick={()=>confirm('Reset the local project token counter? Run history and account limits are unchanged.')&&send('resetBudget')}>Reset project counter</button></div>
  </div>
  <h2 className="section-title">Run usage</h2>
  {b.runs.map(r=><button key={r.id} className="usage" onClick={()=>openRun(r.id)}><b>{r.profile||r.role}</b><span>{b.tasks.find(t=>t.id===r.task)?.title||r.status}</span><code>{fmt(r.tokens)} tokens</code><span>{fmt(((r.finished||s.at)-r.time)/1000)} s</span></button>)}</>
