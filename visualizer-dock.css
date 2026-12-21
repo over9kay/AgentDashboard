@@ -122,6 +122,11 @@
   .vdock .vdock-resize {width:32px;height:32px}
   .vdock .vdock-resize svg {width:15px;height:15px}
 }
+/* On phones, give an open chart room for the graph and its inspector.
+   The trace and run list remain accessible by scrolling the workspace. */
+@media (max-width:770px) {
+  .workspace .map-column:has(.vdock-win) {min-height:920px}
+}
 @media (prefers-reduced-motion:reduce) {
   .vdock :is(.vdock-win,.vdock-notice) {animation:none}
   .vdock .vdock-tab::after {transition:none}

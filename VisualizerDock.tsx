@@ -64,7 +64,7 @@ function fitRect(r:Rect,b:Bounds,mode:'move'|'resize'|'fit'='fit'):Rect {
   }
   if(b.w<COMPACT_W){
     // Narrow maps use the full width so tabs and controls stay readable.
-    h = clamp(h,minH,maxH)
+    h = clamp(h,Math.min(450,maxH),maxH)
     return {x:EDGE,y:Math.round(clamp(r.y,EDGE,b.h-EDGE-h)),w:maxW,h:Math.round(h)}
   }
   w = clamp(w,minW,maxW)

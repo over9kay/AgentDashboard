@@ -228,6 +228,18 @@ test('Approval is local, immutable, project and connector specific and consumed 
    {op:'deploy',board:'Open',id:'task',profile:'Developer'}])
 })
 
+test('A changed team returns an approved proposal to the inbox for a fresh decision',async()=>{
+ const {b,admin,approved,call,calls}=fixture()
+ const a=await approved()
+ b.team.effort='high'
+ assert.ok((await call('nexus_start',a)).isError)
+ assert.equal(calls.length,0)
+ assert.equal(b.nexus.proposals[0].status,'pending')
+ assert.equal(b.nexus.proposals[0].approval,undefined)
+ admin({action:'approve',id:a.proposalId})
+ assert.equal((await call('nexus_start',a)).isError,false)
+})
+
 test('Reloading an interrupted launch keeps its approval consumed and clears the inbox',async()=>{
  const {b,admin,pending,store}=fixture()
  const a=await pending()

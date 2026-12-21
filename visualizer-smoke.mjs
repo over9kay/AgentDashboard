@@ -147,7 +147,7 @@ async function verify(browser,remote){
   const add=async target=>{
    const n=await area.locator('[data-vdock-window]').count()
    await menu(page,target)
-   await page.getByRole('menuitem',{name:/Add visualizer/i}).first().click()
+   await page.getByRole('menuitem',{name:/Activity visualizer/i}).first().click()
    await area.locator('[data-vdock-window]').nth(n).waitFor()
    await win.locator('.vc-view-flow').waitFor()
   }

@@ -154,7 +154,13 @@ function ready(store:any,engine:any,b:any){
 }
 async function start(store:any,engine:any,b:any,p:Proposal){
  const c=p.client,s:State=b.nexus,board=b.name
- if(p.status!=='approved'||p.approval!==binding(b,p))deny('Review or renew this proposal in Nexus first.')
+ if(p.status!=='approved')deny('Review the proposal in Nexus before starting it.')
+ if(p.approval!==binding(b,p)){
+  p.status='pending'
+  delete p.approval
+  audit(store,s,c,'approval expired after project changes',p)
+  deny('Project settings changed. Review the proposal again in Nexus.')
+ }
  if(!ready(store,engine,b))deny('Project paused, busy or missing verification. Check Nexus before retrying.')
  // Consume the grant and persist before yielding. Concurrent calls or a restart
  // cannot launch it twice, even if a transport loses the response.
