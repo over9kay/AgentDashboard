@@ -1,0 +1,275 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import {archiveAction,autoArchive,historySummary,validArchive} from './archive.ts'
+import {makeTask,migrate,project,profiles,validateGraph,blockedBy} from './core.ts'
+
+function fixture(){
+ const b:any=project('Sample','unused')
+ const db={boards:[b],profiles:profiles(),coordinator:{model:'demo'}}
+ const saved:any[]=[]
+ const store={log:()=>saved.push(structuredClone(b))}
+ const send=(action:string,data:any={},remote=false)=>archiveAction(db,b,{action,...data},store,remote)
+ const add=(status='Planned',extra={})=>{
+  const task:any={...makeTask('Task '+b.tasks.length),status,...extra}
+  b.tasks.push(task)
+  return task
+ }
+ return {db,b,saved,send,add}
+}
+
+test('new and continued conversations preserve the old chat, provider handle and session ID through migration',()=>{
+ const {db,b,send,saved}=fixture()
+ b.chat=[{who:'You',text:'Write tests'},{who:'Coordinator',text:'Done'}]
+ b.coordinatorThread='thread-one'
+ send('fresh')
+ const original=b.sessions[0].id
+ assert.deepEqual(b.chat,[])
+ assert.equal(b.coordinatorThread,null)
+ assert.equal(saved[0].sessions[0].chat[1].text,'Done')
+ assert.equal(saved[0].sessions[0].coordinatorThread,'thread-one')
+ assert.notEqual(b.sessionId,original)
+ assert.match(historySummary(b),/Write tests/)
+ const second=b.sessionId
+ b.chat.push({who:'You',text:'Another topic'})
+ b.coordinatorThread='thread-two'
+ send('continue',{id:original})
+ assert.equal(b.sessionId,original)
+ assert.equal(b.coordinatorThread,'thread-one')
+ assert.equal(b.chat.length,2)
+ assert.equal(b.sessions.length,1)
+ assert.equal(b.sessions[0].id,second)
+ assert.equal(b.sessions[0].coordinatorThread,'thread-two')
+ const reloaded=migrate(JSON.parse(JSON.stringify(db)),'.').boards[0]
+ assert.deepEqual(reloaded.sessions,b.sessions)
+ db.coordinator.model='another-model'
+ send('continue',{id:second})
+ assert.equal(b.coordinatorThread,null)
+ assert.equal(b.chat[0].text,'Another topic')
+ assert.equal(b.sessions[0].id,original)
+})
+
+test('empty chats do not fill history and a live coordinator cannot switch or lose messages',()=>{
+ const {b,send}=fixture()
+ send('fresh')
+ send('fresh')
+ assert.equal(b.sessions.length,0)
+ b.chat.push({who:'You',text:'Retain'})
+ b.runs.push({live:true,role:'Coordinator'})
+ const before=structuredClone(b)
+ assert.throws(()=>send('fresh'),/coordinator/)
+ assert.deepEqual(b,before)
+ b.runs[0].live=false
+ assert.throws(()=>send('continue',{id:'other-project'}),/unavailable/)
+ assert.equal(b.chat[0].text,'Retain')
+})
+
+test('search finds earlier prompts and jumps to the correct page of a saved conversation',()=>{
+ const {b,send}=fixture()
+ b.chat=Array.from({length:123},(_,i)=>({who:'You',text:'Message '+i}))
+ send('fresh')
+ b.chat.push({who:'You',text:'Current'})
+ const tab='conversations'
+ const list=send('list',{tab,q:'mEsSaGe 91'})
+ assert.equal(list.total,1)
+ const {id,offset}=list.items[0]
+ const batch=send('detail',{tab,id,offset})
+ assert.equal(batch.previous,80)
+ assert.equal(batch.items[3].text,'Message 91')
+ assert.equal(batch.next,96)
+ assert.equal(send('list',{tab}).items[0].status,'Current')
+ assert.equal(send('detail',{tab,id,offset:120}).next,null)
+})
+
+test('task archiving keeps satisfied dependencies and restoration preserves task identity and status',()=>{
+ const {db,b,add,send}=fixture()
+ const a=add('Succeeded')
+ const next=add('Planned',{depends:[a.id]})
+ send('archiveTask',{id:a.id})
+ assert.ok(a.archivedAt)
+ assert.equal(blockedBy(db,b,next),'')
+ validateGraph(b.tasks)
+ assert.equal(send('list',{tab:'tasks',q:'archived'}).total,1)
+ assert.throws(()=>send('delete',{tab:'tasks',id:a.id,confirm:'DELETE'}),/references/)
+ send('restoreTask',{id:a.id})
+ assert.equal(a.archivedAt,undefined)
+ assert.equal(a.status,'Succeeded')
+ assert.equal(b.tasks[0],a)
+})
+
+test('bulk and individual archive guards protect queued, active, approval and unresolved work',()=>{
+ const {b,send,add}=fixture()
+ const queued=add('Succeeded')
+ b.auto.push(queued.id)
+ const live=add('Succeeded')
+ const waiting=add('Succeeded')
+ const pending=add('Succeeded')
+ b.runs.push({task:live.id,live:true},{task:waiting.id,status:'Awaiting approval'},{task:pending.id,approvals:[{}]})
+ const dependency=add()
+ const needs=add('Succeeded',{depends:[dependency.id]})
+ const locked=[queued,live,waiting,pending,dependency,needs,add('Retrying'),add('Running'),add('Awaiting approval')]
+ const done=add('Succeeded')
+ assert.equal(send('completed').count,1)
+ assert.ok(done.archivedAt)
+ assert.equal(send('completed').count,0)
+ for(const t of locked){
+  assert.throws(()=>send('archiveTask',{id:t.id}))
+  assert.equal(t.archivedAt,undefined)
+ }
+})
+
+test('automatic archiving follows completion dates, honors off and grants restored tasks a new interval',()=>{
+ const {b,send,add}=fixture()
+ const day=86400000,now=Date.now()
+ const done=add('Succeeded',{created:now-50*day})
+ const manual=add('Succeeded',{created:now-50*day,completedAt:now-day})
+ const live=add('Planned',{created:now-50*day})
+ b.runs.push({task:done.id,main:true,status:'Succeeded',finished:now-7*day})
+ assert.equal(autoArchive(b,now),0)
+ send('auto',{days:30})
+ assert.equal(autoArchive(b,now),0)
+ send('auto',{days:7})
+ assert.equal(autoArchive(b,now),1)
+ assert.equal(done.archivedAt,now)
+ send('restoreTask',{id:done.id})
+ assert.equal(autoArchive(b,now),0)
+ send('auto',{days:1})
+ assert.equal(autoArchive(b,now),1)
+ assert.equal(manual.archivedAt,now)
+ send('auto',{days:0})
+ assert.equal(autoArchive(b,now+365*day),0)
+ assert.equal(live.archivedAt,undefined)
+})
+
+test('duplicate creates an independent unqueued assignment without copying evidence or retry state',()=>{
+ const {b,send,add}=fixture()
+ const parent=add('Succeeded')
+ const old=add('Succeeded',{detail:'Implement',criteria:'Test',scope:'ui',archivedAt:1,attempts:5,
+  depends:[parent.id],parent:parent.id,retryMessage:'retain in original',sessionId:'prior'})
+ const {id}=send('duplicateTask',{id:old.id})
+ const copy=b.tasks.find(t=>t.id===id)
+ assert.notEqual(id,old.id)
+ assert.equal(copy.detail,'Implement')
+ assert.equal(copy.criteria,'Test')
+ assert.equal(copy.scope,'ui')
+ assert.equal(copy.status,'Planned')
+ assert.equal(copy.attempts,0)
+ assert.equal(copy.parent,'')
+ assert.deepEqual(copy.depends,[])
+ assert.equal(copy.retryMessage,undefined)
+ assert.equal(copy.archivedAt,undefined)
+ assert.equal(copy.sessionId,undefined)
+ assert.deepEqual(b.auto,[])
+})
+
+test('permanent deletion requires a saved or archived entry, local access and literal confirmation',()=>{
+ const {b,send,add}=fixture()
+ const t=add('Succeeded')
+ const request={id:t.id,tab:'tasks',confirm:'DELETE'}
+ assert.throws(()=>send('delete',request),/Archive/)
+ send('archiveTask',{id:t.id})
+ assert.throws(()=>send('delete',{...request,confirm:true}))
+ assert.throws(()=>send('delete',request,true),/PC/)
+ assert.equal(b.tasks.length,1)
+ send('delete',request)
+ assert.equal(b.tasks.length,0)
+ b.chat=[{who:'You',text:'Prior request'}]
+ send('fresh')
+ const conversation={tab:'conversations',id:b.sessions[0].id,confirm:'DELETE'}
+ assert.throws(()=>send('delete',conversation,true))
+ assert.throws(()=>send('delete',{...conversation,id:b.sessionId}))
+ send('delete',conversation)
+ assert.equal(b.sessions.length,0)
+})
+
+test('project-only task, change and run records paginate and link to source conversations',()=>{
+ const {b,send,add}=fixture()
+ b.sessionId='conversation-one'
+ b.chat=[{who:'You',text:'Carry out work',run:'run-one'}]
+ const t=add('Succeeded',{sessionId:b.sessionId,detail:'Distinct assignment'})
+ send('fresh')
+ const run={id:'run-one',role:'Builder',task:t.id,profile:'Developer',files:'lib/model.ts',report:'Build finished',
+  status:'Succeeded',merge:'a'.repeat(40),checkStatus:'passed',reviewStatus:'passed'}
+ b.runs.push(run,{id:'read',role:'Reviewer'})
+ for(let i=0;i<42;i++)add()
+ const page=send('list',{tab:'tasks',offset:20})
+ assert.equal(page.items.length,20)
+ assert.equal(page.previous,0)
+ assert.equal(page.next,40)
+ assert.equal(page.total,43)
+ assert.equal(send('list',{tab:'tasks',q:'Distinct'}).total,1)
+ const detail=send('detail',{tab:'tasks',id:t.id})
+ assert.equal(detail.detail.conversationId,'conversation-one')
+ assert.equal(detail.items[0].id,run.id)
+ assert.equal(send('list',{tab:'changes',q:'model.ts'}).total,1)
+ assert.equal(send('list',{tab:'runs',q:'Build finished'}).total,1)
+ const change=send('detail',{tab:'changes',id:run.id}).detail
+ assert.equal(change.merge,run.merge)
+ assert.equal(change.report,run.report)
+ assert.equal(change.conversationId,'conversation-one')
+ assert.equal(change.taskId,t.id)
+ assert.throws(()=>fixture().send('detail',{tab:'tasks',id:t.id}),/unavailable/)
+})
+
+test('owner pages omit paths, local reports, provider IDs and logs even when searching',()=>{
+ const {b,send,add}=fixture()
+ const secret='private-marker'
+ const localPath='C:\\work\\'+secret
+ const t=add('Succeeded',{title:'Review '+localPath,detail:localPath,scope:secret})
+ b.chat=[{who:'You',text:'See '+localPath},...Array.from({length:16},()=>({who:'Coordinator',text:'a'.repeat(15000)}))]
+ b.coordinatorThread=secret
+ send('fresh')
+ b.runs.push({id:'run',task:t.id,role:'Builder',profile:'Developer',files:secret,report:secret,
+  prompt:secret,threadId:secret,result:secret,checkOutput:secret,action:secret,merge:'f'.repeat(40)})
+ for(const tab of ['conversations','tasks','runs','changes']){
+  const page=send('list',{tab},true)
+  const detail=send('detail',{tab,id:page.items[0].id},true)
+  assert.ok(!JSON.stringify([page,detail]).includes(secret))
+  assert.equal(send('list',{tab,q:secret},true).total,0)
+  if(tab==='conversations'){
+   assert.equal(detail.items.length,8)
+   assert.equal(detail.items[1].text.length,12000)
+  }
+ }
+})
+
+test('history requests reject bad identifiers, invalid pages, excessive queries and unsupported actions',()=>{
+ for(const data of [null,{action:'export'},{action:'auto',days:2},{action:'auto',days:'7'},
+  {action:'continue',id:'../oops'},{action:'list',tab:'logs'},{action:'detail',tab:'tasks'},
+  {action:'list',tab:'runs',q:'x'.repeat(201)},{action:'list',tab:'runs',offset:-1},
+  {action:'list',tab:'runs',offset:0.1},{action:'delete',tab:'runs',id:'run',confirm:'DELETE'}])
+  assert.equal(validArchive(data),false)
+})
+
+
+test('bookmarks pin tasks and protect them from bulk and automatic archiving until removed',()=>{
+ const {send,add,b}=fixture()
+ const keep=add('Succeeded',{created:1})
+ const ordinary=add('Succeeded',{created:2})
+ b.pins=[{kind:'task',id:keep.id},{kind:'agent',id:ordinary.id}]
+ send('auto',{days:1})
+ assert.equal(autoArchive(b),1)
+ assert.ok(ordinary.archivedAt)
+ assert.equal(send('completed').count,0)
+ assert.equal(send('list',{tab:'tasks'}).items[0].id,keep.id)
+ assert.equal(send('list',{tab:'tasks',q:'bookmarked'}).total,1)
+ b.pins=[]
+ assert.equal(send('completed').count,1)
+})
+
+test('restoring a nested task brings back archived ancestors and keeps unrelated tasks archived',()=>{
+ const {send,add,b}=fixture()
+ const parent=add('Succeeded')
+ const child=add('Succeeded',{parent:parent.id})
+ const leaf=add('Succeeded',{parent:child.id})
+ const other=add('Succeeded')
+ send('completed')
+ const {detail}=send('detail',{tab:'tasks',id:leaf.id})
+ assert.equal(detail.parentId,child.id)
+ assert.equal(detail.restoreParents,2)
+ send('restoreTask',{id:leaf.id})
+ assert.equal(parent.archivedAt,undefined)
+ assert.equal(child.archivedAt,undefined)
+ assert.equal(leaf.archivedAt,undefined)
+ assert.ok(other.archivedAt)
+ validateGraph(b.tasks)
+})
