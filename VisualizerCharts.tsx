@@ -55,10 +55,31 @@ function useNow(active:boolean,board:any){
  return now
 }
 
+function when(i:Inspection,now:number){
+ if(i.start!=null&&i.end!=null)return clock(i.start)+' – '+clock(i.end)+' · '+formatDuration(i.end-i.start)
+ if(i.start!=null&&i.live)return 'Since '+clock(i.start)+' · '+formatDuration(Math.max(0,now-i.start))+' so far'
+ if(i.start!=null)return 'Started '+clock(i.start)+' · end not recorded'
+ if(i.end!=null)return 'Last recorded '+clock(i.end)
+ return i.kind==='Relationship'?'Structural relationship · no time recorded':'Time not recorded'
+}
+// The footer keeps its own clock for a live selection, so elapsed time stays current in every view
+// without re-rendering the chart. It ticks only while the selection is live and the page is visible.
+function When({info,now}:{info:Inspection,now:number}){
+ const live=info.live&&info.start!=null
+ const [tick,setTick]=useState(()=>Date.now())
+ useEffect(()=>{
+  if(!live)return
+  setTick(Date.now())
+  const timer=setInterval(()=>{if(!document.hidden)setTick(Date.now())},1000)
+  return ()=>clearInterval(timer)
+ },[live])
+ return <>{when(info,live?Math.max(now,tick):now)}</>
+}
+
 function Empty({icon,title,children}:{icon:ReactNode,title:string,children:ReactNode}){
  return <div className="vc-empty" role="status">{icon}<strong>{title}</strong><p>{children}</p></div>
 }
-function Chip({tone,children,kind='dot'}:{tone?:string,children:ReactNode,kind?:'dot'|'line'|'hatch'|'shared'|'dash'}){
+function Chip({tone,children,kind='dot'}:{tone?:string,children:ReactNode,kind?:'dot'|'line'|'hatch'|'shared'|'dash'|'phase'}){
  return <span className={'vc-chip vc-chip-'+kind+(tone?' vc-g-'+tone:'')}><i aria-hidden="true"/>{children}</span>
 }
 function LineSample({type}:{type:string}){
@@ -195,12 +216,13 @@ function TimelineChart({tl,size,now,still,item,active,pid}:{tl:Timeline,size:Siz
    const label=r.profile+' · '+row.title
    const aria=label+' · '+r.status+(row.waiting?' · '+row.waiting:'')+(row.start!=null&&row.end!=null?' · '+formatDuration(row.end-row.start):'')
    const lastEnd=row.end!=null?sx(row.end):row.start!=null?sx(row.start):x0
-   const chars=Math.max(6,Math.floor((compact?size.w-16:labelW-12-row.depth*12)/6.4))
+   const indent=Math.min(row.depth,3)
+   const chars=Math.max(6,Math.floor((compact?size.w-16-indent*10:labelW-12-indent*12)/6.4))
    return <g key={row.key} {...item('r:'+row.key,aria)}
     className={'vc-item vc-row vc-g-'+r.group+(selected?' is-selected':'')+(row.focus?'':' is-context')}>
     <title>{aria}</title>
     <rect x="0" y={y} width={size.w} height={rowH} className="vc-row-bg"/>
-    <text x={compact?8+row.depth*10:8+row.depth*12} y={compact?y+12:y+rowH/2+4} className="vc-row-label">
+    <text x={compact?8+indent*10:8+indent*12} y={compact?y+12:y+rowH/2+4} className="vc-row-label">
      {row.depth?'↳ ':''}{clip(label,chars)}
     </text>
     {row.start==null?<text x={x0} y={bar.y+bar.h-1} className="vc-row-note">No start time recorded</text>:<>
@@ -343,14 +365,6 @@ export default function VisualizerCharts({board,scope,view,reduced}:{board:any,s
   return null
  },[active,flow,timeline,files,model])
 
- const when=(i:Inspection)=>{
-  if(i.start!=null&&i.end!=null)return clock(i.start)+' – '+clock(i.end)+' · '+formatDuration(i.end-i.start)
-  if(i.start!=null&&i.live)return 'Since '+clock(i.start)+' · '+formatDuration(Math.max(0,now-i.start))+' so far'
-  if(i.start!=null)return 'Started '+clock(i.start)+' · end not recorded'
-  if(i.end!=null)return 'Last recorded '+clock(i.end)
-  return i.kind==='Relationship'?'Structural relationship · no time recorded':'Time not recorded'
- }
-
  const notes:ReactNode[]=[]
  if(!sc.all)notes.push(<span key="scope">{'Focused on '+sc.focus.size+(sc.focus.size===1?' thread':' threads')+' with connected context'+(sc.missing.length?' · '+sc.missing.length+' not found':'')}</span>)
  if(flow&&flow.omittedNodes)notes.push(<span key="on">{flow.omittedNodes+' quieter threads not shown'}</span>)
@@ -359,6 +373,7 @@ export default function VisualizerCharts({board,scope,view,reduced}:{board:any,s
  if(timeline&&timeline.rows.some(r=>r.segments.some(s=>s.kind==='unrecorded')))notes.push(<span key="tu">Hatched bars predate the recent activity log</span>)
  if(files&&files.hidden&&!files.remote)notes.push(<span key="fh"><Lock aria-hidden="true"/>{files.hidden+' private '+(files.hidden===1?'path':'paths')+' hidden'}</span>)
  if(files&&files.capped)notes.push(<span key="fc">Grouped tile size is capped</span>)
+ if(model.truncated.tasks)notes.push(<span key="tt">{'Newest '+model.tasks.length+' tasks analysed · '+model.truncated.tasks+' older not shown'}</span>)
  if(model.truncated.runs)notes.push(<span key="tr">{'Latest '+model.runs.length+' runs analysed'}</span>)
 
  const legend=current==='flow'?<>
@@ -368,7 +383,7 @@ export default function VisualizerCharts({board,scope,view,reduced}:{board:any,s
    <span key={t} className="vc-chip" title={LINK_TYPES[t].legend}><LineSample type={t}/>{LINK_TYPES[t].label}</span>)}
  </>:current==='timeline'?<>
   <Chip tone="build">Work phase</Chip><Chip kind="hatch" tone="coord">Wait</Chip><Chip tone="review">Review</Chip>
-  <Chip tone="research">Check</Chip><Chip kind="hatch">Phases not recorded</Chip><Chip kind="dash" tone="review">Handoff</Chip>
+  <Chip tone="research">Check</Chip>{remote&&<Chip kind="phase">Phase details on This PC</Chip>}<Chip kind="hatch">Phases not recorded</Chip><Chip kind="dash" tone="review">Handoff</Chip>
  </>:remote?null:<>
   {GROUPS.slice(0,4).map(g=><Chip key={g.id} tone={g.id}>{g.label}</Chip>)}
   <Chip kind="shared">Shared path</Chip><Chip kind="hatch">Counts unknown</Chip>
@@ -411,7 +426,7 @@ export default function VisualizerCharts({board,scope,view,reduced}:{board:any,s
      <p className="vc-what">{inspection.what}</p>
      <div className="vc-facts">
       <span title="Who was involved"><Users aria-hidden="true"/><span className="truncate">{inspection.who||'No agent recorded'}</span></span>
-      <span title="When"><Clock3 aria-hidden="true"/><span className="truncate">{when(inspection)}</span></span>
+      <span title="When"><Clock3 aria-hidden="true"/><span className="truncate"><When info={inspection} now={now}/></span></span>
      </div>
     </>:<p className="vc-hint">{keys.length?HINTS[current]:'Nothing to inspect yet.'}</p>}
    </div>

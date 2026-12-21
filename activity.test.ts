@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import {LIMITS,buildFiles,buildFlow,buildTimeline,chordLayout,describeLink,describeNode,describeRow,describeTile,formatDuration,
- normalizeBoard,phaseKind,relativePath,resolveScope,roleGroup,scrub,squarify,strandAnchors,timeTicks} from './activity.ts'
+ normalizeBoard,phaseKind,relativePath,remotePhase,REMOTE_WITHHELD,resolveScope,roleGroup,scrub,squarify,strandAnchors,timeTicks} from './activity.ts'
 
 const T=1_800_000_000_000
 const task=(id:string,extra:any={})=>({id,title:'Task '+id,status:'Planned',profile:'Developer',depends:[],parent:'',...extra})
@@ -292,4 +292,64 @@ test('privacy: local absolute paths never leave the transformation and Remote ne
  assert.ok(!buildFlow(rm,rs).links.some(l=>l.type==='shared'))
  const phase=normalizeBoard({runs:[{id:'r',time:T,finished:T+10}],events:[ev(T+1,'phase','Phase changed','r',1)]},true)
  assert.match(buildTimeline(phase,resolveScope(phase,[]),T+20).rows[0].segments.at(-1).label,/This PC/)
+ // Hidden-path notes count only the runs in the current scope.
+ assert.equal(buildFiles(m,s).hidden,3)
+ assert.equal(buildFiles(m,resolveScope(m,['a'])).hidden,1)
+ assert.equal(buildFiles(m,resolveScope(m,['d'])).hidden,1)
+ assert.equal(buildFiles(m,resolveScope(m,['c'])).hidden,0)
+ assert.equal(rf.hidden,0)
+})
+
+test('Studio Remote phases bound to a task are read from the label only, never the task title',()=>{
+ // remote-bridge appends " · <task title>" to every event tied to a task.
+ const pe=(time:number,msg:string,run:string,task:string,seq:number)=>({time,type:'phase',msg,run,task,seq,title:'Frontend'})
+ const board={
+  tasks:[task('t',{title:'Fix review panel'}),task('u',{title:'Add check step · Verification'})],
+  runs:[{id:'r',task:'t',role:'Builder',profile:'Frontend',status:'Succeeded',time:T,finished:T+100},
+   {id:'s',task:'u',role:'Builder',profile:'Developer',status:'Succeeded',time:T,finished:T+100}],
+  events:[pe(T+60,'Phase changed · Add check step · Verification','s','u',6),pe(T+50,'Phase changed · Fix review panel','r','t',5),
+   pe(T+30,'Testing combined revision · Add check step · Verification','s','u',4),pe(T+20,'Implementing · Fix review panel','r','t',3),
+   {time:T+10,type:'state',msg:'Started · Fix review panel',run:'r',task:'t',seq:2,title:'Frontend'}]
+ }
+ const m=normalizeBoard(board,true)
+ const rows=Object.fromEntries(buildTimeline(m,resolveScope(m,[]),T+200).rows.map(r=>[r.key,r]))
+ assert.deepEqual(rows.r.segments.map(x=>[x.label,x.kind,x.start,x.end]),[
+  ['Started','start',T,T+20],['Implementing','work',T+20,T+50],[REMOTE_WITHHELD,'phase',T+50,T+100]])
+ assert.deepEqual(rows.s.segments.map(x=>[x.label,x.kind]),[['Started','start'],['Testing combined revision','test'],[REMOTE_WITHHELD,'phase']])
+ const out=JSON.stringify(Object.values(rows).map(r=>r.segments))
+ for(const title of ['Fix review panel','Add check step'])assert.ok(!out.includes(title),title)
+ assert.match(describeRow(rows.r,[rows.r]).what,/Phase changed \(details on This PC\)/)
+ assert.deepEqual(['Independent review · Fix review panel','Implementing','Fix review panel','Phase changed · Add check step','',null,'Planning · x · y']
+  .map(remotePhase),['Independent review','Implementing',REMOTE_WITHHELD,REMOTE_WITHHELD,REMOTE_WITHHELD,REMOTE_WITHHELD,'Planning'])
+ assert.equal(phaseKind(REMOTE_WITHHELD),'phase')
+ // This PC keeps the full engine phase text.
+ const local=normalizeBoard(board)
+ assert.equal(buildTimeline(local,resolveScope(local,[]),T+200).rows.find(r=>r.key==='r').segments[1].label,'Implementing · Fix review panel')
+})
+
+test('task limit keeps the newest tasks and reports truncation',()=>{
+ const m=normalizeBoard({tasks:[task('t0'),task('t1'),task('t2')],runs:[{id:'r',task:'t0',role:'Builder',time:T}]},false,{...LIMITS,tasks:2})
+ assert.deepEqual(m.tasks.map(t=>t.id),['t1','t2'])
+ assert.equal(m.truncated.tasks,1)
+ assert.deepEqual(normalizeBoard({tasks:[task('a')]},false,{...LIMITS,tasks:0}).tasks,[])
+})
+
+test('nested handoffs keep grandchildren, cycles are broken and untimed parents do not hide children',()=>{
+ const run=(id:string,time:number|undefined,extra:any={})=>({id,task:'t',role:'Builder',profile:id,status:'Succeeded',time,finished:time==null?undefined:time+5,...extra})
+ const runs=[run('a',T),run('b',T+10,{role:'Reviewer',parentRun:'a'}),run('c',T+20,{role:'Reviewer',parentRun:'b'}),run('d',T+30,{role:'Researcher',reading:'c'}),
+  run('p',undefined),run('q',T+5,{parentRun:'p'}),run('x',T+60,{parentRun:'y'}),run('y',T+70,{parentRun:'x'})]
+ const m=normalizeBoard({tasks:[task('t')],runs})
+ const s=resolveScope(m,[])
+ const t=buildTimeline(m,s,T+1000)
+ assert.deepEqual(t.rows.map(r=>[r.key,r.depth,r.handoff]),[['a',0,''],['b',1,'a'],['c',2,'b'],['d',3,'c'],['q',0,''],['x',0,''],['y',1,'x'],['p',0,'']])
+ assert.equal(t.omitted,0)
+ assert.deepEqual(t.handoffs.map(h=>[h.from,h.to,h.type]),[['a','b','review'],['b','c','review'],['c','d','inspection'],['x','y','review']])
+ // Bounded rows keep whole recent families first and never orphan a child.
+ const few=buildTimeline(m,s,T+1000,{...LIMITS,rows:3})
+ assert.deepEqual(few.rows.map(r=>r.key),['q','x','y'])
+ assert.equal(few.omitted,5)
+ const tree=normalizeBoard({tasks:[task('t')],runs:runs.slice(0,4)})
+ const part=buildTimeline(tree,resolveScope(tree,[]),T+1000,{...LIMITS,rows:3})
+ assert.deepEqual(part.rows.map(r=>[r.key,r.depth]),[['a',0],['b',1],['c',2]])
+ assert.ok(part.handoffs.every(h=>part.rows.some(r=>r.key===h.from)&&part.rows.some(r=>r.key===h.to)))
 })

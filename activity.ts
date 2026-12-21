@@ -4,7 +4,7 @@
 
 export type RoleGroup='build'|'research'|'review'|'coord'|'other'
 export type LinkType='dependency'|'parent'|'review'|'inspection'|'shared'
-export type SegmentKind='start'|'work'|'wait'|'review'|'test'|'unrecorded'
+export type SegmentKind='start'|'work'|'wait'|'review'|'test'|'phase'|'unrecorded'
 export type Measure='measured'|'partial'|'unknown'|'events'|'aggregate'
 
 export const LIMITS={tasks:400,runs:240,events:400,filesPerRun:200,nodes:36,links:120,rows:24,tiles:48,contributors:12,sharedNodesPerPath:8,sharedPaths:6}
@@ -26,7 +26,8 @@ const TYPE_RANK:Record<LinkType,number>={review:0,inspection:1,dependency:2,shar
 export interface Thread{id:string,title:string,status:string,kind:string,thread:boolean,depends:string[],parent:string,profile:string,archived:boolean,retryAt:number|null,retryRun:string}
 export interface FileEntry{path:string,added:number|null,removed:number|null,source:'fileStats'|'workingFiles'|'files'}
 export interface Run{id:string,task:string,role:string,group:RoleGroup,profile:string,status:string,phase:string,live:boolean,main:boolean,
- parentRun:string,reading:string,start:number|null,end:number|null,last:number|null,tokens:number|null,approvals:number,inconsistent:boolean,files:FileEntry[],order:number}
+ parentRun:string,reading:string,start:number|null,end:number|null,last:number|null,tokens:number|null,approvals:number,inconsistent:boolean,files:FileEntry[],
+ hiddenFiles:number,order:number}
 export interface ActivityEvent{seq:number|null,time:number|null,type:string,msg:string,run:string,task:string,order:number}
 export interface Model{remote:boolean,tasks:Thread[],taskById:Map<string,Thread>,taskIndex:Map<string,number>,runs:Run[],runById:Map<string,Run>,
  events:ActivityEvent[],eventsByRun:Map<string,ActivityEvent[]>,hiddenPaths:number,skipped:number,truncated:{tasks:number,runs:number,events:number},hasOpen:boolean}
@@ -100,7 +101,8 @@ export function normalizeBoard(board:any,remote=false,limits:Limits=LIMITS):Mode
  let skipped=0,hiddenPaths=0
  const rawTasks=Array.isArray(b.tasks)?b.tasks:[]
  const tasks:Thread[]=[],taskById=new Map<string,Thread>(),taskIndex=new Map<string,number>()
- for(const t of rawTasks.slice(0,limits.tasks)){
+ // Boards store tasks oldest first. Keep the newest tasks when the board exceeds the limit.
+ for(const t of limits.tasks>0?rawTasks.slice(-limits.tasks):[]){
   const id=record(t)?ident(t.id):''
   if(!id||taskById.has(id)){skipped++;continue}
   const kind=text(t.kind,40)||'task'
@@ -122,7 +124,7 @@ export function normalizeBoard(board:any,remote=false,limits:Limits=LIMITS):Mode
   const approvals=Array.isArray(r.approvals)&&r.approvals.length?r.approvals.length:amount(r.approvalCount)||0
   const run:Run={id,task:ident(r.task),role:text(r.role,40),group:roleGroup(r.role),profile:text(r.profile,80)||text(r.role,40)||'Agent',
    status:text(r.status,40)||(live?'Running':'Unknown'),phase:scrub(r.phase,80),live,main:r.main===true,parentRun:ident(r.parentRun),
-   reading:ident(r.reading),start,end,last:stamp(r.last),tokens:amount(r.tokens),approvals,inconsistent,files:files.files,order:runs.length}
+   reading:ident(r.reading),start,end,last:stamp(r.last),tokens:amount(r.tokens),approvals,inconsistent,files:files.files,hiddenFiles:files.hidden,order:runs.length}
   runs.push(run);runById.set(id,run)
  }
  const rawEvents=Array.isArray(b.events)?b.events:[]
@@ -357,16 +359,28 @@ export interface Timeline{rows:Row[],t0:number,t1:number,omitted:number,untimed:
 
 const TERMINAL=/^(Succeeded|Failed|Blocked|Stopped|Needs review|Awaiting approval|Interrupted|Declined)(?: · |$)/
 export function phaseKind(label:string):SegmentKind{
+ if(label===REMOTE_WITHHELD)return 'phase'
  if(/^(Waiting|Awaiting)|Retrying npm|Waiting for npm/i.test(label))return 'wait'
  if(/review/i.test(label))return 'review'
  if(/Testing|check|Verification/i.test(label))return 'test'
  if(/^Start/i.test(label))return 'start'
  return 'work'
 }
+// Studio Remote forwards only these lifecycle phase names. Every other phase becomes "Phase changed".
+// Events tied to a task carry " · <task title>" after the label, which must never be classified.
+export const REMOTE_PHASES=new Set(['Starting','Creating worktree','Installing npm dependencies','Waiting for npm installer',
+ 'Retrying npm after a Windows file lock','Resolving public npm dependencies','Downloading missing npm packages','Preparing Python dependencies',
+ 'Preparing worktree','Implementing','Planning','Inspecting','Waiting for integration','Preparing combined revision','Preparing test environment',
+ 'Testing combined revision','Independent review','Configured check passed','Awaiting approval'])
+export const REMOTE_WITHHELD='Phase changed (details on This PC)'
+export function remotePhase(msg:any){
+ const head=typeof msg==='string'?msg.split(' · ')[0].trim():''
+ return REMOTE_PHASES.has(head)?head:REMOTE_WITHHELD
+}
 function phaseLabel(e:ActivityEvent,remote:boolean){
+ if(remote)return remotePhase(e.msg)
  const label=scrub(e.msg,80)
- if(!label)return 'Phase not recorded'
- return remote&&label==='Phase changed'?'Phase changed (details on This PC)':label
+ return label||'Phase not recorded'
 }
 
 export function buildTimeline(model:Model,scope:Scope,now:number,limits:Limits=LIMITS):Timeline{
@@ -425,27 +439,48 @@ export function buildTimeline(model:Model,scope:Scope,now:number,limits:Limits=L
  const byKey=new Map(all.map(r=>[r.key,r]))
  for(const row of all){
   const parent=row.run.parentRun||row.run.reading
-  if(parent&&byKey.has(parent)&&parent!==row.key){row.depth=1;row.handoff=parent}
+  row.handoff=parent&&parent!==row.key&&byKey.has(parent)?parent:''
+ }
+ // Malformed records could form a handoff cycle. Break each cycle once, deterministically, at the first member reached.
+ for(const row of all){
+  const seen=new Set([row.key])
+  let p=row.handoff
+  while(p&&!seen.has(p)){seen.add(p);p=byKey.get(p).handoff}
+  if(p===row.key)row.handoff=''
  }
  const timed=all.filter(r=>r.start!=null),untimed=all.length-timed.length
  // Overlap counts only use active run intervals with a known end. Touching boundaries do not overlap.
  const closed=timed.filter(r=>r.activeEnd!=null)
  for(const a of closed)a.overlaps=closed.filter(c=>c!==a&&a.start<c.activeEnd&&c.start<a.activeEnd).length
- const tops=timed.filter(r=>!r.depth).sort((a,c)=>c.start-a.start||a.key.localeCompare(c.key))
+ // Timed runs nest under their timed parent at any depth. A run whose parent has no start keeps its own place.
  const kids=new Map<string,Row[]>()
- for(const r of timed)if(r.depth){const list=kids.get(r.handoff)||[];list.push(r);kids.set(r.handoff,list)}
- const chosen:Row[]=[]
+ for(const r of timed){
+  if(r.handoff&&byKey.get(r.handoff).start!=null){const list=kids.get(r.handoff)||[];list.push(r);kids.set(r.handoff,list)}
+  else r.handoff=''
+ }
+ for(const list of kids.values())list.sort((a,c)=>a.start-c.start||a.key.localeCompare(c.key))
+ const family=(top:Row)=>{
+  const out:Row[]=[],stack:[Row,number][]=[[top,0]]
+  while(stack.length){
+   const [r,d]=stack.pop()
+   r.depth=d;out.push(r)
+   const list=kids.get(r.key)||[]
+   for(let i=list.length-1;i>=0;i--)stack.push([list[i],d+1])
+  }
+  return out
+ }
+ const tops=timed.filter(r=>!r.handoff).sort((a,c)=>c.start-a.start||a.key.localeCompare(c.key))
+ const chosen:Row[][]=[]
  let room=limits.rows
  for(const top of tops){
-  const children=(kids.get(top.key)||[]).sort((a,c)=>a.start-c.start||a.key.localeCompare(c.key))
-  if(room<1+children.length&&chosen.length)break
-  chosen.push(top,...children.slice(0,Math.max(0,room-1)));room-=1+children.length
+  if(room<=0)break
+  const rows=family(top)
+  if(room<rows.length&&chosen.length)break
+  // Depth-first order keeps every parent above its children, so a partial family never orphans a row.
+  chosen.push(rows.slice(0,room));room-=Math.min(room,rows.length)
  }
- // Children whose parent row has no start keep their own place.
- for(const r of timed)if(r.depth&&!byKey.get(r.handoff).start&&room>0&&!chosen.includes(r)){r.depth=0;r.handoff='';chosen.push(r);room--}
- const ordered:Row[]=[]
- const topsChosen=chosen.filter(r=>!r.depth).sort((a,c)=>a.start-c.start||a.key.localeCompare(c.key))
- for(const top of topsChosen)ordered.push(top,...chosen.filter(r=>r.depth&&r.handoff===top.key))
+ chosen.sort((a,c)=>a[0].start-c[0].start||a[0].key.localeCompare(c[0].key))
+ const ordered:Row[]=chosen.flat()
  const shownUntimed=all.filter(r=>r.start==null).slice(0,Math.max(0,room))
  ordered.push(...shownUntimed)
  const omitted=all.length-ordered.length
@@ -506,8 +541,11 @@ function split(path:string){
 export function buildFiles(model:Model,scope:Scope,limits:Limits=LIMITS):Files{
  if(model.remote)return remoteFiles(model,scope,limits)
  const byPath=new Map<string,{contributors:Contributor[],worktrees:Set<string>}>()
+ let hidden=0
  for(const r of model.runs){
   if(!runVisible(model,scope,r))continue
+  // Only runs that can contribute tiles in this scope count toward the hidden-path note.
+  if(scope.all||scope.focus.has(r.task))hidden+=r.hiddenFiles
   for(const f of r.files){
    const entry=byPath.get(f.path)||{contributors:[],worktrees:new Set<string>()}
    entry.contributors.push({run:r.id,task:r.task,title:model.taskById.get(r.task)?.title||(r.task?'Task not on this board':'Project activity'),
@@ -545,7 +583,7 @@ export function buildFiles(model:Model,scope:Scope,limits:Limits=LIMITS):Files{
    unmeasured:0,group:dominant(groups),shared:rest.some(t=>t.shared),worktrees:0,events:0})
   tiles=kept
  }
- return {tiles,omitted,hidden:model.hiddenPaths,remote:false,neutral,capped}
+ return {tiles,omitted,hidden,remote:false,neutral,capped}
 }
 
 // Studio Remote carries no file data. Show only per-run counts of sanitized "Working files updated" events.
