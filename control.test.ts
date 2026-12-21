@@ -199,6 +199,24 @@ test('coordinator creates a supervised dependency graph and resumes its own thre
   assert.equal(b.coordinatorThread,null)
 })
 
+test('completed coordinator batches persist an empty supervision list', t => {
+  const b:any=project('idle',process.cwd())
+  const db=migrate({boards:[b]},process.cwd())
+  const board=db.boards[0]
+  board.tasks=[{id:'one',title:'race',status:'Succeeded'}]
+  board.supervised=['one']
+  let saved:any
+  const flush=()=>{ saved=structuredClone(board) }
+  const c=controller({db,log:flush,flush})
+  t.after(()=>c.shutdown())
+  c.monitor()
+  assert.deepEqual(saved.supervised,[])
+  assert.equal(saved.lastSummary,'')
+  assert.match(saved.chat.at(-1).text,/assigned steps completed/)
+  c.monitor()
+  assert.equal(board.chat.length,1)
+})
+
 test('a malformed coordinator plan adds no tasks, even if its first step was valid', t => {
   const {b,db} = fixture(t)
   const invalid = JSON.stringify({reply:'bad',steps:[{title:'valid'},{title:'invalid',depends:[3]}]})

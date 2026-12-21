@@ -6,7 +6,7 @@ import {setImmediate} from 'node:timers/promises'
 import {runAgent, type RuntimeEvent, type RuntimeOptions} from './runtime.ts'
 
 // Simulate the two line protocols without launching processes or spending quota.
-function fixture(settings: Partial<RuntimeOptions> = {}, badInit = false) {
+function fixture(settings: Partial<RuntimeOptions> = {}, badInit = false, busy = false) {
   const events: RuntimeEvent[] = [], launches: string[][] = [], requests: any[] = []
   const opts: RuntimeOptions = {cwd:process.cwd(), model:'test-model', prompt:'test', write:true,
     backend:'auto', effort:'low', onEvent:e => events.push(e), ...settings}
@@ -27,7 +27,8 @@ function fixture(settings: Partial<RuntimeOptions> = {}, badInit = false) {
         case 'initialize': return push(badInit ? {id, error:{message:'unavailable'}} : {id, result:{}})
         case 'account/rateLimits/read': return push({id, result:{rateLimits:{primary:{usedPercent:20,windowDurationMins:300}}}})
         case 'thread/resume': case 'thread/start':
-          if (opts.threadId) push({method:'thread/tokenUsage/updated', params:{threadId:'thread', turnId:'old',
+          if (method === 'thread/resume' && busy) return push({id,error:{message:'thread '+params.threadId+' already has an active writer'}})
+          if (method === 'thread/resume') push({method:'thread/tokenUsage/updated', params:{threadId:'thread', turnId:'old',
             tokenUsage:{total:{totalTokens:100}, last:{totalTokens:30}}}})
           return push({id, result:{...params, thread:{id:'thread'}, sandbox:opts.write ?
             {type:'workspaceWrite', networkAccess:false, writableRoots:[], excludeTmpdirEnvVar:true, excludeSlashTmp:true} :
@@ -75,6 +76,31 @@ test('resume preserves role policy, streams scoped events and counts only this t
   assert(events.some(e => e.type === 'delta' && e.text === 'reply'))
   assert(!events.some(e => e.type === 'approval' || e.text === 'hidden'))
   assert.deepEqual(requests.at(-1), {id:'read',result:{decision:'decline'}})
+})
+
+test('busy coordinator resumes in a new read-only session before submitting exactly one turn', async () => {
+  const {agent, requests, notify, done} = fixture({threadId:'busy',write:false,coordinator:true,prompt:'saved board'},false,true)
+  await setImmediate()
+  const methods = requests.map(r => r.method).filter(m => /^(thread|turn)\//.test(m))
+  assert.deepEqual(methods,['thread/resume','thread/start','turn/start'])
+  const start = requests.find(r => r.method === 'thread/start').params
+  assert.equal(start.threadId,undefined)
+  assert.equal(start.sandbox,'read-only')
+  assert.equal(start.approvalPolicy,'never')
+  const turn = requests.find(r => r.method === 'turn/start').params
+  assert.equal(turn.threadId,'thread')
+  assert.equal(turn.input[0].text,'saved board')
+  notify('item/completed',{item:{type:'agentMessage',text:'ok'}})
+  done()
+  assert.equal((await agent.result).threadId,'thread')
+})
+
+test('busy workers never silently lose session context', async () => {
+  for (const settings of [{write:true,coordinator:true},{write:false,coordinator:false}]) {
+    const {agent, requests} = fixture({...settings,threadId:'busy'},false,true)
+    await assert.rejects(agent.result,/active writer/)
+    assert.ok(!requests.some(r => r.method==='thread/start' || r.method==='turn/start'))
+  }
 })
 
 test('only explicit one-time approvals pass, unanswered requests expire, stop interrupts', async t => {

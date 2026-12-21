@@ -17,6 +17,7 @@ export interface RuntimeOptions {
   effort: string
   write: boolean
   threadId?: string
+  coordinator?: boolean
   previousTokens?: number
   backend: 'auto' | Backend
   onEvent: (event: RuntimeEvent) => void
@@ -310,11 +311,21 @@ export function runAgent(options: RuntimeOptions, launch: Launch = launchCodex):
       allowFallback = false
       send({method:'initialized'})
       call('account/rateLimits/read', {}).then(r => limits(r.rateLimits)).catch(() => {})
-      const info = await call(threadId ? 'thread/resume' : 'thread/start', {
+      const openThread = () => call(threadId ? 'thread/resume' : 'thread/start', {
         ...(threadId ? {threadId, excludeTurns:true} : {ephemeral:false}),
         cwd, model, sandbox, approvalPolicy, approvalsReviewer:'user',
         config:{model_reasoning_effort:effort, sandbox_workspace_write:{
           writable_roots:[], network_access:false, exclude_tmpdir_env_var:true, exclude_slash_tmp:true}}
+      })
+      // Only a rejected resume is safe to recover here. The board and recent
+      // messages are already in the coordinator prompt. Never replay a turn.
+      const info = await openThread().catch(error => {
+        if (stopped || finished || write || !options.coordinator || !threadId ||
+            message(error) !== 'thread/resume failed. thread ' + threadId + ' already has an active writer') throw error
+        emit('info', 'Previous coordinator session is busy. Continuing from saved project context in a new session.')
+        threadId = undefined
+        baseline = 0
+        return openThread()
       })
       if (stopped || finished) return
       const actual = info.sandbox

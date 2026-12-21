@@ -109,7 +109,7 @@ export function controller(store:any,launch:any=runAgent){
    log(b,r.profile,text||type,r,type)
   }
   phase(b,r,r.role==='Builder'?'Implementing':r.role==='Coordinator'?'Planning':'Inspecting')
-  slot.agent=launch({cwd,prompt,model:r.model,effort:r.effort,write:r.role==='Builder',backend:db.backend,threadId:r.threadId,previousTokens:r.threadId?b.runs.reduce((sum,a)=>a.threadId===r.threadId?sum+(a.tokens||0):sum,0):0,onEvent})
+  slot.agent=launch({cwd,prompt,model:r.model,effort:r.effort,write:r.role==='Builder',coordinator:r.role==='Coordinator',backend:db.backend,threadId:r.threadId,previousTokens:r.threadId?b.runs.reduce((sum,a)=>a.threadId===r.threadId?sum+(a.tokens||0):sum,0):0,onEvent})
   try{
    const result=await slot.agent.result
    assertLive(r)
@@ -284,7 +284,7 @@ export function controller(store:any,launch:any=runAgent){
      b.chat.push({who:'Coordinator',text:summary});b.lastSummary=summary
      log(b,'Coordinator',summary,undefined,'state')
     }
-    if(complete){b.supervised=[];b.lastSummary=''}
+    if(complete){b.supervised=[];b.lastSummary='';flush()}
    }
   }
   dispatch()
