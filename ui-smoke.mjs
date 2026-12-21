@@ -59,7 +59,56 @@ async function stop() {
 }
 const button = name => page.getByRole('button',{name,exact:true})
 const click = name => button(name).click()
-const view = key => page.locator('.rail .'+key).click()
+const groups={
+  mission:['map','tasks'],agents:['agents','active'],review:['attention','review','merged'],
+  timeline:['timeline','execution','history'],project:['files','resources','memory'],settings:['settings','appearance','help'],
+}
+const rail=section=>page.locator('.rail [data-section="'+section+'"]')
+const tab=view=>page.locator('.section-tabs [data-view="'+view+'"]')
+async function view(key){
+  const section=Object.keys(groups).find(name=>groups[name].includes(key))
+  if(!(await tab(key).count()))await rail(section).click()
+  if(await tab(key).getAttribute('aria-selected')!=='true')await tab(key).click()
+  await page.locator('#tab-'+key+'[aria-selected="true"]').waitFor()
+}
+
+async function navigationChecks(){
+  await page.locator('#tab-map').waitFor()
+  assert.equal(await page.locator('.rail button').count(),7)
+  const pin=page.locator('.rail-pin')
+  await rail('agents').hover()
+  await rail('agents').locator('strong').waitFor()
+  await pin.click()
+  await page.mouse.move(650,140)
+  assert(await rail('mission').locator('strong').isVisible())
+  await view('active')
+  await page.locator('.active-runs').waitFor()
+  await view('appearance')
+  for(const [name,value] of [['Theme','Dusk'],['Accent color','Iris'],['Graph density','Sparse'],['Animation intensity','Reduced'],['Interface scale','Roomy'],['Font size','Large']]){
+    await page.getByRole('group',{name,exact:true}).getByRole('button',{name:value,exact:true}).click()
+  }
+  await page.reload()
+  await page.locator('.rail[data-pinned=true]').waitFor()
+  await rail('settings').click()
+  await page.locator('#tab-appearance[aria-selected="true"]').waitFor()
+  await page.locator('html[data-orbit-theme=dusk][data-orbit-accent=Iris][data-orbit-font=large][data-orbit-scale=roomy][data-orbit-grid=sparse][data-orbit-motion=reduced]').waitFor()
+  await click('Reset appearance')
+  await page.locator('html[data-orbit-theme=orbit][data-orbit-accent=Mint][data-orbit-grid=default]').waitFor()
+  await pin.click()
+  await rail('agents').click()
+  await page.locator('#tab-active[aria-selected="true"]').waitFor()
+  await page.keyboard.press('Control+k')
+  const box=page.locator('#workspace-tools')
+  await box.locator('input').fill('resources')
+  await box.locator('.tool-choice').filter({hasText:'Resources'}).click()
+  await page.locator('#tab-resources[aria-selected="true"]').waitFor()
+  await view('map')
+  await tab('map').press('ArrowRight')
+  await page.locator('#tab-tasks:focus').waitFor()
+  await tab('tasks').press('ArrowLeft')
+  await page.locator('#tab-map:focus').waitFor()
+  console.log('PASS grouped sidebar, pinning, remembered tabs, appearance persistence, keyboard and search')
+}
 const task = title => page.locator('.step-body').filter({hasText:title})
 const status = text => page.locator('#stats').filter({hasText:text})
 async function act(op, action, error) {
@@ -149,6 +198,8 @@ async function taskChecks() {
   await page.click('[data-op=new]')
   await page.fill('#detail','Initial requirements')
   const first = await saveTask('Design')
+  // The new task graph first replaces the idle shortcuts, then ELK fits it.
+  await page.locator('.map-tools .mono').filter({hasText:'115%'}).waitFor()
   await dragAndUndo(task('Design'),1)
   await click('Add subtask')
   assert.equal(await page.inputValue('[name=parent]'),first)
@@ -179,6 +230,25 @@ async function taskChecks() {
   await page.getByText('Waiting for Design').waitFor()
   await page.getByPlaceholder('Filter by title or agent').fill('interface')
   assert.equal(await cards.count(),1)
+  await view('map')
+  await task('Build interface').hover()
+  await page.getByLabel('Filter by agent, step or path').fill('Build')
+  await task('Design').waitFor({state:'hidden'})
+  await page.locator('.map-tools .mono').filter({hasText:'115%'}).waitFor()
+  await page.getByTitle('Zoom out',{exact:true}).click()
+  const zoom=await page.locator('.map-tools .mono').innerText()
+  assert.notEqual(zoom,'115%')
+  const transform=()=>page.locator('.react-flow__viewport').evaluate(el=>el.style.transform)
+  const before=await transform()
+  await view('tasks')
+  assert.equal(await page.getByPlaceholder('Filter by title or agent').inputValue(),'interface')
+  await view('map')
+  await task('Build interface').hover()
+  assert.equal(await page.getByLabel('Filter by agent, step or path').inputValue(),'Build')
+  assert.equal(await page.locator('.map-tools .mono').innerText(),zoom)
+  assert.equal(await transform(),before)
+  await page.getByLabel('Filter by agent, step or path').clear()
+  await view('tasks')
   await page.getByPlaceholder('Filter by title or agent').fill('')
   await act('move',()=>cards.first().dragTo(cards.last()))
   await cards.first().filter({hasText:'Design'}).waitFor()
@@ -230,8 +300,13 @@ async function agentChecks() {
   console.log('PASS agent creation, editing and assignment, memory and restore preview')
 }
 async function tutorialChecks(mobile) {
-  const help=page.getByRole('button',{name:'Help & tutorial',exact:true})
+  await view('help')
+  const help=page.locator('#tutorial-open')
   const guide=page.locator('dialog#orbit-tutorial')
+  const search=page.getByLabel('Search help topics')
+  await search.fill('roadmap')
+  await page.locator('.help-hub button').filter({hasText:/Roadmap/i}).first().waitFor()
+  await search.clear()
   await help.click()
   await guide.waitFor()
   assert.match(await guide.locator('#tutorial-title').innerText(),/first change/)
@@ -270,14 +345,14 @@ async function tutorialChecks(mobile) {
 }
 async function projectChecks() {
   await view('review')
-  await page.locator('.rv-filters button').filter({hasText:'Merged'}).click()
+  await view('merged')
   await page.fill('[aria-label="Search reviews"]','missing')
   assert.equal(await page.locator('.rv-record').count(),0)
   await view('attention')
   await page.getByText('No outstanding run decisions.').waitFor()
-  await view('resources')
+  await page.locator('.performance-strip').click()
   await page.locator('.metrics .panel').first().waitFor()
-  assert.equal(await page.locator('.metrics .panel').count(),6)
+  assert.equal(await page.locator('.metrics .panel').count(),7)
   const strip=page.locator('.performance-strip')
   assert.equal(await strip.locator('svg').count(),3)
   assert.deepEqual(await strip.locator('b').allTextContents(),['CPU','GPU','RAM'])
@@ -294,6 +369,7 @@ async function projectChecks() {
       && el.previousElementSibling.matches('.project') && el.nextElementSibling.matches('.online')
       && el.clientHeight<=44), 'Compact header at '+width)
   }
+  await page.locator('.performance-strip').click()
   await act('resetBudget',()=>confirmAction(/Reset the local/,()=>click('Reset project counter')))
   await click('Configure limits')
   await page.selectOption('[name=mode]','verified')
@@ -341,6 +417,7 @@ async function projectChecks() {
 }
 
 async function workspaceChecks(){
+  await view('timeline')
   await page.locator('.road-graph').waitFor()
   await page.locator('.road-dot').first().click()
   await page.locator('.road-details').waitFor()
@@ -384,7 +461,7 @@ async function workspaceChecks(){
 }
 
 async function historyChecks() {
-  const history=await act('history',()=>view('timeline'))
+  const history=await act('history',()=>view('execution'))
   assert(history.events.some(e=>e.frame?.some(t=>t[2]==='Succeeded')))
   const slider=page.getByLabel('Select checkpoint')
   const firstTask=history.events.filter(e=>e.frame).reverse().findIndex(e=>e.frame.length)
@@ -426,6 +503,7 @@ try {
   page.setDefaultTimeout(10000)
   page.on('pageerror',e=>failures.push(e.message))
   await page.goto(origin)
+  await navigationChecks()
   await taskChecks()
   await agentChecks()
   await projectChecks()

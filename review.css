@@ -1,7 +1,5 @@
-.review-page.stack {
-  max-width:1180px; margin:auto; padding:clamp(18px,3vw,42px); gap:22px;
-}
-.review-page.views .heading {margin:0}
+.review-page.stack {gap:20px}
+.views .review-page .heading {margin:0;min-width:0;overflow-wrap:anywhere}
 .rv-wrap {flex-wrap:wrap}
 .rv-filters.row,.rv-tabs.row {gap:3px;overflow-x:auto;max-width:100%}
 .rv-filters button,.rv-tabs button {
@@ -27,14 +25,24 @@ button.rv-record+button.rv-record {border-top:1px solid var(--line)}
 .rv-record>svg:last-child {color:var(--dim)}
 .rv-record:focus-visible {outline-offset:-3px}
 .rv-text {display:grid;gap:4px;min-width:0}
-.rv-text>*,.rv-record .rv-state {overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
-.rv-text strong {font-weight:600;font-size:14px}
+.rv-text>*,.rv-record .rv-state {white-space:normal;overflow-wrap:anywhere}
+.rv-text strong {font-weight:600;font-size:14px;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
 .rv-ident {font:13px/1.5 var(--mono)}
 .rv-state {font-size:13px;font-weight:550;min-width:0;overflow-wrap:anywhere}
 .rv-record .rv-state {text-align:right}
 .rv-empty.stack {align-items:center;text-align:center;padding:clamp(26px,8vh,80px) 25px}
 .rv-empty>svg.lucide {width:34px;height:34px;color:var(--mint);margin-bottom:6px}
 .rv-empty button {margin-top:5px}
+
+.rv-files {max-width:100%;overflow-wrap:anywhere}
+.rv-files summary {cursor:pointer;color:var(--blue)}
+.rv-files summary svg {vertical-align:middle;margin-right:6px}
+.rv-files .stack {align-items:start;gap:4px;max-height:230px;overflow:auto;margin-top:8px}
+.rv-files .file-shortcut,.rv-patch .file-shortcut {display:inline-flex;flex:none}
+@media(max-width:680px){
+  .rv-files summary {padding-block:7px}
+  .rv-files .file-shortcut {min-height:44px}
+}
 
 dialog.review-dialog {
   width:min(940px,94vw);max-width:94vw;max-height:92dvh;
@@ -113,8 +121,8 @@ dialog.review-dialog {
 .rv-line .rv-gutter span {padding:0;border:0}
 @media(max-width:700px){
   button.rv-record {grid-template-columns:20px minmax(0,1fr) 16px;gap:5px 10px;padding:12px}
-  .rv-record .rv-ident {display:none}
-  .rv-record .rv-state {grid-row:2;grid-column:2;text-align:left}
+  .rv-record .rv-ident {grid-row:2;grid-column:2;display:flex;flex-wrap:wrap;gap:4px 10px;font-size:12px}
+  .rv-record .rv-state {grid-row:3;grid-column:2;text-align:left}
   .rv-record>svg:last-child {grid-column:3;grid-row:1}
   .rv-filters button,.rv-tabs button {font-size:12px;padding:8px 7px;gap:3px}
   .rv-tabs button svg {display:none}

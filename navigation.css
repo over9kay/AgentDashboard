@@ -1,0 +1,150 @@
+/* Reserve space only for a pinned rail. Hovering leaves the map viewport intact. */
+.workspace-sidebar {
+  z-index:5;min-width:0;min-height:0;background:var(--panel);
+  border-right:1px solid var(--line);display:flex;flex-direction:column;
+}
+.workspace-sidebar .rail {
+  z-index:auto;background:transparent;border:0;align-items:stretch;overflow:visible;
+  min-height:auto;flex:1;padding:0;gap:6px;
+}
+.workspace-sidebar .rail button,.workspace-sidebar .rail-pin {
+  width:100%;height:42px;flex:none;position:relative;justify-content:flex-start;
+  padding:0 10px;gap:12px;border-radius:10px;
+}
+.workspace-sidebar .rail button:is(:hover,:focus-visible)::after {display:none}
+.workspace-sidebar .rail button:is(:hover,:focus-visible),.workspace-sidebar .rail-pin:hover {
+  background:var(--surface);color:var(--text);border-color:var(--line)
+}
+.workspace-sidebar .rail button[aria-current] {
+  color:var(--mint);background:color-mix(in srgb,var(--mint) 11%,var(--panel));
+  border-color:color-mix(in srgb,var(--mint) 24%,var(--panel));
+}
+.workspace-sidebar .rail .rail-search {margin-top:auto;color:var(--dim)}
+.workspace-sidebar button strong {display:var(--rail-label,none);font-weight:550}
+.workspace-sidebar button small {display:none}
+.workspace-sidebar .rail-pin {height:34px;padding-inline:12px}
+.workspace-sidebar .rail-pin[aria-pressed=true] {color:var(--mint)}
+.workspace-sidebar .rail button .pending-count,.section-tabs .pending-count {
+  padding:0 4px;min-width:17px;height:17px;line-height:17px;
+  border-radius:12px;color:#271a06;background:var(--gold);font:650 11px/17px var(--mono);
+}
+.workspace-sidebar .rail button .pending-count {
+  position:absolute;top:var(--badge-top,-3px);right:var(--badge-right,-3px);
+  box-shadow:0 0 0 2px var(--panel)
+}
+@media(min-width:771px){
+  .orbit {--rail-width:220px}
+  .orbit:has(>.workspace-sidebar[data-pinned=true]) {grid-template-columns:var(--rail-width) minmax(0,1fr)}
+  .workspace-sidebar {
+    position:relative;width:100%;justify-self:start;padding:12px 11px;gap:12px;
+    overflow:auto;scrollbar-width:none;overscroll-behavior:contain;
+  }
+  .workspace-sidebar:is([data-pinned=true],:has(:focus-visible),[data-dismissed=false]:hover) {
+    --rail-label:block;--badge-top:11px;--badge-right:10px;
+    width:var(--rail-width);border-color:var(--line)
+  }
+  /* The pin belongs to the expanded sidebar, not the seven destinations. */
+  @media (hover:hover) {
+    .workspace-sidebar .rail-pin {
+      position:absolute;z-index:1;top:16px;right:10px;width:32px;justify-content:center;padding:0;
+      opacity:0;pointer-events:none;
+    }
+    .workspace-sidebar .rail-pin strong {display:none}
+    .workspace-sidebar:is([data-pinned=true],:has(:focus-visible),[data-dismissed=false]:hover) .rail-pin {
+      opacity:1;pointer-events:auto;
+    }
+    .workspace-sidebar:is([data-pinned=true],:has(:focus-visible),[data-dismissed=false]:hover) [data-section=mission] {
+      width:calc(100% - 36px);padding-right:2px;gap:9px
+    }
+  }
+  .workspace-sidebar[data-pinned=false]:is(:has(:focus-visible),[data-dismissed=false]:hover) {
+    box-shadow:12px 0 32px #0005
+  }
+  .workspace-sidebar .rail button[aria-current]::before {
+    content:"";position:absolute;left:-1px;width:3px;height:18px;border-radius:2px;background:var(--mint)
+  }
+}
+@media(min-width:771px) and (max-width:930px){
+  .workspace-sidebar {padding-inline:5px}
+}
+@media(max-width:770px){
+  .workspace-sidebar {border-right:0;border-bottom:1px solid var(--line)}
+  .workspace-sidebar .rail-pin {display:none}
+  .workspace-sidebar .rail {display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:2px;padding:4px}
+  .workspace-sidebar .rail button {
+    min-width:0;height:46px;flex-direction:column;justify-content:center;gap:3px;padding:0;border-radius:7px;
+  }
+  .workspace-sidebar button small {display:block;color:inherit;font:550 11px/1.1 "Segoe UI",sans-serif}
+  .workspace-sidebar .rail button .pending-count {right:-1px;top:-2px;font-size:10px}
+}
+@media(max-width:395px){
+  .workspace-sidebar button small {font-size:10px;letter-spacing:-.02em}
+}
+@media(max-width:319px){
+  .workspace-sidebar button small {display:none}
+}
+
+/* Tabs stay above the scrolling panel. The map shares its existing toolbar with them. */
+.section-shell {display:flex;flex-direction:column;min-width:0;min-height:0}
+.section-shell>main {flex:1;min-width:0;min-height:0}
+.section-shell>.section-switcher {
+  flex:none;display:flex;align-items:center;gap:20px;
+  padding:8px clamp(18px,3vw,48px);background:var(--panel);border-bottom:1px solid var(--line)
+}
+.section-switcher>strong {font-size:15px;letter-spacing:-.015em;font-weight:600}
+.section-tabs {
+  display:flex;gap:2px;padding:3px;border:1px solid var(--line);border-radius:10px;
+  width:fit-content;background:var(--bg);max-width:100%;
+}
+.section-switcher .section-tabs button {
+  border-radius:6px;padding:6px 12px;gap:6px;color:var(--dim);font-size:13px;
+  font-weight:550;background:transparent;border:0;
+}
+.section-switcher .section-tabs button:hover {background:var(--surface);color:var(--text)}
+.section-switcher .section-tabs button[aria-selected=true] {
+  color:var(--mint);background:color-mix(in srgb,var(--mint) 13%,var(--panel));
+  box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--mint) 23%,transparent)
+}
+.section-tabs button:focus-visible {outline-offset:0}
+.workspace .map-bar {container-type:inline-size;flex-wrap:wrap;height:auto;min-height:62px;padding-block:8px}
+.map-bar .section-switcher>strong {display:none}
+@container(max-width:825px){
+  .map-bar .mode {display:none}
+}
+@container(max-width:615px){
+  .map-bar #stats {display:none}
+}
+@container(max-width:480px){
+  .map-bar .section-switcher {width:100%}
+}
+@media(max-width:600px){
+  .section-shell>.section-switcher {padding:6px 10px}
+  .section-switcher>strong {display:none}
+  .section-tabs {width:100%}
+  .section-switcher .section-tabs button {flex:auto;padding:8px 5px;font-size:12px}
+}
+@media(max-width:335px){
+  .section-switcher .section-tabs button {font-size:11px;padding-inline:3px}
+}
+
+/* Make the same room for the inspector as on a narrow tablet when the rail is pinned. */
+@media(min-width:931px) and (max-width:1090px){
+  .workspace-sidebar[data-pinned=true]~.section-shell .workspace {display:flex;flex-direction:column}
+  .workspace-sidebar[data-pinned=true]~.section-shell .map-column {flex:none;height:max(590px,100%)}
+  .workspace-sidebar[data-pinned=true]~.section-shell #inspector {
+    height:max(560px,85dvh);flex:none;border-top:1px solid var(--line)
+  }
+  .workspace-sidebar[data-pinned=true]~.section-shell .mobile-only {display:inline-flex}
+}
+@media(min-width:771px) and (max-width:980px){
+  .workspace-sidebar[data-pinned=true]~.section-shell .views :is(.settings-grid,.pair,.kanban) {
+    grid-template-columns:minmax(0,1fr)
+  }
+  .workspace-sidebar[data-pinned=true]~.section-shell .views .row {flex-wrap:wrap}
+  .workspace-sidebar[data-pinned=true]~.section-shell .views .usage {grid-template-columns:1fr 1fr}
+}
+@media(forced-colors:active){
+  .workspace-sidebar .rail button[aria-current],.section-tabs button[aria-selected=true] {
+    outline:2px solid Highlight;outline-offset:-2px
+  }
+}

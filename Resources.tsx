@@ -25,7 +25,7 @@ function Bars({runs}){
  return <div ref={ref} style={{height:Math.max(145,new Set(runs.map(r=>r.profile)).size*36+40)}}/>
 }
 export default function Resources(){
- const {db,b,send,setView,openRun}=useOrbit()
+ const {db,b,send,setView,inspectRun}=useOrbit()
  const s=db.resources
  const done=b.runs.filter(r=>r.finished)
  const merges=b.runs.filter(r=>r.role==='Builder'&&r.merge?.trim())
@@ -34,7 +34,8 @@ export default function Resources(){
  const metrics=[
  ['Global slots',active.length+' / '+db.slots,'Includes active integrations'],
  ['Project tokens',fmt(b.used),b.budget?'of '+fmt(b.budget)+' since reset':'No quota configured'],
- ['Host CPU',s.cpu+'%','System-wide sample'],
+ ['Host CPU',s.cpu==null?'—':s.cpu+'%','System-wide sample'],
+ ['Host GPU',s.gpu==null?'—':s.gpu+'%',s.gpu==null?'No sample available':'System-wide sample'],
  ['Host RAM',gib(s.ram),'of '+gib(s.total)],
  ['Verified merges',merges.length?verified.length+' / '+merges.length:'No merges','Project Builder merges'],
  ['Mean duration',done.length?fmt(done.reduce((n,r)=>n+r.finished-r.time,0)/done.length/1000)+' s':'—','Completed attempts']]
@@ -46,5 +47,5 @@ export default function Resources(){
   <div className="row spread tools"><p>Latest account limits · {b.limits?.text||'Not reported yet'}</p><button disabled={studio} title={studio?'Available on the PC':undefined} onClick={()=>confirm('Reset the local project token counter? Run history and account limits are unchanged.')&&send('resetBudget')}>Reset project counter</button></div>
  </div>
  <h2 className="section-title">Run usage</h2>
- {b.runs.map(r=><button key={r.id} className="usage" onClick={()=>openRun(r.id)}><b>{r.profile||r.role}</b><span>{b.tasks.find(t=>t.id===r.task)?.title||r.status}</span><code>{fmt(r.tokens)} tokens</code><span>{fmt(((r.finished||s.at)-r.time)/1000)} s</span></button>)}</>
+ {b.runs.map(r=><button key={r.id} className="usage" onClick={()=>inspectRun(r)}><b>{r.profile||r.role}</b><span>{b.tasks.find(t=>t.id===r.task)?.title||r.status}</span><code>{fmt(r.tokens)} tokens</code><span>{fmt(((r.finished||s.at)-r.time)/1000)} s</span></button>)}</>
 }

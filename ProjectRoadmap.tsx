@@ -67,7 +67,7 @@ export default function Roadmap(){
 }
 
 function ProjectRoadmap(){
- const {b,send,showHistory,select,setView}=useOrbit()
+ const {b,send,showHistory,select,setView,showFile}=useOrbit()
  const [commits,setCommits]=useState<any[]>([]),[tasks,setTasks]=useState<any[]>([])
  const [zoom,setZoom]=useState('All'),[query,search]=useState(''),[agent,setAgent]=useState(''),[branch,setBranch]=useState('')
  const [pick,choose]=useState(''),[head,setHead]=useState(''),[more,setMore]=useState(false),[busy,loading]=useState(true)
@@ -227,7 +227,8 @@ function ProjectRoadmap(){
     <button onClick={()=>showHistory('tasks',selectedTask.id)}>Task history</button>
     {selectedTask.runs.map(r=><button key={r.id} onClick={()=>showHistory('runs',r.id)}>{r.profile} · {r.status}{r.check?' · Tests '+r.check:''}{r.review?' · Review '+r.review:''}</button>)}
    </div>}
-   {files&&<div className="road-files"><small>{files.total} changed files</small>{files.files.map((f,i)=><div className="row" key={i}><code className="space">{f.file}</code><span className="green">+{f.added}</span><span className="red">−{f.removed}</span></div>)}
+   {files&&<div className="road-files"><small>{files.total} changed files</small>{files.files.map((f,i)=><div className="row" key={i}>{f.file==='[private file]'?<code className="space">{f.file}</code>:
+     <button className="space file-shortcut" title="Show in Files" onClick={()=>showFile(f.file)}><code>{f.file}</code></button>}<span className="green">+{f.added}</span><span className="red">−{f.removed}</span></div>)}
     {files.total>files.files.length&&<button onClick={async()=>{const next=await send('roadmap',{action:'commit',id:item.id,offset:files.files.length});if(next)changes({...next,files:[...files.files,...next.files]})}}>More files</button>}</div>}
   </article>}
  </section>

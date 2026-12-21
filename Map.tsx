@@ -7,6 +7,7 @@ import {
 import type ELK from 'elkjs/lib/elk.bundled.js'
 
 import Orb from './Globe'
+import {useAppearanceSettings} from './Appearance'
 
 import {
   Archive, ArrowLeft, ArrowRight, ArrowUpRight, Bot, Boxes, ChartNoAxesColumn, CheckCheck, ChevronDown,
@@ -143,7 +144,7 @@ function Thread(props:EdgeProps) {
   return <>
     <BaseEdge id={props.id} path={path} interactionWidth={24} style={{stroke:color,strokeOpacity:live ? .96 : .67,strokeWidth:live?1.9:1.35,
       strokeDasharray:props.data?.hierarchy?'5 5':undefined}}/>
-    {live && <circle r="3.5" fill={color} className="traveler">
+    {live && !props.data?.reducedMotion && <circle r="3.5" fill={color} className="traveler">
       <animateMotion dur="2.8s" repeatCount="indefinite" path={path}/>
     </circle>}
   </>
@@ -191,7 +192,7 @@ async function arrange(ids:string[],edges:Edge[]) {
 // Keep only settled moves in the history. The server receives one layout per
 // gesture in order, even while streaming status updates or rapidly undoing.
 function useMapLayout(nodes:Item[],edges:Edge[],tasks:any[]) {
-  const {b,send,notify}=useOrbit()
+  const {b,send,notify,mission}=useOrbit()
   const {fitView}=useReactFlow()
   const [automatic,setAutomatic]=useState<Layout>({})
   const [drag,setDrag]=useState<Layout>({})
@@ -201,6 +202,16 @@ function useMapLayout(nodes:Item[],edges:Edge[],tasks:any[]) {
   const revision=useRef(0)
   const saved:Layout=pending||b.layout||{}
   const topology=JSON.stringify([nodes.map(n=>n.id),edges.map(e=>e.id)])
+  // Restore a gesture only when returning to the same graph. New nodes or
+  // a changed filter need a fresh fit, even if the previous zoom was manual.
+  const resume=useRef(mission.current.topology===topology?mission.current.viewport:null)
+  useEffect(()=>{
+    if(mission.current.topology!==topology){
+      resume.current=null
+      delete mission.current.viewport
+      mission.current.topology=topology
+    }
+  },[topology])
   const signature=JSON.stringify(saved)
   const positions=useMemo(()=>placeNodes(nodes,saved,automatic),[topology,signature,automatic])
   const active=new Set([hub,...shortcuts,...tasks.map(t=>t.id)])
@@ -276,11 +287,12 @@ function useMapLayout(nodes:Item[],edges:Edge[],tasks:any[]) {
     return ()=>{cancelled=true}
   },[topology])
   useEffect(()=>{
+    if(resume.current)return
     const id=fitMap()
     return ()=>cancelAnimationFrame(id)
   },[automatic,fitView])
   return {
-    positions,drag,move,
+    positions,drag,move,viewport:resume.current,
     // Empty-map shortcuts are saved but never occupy space in the working graph.
     all:Object.fromEntries(Object.entries({...saved,...positions}).filter(([id])=>!shortcuts.includes(id))),
     actions:{undo,redo,reset,arrange:organize,canUndo:!!history.past.length,canRedo:!!history.future.length},
@@ -297,11 +309,14 @@ type Menu = {
 }
 
 function Canvas({onChat,onNew,onDeploy,onSettings,onAction}:Controller) {
-  const {b,db,selected,select,notify,send}=useOrbit()
-  const [filter,setFilter]=useState('All')
-  const [query,search]=useState('')
-  const [folded,setFolded]=useState<string[]>([])
-  const [focus,setFocus]=useState('')
+  const {b,db,selected,select,notify,send,mission}=useOrbit()
+  const {gridGap,reducedMotion}=useAppearanceSettings()
+  const saved=mission.current
+  const [filter,setFilter]=useState(saved.filter||'All')
+  const [query,search]=useState(saved.query||'')
+  const [folded,setFolded]=useState<string[]>(saved.folded||[])
+  const [focus,setFocus]=useState(saved.focus||'')
+  useEffect(()=>{Object.assign(saved,{filter,query,folded,focus})},[filter,query,folded,focus])
   const [picked,setPicked]=useState<string[]>([])
   const [clipboard,setClipboard]=useState<string[]>([])
   const [menu,setMenu]=useState<Menu|null>(null)
@@ -346,7 +361,7 @@ function Canvas({onChat,onNew,onDeploy,onSettings,onAction}:Controller) {
     edges.push({id:[source,target.id,relation||'root'].join('-'),source,target:target.id,
       type:'thread',selectable:false,focusable:target.type==='step',sourceHandle:relation,
       ariaLabel:(hierarchy?'Parent link':relation?'Dependency':'Link')+' from '+(lookup.get(source)?.title || 'Coordinator')+' to '+target.data.title,
-      data:{relation,hierarchy,tone:live?'var(--gold)':hierarchy?'var(--mint)':target.data.tone,live}})
+      data:{relation,hierarchy,reducedMotion,tone:live?'var(--gold)':hierarchy?'var(--mint)':target.data.tone,live}})
   }
   if(!tasks.length){
     const choices=[
@@ -380,9 +395,15 @@ function Canvas({onChat,onNew,onDeploy,onSettings,onAction}:Controller) {
     if(shown.has(parent))connect(parent,item,'parent')
     if(!shown.has(parent) && !deps.length)connect(hub,item)
   })
-  const {positions,drag,move,all,actions}=useMapLayout(nodes,edges,tasks)
+  const {positions,drag,move,all,actions,viewport}=useMapLayout(nodes,edges,tasks)
   useEffect(()=>{
-    const observer=new ResizeObserver(()=>{void fitView(fit)})
+    const observer=new ResizeObserver(([entry])=>{
+      const {width,height}=entry.contentRect
+      if(!width||!height)return
+      const size=width+'x'+height
+      if(saved.size!==size)void fitView(fit)
+      saved.size=size
+    })
     observer.observe(panel.current!)
     return ()=>observer.disconnect()
   },[fitView])
@@ -732,8 +753,9 @@ function Canvas({onChat,onNew,onDeploy,onSettings,onAction}:Controller) {
         setMenu({page:'create',point,id,fromInput,position:spot(point),relation:state.fromHandle.id==='parent'?'parent':'depends'})
       }}
       connectionLineStyle={{stroke:'var(--mint)',strokeWidth:2}}
-      fitView fitViewOptions={fit} minZoom={.12} maxZoom={2.25} className="dark">
-      <Background variant={BackgroundVariant.Dots} gap={24} size={1.35} color="#2a373f"/>
+      defaultViewport={viewport||undefined} onMoveEnd={(_,value)=>{saved.viewport=value}}
+      fitView={!viewport} fitViewOptions={fit} minZoom={.12} maxZoom={2.25} className="dark">
+      <Background variant={BackgroundVariant.Dots} gap={gridGap} size={1.35} color="#2a373f"/>
       <Controls {...actions} menu={mapMenu} hasNodes={!!tasks.length}/>
       {!!tasks.length && <Panel position="top-left" className="filters row">
         <label className="row"><ListFilter/>

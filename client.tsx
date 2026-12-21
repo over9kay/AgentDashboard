@@ -3,6 +3,9 @@ import {createPortal} from 'react-dom'
 import {AlertCircle,ArrowRight,CheckCircle2,Play,Pause,Plus,ChevronRight,Clock3,ShieldCheck,Save,FolderGit2,Link2,History,Settings2,Bell} from 'lucide-react'
 import {Review,RunDetail} from './Review'
 import './extras.css'
+import Tutorial from './Tutorial'
+import Appearance from './Appearance'
+import ActiveRuns from './ActiveRuns'
 import {Profiles,Settings,Verification} from './Settings'
 import {studio,watchStudio,studioAction,toggleStudio} from './studio'
 
@@ -15,9 +18,9 @@ const Resources=lazy(()=>import('./Resources'))
 const stamp=(time:number)=>new Date(time).toLocaleString()
 const friendly=(r:any)=>r.profile||r.role
 const titleOf=(b:any,r:any)=>b.tasks.find(t=>t.id===r.task)?.title||friendly(r)
-function issues(b:any){
+export function issues(b:any){
  return b.runs.filter((r,i)=>{
-  if(r.approvals?.length)return true
+  if(r.approvals?.length||r.approvalCount)return true
   if(r.dismissed||!['Needs review','Blocked','Failed','Interrupted','Awaiting approval','Stopped'].includes(r.status))return false
   if(r.parentRun)return false
   if(r.task&&!b.tasks.some(t=>t.id===r.task&&t.status!=='Succeeded'))return false
@@ -36,7 +39,10 @@ export function Provider({children}){
  const [selected,select]=useState<string>(null),[project,setProject]=useState(studio?new URLSearchParams(location.search).get('board')||'':localStorage.board)
  const [historyTarget,setHistoryTarget]=useState<any>({tab:'tasks'})
  const [fileFocus,setFileFocus]=useState('')
- const showHistory=(tab='tasks',id='',q='')=>{setHistoryTarget({tab,id,q});setView('history')}
+ const showHistory=(tab='tasks',id='',q='')=>{
+  setHistoryTarget(previous=>({tab,id,q,revision:(previous.revision||0)+1}))
+  setView('history')
+ }
  const [importOpen,setImportOpen]=useState(false)
  const [waiting,notice]=useState('Connecting to ORBIT…')
  const relay=useRef<ReturnType<typeof watchStudio>>(null)
@@ -109,7 +115,18 @@ export function Provider({children}){
    return null
   }
  }
- const pending=b?issues(b).length+Number(!!b.budget&&b.used>=b.budget):0
+ // Keep map state in memory only for the selected project, never in the relay or browser storage.
+ const mission=React.useMemo(()=>({current:{} as Record<string,any>}),[b?.name])
+ const showFile=(file:string)=>{
+  const path=file.replaceAll('\\','/')
+  if(/^[a-z]:/i.test(path)||path.split('/').some(part=>!part||part==='..'||part==='.'))return notify('Choose a project-relative file path.')
+  setFileFocus(path);setView('files')
+ }
+ function inspectRun(r:any){
+  if(issues(b).some(item=>item.id===r.id))setView('attention')
+  openRun(r.id)
+ }
+ const pending=b?issues(b).length+Number(!!b.budget&&b.used>=b.budget)+Number(!!b.paused):0
  const prev=useRef<number>(null)
  useEffect(()=>{
   if(!b)return
@@ -125,7 +142,7 @@ export function Provider({children}){
    <button onClick={()=>relay.current?.refresh()}>Reconnect</button>
  </div>
  if(!b)return <div style={{margin:60,color:'#9fe9d9'}}>Connecting to ORBIT…</div>
- return <Orbit.Provider value={{db,b,send,view,setView,selected,select,online,notify,openRun,pending,importOpen,setImportOpen,historyTarget,setHistoryTarget,showHistory,fileFocus,setFileFocus}}>
+ return <Orbit.Provider value={{db,b,send,view,setView,selected,select,online,notify,openRun,pending,importOpen,setImportOpen,historyTarget,setHistoryTarget,showHistory,fileFocus,setFileFocus,showFile,inspectRun,mission}}>
   {children}
   {run&&(studio?<StudioRun key={run} id={run} close={()=>openRun('')}/>:<RunModal key={run} id={run} close={()=>openRun('')}/>)}
   {toast&&createPortal(<button role="alert" className="toast2" onClick={()=>setToast('')}>{toast}</button>,document.querySelector('dialog[open]')||document.body)}
@@ -224,7 +241,6 @@ function StudioInfo({view}){
   settings:['Settings','Choose tests for this project and review its merge policy.'],
   agents:['Agent profiles','Worker models apply across all projects. Change the coordinator model on the mission map.'],
   memory:['Shared memory','Project notes and saved versions stay on the PC.'],
-  review:['Review','Review patches and approve changes on the PC.']
  }
  const [heading,caption]=captions[view]
  return <><Heading caption={caption}>{heading}</Heading>
@@ -232,28 +248,31 @@ function StudioInfo({view}){
    {b.localSync&&<p>Git {b.localSync.state} · {b.localSync.message}</p>}
    <ImportButton/></div></>}
   {view==='agents'&&<div className="stack">{db.profiles.filter(a=>a.role!=='Coordinator').map(a=><StudioWorker key={a.name} profile={a}/>)}</div>}
-  {view==='review'&&<Attention/>}
  </>
 }
 export function Extras(){
- const {view}=useOrbit()
- if(studio&&['settings','memory','agents','review'].includes(view))return <div className="views"><StudioInfo view={view}/></div>
- if(view==='review')return <Review/>
- const Contents=({files:FilesView,history:HistoryView,tasks:Tasks,agents:Profiles,attention:Attention,timeline:Timeline,settings:Settings,memory:Memory,resources:Resources} as any)[view]
- return <div key={view} className="views"><Suspense fallback={<p>Loading…</p>}><Contents/></Suspense></div>
+ const {view,historyTarget}=useOrbit()
+ if(studio&&['settings','memory','agents'].includes(view))return <div className="views"><StudioInfo view={view}/></div>
+ const Contents=({
+  tasks:Tasks,agents:Profiles,active:ActiveRuns,attention:Attention,review:Review,merged:Review,
+  timeline:RoadmapView,execution:Execution,history:HistoryView,files:FilesView,resources:Resources,memory:Memory,
+  settings:Settings,appearance:Appearance,help:Tutorial,
+ } as any)[view]
+ return <div key={view==='history'?historyTarget.revision||0:view} className="views"><Suspense fallback={<p>Loading…</p>}><Contents/></Suspense></div>
 }
 export function Heading({children,caption}:{children:any,caption:string}){
  const {b}=useOrbit()
- return <div className="heading"><span className="eyebrow">{b.name} / ORBIT 3.0</span><h1>{children}</h1><p>{caption}</p></div>
+ return <div className="heading"><span className="eyebrow">{b.name} / ORBIT 3.1</span><h1>{children}</h1><p>{caption}</p></div>
 }
 const hue=(status:string)=>status==='Succeeded'?'green':status==='Planned'?'blue':status==='Running'||status==='Retrying'?'gold':'red'
 function Tasks(){
- const {b,setView,select,openRun,send,showHistory,notify}=useOrbit()
- const [search,query]=useState('')
+ const {b,setView,select,inspectRun,send,showHistory,notify,mission}=useOrbit()
+ const [search,query]=useState(mission.current.boardQuery||'')
+ useEffect(()=>{mission.current.boardQuery=search},[search])
  const lanes=[['Planned'],['Running','Retrying'],['Awaiting approval','Needs review','Blocked','Stopped','Interrupted','Failed'],['Succeeded']]
  return <>
   <Heading caption="Choose a step to edit its prerequisites, assign workers or inspect a run. Drag planned tasks to reorder equal priorities.">Task board</Heading>
-  <div className="row tools"><input placeholder="Filter by title or agent" onChange={e=>query(e.target.value)}/><button onClick={()=>setView('map')}>Mission map <ArrowRight/></button>
+  <div className="row tools"><input placeholder="Filter by title or agent" value={search} onChange={e=>query(e.target.value)}/>
    <button onClick={()=>showHistory('tasks')}>History ({b.archiveCount||0} archived)</button>
    <button disabled={!b.tasks.some(t=>t.status==='Succeeded')} onClick={async()=>{
     if(!confirm('Archive completed tasks? You can restore them in History.'))return
@@ -274,7 +293,7 @@ function Tasks(){
       {blockers.length>0&&<p>Waiting for {blockers.map(x=>x.title).join(', ')}</p>}
       {t.status==='Retrying'&&<small>Next attempt {stamp(t.retryAt)}</small>}
       {t.scope&&<code>{t.scope}</code>}
-      <div className="row spread"><span className="muted">{t.profile}</span>{run&&<button onClick={()=>openRun(run.id)}>Run <ChevronRight/></button>}</div>
+      <div className="row spread"><span className="muted">{t.profile}</span>{run&&<button onClick={()=>inspectRun(run)}>Run <ChevronRight/></button>}</div>
      </div>
     })}
     {!tasks.length&&<p className="empty">No tasks</p>}</div>
@@ -295,9 +314,10 @@ function Attention(){
  {b.budget>0&&b.used>=b.budget&&<button onClick={()=>setView('resources')}>Token budget reached. Review usage <ChevronRight/></button>}
  {b.paused&&<button disabled={studio&&b.canRun===false} onClick={()=>send('resumeQueue')}>Queue paused · Resume {b.auto.length} waiting tasks</button>}
  {list.map(r=><div key={r.id} className="panel stack">
-  <div className="row spread"><h2>{titleOf(b,r)}</h2><span className="gold">{r.approvals?.length?'Permission requested':r.status}</span></div>
+  <div className="row spread"><h2>{titleOf(b,r)}</h2><span className="gold">{r.approvals?.length||r.approvalCount?'Permission requested':r.status}</span></div>
   <p>{friendly(r)} · {stamp(r.finished||r.time)}</p>
-  {r.approvals?.map(req=><div key={req.id} className="stack"><pre>{req.text}</pre>
+  {studio&&r.approvalCount>0&&<p>Open ORBIT on the paired PC to review the requested permission.</p>}
+  {!studio&&r.approvals?.map(req=><div key={req.id} className="stack"><pre>{req.text}</pre>
    <div className="row"><button onClick={()=>send('permit',{id:r.id,key:req.id,allow:false})}>Deny</button>
    <button className="danger" onClick={()=>confirm('Allow this one sandbox exception? Review the exact command and scope first.')&&send('permit',{id:r.id,key:req.id,allow:true})}>Allow once</button></div>
   </div>)}
@@ -308,7 +328,13 @@ function Attention(){
  {!list.length&&<div className="panel row"><CheckCircle2 className="green"/>No outstanding run decisions.</div>}
  </div></>
 }
-function Timeline(){
+function RoadmapView(){
+ return <>
+ <Heading caption="Explore changes, milestones and upcoming work. Select a point to see its details.">Project roadmap</Heading>
+ <Roadmap/>
+ </>
+}
+function Execution(){
  const {b,send,openRun}=useOrbit()
  const [events,setEvents]=useState<any[]>([]),[query,filter]=useState(''),[idx,jump]=useState(-1),[playing,play]=useState(false)
  const frames=events.filter(e=>e.frame).reverse(),frame=frames[idx]
@@ -324,9 +350,7 @@ function Timeline(){
  },[idx,playing])
  const items=idx<0?[...b.events.filter(e=>e.seq>(events[0]?.seq||0)),...events]:events.filter(e=>e.seq<=frame?.seq)
  return <>
- <Heading caption="Explore changes, milestones and upcoming work. Select a point to see its details.">Project roadmap</Heading>
- <Roadmap/>
- <h2 className="section-title">Execution timeline</h2>
+ <Heading caption="Replay task checkpoints or follow the live event stream.">Execution timeline</Heading>
  <div className="panel stack">
   <div className="row tools"><button disabled={!frames.length} onClick={()=>{if(idx===frames.length-1)jump(-1);play(!playing)}}>{playing?<Pause/>:<Play/>}Replay</button>
    <input aria-label="Select checkpoint" type="range" min="0" max={Math.max(0,frames.length-1)} disabled={!frames.length} value={idx<0?Math.max(0,frames.length-1):idx} onChange={e=>{play(false);jump(Number(e.target.value))}}/>

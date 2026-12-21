@@ -61,7 +61,7 @@ function DeleteEntry({tab,entry,mutate,disabled}){
 }
 
 function RecordView({data,tab,open,onPage,back,mutate,disabled}){
- const {openRun,select,setView}=useOrbit()
+ const {openRun,select,setView,showFile}=useOrbit()
  const r=data.detail
  const conversation=tab==='conversations',task=tab==='tasks',run=!conversation&&!task
  const goMap=(id:string|null)=>{select(id);setView('map')}
@@ -125,7 +125,7 @@ function RecordView({data,tab,open,onPage,back,mutate,disabled}){
      {r.commit&&<><h3>Builder commit</h3><code>{r.commit}</code></>}
      {r.candidate&&!r.merge&&<><h3>Candidate</h3><code>{r.candidate}</code></>}
      {(r.checks||r.review)&&<div className="row">{r.checks&&<span className="chip">Checks · {r.checks}</span>}{r.review&&<span className="chip">Review · {r.review}</span>}</div>}
-     {r.files&&<><h3>Changed files</h3><pre>{r.files}</pre></>}
+     {r.files&&<><h3>Changed files</h3>{r.files.split(/\r?\n/).filter(Boolean).map(file=><button key={file} className="file-shortcut" onClick={()=>showFile(file)}>{file}</button>)}</>}
      {r.report&&<><h3>Agent report</h3><p>{r.report}</p></>}
      {r.result&&r.result!==r.report&&<><h3>{r.merge?'Merge report':'Result'}</h3>
       <p>{r.report&&r.result.startsWith(r.report)?r.result.slice(r.report.length).trim():r.result}</p></>}

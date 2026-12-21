@@ -2,6 +2,18 @@ import {useEffect,useRef,useState} from 'react'
 import {Archive,ArrowRight,File,Flag,History,Layers,Pin,PinOff,Plus,Search,Trash2} from 'lucide-react'
 import {useOrbit} from './client'
 import {studio} from './studio'
+import {sections} from './sections'
+
+const aliases:Record<string,string>={
+ map:'Mission map',tasks:'Tasks Kanban',active:'Running workers',attention:'Attention center Notifications Approvals',
+ review:'Review changes',merged:'Merges',timeline:'Project roadmap',execution:'Trace Log Replay',
+ history:'Archive Conversations',files:'Storage',resources:'CPU GPU RAM Tokens Budget',memory:'Shared notes',
+ settings:'Preferences Verification Scheduling Git sync',appearance:'Theme Accent Font',help:'Help and tutorial Guide',
+}
+const destinations=sections.flatMap(section=>section.tabs.map(tab=>({
+ title:tab.label,view:tab.view,label:section.label,
+ keywords:[section.label,tab.label,aliases[tab.view]].join(' '),
+})))
 
 export default function Tools({dialog,act,close}:any){
  const {send,b,notify,select,setView,showHistory,setFileFocus}=useOrbit()
@@ -79,8 +91,10 @@ export default function Tools({dialog,act,close}:any){
  const options=[...pins,...tasks,...results,...[
   ['Create task','new'],['Use a workflow template','templates'],['Manage nodes','manage'],['New conversation','fresh'],['Archive completed','completed'],['Suggest milestones','suggest'],
  ].filter(([title])=>matches(title)).map(([title,op])=>({title,label:'Action',run:()=>invoke(op)})),
- ...['Timeline','History','Tasks','Agents','Files','Review','Resources','Memory','Settings','Attention','Map'].filter(matches).map(title=>({title,label:'Open',run:()=>{
-  close();if(title==='History')showHistory('tasks');else setView(title.toLowerCase())
+ ...destinations.filter(d=>matches(d.keywords)).map(({title,label,view})=>({title,label,run:()=>{
+  close()
+  if(view==='history')showHistory('tasks')
+  else setView(view)
  }}))]
  return <div className="stack" ref={box} onKeyDown={e=>{
   if(!options.length||e.target instanceof HTMLButtonElement)return

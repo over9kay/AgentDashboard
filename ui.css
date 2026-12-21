@@ -72,7 +72,6 @@ dialog::backdrop {background:#03060aaa;backdrop-filter:blur(4px)}
 .rail button {width:40px;height:40px;position:relative;border-radius:10px}
 .rail svg.lucide {width:20px;height:20px}
 .rail button[aria-current] {background:#17302f;color:var(--mint);border-color:#26514b}
-.rail .attention {margin-top:auto}
 .rail button span {position:absolute;right:-2px;top:-2px;min-width:16px;height:16px;border-radius:8px;background:var(--gold);color:#281c04;font:600 11px/16px var(--mono)}
 .rail button:is(:hover,:focus-visible):after {content:attr(data-label);position:absolute;left:calc(100% + 10px);background:#24303b;color:white;padding:6px 10px;border-radius:6px;box-shadow:0 5px 15px #0006}
 .extras,.workspace {overflow:auto;min-width:0;min-height:0}
@@ -234,7 +233,6 @@ dialog::backdrop {background:#03060aaa;backdrop-filter:blur(4px)}
   .rail button {width:34px;height:34px}
   .rail svg.lucide {width:17px;height:17px}
   .rail button:is(:hover,:focus-visible):after {display:none}
-  .rail .attention {margin-top:0;margin-left:auto}
   .map-column {height:max(695px,100%)}
   .map-bar {flex-wrap:wrap;height:auto;padding:10px 12px}
   .map-bar h1 {width:100%}
@@ -260,6 +258,11 @@ dialog::backdrop {background:#03060aaa;backdrop-filter:blur(4px)}
   .workspace {scroll-behavior:auto}
 }
 
+.file-shortcut {display:block;border:0;text-align:left;background:transparent;color:var(--blue);font:13px/1.5 var(--mono);padding:4px 0;white-space:normal;overflow-wrap:anywhere;max-width:100%}
+.file-shortcut:hover {text-decoration:underline}
+.road-files .file-shortcut {min-width:0;padding:2px 6px}
+button.performance-strip {padding:2px 0;background:none;border-color:transparent;white-space:normal;text-align:left}
+button.performance-strip:not(:disabled):hover {background:var(--surface);border-color:var(--line)}
 .performance-strip {
   flex:1 1 0;max-width:530px;min-width:174px;margin-inline:auto;container-type:inline-size;
   display:grid;grid-template-columns:repeat(3,minmax(0,1fr));align-items:center

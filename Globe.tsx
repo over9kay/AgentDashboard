@@ -1,4 +1,5 @@
 import {memo, useEffect, useId, useRef} from 'react'
+import {useAppearanceSettings} from './Appearance'
 
 const radius=79, tilt=.39, sin=Math.sin(tilt), cos=Math.cos(tilt)
 const tau=2*Math.PI
@@ -44,6 +45,7 @@ function meridians(turn:number){
 const lines=parallels(), start=meridians(0)
 
 export default memo(function Orb({planning,workers}:{planning:boolean,workers:number}){
+  const {reducedMotion}=useAppearanceSettings()
   const id=useId()
   const globe=useRef<SVGSVGElement>(null)
   const back=useRef<SVGPathElement>(null), front=useRef<SVGPathElement>(null)
@@ -57,7 +59,6 @@ export default memo(function Orb({planning,workers}:{planning:boolean,workers:nu
   useEffect(()=>{target.current=speed},[speed])
   useEffect(()=>{
     let angle=0, rate=target.current
-    const reduced=matchMedia('(prefers-reduced-motion: reduce)')
     let visible=false, previous=0, frame=0, stopped=false
     function paint(angle:number){
       const grid=meridians(angle*.4)
@@ -86,20 +87,18 @@ export default memo(function Orb({planning,workers}:{planning:boolean,workers:nu
     function refresh(){
       cancelAnimationFrame(frame)
       previous=0
-      if(!stopped&&visible&&!document.hidden&&!reduced.matches)frame=requestAnimationFrame(tick)
+      if(!stopped&&visible&&!document.hidden&&!reducedMotion)frame=requestAnimationFrame(tick)
     }
     const observer=new IntersectionObserver(([entry])=>{visible=entry.isIntersecting;refresh()})
     observer.observe(globe.current)
     document.addEventListener('visibilitychange',refresh)
-    reduced.addEventListener('change',refresh)
     return ()=>{
       stopped=true
       cancelAnimationFrame(frame)
       observer.disconnect()
       document.removeEventListener('visibilitychange',refresh)
-      reduced.removeEventListener('change',refresh)
     }
-  },[])
+  },[reducedMotion])
 
   return <svg ref={globe} className="orb" viewBox="-150 -150 300 300" fill="none" aria-hidden="true"
     pointerEvents="none" data-workers={workers} data-planning={planning}>

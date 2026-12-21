@@ -2,10 +2,10 @@ import { useEffect, useRef, useState, type ReactNode, type FormEvent } from 'rea
 import { createRoot } from 'react-dom/client'
 import { MotionConfig, motion } from 'motion/react'
 import {
-  Activity, ArrowDown, ArrowRight, ArrowUp, Bell, BookOpen, Bot, Boxes, BrainCircuit, ChartNoAxesColumn,
+  Activity, ArrowDown, ArrowRight, ArrowUp, Bot, Boxes, BrainCircuit,
   ChevronDown, ChevronRight, CircleCheck, CirclePlus, CircuitBoard, Clock3, FileText, FolderGit2, GitMerge,
   ListChecks, ListOrdered, MessageSquare, Network, PanelRight, Pause, PencilLine, Play, Plus, Rocket,
-  Settings2, ShieldCheck, Square, Terminal, Trash2, Users, X, History, FolderTree, Search, Archive, Pin, MessageSquarePlus,
+  ShieldCheck, Square, Terminal, Trash2, Users, X, History, Archive, Pin, MessageSquarePlus,
 } from 'lucide-react'
 import { Extras, Provider, useOrbit, claude, disclosure, modelName, effortName, useWorkerModel, planningHelp, verificationHint } from './client'
 import {studio,toggleStudio} from './studio'
@@ -13,7 +13,8 @@ import MonitorStrip from './MonitorStrip'
 import MissionMap, { tone } from './Map'
 import '@xyflow/react/dist/style.css'
 import './ui.css'
-import Tutorial from './Tutorial'
+import {Rail, SectionTabs} from './Navigation'
+import {useAppearance} from './Appearance'
 import Tools from './Tools'
 import './workspace.css'
 const nodeKinds={task:'Task',note:'Note',group:'Group',decision:'Decision',verification:'Verification',milestone:'Milestone'}
@@ -21,11 +22,6 @@ const executable=t=>!t.kind||t.kind==='task'
 const passive=t=>['group','note'].includes(t.kind)
 function action(name:string,info:any={}){window.dispatchEvent(new CustomEvent('orbit-action',{detail:{action:name,...info}}))}
 
-const views = [
-  ['map','Mission map',Network],['tasks','Tasks',ListChecks],['agents','Agents',Users],
-  ['review','Review',GitMerge],['timeline','Timeline',Activity],['history','History',History],['files','Files',FolderTree],['memory','Memory',BookOpen],
-  ['resources','Resources',ChartNoAxesColumn],['attention','Attention',Bell],['settings','Settings',Settings2],
-] as const
 const labels = {direct:'Automatic merge',manual:'Approval required',verified:'Verified merge'}
 function policy(b:any) {
   return b.mode==='manual' ? 'Builder changes require your approval before merging.' :
@@ -181,18 +177,6 @@ function Topbar({onNew}:{onNew:()=>void}){
   </header>
 }
 
-function Rail(){
-  const {view,setView,pending,showHistory,setFileFocus}=useOrbit()
-  return <nav className="rail" aria-label="Workspace">
-    {views.map(([key,title,Icon])=><button key={key} aria-label={title} aria-current={view===key?'page':undefined}
-      className={'icon '+key} data-label={title} title={title} onClick={()=>{if(key==='history')showHistory('tasks');else{if(key==='files')setFileFocus('');setView(key)}}}>
-      <Icon/>{key==='attention' && pending>0 && <span>{pending}</span>}
-    </button>)}
-    <button className="icon rail-search" id="command-search" aria-label="Search and bookmarks" data-label="Search · Ctrl K" title="Search and bookmarks (Ctrl K)" onClick={()=>action('palette')}><Search/></button>
-    <Tutorial/>
-  </nav>
-}
-
 const planningOnly=(b:any)=>studio&&b.canRun===false
 
 function MapBar(){
@@ -206,7 +190,7 @@ function MapBar(){
   }
   return <>{planningOnly(b)&&<div className="planning-notice"><ShieldCheck/><span className="space">{verificationHint(b)}</span><button id="verification-open" onClick={()=>setView('settings')}>Settings</button></div>}
   <div className="map-bar row">
-    <h1>Mission map</h1>
+    <SectionTabs/>
     <span className="muted" id="stats">{complete} / {work.length} completed</span>
     <div className="space"/>
     {b.localSync&&<button className="ghost local-sync" data-state={b.localSync.state}
@@ -434,10 +418,11 @@ function Deployment({draft,close}:{draft:DeployState,close:()=>void}){
 }
 
 function Chat({suggestion,reset}:any){
-  const {b,send,openRun,setView}=useOrbit()
+  const {b,send,openRun,setView,mission}=useOrbit()
   const [saving,setSaving]=useState(false)
   const [auto,setAuto]=useState(false)
-  const [text,setText]=useState('')
+  const [text,setText]=useState(mission.current.draft||'')
+  useEffect(()=>{mission.current.draft=text},[text])
   const [busy,setBusy]=useState(false)
   const history=useRef<HTMLDivElement>(null)
   useEffect(()=>{
@@ -497,11 +482,11 @@ function Chat({suggestion,reset}:any){
 }
 
 function RunRow({run:r}:{run:any}){
-  const {b,openRun,send}=useOrbit()
+  const {b,send,inspectRun}=useOrbit()
   const verified=!r.live && r.status==='Succeeded' && r.role==='Builder' && typeof r.merge==='string' && r.merge.trim() &&
     r.mode==='verified' && r.checkStatus==='passed' && r.reviewStatus==='passed'
   return <div className="row run-wrap">
-    <button className="run" onClick={()=>openRun(r.id)} title={r.action||'Open report'}>
+    <button className="run" onClick={()=>inspectRun(r)} title={r.action||'Open report'}>
       <span className="row">
         <Bot size={16}/>
         <b className="truncate">{r.profile||r.role}</b>
@@ -524,7 +509,7 @@ function RunRow({run:r}:{run:any}){
 
 function LiveFeed(){
   const {b,db,openRun,select,setView}=useOrbit()
-  const active=db.boards.flatMap((board:any)=>board.runs).filter((r:any)=>r.live).length
+  const active=db.boards.flatMap((board:any)=>board.runs).filter((r:any)=>r.live&&!r.parentRun).length
   const [shut,setShut]=useState(false)
   const trace=b.events.filter(ev=>ev.time>=(b.feedSince||0)&&(!ev.task||b.tasks.some(t=>t.id===ev.task)))
   const runs=[...b.runs].sort((a,c)=>Number(c.live)-Number(a.live))
@@ -536,11 +521,11 @@ function LiveFeed(){
         </button>
         <Terminal/><h2>Execution trace</h2>
         <span className="space"/>
-        <button className="ghost" onClick={()=>setView('timeline')}>Timeline<ArrowRight/></button>
+        <button className="ghost" onClick={()=>setView('execution')}>Execution<ArrowRight/></button>
       </div>
       <div id="trace">
         {trace.length ? trace.map((ev:any,i:number)=><button key={ev.seq||i} className="trace-line"
-          onClick={()=>ev.run?openRun(ev.run):b.tasks.some((t:any)=>t.id===ev.task)?select(ev.task):setView('timeline')} title={ev.msg}>
+          onClick={()=>ev.run?openRun(ev.run):b.tasks.some((t:any)=>t.id===ev.task)?select(ev.task):setView('execution')} title={ev.msg}>
           <time>{new Date(ev.time).toTimeString().slice(0,8)}</time><b className="truncate">{ev.title}</b><span className="truncate">{ev.msg}</span>
         </button>):<div className="empty row"><Activity/>Commands and results will appear here.</div>}
       </div>
@@ -549,7 +534,7 @@ function LiveFeed(){
       <div className="row feed-bar">
         <Users/><h2>Agent runs</h2>
         <span className="space"/>
-        <button className="ghost" title="View resource usage" onClick={()=>setView('resources')}>{active} / {db.slots} slots<ArrowRight/></button>
+        <button className="ghost" title="View active runs" onClick={()=>setView('active')}>{active} / {db.slots} slots<ArrowRight/></button>
       </div>
       <div id="runs">
         {runs.length ? runs.map(r=><RunRow key={r.id} run={r}/>):<div className="empty row"><Clock3/>No agents deployed yet.</div>}
@@ -559,7 +544,7 @@ function LiveFeed(){
 }
 
 function Details({task:t,edit,deploy}:{task:any,edit:(draft:EditState)=>void,deploy:(d:DeployState)=>void}){
-  const {b,db,select,send}=useOrbit()
+  const {b,db,select,send,showFile}=useOrbit()
   const tasks=b.tasks
   const index=tasks.indexOf(t)
   const runs=b.runs.filter((r:any)=>r.task===t.id)
@@ -596,7 +581,7 @@ function Details({task:t,edit,deploy}:{task:any,edit:(draft:EditState)=>void,dep
       <button className="primary" disabled={planningOnly(b)} onClick={()=>deploy({id:t.id,profile:t.profile})}><Rocket/>Assign or deploy agent</button>
     </div>}
     {t.scope && <div><h3>File scope</h3><p>{t.scope}</p></div>}
-    {runs.filter(r=>r.live&&r.workingFiles?.length).map(r=><div key={r.id}><h3>Changed files · {r.profile}</h3><p className="mono">{r.workingFiles.join('\n')}</p></div>)}
+    {runs.filter(r=>r.live&&r.workingFiles?.length).map(r=><div key={r.id}><h3>Changed files · {r.profile}</h3>{r.workingFiles.map((file:string)=><button key={file} className="file-shortcut" onClick={()=>showFile(file)}>{file}</button>)}</div>)}
     {t.criteria && <div><h3>Acceptance criteria</h3><p>{t.criteria}</p></div>}
     {[
       ['Parent',tasks.filter((a:any)=>a.id===t.parent)],
@@ -620,7 +605,7 @@ function Workspace({edit,deploy,act,suggestion,suggest}:any){
   useEffect(()=>{
     if(task){
       last.current=task.id
-      if(matchMedia('(max-width: 930px)').matches)document.getElementById('inspector')?.scrollIntoView()
+      if(getComputedStyle(document.querySelector('.workspace')).flexDirection==='column')document.getElementById('inspector')?.scrollIntoView()
     }
   },[task?.id])
   const openChat=()=>{
@@ -648,6 +633,7 @@ function Workspace({edit,deploy,act,suggestion,suggest}:any){
 
 function Shell(){
   const {view,b}=useOrbit()
+  const {reducedMotion}=useAppearance()
   const [draft,edit]=useState<EditState|null>(null)
   const [deployment,deploy]=useState<DeployState|null>(null)
   const {send,notify,showHistory,select,setView}=useOrbit()
@@ -713,18 +699,21 @@ function Shell(){
     return ()=>{window.removeEventListener('orbit-action',request);window.removeEventListener('keydown',key)}
   })
   useEffect(()=>{edit(null);deploy(null);open(null);suggest('')},[b.name])
-  return <div className="orbit">
+  return <MotionConfig reducedMotion={reducedMotion?'always':'user'}><div className="orbit">
     <Topbar onNew={()=>edit({})}/>
-    <Rail/>
+    <Rail onSearch={()=>action('palette')}/>
     <RepositoryImport/>
-    <main key={b.name} className={view==='map'?'workspace':'extras'}>
-      {view==='map'?<Workspace edit={edit} deploy={deploy} act={act} suggestion={suggestion} suggest={suggest}/>:<Extras/>}
-    </main>
+    <div key={b.name} className="section-shell">
+      {view!=='map'&&<SectionTabs/>}
+      <main id="section-panel" role="tabpanel" aria-labelledby={'tab-'+view} key={view} className={view==='map'?'workspace':'extras'}>
+        {view==='map'?<Workspace edit={edit} deploy={deploy} act={act} suggestion={suggestion} suggest={suggest}/>:<Extras/>}
+      </main>
+    </div>
     {dialog?.action==='coordinatorSettings'?<CoordinatorDialog close={()=>open(null)}/>:dialog&&<Modal id="workspace-tools" title={{palette:'Search and bookmarks',templateSave:'Save workflow',templates:'Workflow templates',manage:'Manage nodes'}[dialog.action]} close={()=>open(null)}>
       <Tools dialog={dialog} act={act} close={()=>open(null)}/>
     </Modal>}
     {draft && <Editor draft={draft} close={()=>edit(null)}/>}
     {deployment && <Deployment draft={deployment} close={()=>deploy(null)}/>}
-  </div>
+  </div></MotionConfig>
 }
-createRoot(document.getElementById('root')!).render(<MotionConfig reducedMotion="user"><Provider><Shell/></Provider></MotionConfig>)
+createRoot(document.getElementById('root')!).render(<Provider><Shell/></Provider>)

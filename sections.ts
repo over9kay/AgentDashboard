@@ -1,0 +1,38 @@
+export const sections = [
+  {key:'mission', label:'Mission Control', tabs:[
+    {view:'map', label:'Map'}, {view:'tasks', label:'Task Board'}
+  ]},
+  {key:'agents', label:'Agents', tabs:[
+    {view:'agents', label:'Profiles'}, {view:'active', label:'Active Runs'}
+  ]},
+  {key:'review', label:'Review', tabs:[
+    {view:'attention', label:'Attention'}, {view:'review', label:'Changes'}, {view:'merged', label:'Merged'}
+  ]},
+  {key:'timeline', label:'Timeline', tabs:[
+    {view:'timeline', label:'Roadmap'}, {view:'execution', label:'Execution'}, {view:'history', label:'History'}
+  ]},
+  {key:'project', label:'Project', tabs:[
+    {view:'files', label:'Files'}, {view:'resources', label:'Resources'}, {view:'memory', label:'Memory'}
+  ]},
+  {key:'settings', label:'Settings', tabs:[
+    {view:'settings', label:'General'}, {view:'appearance', label:'Appearance'}, {view:'help', label:'Help & Tutorial'}
+  ]}
+] as const
+
+export type Section = typeof sections[number]
+export type View = Section['tabs'][number]['view']
+
+export function sectionFor(view:string) {
+  return sections.find(section=>section.tabs.some(tab=>tab.view===view)) ?? sections[0]
+}
+
+export function tabStorageKey(board:string, section:Section) {
+  return 'orbit.tab.'+section.key+'.'+board
+}
+
+// Only the rail restores a previous tab. Direct links and tab clicks always open their exact target.
+export function railTarget(section:Section, remembered:string|null, pending:number):View {
+  if(section.key==='review' && pending>0)return 'attention'
+  const tab=section.tabs.find(tab=>tab.view===remembered)
+  return tab?.view ?? (section.key==='review'?'review':section.tabs[0].view)
+}

@@ -1,0 +1,121 @@
+import {Fragment, useEffect, useRef, useState, type KeyboardEvent} from 'react'
+import {Activity, FolderGit2, GitPullRequest, Network, Pin, PinOff, Search, Settings2, Users} from 'lucide-react'
+import {useOrbit} from './client'
+import {railTarget, sectionFor, sections, tabStorageKey, type Section, type View} from './sections'
+import './navigation.css'
+
+const icons={mission:Network,agents:Users,review:GitPullRequest,timeline:Activity,project:FolderGit2,settings:Settings2}
+const pinKey='orbit.rail.pinned'
+
+function read(key:string){
+  try{return localStorage.getItem(key)}catch{return null}
+}
+
+function save(key:string,value:string){
+  try{localStorage.setItem(key,value)}catch{/* Navigation still works without saved preferences. */}
+}
+
+function useNavigate(){
+  const {setView,setFileFocus,showHistory}=useOrbit()
+  return (view:View,focusTab:boolean)=>{
+    if(view==='history')showHistory('tasks')
+    else{
+      if(view==='files')setFileFocus('')
+      setView(view)
+    }
+    // The map and task board mount their tab strips in different toolbars.
+    if(focusTab)requestAnimationFrame(()=>document.getElementById('tab-'+view)?.focus({preventScroll:true}))
+  }
+}
+
+function PendingCount({count}:{count:number}){
+  return count>0?<span className="pending-count" aria-hidden="true">{count>99?'99+':count}</span>:null
+}
+
+export function Rail({onSearch}:{onSearch:()=>void}){
+  const {view,b,pending}=useOrbit()
+  const current=sectionFor(view)
+  const navigate=useNavigate()
+  const [pinned,setPinned]=useState(()=>read(pinKey)==='true')
+  const [dismissed,dismiss]=useState(false)
+  const board=useRef<string>(null)
+
+  useEffect(()=>{
+    // A project switch initially shows the map, without changing its remembered mission tab.
+    if(board.current===b.name || view!=='map')save(tabStorageKey(b.name,current),view)
+    board.current=b.name
+  },[b.name,current,view])
+
+  function activate(section:Section,keyboard:boolean){
+    dismiss(true)
+    const target=railTarget(section,read(tabStorageKey(b.name,section)),pending)
+    navigate(target,keyboard)
+  }
+  function togglePin(){
+    setPinned(!pinned)
+    save(pinKey,String(!pinned))
+    dismiss(pinned)
+  }
+
+  return <div className="workspace-sidebar" data-pinned={pinned} data-dismissed={dismissed} onPointerLeave={()=>dismiss(false)}>
+    <button className="rail-pin ghost" aria-pressed={pinned} aria-controls="workspace-nav" aria-label="Pin sidebar"
+      title={pinned?'Unpin sidebar':'Pin sidebar'} onClick={togglePin}>
+      {pinned?<PinOff/>:<Pin/>}<strong>{pinned?'Unpin sidebar':'Pin sidebar'}</strong>
+    </button>
+    <nav id="workspace-nav" className="rail" aria-label="Workspace" data-pinned={pinned}>
+      {sections.map(section=>{
+        const Icon=icons[section.key]
+        const badge=section.key==='review' && pending>0
+        return <Fragment key={section.key}>
+          {section.key==='settings'&&<button id="command-search" className="rail-search ghost" data-section="search"
+            aria-label="Search and bookmarks" aria-haspopup="dialog" aria-keyshortcuts="Control+k Meta+k"
+            title="Search and bookmarks (Ctrl K)" onClick={()=>{dismiss(true);onSearch()}}>
+            <Search/><strong>Search and bookmarks</strong><small>Search</small>
+          </button>}
+          <button className="ghost" data-section={section.key} aria-label={section.label}
+            aria-description={badge?pending+' pending':undefined} aria-current={section===current?'page':undefined}
+            onClick={event=>activate(section,event.detail===0)}>
+            <Icon/><strong>{section.label}</strong><small>{section.key==='mission'?'Mission':section.label}</small>
+            {badge&&<PendingCount count={pending}/>}
+          </button>
+        </Fragment>
+      })}
+    </nav>
+  </div>
+}
+
+export function SectionTabs(){
+  const {view,pending}=useOrbit()
+  const section=sectionFor(view)
+  const navigate=useNavigate()
+
+  function move(event:KeyboardEvent<HTMLButtonElement>,index:number){
+    const count=section.tabs.length
+    let next:number
+    switch(event.key){
+      case 'ArrowLeft':next=(index+count-1)%count;break
+      case 'ArrowRight':next=(index+1)%count;break
+      case 'Home':next=0;break
+      case 'End':next=count-1;break
+      default:return
+    }
+    event.preventDefault()
+    if(next!==index)navigate(section.tabs[next].view,true)
+  }
+
+  return <div className="section-switcher">
+    <strong aria-hidden="true">{section.label}</strong>
+    <div className="section-tabs" role="tablist" aria-label={section.label}>
+      {section.tabs.map((tab,index)=>{
+        const selected=tab.view===view
+        const badge=tab.view==='attention'&&pending>0
+        return <button key={tab.view} id={'tab-'+tab.view} role="tab" data-view={tab.view}
+          aria-controls="section-panel" aria-selected={selected} tabIndex={selected?0:-1}
+          aria-description={badge?pending+' pending':undefined}
+          onClick={()=>{if(!selected)navigate(tab.view,true)}} onKeyDown={event=>move(event,index)}>
+          {tab.label}{badge&&<PendingCount count={pending}/>}
+        </button>
+      })}
+    </div>
+  </div>
+}

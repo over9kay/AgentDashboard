@@ -4,16 +4,42 @@ import {
   FileDiff, FileText, GitBranch, GitCommitHorizontal, GitMerge, ListChecks, MessageSquarePlus,
   RefreshCw, RotateCcw, Search, Send, ShieldCheck, Square, Terminal, X
 } from 'lucide-react'
-import {useOrbit} from './client'
+import {Heading, useOrbit} from './client'
+import {studio} from './studio'
 import './review.css'
 
 const needsReview = (r:any) => ['Awaiting approval','Needs review'].includes(r.status)
 const short = (sha?:string) => sha?.slice(0,10)
-const titleOf = (b:any,r:any) => b.tasks.find((t:any)=>t.id===r.task)?.title || (r.role==='Coordinator'?'Project plan':r.profile || r.role)
+export const titleOf = (b:any,r:any) => b.tasks.find((t:any)=>t.id===r.task)?.title || (r.role==='Coordinator'?'Project plan':r.profile || r.role)
 const tone = (s:string) => ['Succeeded','passed','Merged'].includes(s)?'mint':
   ['Failed','failed','Blocked','Needs review'].includes(s)?'red':
   ['Awaiting approval','Interrupted','running'].includes(s)?'gold':s==='Running'?'blue':'dim'
 const time = (at:number) => new Date(at).toLocaleString(undefined,{month:'short',day:'numeric',hour:'2-digit',minute:'2-digit'})
+
+export function runFiles(r:any):string[]{
+  if(studio)return []
+  if(r.live && r.workingFiles?.length)return r.workingFiles
+  return r.files?.split('\n').filter(Boolean) || []
+}
+
+function FileLink({path,close,compact=false}:{path:string,close?:()=>void,compact?:boolean}){
+  const {showFile}=useOrbit()
+  if(studio)return null
+  const name=path.replaceAll('\\','/').replace(/^\.\//,'')
+  if(name.length>512 || /[:\x00-\x1f"]/.test(name) || name.split('/').some(part=>!part || part==='.' || part==='..' || part.toLowerCase()==='.git')){
+    return compact?null:<code>{path}</code>
+  }
+  return <button className="file-shortcut" type="button" title={'Show '+name+' in Files'}
+    onClick={()=>{close?.();showFile(name)}}>{compact?'Show in Files':name}<ArrowRight/></button>
+}
+
+export function ChangedFiles({files,close}:{files:string[],close?:()=>void}){
+  if(!files.length || studio)return null
+  return <details className="rv-files">
+    <summary><FileDiff/>{files.length} changed {files.length===1?'file':'files'}</summary>
+    <div className="stack">{files.map((file,i)=><FileLink key={i} path={file} close={close}/>)}</div>
+  </details>
+}
 
 function State({run:r}:{run:any}){
   const status = r.merge?'Merged':r.status
@@ -21,46 +47,63 @@ function State({run:r}:{run:any}){
 }
 
 export function Review(){
-  const {b,openRun,setView}=useOrbit()
+  const {b,view,openRun,setView}=useOrbit()
+  const merged=view==='merged'
   const [filter,setFilter]=useState('All')
   const [query,setQuery]=useState('')
-  const runs=b.runs.filter((r:any)=>r.role==='Builder')
+  const runs=b.runs.filter((r:any)=>r.role==='Builder' && !!r.merge===merged)
+  if(merged)runs.sort((a,b)=>(b.finished||b.time)-(a.finished||a.time))
   const groups={
     'All':runs,
     'Needs review':runs.filter(needsReview),
     'Running':runs.filter((r:any)=>r.live),
-    'Merged':runs.filter((r:any)=>r.merge),
   }
-  const visible=groups[filter].filter((r:any)=>[titleOf(b,r),r.profile,r.branch,r.files,r.merge,r.target].join(' ').toLowerCase().includes(query.trim().toLowerCase()))
-  return <section className="review-page stack views">
+  const term=query.trim().toLowerCase()
+  const visible=(merged?runs:groups[filter]).filter((r:any)=>{
+    if(!term)return true
+    const fields=[titleOf(b,r),r.profile,r.merge,r.status,r.phase,r.mode,r.checkStatus,r.reviewStatus]
+    if(!studio)fields.push(r.branch,r.files,r.workingFiles,r.target,r.commit,r.candidate)
+    return fields.join(' ').toLowerCase().includes(term)
+  })
+  const caption=studio
+    ? 'Recent builder runs and check results. Inspect patches and manage merges on the PC.'
+    : merged?'Inspect merged commits, check results or prepare a rollback.':'Inspect builder changes, check results and approve local merges.'
+  return <section className="review-page stack">
     <div className="row spread rv-wrap">
-      <div className="heading"><span className="eyebrow">{b.name} / ORBIT 2.0</span><h1>Review</h1><p>Inspect builder changes, verify checks and manage local merges.</p></div>
-      <button onClick={()=>setView('settings')}><ShieldCheck/>Merge settings</button>
+      <Heading caption={caption}>{merged?'Merged':'Changes'}</Heading>
+      {!studio && !merged && <button onClick={()=>setView('settings')}><ShieldCheck/>Merge settings</button>}
     </div>
     <div className="row spread rv-wrap">
-      <div className="rv-filters row">{Object.entries(groups).map(([name,list])=>
-        <button key={name} aria-pressed={name===filter} onClick={()=>setFilter(name)}>{name}<small>{list.length}</small></button>)}</div>
-      <label className="row rv-search"><Search/><input type="search" aria-label="Search reviews" placeholder="Task, file or commit" value={query} onChange={e=>setQuery(e.target.value)}/></label>
+      {merged?<span className="row muted"><GitMerge/>{runs.length} {runs.length===1?'merge':'merges'}</span>:
+        <div className="rv-filters row">{Object.entries(groups).map(([name,list])=>
+          <button key={name} aria-pressed={name===filter} onClick={()=>setFilter(name)}>{name}<small>{list.length}</small></button>)}</div>}
+      <label className="row rv-search"><Search/><input type="search" aria-label="Search reviews" placeholder={studio?'Task, agent or status':'Task, file or commit'} value={query} onChange={e=>setQuery(e.target.value)}/></label>
     </div>
     <div className="rv-list">
       {visible.map((r:any)=>{
-        const Icon=r.merge?GitMerge:r.live?Activity:FileDiff
-        const files=r.files?.split('\n').length||0
+        const Icon=merged?GitMerge:r.live?Activity:FileDiff
+        const files=runFiles(r).length
+        const commit=short(studio?r.merge:r.merge || r.candidate || r.commit)
+        const checks=[r.checkStatus && 'Checks '+r.checkStatus,r.reviewStatus && 'Review '+r.reviewStatus].filter(Boolean)
         return <button className="rv-record" key={r.id} onClick={()=>openRun(r.id)}>
-          <Icon style={{color:'var(--'+tone(r.status)+')'}}/>
+          <Icon style={{color:'var(--'+tone(merged?'Merged':r.status)+')'}}/>
           <span className="rv-text"><strong>{titleOf(b,r)}</strong>
-            <small>{r.profile || r.role} · {time(r.time)}{files?' · '+files+' file'+(files>1?'s':''):''}</small>
+            <small>{r.profile || r.role} · {time(merged?r.finished || r.time:r.time)}{files?' · '+files+' file'+(files>1?'s':''):''}</small>
+            {!!checks.length && <small>{checks.join(' · ')}</small>}
           </span>
-          <span className="rv-text rv-ident"><code>{r.target || 'Worktree'}</code>
-            <small>{short(r.merge || r.candidate || r.commit) || r.mode}</small>
+          <span className="rv-text rv-ident">
+            <code>{studio?r.mode:r.target || 'Worktree'}</code>
+            {(commit || !studio) && <small>{commit || r.mode}</small>}
           </span>
           <State run={r}/><ChevronRight/>
         </button>
       })}
       {!visible.length && <div className="rv-empty stack">
-        <GitBranch/><h2>{runs.length?'No matching reviews':'No builder runs yet'}</h2>
-        <p className="muted">{runs.length?'Try a different search or filter.':'Builder runs will appear here as soon as they start.'}</p>
-        <button onClick={()=>{if(runs.length){setFilter('All');setQuery('')}else setView('map')}}>{runs.length?'Clear filters':'Open mission map'}<ArrowRight/></button>
+        <GitBranch/><h2>{runs.length?'No matching reviews':merged?'No merges yet':'No unmerged runs'}</h2>
+        <p className="muted">{runs.length?'Try a different search or filter.':merged?'Completed builder merges will appear here.':'Builder runs appear here until their changes merge.'}</p>
+        <button onClick={()=>{if(runs.length){setFilter('All');setQuery('')}else setView(merged?'review':'map')}}>
+          {runs.length?'Clear filters':merged?'View changes':'Open mission map'}<ArrowRight/>
+        </button>
       </div>}
     </div>
   </section>
@@ -105,7 +148,7 @@ function parsePatch(patch:string):FilePatch[]{
   return files
 }
 
-function Patch({patch,loading,refresh,comment}:{patch:string,loading:boolean,refresh:()=>void,comment?:(row:Row)=>void}){
+function Patch({patch,loading,refresh,comment,close}:{patch:string,loading:boolean,refresh:()=>void,comment?:(row:Row)=>void,close:()=>void}){
   const files=useMemo(()=>patch?parsePatch(patch):[],[patch])
   const [selection,setSelection]=useState('')
   const [limit,setLimit]=useState(600)
@@ -118,6 +161,7 @@ function Patch({patch,loading,refresh,comment}:{patch:string,loading:boolean,ref
           {files.map((f,i)=><option key={i} value={i}>{i+1} / {files.length} · {f.path}</option>)}
         </select>
         <code className="rv-plus">+{file.add}</code><code className="rv-minus">−{file.remove}</code>
+        {file.rows[0]?.text.startsWith('diff --git a/') && <FileLink path={file.path} close={close} compact/>}
       </>}
       <button className="ghost" disabled={loading} onClick={refresh}><RefreshCw/>{loading?'Loading':'Reload diff'}</button>
     </div>
@@ -167,7 +211,7 @@ function Trace({id}:{id:string}){
   </div>
 }
 
-function RunOverview({r,task}:{r:any,task:any}){
+function RunOverview({r,task,close}:{r:any,task:any,close:()=>void}){
   const {b,openRun,notify}=useOrbit()
   const related=b.runs.filter((a:any)=>a.parentRun===r.id || a.id===r.parentRun || a.id===r.reading)
   const copy=async (text:string)=>{
@@ -187,6 +231,7 @@ function RunOverview({r,task}:{r:any,task:any}){
       <p>{r.live?r.action||r.message||r.phase:r.result||r.report||'No report recorded.'}</p>
       {r.lastError && <details><summary>Last diagnostic</summary><pre>{r.lastError}</pre></details>}
     </section>
+    <ChangedFiles files={runFiles(r)} close={close}/>
     {task && (task.detail || task.criteria) && <details>
       <summary>Assignment and acceptance criteria</summary><p>{[task.detail,task.criteria].filter(Boolean).join('\n\n')}</p>
     </details>}
@@ -322,8 +367,8 @@ function Detail({summary:s,close}:{summary:any,close:()=>void}){
       {!!r.conflicts?.length && <p className="rv-warning">Merge conflicts in {r.conflicts.join(', ')}. The builder worktree is retained.</p>}
       {r.warning && <p className="rv-warning">{r.warning}</p>}
       {r.approvals?.length>0 && <button onClick={()=>{close();setView('attention')}}>Review permission requests<ArrowRight/></button>}
-      {tab==='Overview' && <RunOverview r={r} task={task}/>}
-      {onDiff && <Patch patch={matching?info.patch:''} loading={loading} refresh={()=>setRefresh(n=>n+1)} comment={canMessage?comment:undefined}/>}
+      {tab==='Overview' && <RunOverview r={r} task={task} close={close}/>}
+      {onDiff && <Patch close={close} patch={matching?info.patch:''} loading={loading} refresh={()=>setRefresh(n=>n+1)} comment={canMessage?comment:undefined}/>}
       {tab==='Checks' && <Checks r={r}/>}
       {tab==='Activity' && <Trace id={r.id}/>}
     </div>

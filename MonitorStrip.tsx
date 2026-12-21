@@ -30,7 +30,7 @@ function Chart({metric,resources,online}:{metric:Metric,resources:Resources,onli
     previous=sample.at
   }
   const description=[label,current===null?'unavailable':value,memory,'last 60 seconds'].filter(Boolean).join(', ')
-  return <div title={description}>
+  return <div title={description+' · Open Resources'}>
     <div className="reading"><b>{label}</b>{value}
     </div>
     <svg role="img" aria-label={description} viewBox="0 0 300 100" preserveAspectRatio="none">
@@ -55,10 +55,10 @@ function Chart({metric,resources,online}:{metric:Metric,resources:Resources,onli
 }
 
 export default function MonitorStrip(){
-  const {db,online}=useOrbit()
-  return <section className="performance-strip" aria-label="System usage over the last 60 seconds">
+  const {db,online,setView}=useOrbit()
+  return <button type="button" className="performance-strip" aria-label="Open Resources · system usage over the last 60 seconds" onClick={()=>setView('resources')}>
     {(['cpu','gpu','ram'] as const).map(metric=>
       <Chart key={metric} metric={metric} resources={db.resources} online={online}/>
     )}
-  </section>
+  </button>
 }
