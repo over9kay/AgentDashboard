@@ -52,6 +52,7 @@ function switchConversation(db:any,b:any,id?:string){
  // provider handle together. A different model starts from the saved text.
  b.sessions=[...outgoing,...sessions.filter(s=>s!==incoming)]
  b.sessionId=incoming?.id||randomUUID()
+ b.feedSince=Date.now()
  b.chat=incoming?.chat||[]
  b.coordinatorThread=incoming?.model===model?incoming.coordinatorThread||null:null
 }

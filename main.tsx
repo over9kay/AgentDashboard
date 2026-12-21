@@ -5,7 +5,7 @@ import {
   Activity, ArrowDown, ArrowRight, ArrowUp, Bell, BookOpen, Bot, Boxes, BrainCircuit, ChartNoAxesColumn,
   ChevronDown, ChevronRight, CircleCheck, CirclePlus, CircuitBoard, Clock3, FileText, FolderGit2, GitMerge,
   ListChecks, ListOrdered, MessageSquare, Network, PanelRight, Pause, PencilLine, Play, Plus, Rocket,
-  Settings2, ShieldCheck, Square, Terminal, Trash2, Users, X,
+  Settings2, ShieldCheck, Square, Terminal, Trash2, Users, X, History, FolderTree, Search, Archive, Pin, MessageSquarePlus,
 } from 'lucide-react'
 import { Extras, Provider, useOrbit, claude, disclosure, modelName, effortName, useWorkerModel, planningHelp, verificationHint } from './client'
 import {studio,toggleStudio} from './studio'
@@ -14,10 +14,16 @@ import MissionMap, { tone } from './Map'
 import '@xyflow/react/dist/style.css'
 import './ui.css'
 import Tutorial from './Tutorial'
+import Tools from './Tools'
+import './workspace.css'
+const nodeKinds={task:'Task',note:'Note',group:'Group',decision:'Decision',verification:'Verification',milestone:'Milestone'}
+const executable=t=>!t.kind||t.kind==='task'
+const passive=t=>['group','note'].includes(t.kind)
+function action(name:string,info:any={}){window.dispatchEvent(new CustomEvent('orbit-action',{detail:{action:name,...info}}))}
 
 const views = [
   ['map','Mission map',Network],['tasks','Tasks',ListChecks],['agents','Agents',Users],
-  ['review','Review',GitMerge],['timeline','Timeline',Activity],['memory','Memory',BookOpen],
+  ['review','Review',GitMerge],['timeline','Timeline',Activity],['history','History',History],['files','Files',FolderTree],['memory','Memory',BookOpen],
   ['resources','Resources',ChartNoAxesColumn],['attention','Attention',Bell],['settings','Settings',Settings2],
 ] as const
 const labels = {direct:'Automatic merge',manual:'Approval required',verified:'Verified merge'}
@@ -158,12 +164,13 @@ function Topbar({onNew}:{onNew:()=>void}){
 }
 
 function Rail(){
-  const {view,setView,pending}=useOrbit()
+  const {view,setView,pending,showHistory,setFileFocus}=useOrbit()
   return <nav className="rail" aria-label="Workspace">
     {views.map(([key,title,Icon])=><button key={key} aria-label={title} aria-current={view===key?'page':undefined}
-      className={'icon '+key} data-label={title} onClick={()=>setView(key)}>
+      className={'icon '+key} data-label={title} title={title} onClick={()=>{if(key==='history')showHistory('tasks');else{if(key==='files')setFileFocus('');setView(key)}}}>
       <Icon/>{key==='attention' && pending>0 && <span>{pending}</span>}
     </button>)}
+    <button className="icon rail-search" id="command-search" aria-label="Search and bookmarks" data-label="Search · Ctrl K" title="Search and bookmarks (Ctrl K)" onClick={()=>action('palette')}><Search/></button>
     <Tutorial/>
   </nav>
 }
@@ -172,8 +179,9 @@ const planningOnly=(b:any)=>studio&&b.canRun===false
 
 function MapBar(){
   const {b,send,setView,select}=useOrbit()
-  const planned = b.tasks.some((t:any)=>t.status==='Planned')
-  const complete = b.tasks.filter((t:any)=>t.status==='Succeeded').length
+  const work=b.tasks.filter(t=>!passive(t))
+  const planned = work.some(t=>(executable(t)||t.kind==='verification')&&t.status==='Planned')
+  const complete = work.filter(t=>t.status==='Succeeded').length
   function queue(parallel:boolean) {
     const question=(parallel?'Run independent tasks in parallel':'Run planned tasks in order')+' in '+b.name+'? '+policy(b)
     if(confirm(question))send('queue',{parallel})
@@ -181,7 +189,7 @@ function MapBar(){
   return <>{planningOnly(b)&&<div className="planning-notice"><ShieldCheck/><span className="space">{verificationHint(b)}</span><button id="verification-open" onClick={()=>setView('settings')}>Settings</button></div>}
   <div className="map-bar row">
     <h1>Mission map</h1>
-    <span className="muted" id="stats">{complete} / {b.tasks.length} completed</span>
+    <span className="muted" id="stats">{complete} / {work.length} completed</span>
     <div className="space"/>
     {b.localSync&&<button className="ghost local-sync" data-state={b.localSync.state}
       title={b.localSync.message} onClick={()=>setView('settings')}><FolderGit2/>Git {b.localSync.state}</button>}
@@ -302,17 +310,31 @@ function RepositoryImport(){
   </Modal>
 }
 
-type EditState={id?:string,parent?:string,profile?:string}
+type EditState={id?:string,parent?:string,profile?:string,kind?:string,position?:any,before?:string,insert?:any,depends?:string[]}
 function Editor({draft,close}:{draft:EditState,close:()=>void}){
   const {b,db,send,select,setView}=useOrbit()
   const task=b.tasks.find((t:any)=>t.id===draft.id)||draft
   const options=b.tasks.filter((t:any)=>t.id!==draft.id)
+  const [kind,change]=useState(task.kind||'task')
+  const special=kind!=='task'
+  const nonRunnable=['note','group'].includes(kind)
   const [busy,setBusy]=useState(false)
   async function save(e:FormEvent<HTMLFormElement>){
     e.preventDefault()
     const form=new FormData(e.currentTarget)
     setBusy(true)
-    const result=await send(draft.id?'edit':'add',{...Object.fromEntries(form),id:draft.id,depends:form.getAll('depends')})
+    const values:any={...Object.fromEntries(form),depends:form.getAll('depends')}
+    const graph=special||task.due||values.due||draft.position||draft.insert||draft.before||draft.id&&studio||task.kind
+    if(!values.due&&!task.due)delete values.due
+    if(graph){
+      values.kind=kind
+      if(values.priority!==undefined)values.priority=Number(values.priority)
+      for(const field of ['id','before','insert','position'])if(draft[field])values[field]=draft[field]
+      if(draft.id&&studio){
+        for(const key of ['detail','scope','criteria'])if(values[key]===(task[key]||''))delete values[key]
+      }
+    }
+    const result=graph?await send('graph',{action:'save',...values}):await send(draft.id?'edit':'add',{...values,id:draft.id})
     setBusy(false)
     if(result){
       close()
@@ -320,30 +342,37 @@ function Editor({draft,close}:{draft:EditState,close:()=>void}){
       select(draft.id || result.id || null)
     }
   }
-  return <Modal id="modal" close={close} title={draft.id?'Edit and replan':'New task'}>
+  return <Modal id="modal" close={close} title={draft.id?'Edit and replan':'New '+nodeKinds[kind].toLowerCase()}>
     <form id="editor" className="stack" onSubmit={save}>
-      <label>Task title<input autoFocus id="title" name="title" defaultValue={task.title} required maxLength={studio?240:12000} placeholder="What needs to change?"/></label>
+      <div className="row node-kind">
+       <label className="space">Node type<select id="node-kind" value={kind} onChange={e=>change(e.target.value)} disabled={!!(draft.id||draft.before||draft.insert||draft.depends?.length)}>
+        {Object.keys(nodeKinds).map(k=><option key={k} value={k}>{nodeKinds[k]}</option>)}
+       </select></label>
+       {!nonRunnable&&<label>Target date<input type="date" name="due" defaultValue={task.due}/></label>}
+      </div>
+      {special&&<small>{{note:'The linked agent receives this note as context. Notes never run.',group:'Group related nodes and fold them together on the map.',decision:'Queued dependents wait for your approval.',verification:'Run the project’s saved verification suite in an isolated worktree.',milestone:'Mark this goal complete after its prerequisites finish.'}[kind]}</small>}
+      <label>{nodeKinds[kind]} title<input autoFocus id="title" name="title" defaultValue={task.title} required maxLength={240} placeholder="What needs to change?"/></label>
       <label>Instructions<textarea id="detail" name="detail" defaultValue={task.detail} maxLength={12000} rows={4} placeholder="Describe the goal and constraints"/></label>
-      <div className="row">
+      {!special&&<><div className="row">
         <label className="space">Agent profile<select name="profile" defaultValue={task.profile||'Developer'}>
           {workerProfiles(db).map((p:any)=><option key={p.name} value={p.name}>{p.name} · {p.role}</option>)}
         </select></label>
         <label>Priority<input type="number" min={-10} max={100} name="priority" defaultValue={task.priority??0} required title="Higher numbers run first"/></label>
       </div>
       <label>File scope<input name="scope" defaultValue={task.scope} placeholder="Relative files or folders, separated by commas"/></label>
-      <label>Acceptance criteria<textarea name="criteria" rows={2} defaultValue={task.criteria} placeholder="How should the agent verify the result?"/></label>
+      <label>Acceptance criteria<textarea name="criteria" rows={2} defaultValue={task.criteria} placeholder="How should the agent verify the result?"/></label></>}
       {!!options.length && <>
         <label>Parent task<select name="parent" defaultValue={task.parent||''}>
           <option value="">None</option>
           {options.map((t:any)=><option key={t.id} value={t.id}>{t.title}</option>)}
         </select></label>
-        <fieldset><legend>Run after</legend>
-          {options.map((t:any)=><label className="row" key={t.id}>
+        {!nonRunnable&&<fieldset><legend>Run after</legend>
+          {options.filter(t=>!passive(t)).map((t:any)=><label className="row" key={t.id}>
             <input type="checkbox" name="depends" value={t.id} defaultChecked={task.depends?.includes(t.id)}/>{t.title}
           </label>)}
-        </fieldset>
+        </fieldset>}
       </>}
-      <div className="row end"><button type="button" onClick={close}>Cancel</button><button className="primary" disabled={busy}>{draft.id?'Save and replan':'Save task'}</button></div>
+      <div className="row end"><button type="button" onClick={close}>Cancel</button><button className="primary" disabled={busy}>{draft.id?'Save and replan':special?'Save node':'Save task'}</button></div>
     </form>
   </Modal>
 }
@@ -368,7 +397,7 @@ function Deployment({draft,close}:{draft:DeployState,close:()=>void}){
     <div className="stack">
       <label>Task<select value={id} onChange={e=>setId(e.target.value)}>
         <option value="">Choose a task</option>
-        {b.tasks.map((t:any)=><option key={t.id} value={t.id}>{t.title}</option>)}
+        {b.tasks.filter(executable).map((t:any)=><option key={t.id} value={t.id}>{t.title}</option>)}
       </select></label>
       <label>Profile<select value={name} onChange={e=>setName(e.target.value)}>
         {workerProfiles(db).map((p:any)=><option key={p.name} value={p.name}>{p.name} · {p.role}</option>)}
@@ -386,13 +415,21 @@ function Deployment({draft,close}:{draft:DeployState,close:()=>void}){
   </Modal>
 }
 
-function Chat(){
+function Chat({suggestion,reset}:any){
   const {b,send,openRun,setView}=useOrbit()
   const [saving,setSaving]=useState(false)
   const [auto,setAuto]=useState(false)
   const [text,setText]=useState('')
   const [busy,setBusy]=useState(false)
   const history=useRef<HTMLDivElement>(null)
+  useEffect(()=>{
+    if(!suggestion)return
+    if(!text||confirm('Replace your current draft with a milestone request?')){
+     setAuto(false);setText(suggestion)
+     requestAnimationFrame(()=>document.getElementById('message')?.focus())
+    }
+    reset('')
+  },[suggestion])
   const plan=b.runs.find((r:any)=>r.live && r.role==='Coordinator')
   useEffect(()=>{
     const el=history.current
@@ -408,6 +445,7 @@ function Chat(){
   }
   return <>
     <CoordinatorSettings locked={busy||planningOnly(b)} onPending={setSaving}/>
+    <div className="row thread-nav"><button className="ghost" onClick={()=>action('history')}><History/>History{b.conversationCount?' · '+b.conversationCount:''}</button><span className="space"/><button className="ghost" onClick={()=>action('fresh')} disabled={busy||!!plan}><MessageSquarePlus/>New conversation</button></div>
     <div ref={history} className="history" role="log" aria-label="Coordinator conversation">
       {planningOnly(b)&&<div className="stack"><p className="gold">{verificationHint(b)}</p><button id="verification-chat" onClick={()=>setView('settings')}>Open verification settings</button></div>}
       {!planningOnly(b)&&!b.chat.length && <motion.div initial={{opacity:0,y:8}} animate={{opacity:1,y:0}} className="welcome">
@@ -470,6 +508,7 @@ function LiveFeed(){
   const {b,db,openRun,select,setView}=useOrbit()
   const active=db.boards.flatMap((board:any)=>board.runs).filter((r:any)=>r.live).length
   const [shut,setShut]=useState(false)
+  const trace=b.events.filter(ev=>ev.time>=(b.feedSince||0)&&(!ev.task||b.tasks.some(t=>t.id===ev.task)))
   const runs=[...b.runs].sort((a,c)=>Number(c.live)-Number(a.live))
   return <div className={'feed'+(shut?' closed':'')}>
     <section>
@@ -482,7 +521,7 @@ function LiveFeed(){
         <button className="ghost" onClick={()=>setView('timeline')}>Timeline<ArrowRight/></button>
       </div>
       <div id="trace">
-        {b.events.length ? b.events.map((ev:any,i:number)=><button key={ev.seq||i} className="trace-line"
+        {trace.length ? trace.map((ev:any,i:number)=><button key={ev.seq||i} className="trace-line"
           onClick={()=>ev.run?openRun(ev.run):b.tasks.some((t:any)=>t.id===ev.task)?select(ev.task):setView('timeline')} title={ev.msg}>
           <time>{new Date(ev.time).toTimeString().slice(0,8)}</time><b className="truncate">{ev.title}</b><span className="truncate">{ev.msg}</span>
         </button>):<div className="empty row"><Activity/>Commands and results will appear here.</div>}
@@ -519,18 +558,25 @@ function Details({task:t,edit,deploy}:{task:any,edit:(draft:EditState)=>void,dep
     </div>
     <h2>{t.title}</h2>
     {t.detail && <p>{t.detail}</p>}
-    {!studio&&<div className="row task-actions">
+    <div className="row task-actions">
       <button disabled={running} onClick={()=>edit({id:t.id})}><PencilLine/>Edit</button>
-      <button disabled={running} onClick={()=>send(done?'reset':'done',{id:t.id})}><CircleCheck/>{done?'Reopen':'Mark done'}</button>
+      {executable(t)&&!studio&&<button disabled={running} onClick={()=>send(done?'reset':'done',{id:t.id})}><CircleCheck/>{done?'Reopen':'Mark done'}</button>}
+      <button disabled={running} title="Archive node" onClick={()=>action('archive',{id:t.id})}><Archive/>Archive</button>
+      <button className="icon" title="Bookmark node" aria-pressed={!!b.pins?.some(p=>p.kind==='task'&&p.id===t.id)} onClick={()=>send('graph',{action:'pin',kind:'task',id:t.id})}><Pin/></button>
+      {!studio&&<>
       <button className="icon danger" disabled={running} title="Remove task" onClick={async()=>{
         if(confirm('Remove this task?') && await send('remove',{id:t.id}))select(null)
       }}><Trash2/></button>
-    </div>}
-    <div className="assignment stack">
+      </>}
+    </div>
+    {t.due&&<small>Target · {t.due}</small>}
+    {['decision','milestone'].includes(t.kind)&&<button className="primary" onClick={()=>action('approve',{id:t.id})}>{done?'Reopen':t.kind==='decision'?'Approve decision':'Complete milestone'}</button>}
+    {t.kind==='verification'&&<button disabled={running||planningOnly(b)} onClick={()=>action('run',{id:t.id})}>Run verification</button>}
+    {executable(t)&&<div className="assignment stack">
       <div className="row"><Bot/><b>{t.profile}</b><span className="space"/><small>Priority {t.priority}</small></div>
       <small>{workerLabel(db,t,workerProfiles(db).find((p:any)=>p.name===t.profile))}</small>
       <button className="primary" disabled={planningOnly(b)} onClick={()=>deploy({id:t.id,profile:t.profile})}><Rocket/>Assign or deploy agent</button>
-    </div>
+    </div>}
     {t.scope && <div><h3>File scope</h3><p>{t.scope}</p></div>}
     {runs.filter(r=>r.live&&r.workingFiles?.length).map(r=><div key={r.id}><h3>Changed files · {r.profile}</h3><p className="mono">{r.workingFiles.join('\n')}</p></div>)}
     {t.criteria && <div><h3>Acceptance criteria</h3><p>{t.criteria}</p></div>}
@@ -549,7 +595,7 @@ function Details({task:t,edit,deploy}:{task:any,edit:(draft:EditState)=>void,dep
   </motion.div>
 }
 
-function Workspace({edit,deploy}:{edit:(s:EditState)=>void,deploy:(d:DeployState)=>void}){
+function Workspace({edit,deploy,act,suggestion,suggest}:any){
   const {b,selected,select,setView,notify}=useOrbit()
   const task=b.tasks.find((t:any)=>t.id===selected)
   const last=useRef<string>(null)
@@ -567,7 +613,7 @@ function Workspace({edit,deploy}:{edit:(s:EditState)=>void,deploy:(d:DeployState
   return <>
     <div className="map-column">
       <MapBar/>
-      <MissionMap onChat={openChat} onSettings={()=>setView('agents')}
+      <MissionMap onAction={act} onChat={openChat} onSettings={()=>setView('agents')}
         onNew={profile=>edit({profile})} onDeploy={(id,profile)=>planningOnly(b)?notify(verificationHint(b)):deploy({id,profile})}/>
       <LiveFeed/>
     </div>
@@ -576,7 +622,7 @@ function Workspace({edit,deploy}:{edit:(s:EditState)=>void,deploy:(d:DeployState
         <button aria-pressed={!task} onClick={openChat}><MessageSquare/>Coordinator</button>
         <button aria-pressed={!!task} disabled={!b.tasks.length} onClick={()=>select(b.tasks.find((t:any)=>t.id===last.current)?.id || b.tasks[0]?.id)}><FileText/>Task details</button>
       </div>
-      <div className={'chat-area'+(task?' concealed':'')}><Chat/></div>
+      <div className={'chat-area'+(task?' concealed':'')}><Chat suggestion={suggestion} reset={suggest}/></div>
       {task && <Details task={task} edit={edit} deploy={deploy}/>}
     </aside>
   </>
@@ -586,14 +632,79 @@ function Shell(){
   const {view,b}=useOrbit()
   const [draft,edit]=useState<EditState|null>(null)
   const [deployment,deploy]=useState<DeployState|null>(null)
-  useEffect(()=>{edit(null);deploy(null)},[b.name])
+  const {send,notify,showHistory,select,setView}=useOrbit()
+  const [dialog,open]=useState<any>()
+  const [suggestion,suggest]=useState('')
+  const act=async(action:string,info:any={})=>{
+    const t=b.tasks.find(t=>t.id===info.id)
+    switch(action){
+      case 'new':edit({...info,kind:info.kind||'task'});return
+      case 'edit':edit({id:info.id});return
+      case 'run':case 'deploy':case 'assign':
+        if(planningOnly(b)){notify(verificationHint(b));return}
+        if(t?.kind==='verification'){
+          if(confirm('Run the configured check on a clean copy of '+b.name+'?'))await send('graph',{action:'verify',id:t.id})
+        }else deploy({id:t?.id||'',profile:t?.profile||'Developer'})
+        return
+      case 'approve':
+        if(t&&confirm((t.status==='Succeeded'?'Reopen ':t.kind==='decision'?'Approve ':'Complete ')+t.title+'? Queued work may continue.'))
+          await send('graph',{action:t.status==='Succeeded'?'reopen':'complete',id:t.id})
+        return
+      case 'archive':case 'completed':case 'fresh':{
+        if(!confirm(action==='fresh'?'Save this conversation in History and start a new one?':action==='completed'?'Archive completed tasks? Pinned and active work will stay visible.':'Archive this node? You can restore it from History.'))return
+        const result=await send('archive',action==='archive'?{action:'archiveTask',id:t.id}:{action})
+        if(result){
+          select(null)
+          if(action==='fresh'){suggest('');setView('map')}
+          notify(action==='completed'?result.count+' completed tasks archived':action==='fresh'?'New conversation started':'Archived in History')
+        }
+        return
+      }
+      case 'delete':
+        if(studio){
+          if(t&&confirm('Archive this node? You can restore it in History. Permanent deletion is available on the PC.'))await send('archive',{action:'archiveTask',id:t.id})
+          return
+        }
+        if(t&&confirm('Permanently remove this node? Archive it instead to keep a restorable copy.')&&await send('remove',{id:t.id}))select(null)
+        return
+      case 'history':showHistory(t?'tasks':'conversations',t?.id);return
+      case 'changes':{
+        const run=b.runs.find(r=>r.task===info.id&&r.role==='Builder'&&(r.merge||r.commit||r.files))
+        if(run)showHistory('changes',run.id)
+        else showHistory('changes','',t?.title?.slice(0,200))
+        return
+      }
+      case 'manage':case 'templates':case 'templateSave':case 'palette':open({...info,action});return
+      case 'progress':setView('timeline');return
+      case 'suggest':case 'roadmap':
+        if(planningOnly(b)){notify(verificationHint(b));return}
+        select(null);setView('map')
+        suggest('Review the current work and suggest a roadmap of 2 to 5 milestones. Return only milestone steps with kind "milestone". Use existing task dependencies when useful. Leave dates empty unless I have given a target date. Do not start work.')
+        return
+    }
+  }
+  useEffect(()=>{
+    const request=(e:any)=>act(e.detail.action,e.detail)
+    const key=(e:KeyboardEvent)=>{
+      if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='k'&&!document.querySelector('dialog[open]')){
+        e.preventDefault();open({action:'palette'})
+      }
+    }
+    window.addEventListener('orbit-action',request)
+    window.addEventListener('keydown',key)
+    return ()=>{window.removeEventListener('orbit-action',request);window.removeEventListener('keydown',key)}
+  })
+  useEffect(()=>{edit(null);deploy(null);open(null);suggest('')},[b.name])
   return <div className="orbit">
     <Topbar onNew={()=>edit({})}/>
     <Rail/>
     <RepositoryImport/>
     <main key={b.name} className={view==='map'?'workspace':'extras'}>
-      {view==='map'?<Workspace edit={edit} deploy={deploy}/>:<Extras/>}
+      {view==='map'?<Workspace edit={edit} deploy={deploy} act={act} suggestion={suggestion} suggest={suggest}/>:<Extras/>}
     </main>
+    {dialog&&<Modal id="workspace-tools" title={{palette:'Search and bookmarks',templateSave:'Save workflow',templates:'Workflow templates',manage:'Manage nodes'}[dialog.action]} close={()=>open(null)}>
+      <Tools dialog={dialog} act={act} close={()=>open(null)}/>
+    </Modal>}
     {draft && <Editor draft={draft} close={()=>edit(null)}/>}
     {deployment && <Deployment draft={deployment} close={()=>deploy(null)}/>}
   </div>

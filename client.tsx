@@ -8,6 +8,9 @@ import {studio,watchStudio,studioAction,toggleStudio} from './studio'
 
 const Orbit=createContext<any>(null)
 export const useOrbit=()=>useContext(Orbit)
+const HistoryView=lazy(()=>import('./History'))
+const FilesView=lazy(()=>import('./Files'))
+const Roadmap=lazy(()=>import('./ProjectRoadmap'))
 const Resources=lazy(()=>import('./Resources'))
 const stamp=(time:number)=>new Date(time).toLocaleString()
 const friendly=(r:any)=>r.profile||r.role
@@ -31,6 +34,9 @@ function RunModal({id,close}){
 export function Provider({children}){
  const [db,update]=useState<any>(),[view,setView]=useState('map'),[online,connect]=useState(false)
  const [selected,select]=useState<string>(null),[project,setProject]=useState(studio?new URLSearchParams(location.search).get('board')||'':localStorage.board)
+ const [historyTarget,setHistoryTarget]=useState<any>({tab:'tasks'})
+ const [fileFocus,setFileFocus]=useState('')
+ const showHistory=(tab='tasks',id='',q='')=>{setHistoryTarget({tab,id,q});setView('history')}
  const [importOpen,setImportOpen]=useState(false)
  const [waiting,notice]=useState('Connecting to ORBIT…')
  const relay=useRef<ReturnType<typeof watchStudio>>(null)
@@ -75,7 +81,7 @@ export function Provider({children}){
    if(op==='switch'){
     if(studio)connect(false)
     else localStorage.board=data.name
-    setProject(data.name);select(null);openRun('');setView('map')
+    setHistoryTarget({tab:'tasks'});setFileFocus('');setProject(data.name);select(null);openRun('');setView('map')
     return {}
    }
    const request={...data,board:b.name,op}
@@ -83,7 +89,7 @@ export function Provider({children}){
     if(op==='history')return {events:data.before?[]:b.events}
     if(!online)throw Error('Waiting for ORBIT to reconnect.')
     const result=await studioAction(request)
-    void relay.current?.refresh()
+    if(!['files','roadmap'].includes(op)&&!['list','detail','templates'].includes(data.action))void relay.current?.refresh()
     return result
    }
    if(['stop','steer','permit'].includes(op)&&socket.current?.readyState===WebSocket.OPEN){
@@ -119,7 +125,7 @@ export function Provider({children}){
    <button onClick={()=>relay.current?.refresh()}>Reconnect</button>
  </div>
  if(!b)return <div style={{margin:60,color:'#9fe9d9'}}>Connecting to ORBIT…</div>
- return <Orbit.Provider value={{db,b,send,view,setView,selected,select,online,notify,openRun,pending,importOpen,setImportOpen}}>
+ return <Orbit.Provider value={{db,b,send,view,setView,selected,select,online,notify,openRun,pending,importOpen,setImportOpen,historyTarget,setHistoryTarget,showHistory,fileFocus,setFileFocus}}>
   {children}
   {run&&(studio?<StudioRun key={run} id={run} close={()=>openRun('')}/>:<RunModal key={run} id={run} close={()=>openRun('')}/>)}
   {toast&&createPortal(<button role="alert" className="toast2" onClick={()=>setToast('')}>{toast}</button>,document.querySelector('dialog[open]')||document.body)}
@@ -233,21 +239,27 @@ export function Extras(){
  const {view}=useOrbit()
  if(studio&&['settings','memory','agents','review'].includes(view))return <div className="views"><StudioInfo view={view}/></div>
  if(view==='review')return <Review/>
- const Contents=({tasks:Tasks,agents:Profiles,attention:Attention,timeline:Timeline,settings:Settings,memory:Memory,resources:Resources} as any)[view]
+ const Contents=({files:FilesView,history:HistoryView,tasks:Tasks,agents:Profiles,attention:Attention,timeline:Timeline,settings:Settings,memory:Memory,resources:Resources} as any)[view]
  return <div key={view} className="views"><Suspense fallback={<p>Loading…</p>}><Contents/></Suspense></div>
 }
 export function Heading({children,caption}:{children:any,caption:string}){
  const {b}=useOrbit()
- return <div className="heading"><span className="eyebrow">{b.name} / ORBIT 2.0</span><h1>{children}</h1><p>{caption}</p></div>
+ return <div className="heading"><span className="eyebrow">{b.name} / ORBIT 3.0</span><h1>{children}</h1><p>{caption}</p></div>
 }
 const hue=(status:string)=>status==='Succeeded'?'green':status==='Planned'?'blue':status==='Running'||status==='Retrying'?'gold':'red'
 function Tasks(){
- const {b,setView,select,openRun,send}=useOrbit()
+ const {b,setView,select,openRun,send,showHistory,notify}=useOrbit()
  const [search,query]=useState('')
  const lanes=[['Planned'],['Running','Retrying'],['Awaiting approval','Needs review','Blocked','Stopped','Interrupted','Failed'],['Succeeded']]
  return <>
   <Heading caption="Choose a step to edit its prerequisites, assign workers or inspect a run. Drag planned tasks to reorder equal priorities.">Task board</Heading>
-  <div className="row tools"><input placeholder="Filter by title or agent" onChange={e=>query(e.target.value)}/><button onClick={()=>setView('map')}>Mission map <ArrowRight/></button></div>
+  <div className="row tools"><input placeholder="Filter by title or agent" onChange={e=>query(e.target.value)}/><button onClick={()=>setView('map')}>Mission map <ArrowRight/></button>
+   <button onClick={()=>showHistory('tasks')}>History ({b.archiveCount||0} archived)</button>
+   <button disabled={!b.tasks.some(t=>t.status==='Succeeded')} onClick={async()=>{
+    if(!confirm('Archive completed tasks? You can restore them in History.'))return
+    const result=await send('archive',{action:'completed'})
+    if(result)notify('Archived '+result.count+' completed tasks')
+   }}>Archive completed</button></div>
   <div className="kanban">{lanes.map((states,i)=>{
    const tasks=b.tasks.filter(t=>states.includes(t.status)&&(t.title+' '+t.profile).toLowerCase().includes(search.toLowerCase()))
    return <div className="lane" key={i}><h3 className="row spread">{['Planned','In progress','Needs attention','Completed'][i]} <span>{tasks.length}</span></h3>
@@ -312,7 +324,9 @@ function Timeline(){
  },[idx,playing])
  const items=idx<0?[...b.events.filter(e=>e.seq>(events[0]?.seq||0)),...events]:events.filter(e=>e.seq<=frame?.seq)
  return <>
- <Heading caption="Replay saved changes to task state. Live work continues while you look back.">Execution timeline</Heading>
+ <Heading caption="Explore changes, milestones and upcoming work. Select a point to see its details.">Project roadmap</Heading>
+ <Roadmap/>
+ <h2 className="section-title">Execution timeline</h2>
  <div className="panel stack">
   <div className="row tools"><button disabled={!frames.length} onClick={()=>{if(idx===frames.length-1)jump(-1);play(!playing)}}>{playing?<Pause/>:<Play/>}Replay</button>
    <input aria-label="Select checkpoint" type="range" min="0" max={Math.max(0,frames.length-1)} disabled={!frames.length} value={idx<0?Math.max(0,frames.length-1):idx} onChange={e=>{play(false);jump(Number(e.target.value))}}/>

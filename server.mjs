@@ -21,7 +21,7 @@ const server=http.createServer(async(req,res)=>{
   if(req.headers.host!==host||!engine)throw Error('Use http://'+host)
   if(req.method==='GET'&&req.url==='/health'){
    res.setHeader('Content-Type','application/json')
-   return res.end(JSON.stringify({version:2,active:engine.active.size,imports:engine.imports.size,verifications:engine.verifications.size,pid:process.pid,remote:remote?.online()??false}))
+   return res.end(JSON.stringify({version:3,active:engine.active.size,imports:engine.imports.size,verifications:engine.verifications.size,pid:process.pid,remote:remote?.online()??false}))
   }
   if(req.method==='GET'&&req.url==='/events'){
    res.writeHead(200,{'Content-Type':'text/event-stream','Cross-Origin-Resource-Policy':'same-origin'})

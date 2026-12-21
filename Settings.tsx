@@ -211,7 +211,7 @@ export function Settings(){
    <p>Commit selected files before starting work. Only tracked files appear in a new worktree.</p>
    <button><Plus/>Add project</button>
   </form>
-  <div className="panel stack"><h2>Coordinator session</h2><p>Start fresh without changing your tasks or saved run reports.</p>
-   <button onClick={()=>confirm('Clear chat and begin a new thread?')&&send('fresh')}>New conversation</button></div>
+  <div className="panel stack"><h2>Coordinator session</h2><p>Starting fresh saves this conversation to History and keeps your tasks and run reports.</p>
+   <button onClick={()=>confirm('Save this chat to History and start a new one?')&&send('fresh')}>New conversation</button></div>
  </div></div></>
 }

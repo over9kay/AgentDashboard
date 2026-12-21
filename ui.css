@@ -158,8 +158,8 @@ dialog::backdrop {background:#03060aaa;backdrop-filter:blur(4px)}
 .inspector-tabs button[aria-pressed=true] {border-color:var(--mint);color:var(--mint)}
 .chat-area {flex:1}
 .concealed {display:none}
-.task-info,.history {padding:22px;overflow:auto;flex:1;overflow-wrap:anywhere}
-.history {display:flex;flex-direction:column;align-items:stretch}
+.task-info,.chat-area .history {padding:22px;overflow:auto;flex:1;overflow-wrap:anywhere}
+.chat-area .history {display:flex;flex-direction:column;align-items:stretch}
 .welcome {padding-top:16px}
 .welcome-icon {display:grid;place-items:center;width:45px;height:45px;background:#16332f;border:1px solid #28574e;color:var(--mint);border-radius:14px;margin-bottom:18px}
 .welcome-icon svg.lucide {width:25px;height:25px}
@@ -250,7 +250,7 @@ dialog::backdrop {background:#03060aaa;backdrop-filter:blur(4px)}
   .feed-bar {height:38px}
   .feed-bar>svg {display:inline-block}
   .empty {margin:5px}
-  .task-info,.history {padding:16px}
+  .task-info,.chat-area .history {padding:16px}
 }
 @media (max-height:560px) and (min-width:771px) {
   .rail {overflow:auto}

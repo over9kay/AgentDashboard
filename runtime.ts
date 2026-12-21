@@ -305,7 +305,7 @@ export function runAgent(options: RuntimeOptions, launch: Launch = launchCodex):
     async function start() {
       emit('backend', backend)
       if (!app) { child.stdin.end(prompt); return }
-      await call('initialize', {clientInfo:{name:'orbit', title:'Orbit', version:'2.0.0'},
+      await call('initialize', {clientInfo:{name:'orbit', title:'Orbit', version:'3.0.0'},
         capabilities:{experimentalApi:false, requestAttestation:false}})
       if (stopped || finished) return
       // A server that initialized successfully must report policy or turn

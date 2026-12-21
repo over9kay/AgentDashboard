@@ -46,7 +46,7 @@ export function watchStudio(project:string,update:(value:any)=>void,connect:(val
 }
 
 export async function studioAction(request:any){
- if(!['add','chat','deploy','stop','queue','pause','resumeQueue','coordinator','workerModel','importGitHub','verification'].includes(request.op))
+ if(!['graph','files','roadmap','archive','add','chat','deploy','stop','queue','pause','resumeQueue','coordinator','workerModel','importGitHub','verification'].includes(request.op))
   throw Error('This action is available on the PC only.')
  let response:Response
  try{
@@ -56,5 +56,5 @@ export async function studioAction(request:any){
  if(response.status===403){expired();return null}
  const answer=await response.json()
  if(!response.ok||!answer.ok)throw Error(answer.error||'ORBIT could not confirm this action.')
- return answer
+ return answer.data??answer
 }

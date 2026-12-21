@@ -1,3 +1,4 @@
+import {activeBoard} from './graph.ts'
 import {DatabaseSync} from 'node:sqlite'
 import fs from 'node:fs'
 import {migrate,models} from './core.ts'
@@ -46,7 +47,7 @@ export function openStore(base:string){
  flush()
  function payload(){
   // Long evidence is fetched per run. Keep broadcasts bounded as histories grow.
-  const boards=db.boards.map(b=>({...b,events:b.events.slice(0,100),runs:b.runs.map(({checkOutput,result,action,diffText,report,message,setupLog,...r})=>({...r,action:action?.slice(-500),result:result?.slice(0,600)}))}))
+  const boards=db.boards.map(activeBoard).map(b=>({...b,events:b.events.slice(0,100),runs:b.runs.map(({prompt,checkOutput,result,action,diffText,report,message,setupLog,...r})=>({...r,action:action?.slice(-500),result:result?.slice(0,600)}))}))
   return JSON.stringify({...db,boards,models:choices,resources:performance.snapshot()})
  }
  const tick=setInterval(()=>{

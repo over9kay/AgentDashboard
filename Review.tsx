@@ -357,8 +357,15 @@ function Detail({summary:s,close}:{summary:any,close:()=>void}){
 }
 
 export function RunDetail({id,close}:{id:string,close:()=>void}){
-  const {b}=useOrbit()
-  const run=b.runs.find((r:any)=>r.id===id)
+  const {b,send}=useOrbit()
+  const [saved,save]=useState<any>()
+  const live=b.runs.find((r:any)=>r.id===id)
+  useEffect(()=>{
+    let cancelled=false
+    if(!live)send('evidence',{id}).then(data=>{if(!cancelled)save(data?.run||null)})
+    return ()=>{cancelled=true}
+  },[id,!!live])
+  const run=live||saved
   return run?<Detail key={id} summary={run} close={close}/>:
-    <div className="rv-empty stack"><p>Waiting for run details…</p><button onClick={close}>Close</button></div>
+    <div className="rv-empty stack"><p>{saved===null?'Run unavailable.':'Waiting for run details…'}</p><button onClick={close}>Close</button></div>
 }

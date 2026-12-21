@@ -125,6 +125,8 @@ export function verificationManager(store:any,advise?:Advisor){
   publish(b,configured(b)?'configured':'none','Current settings preserved. '+(recipes.length?'Choose a suite to replace them.':'No other supported tests found.'))
  }
  async function test(b:any,signal:AbortSignal){
+  b.verification??={selected:'',options:[]}
+  publish(b,'checking','Testing the current commit in an isolated worktree…')
   let stage='checkout'
   try{
    const head=await testSnapshot(b.root,signal,async cwd=>{
@@ -183,5 +185,5 @@ export function verificationManager(store:any,advise?:Advisor){
    publish(b,'failed','Verification was interrupted. Retry from Settings.')
   }
  }
- return {active,begin,register,stop(){for(const task of active.values())task.abort()}}
+ return {active,begin,register,test,stop(){for(const task of active.values())task.abort()}}
 }

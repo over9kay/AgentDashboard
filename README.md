@@ -1,4 +1,4 @@
-# ORBIT 2.0
+# ORBIT 3.0
 
 A local Windows dashboard for supervising parallel Codex agents. Open [ORBIT](http://127.0.0.1:4782/) or double-click **Start Dashboard.cmd**. On a fresh checkout use Windows x64, Node 26, Git with a configured commit identity, a signed-in Codex installation and Microsoft Edge for tests. Run `npm ci`, `npm run build` and `npm start`. The app uses the Codex account on this computer. Real agent runs consume account quota.
 
@@ -11,6 +11,15 @@ A local Windows dashboard for supervising parallel Codex agents. Open [ORBIT](ht
 5. Pan, zoom, filter and fold the **Mission map**. Select a step to edit prerequisites, inspect its criteria or create a subtask. Parent links group steps. A dependency controls when a step can run. Drag a worker profile from the map onto a step to assign or deploy it. A task allows one builder at a time and additional read-only agents. Use child tasks for separate writing assignments.
 6. Select a live run to see its plan, diff and activity, steer the agent or stop the run. Open **Attention** for decisions, blocked work and time-limited permission requests. Approval can allow a one-time exception to the worker sandbox. Review the command first. Background alerts are opt-in and require browser permission and an open page.
 7. **Review** shows patches, changed lines, test results, reviewer reports and rollback controls. Click a diff line to attach a comment to guidance for an active or resumable worker. A rollback creates a new, unmerged revert for inspection. It never resets the target branch. **Timeline** replays recorded task snapshots without modifying files. **Resources** shows reported tokens, rate limits when available, slots, host CPU and RAM. Token limits stop new work when reported usage reaches the threshold. In-flight work may exceed it.
+
+## Working visually
+
+- **Mission map** — Right-click or long-press a card, the coordinator, the background or a connection. Add a child task, a linked note, a group or a prerequisite. Drag a connection to empty space to create a step. Notes supply context. Decision and milestone nodes wait for a person. Verification nodes run the configured checks on a detached copy of the combined revision. They require a verified project.
+- **Workflows** — Select multiple nodes with Shift. Save the selection as a workflow, or start with a built-in template. Use focus, folding and automatic layout to manage large plans. Undo and redo apply to layout changes. Removing nodes from the active map archives them.
+- **History** — Start a new conversation from Coordinator to save the previous chat. Continue a saved chat, restore a task or duplicate it with a fresh status. Archive completed tasks in bulk. Automatic archiving is optional and skips pinned tasks and work that is still needed. Permanent deletion requires the local dashboard and confirmation. Archiving never rewrites Git history.
+- **Timeline** — Use the roadmap above playback to follow branches, merges, tags, milestones and tasks. Select a commit to inspect changed files. Load older commits as needed. The time scale compresses quiet periods. Dated plans appear beyond Today and undated tasks stay in a separate list.
+- **Files** — Select a rectangle to inspect a folder or file. Area represents file size. Include dependencies, build output or Git metadata with the filters. Storage snapshots and worktree totals help explain changes. Scans skip links and sensitive names and flag incomplete results. An optimization request creates a task for review.
+- **Search** — Press Ctrl+K to find tasks, conversations, files, bookmarks and commands. The illustrated guide covers each view.
 
 ## Importing from GitHub
 

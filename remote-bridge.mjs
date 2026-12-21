@@ -4,6 +4,8 @@ import {join,resolve} from 'node:path'
 import WebSocket from 'ws'
 import {parseGitHub} from './import-github.ts'
 import {displayName} from './projects.ts'
+import {activeBoard} from './graph.ts'
+import {validWorkspaceAction} from './orbit-actions.js'
 import {validAction} from './verification.ts'
 
 const endpoint='wss://stats.liquidbrain.games/orbit/device'
@@ -61,9 +63,15 @@ function dashboard(store,allowed,selected){
  const profiles=db.profiles.slice(0,64).map(p=>({name:clean(p.name),role:identifier(p.role),model:clean(p.model),effort:clean(p.effort)}))
  const boards=allowed.map(b=>{
   const board={name:b.name,canRun:canRun(b),root:'',memory:'',memoryLog:[],mode:identifier(b.mode),paused:!!b.paused,
-   slots:num(b.slots),used:num(b.used),budget:num(b.budget),parallel:!!b.parallel,tasks:[],events:[],chat:[],auto:[],
+   slots:num(b.slots),feedSince:num(b.feedSince),used:num(b.used),budget:num(b.budget),parallel:!!b.parallel,tasks:[],events:[],chat:[],auto:[],
    runs:b.runs.filter(r=>r.live).slice(0,64).map(r=>({live:true,parentRun:identifier(r.parentRun)}))}
   if(b!==selected)return board
+  b=activeBoard(b)
+  board.layout=b.layout
+  board.pins=b.pins.slice(0,80)
+  board.autoArchiveDays=num(b.autoArchiveDays)
+  board.archiveCount=b.archiveCount
+  board.conversationCount=b.conversationCount
   if(b.verification){
    const {status,selected:choice,options,message}=b.verification
    board.verification={status:identifier(status),taskId:identifier(b.verification.taskId),selected:identifier(choice),message:clean(message,360),
@@ -78,7 +86,7 @@ function dashboard(store,allowed,selected){
    return result
   }
   board.tasks=b.tasks.slice(-250).reverse().map(t=>({
-   id:identifier(t.id),title:clean(t.title,360),detail:bounded(t.detail,12000),criteria:bounded(t.criteria,4000),
+   id:identifier(t.id),kind:identifier(t.kind)||'task',due:identifier(t.due),created:num(t.created),title:clean(t.title,360),detail:bounded(t.detail,12000),criteria:bounded(t.criteria,4000),
    scope:'',status:clean(t.status,40),profile:clean(t.profile),model:clean(t.model),effort:clean(t.effort),priority:num(t.priority),attempts:num(t.attempts),
    parent:identifier(t.parent),depends:t.depends.slice(0,64).map(identifier).filter(Boolean),retryAt:num(t.retryAt)
   })).reverse()
@@ -130,12 +138,20 @@ export async function remoteRequest(store,engine,msg){
   const {total,history}=JSON.parse(store.payload()).resources
   return {state:{boards:allowed.map(a=>a.name),board:b.name,profiles,mode:b.mode,paused:b.paused,
    model:db.model,effort:db.effort,resources:{total,history:history.map(({at,cpu,gpu,ram})=>({at,cpu,gpu,ram}))},
-   tasks:b.tasks.map(t=>({id:t.id,title:clip(t.title,240),detail:clip(t.detail,320),status:t.status,profile:t.profile,depends:t.depends})),
+   tasks:b.tasks.filter(t=>!t.archivedAt).map(t=>({id:t.id,title:clip(t.title,240),detail:clip(t.detail,320),status:t.status,profile:t.profile,depends:t.depends})),
    runs:b.runs.filter((r,i)=>r.live||i<24).map(r=>({id:r.id,task:r.task,profile:r.profile,status:r.status,live:!!r.live,phase:clip(r.phase,140)})),
    chat:b.chat.slice(-12).map(m=>({who:m.who,text:clip(m.text,2400)}))}}
  }
+ if(['graph','files','roadmap','archive'].includes(op)){
+  if(!validWorkspaceAction(msg))return {error:'invalid'}
+  if(op==='graph'&&msg.action==='verify'&&!canRun(b))return {error:'verification'}
+  try{
+   const data=await engine.handle(msg,true)
+   return {ok:true,data}
+  }catch{return {error:'declined'}}
+ }
  const request={op,board:b.name}
- const knownTask=value=>typeof value==='string'&&b.tasks.some(t=>t.id===value)
+ const knownTask=value=>typeof value==='string'&&b.tasks.some(t=>!t.archivedAt&&t.id===value)
  // Do not pass incoming objects to the controller. An operation must opt in here.
  if(!['pause','stop','add','importGitHub','verification'].includes(op)&&!canRun(b))return {error:'verification'}
  switch(op){

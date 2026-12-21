@@ -18,7 +18,7 @@ const repo = path.join(tmp, 'Kugelbrause')
 const extra = path.join(tmp, 'Extra project')
 console.log('Fixture:', tmp)
 for (const dir of [app, repo, extra]) fs.mkdirSync(dir)
-for (const file of ['server.mjs','performance.ts','remote-bridge.mjs','sync.ts','git2.ts','github.ts','core.ts','store.ts','control.ts','runtime.ts','codex.mjs','claude.ts','projects.ts','import-github.ts','verification.ts','verification-detect.ts','dependencies.ts','dependencies-npm.ts','dependencies-python.ts']) {
+for (const file of ['server.mjs','performance.ts','remote-bridge.mjs','sync.ts','git2.ts','github.ts','core.ts','store.ts','control.ts','runtime.ts','codex.mjs','claude.ts','projects.ts','import-github.ts','verification.ts','verification-detect.ts','dependencies.ts','dependencies-npm.ts','dependencies-python.ts','graph.ts','orbit-actions.js','archive.ts','project-files.ts','roadmap.ts']) {
   fs.copyFileSync(path.join(import.meta.dirname, file), path.join(app, file))
 }
 for (const dir of ['dist','node_modules/ws']) {
@@ -311,6 +311,49 @@ async function projectChecks() {
   }else await page.locator('#github-url').press('Escape')
 }
 
+async function workspaceChecks(){
+  await page.locator('.road-graph').waitFor()
+  await page.locator('.road-dot').first().click()
+  await page.locator('.road-details').waitFor()
+  await view('map')
+  await task('Build interface').click({button:'right'})
+  const menu=name=>page.getByRole('menuitem',{name,exact:true}).click()
+  await menu('Add linked note')
+  assert.equal(await page.inputValue('#node-kind'),'note')
+  await saveTask('Consider narrow layouts','graph')
+  await task('Consider narrow layouts').click({button:'right'})
+  await menu('Pin node')
+  await page.keyboard.press('Control+k')
+  await page.locator('.tool-choice').filter({hasText:'Consider narrow layouts'}).first().click()
+  await page.locator('.task-info h2').filter({hasText:'Consider narrow layouts'}).waitFor()
+  await task('Consider narrow layouts').click({button:'right'})
+  await act('archive',()=>confirmAction(/Archive this node/,()=>menu('Archive node')))
+  await task('Consider narrow layouts').waitFor({state:'hidden'})
+  await view('history')
+  await page.locator('.history-row').filter({hasText:'Consider narrow layouts'}).click()
+  await act('archive',()=>click('Restore task'))
+  await view('map')
+  await task('Consider narrow layouts').waitFor()
+  await task('Design').click({button:'right'})
+  await menu('Save as template')
+  await page.locator('#workspace-tools input').fill('Study design')
+  await act('graph',()=>click('Save template'))
+  await page.click('#command-search')
+  await page.locator('.tool-choice').filter({hasText:'Use a workflow template'}).click()
+  await page.locator('.tool-template').filter({hasText:'Study design'}).waitFor()
+  await page.keyboard.press('Escape')
+  await page.selectOption('#project','Scratch')
+  await view('files')
+  const tile=page.locator('.files-tile').filter({hasText:'keep.txt'}).first()
+  await tile.click({button:'right'})
+  await act('graph',()=>click('Bookmark file'))
+  await page.click('#command-search')
+  await page.locator('.tool-choice').filter({hasText:'keep.txt'}).first().waitFor()
+  await page.keyboard.press('Escape')
+  await page.selectOption('#project','Kugelbrause')
+  console.log('PASS roadmap, menus, connected note, pin, archive, restore, templates and Files')
+}
+
 async function historyChecks() {
   const history=await act('history',()=>view('timeline'))
   assert(history.events.some(e=>e.frame?.some(t=>t[2]==='Succeeded')))
@@ -344,7 +387,7 @@ try {
   await context.route(origin+'/api',route=>{
     const op=route.request().postDataJSON().op
     if (op==='importGitHub'&&liveGitHub) return route.continue()
-    if (['add','assign','config','coordinator','done','edit','github','history','memory','move','profile','project','remove','reset','resetBudget','settings'].includes(op)) {
+    if (['graph','archive','files','roadmap','add','assign','config','coordinator','done','edit','github','history','memory','move','profile','project','remove','reset','resetBudget','settings'].includes(op)) {
       return route.continue()
     }
     failures.push('Unexpected request: '+op)
@@ -383,6 +426,7 @@ try {
   assert.equal(await page.inputValue('[name=effort]'),'medium')
   assert.equal(await page.inputValue('[name=prompt]'),'Check for accessibility regressions')
   await historyChecks()
+  await workspaceChecks()
   const sql=new DatabaseSync(path.join(app,'.state-orbit.sqlite'),{readOnly:true})
   try {
     const db=JSON.parse(sql.prepare('SELECT doc FROM workspace WHERE id=1').get().doc)

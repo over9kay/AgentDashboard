@@ -1,0 +1,10 @@
+.road{gap:14px;min-width:0;margin:6px 0 24px;overflow:hidden}
+.road-tools{flex-wrap:wrap;gap:8px}.road-tools select{max-width:min(100%,224px);font-size:13px}.road-tools input{flex:1;min-width:170px}.road-tools button,.road-next button{font-size:13px}
+.road-range{gap:1px;padding:3px;border-radius:8px;background:#0a1016}.road-range button{padding:5px 11px;background:none;border:0;color:var(--dim)}.road-range button[aria-pressed=true]{background:#1b3d39;color:var(--mint)}
+.road-scroll{max-height:430px;overflow:auto;min-width:0;background:radial-gradient(#25313d .65px,transparent 1px) #0b1117;background-size:18px 18px;border:1px solid var(--line);border-radius:11px}
+.road-graph{max-width:none;display:block;flex:none}.road-graph text{font:11px ui-monospace,Consolas,monospace}.road-graph text:not([fill]){fill:var(--dim)}.road-graph text.road-now{fill:var(--mint);letter-spacing:1px;font-weight:bold}
+.road-dot{cursor:pointer;outline:none}.road-dot:is(:hover,:focus-visible) circle:first-of-type{stroke:var(--mint);opacity:.5}.road-dot text{paint-order:stroke;stroke:#0b1117;stroke-width:3}
+.road-legend span{display:inline-flex;align-items:center;gap:6px;font-size:12px;color:var(--mint);margin-right:10px}.road-legend span:nth-child(2){color:var(--gold)}.road-legend span:nth-child(3){color:var(--blue)}
+.road-next,.road-details{border-top:1px solid var(--line);padding-top:12px}.road-next{display:flex;align-items:center;flex-wrap:wrap;gap:8px;max-height:160px;overflow:auto}.road-next b{font-size:13px;margin-right:6px}.road-next button{border:1px dashed #41627a;color:#a8cdf5;white-space:normal;text-align:left}.road-details{overflow-wrap:anywhere}
+.road-files{max-height:215px;overflow:auto;padding-right:10px}.road-files>div{padding-block:6px;border-bottom:1px solid var(--line);font-size:13px}
+@media(max-width:620px){.road{padding:12px}.road-tools{gap:6px}.road-tools button{font-size:12px;padding:6px 8px}.road-tools select{flex:auto;min-width:0;max-width:100%}.road-tools input{min-width:100%}.road-legend small{min-width:100%}}
