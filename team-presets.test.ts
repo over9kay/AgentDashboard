@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import {migrate,profiles,project} from './core.ts'
-import {ensureTeams,presetAction,teamFor} from './team-presets.ts'
+import {ensureTeams,IMPORT_RESERVE,MAX_REQUEST,presetAction,presetSize,teamFor} from './team-presets.ts'
 
 const A='gpt-6.3-astra',O='claude-opus',F='claude-fable'
 const choices=[
@@ -144,7 +144,7 @@ test('apply, reset, save, rename and delete work on independent copies',()=>{
   const saved=db.presets[10]
   assert.equal(db.presets.length,11)
   assert.match(created.id,/^custom-/)
-  assert.deepEqual(created,saved)
+  assert.deepEqual(created,{id:saved.id,name:'My team',builtin:false},'only safe metadata is returned')
   assert.equal(saved.name,'My team');assert.equal(saved.builtin,false);assert.equal(saved.effort,'high')
   assert.deepEqual(Object.keys(saved.profiles[0]).sort(),['effort','enforce','minutes','model','name','prompt','role','scope'])
   assert.deepEqual([alpha.team.id,alpha.team.name,alpha.team.builtin],[saved.id,'My team',false])
@@ -157,6 +157,7 @@ test('apply, reset, save, rename and delete work on independent copies',()=>{
   assert.equal(db.presets[10].name,'Team B')
   act(db,alpha,{action:'rename',presetId:saved.id,name:'Team C'})
   assert.equal(db.presets[10].name,'Team C')
+  assert.equal(alpha.team.name,'Team C','the working copy of the renaming project follows the name')
   act(db,alpha,{action:'apply',presetId:saved.id})
   assert.deepEqual(alpha.team,db.presets[10]);assert.notEqual(alpha.team,db.presets[10])
   assert.deepEqual(act(db,alpha,{action:'delete',presetId:saved.id}),{deleted:saved.id})
@@ -230,14 +231,17 @@ test('imports and duplicates only append fresh sanitized custom presets to the l
   teamFor(db,alpha)
   const gamma=project('Gamma','in-memory');db.boards.push(gamma)
   const presetsBefore=structuredClone(db.presets),boardsBefore=structuredClone(db.boards)
+  const others=()=>{const {presets,...rest}=structuredClone(db);return rest}
+  const settingsBefore=others()
   const raw=JSON.parse(JSON.stringify({name:' Partner team ',id:'default',builtin:true,apiKey:'sk-secret',token:'ghp_token',credentials:{password:'hunter2'},
-    model:A,effort:'high',coordinator:{model:F,effort:'max',mixed:true,secret:'x'},
+    allowClaude:true,providers:{claude:{enabled:true}},consent:{claude:true},
+    model:A,effort:'high',coordinator:{model:F,effort:'max',mixed:true,secret:'x',provider:'claude'},
     profiles:[
       {name:'Coordinator',role:'Coordinator',prompt:'Lead carefully.',model:A,effort:'low',apiKey:'k'},
-      {name:'Developer',role:'Builder',prompt:'Build it.',scope:'src/ui',enforce:true,minutes:10,env:{TOKEN:'x'}},
+      {name:'Developer',role:'Builder',prompt:'Build it.',scope:'src/ui',enforce:true,minutes:10,env:{TOKEN:'x'},allowClaude:true},
       {name:'Reviewer',role:'Reviewer',prompt:'Review it.',model:O,effort:'high',password:'p'}
     ]}).replace('{"name":" Partner team "','{"__proto__":{"polluted":true},"name":" Partner team "'))
-  const {preset}=act(db,alpha,{action:'import',team:raw})
+  const response=act(db,alpha,{action:'import',team:raw})
   assert.equal(db.presets.length,11)
   const stored=db.presets[10]
   assert.match(stored.id,/^custom-[0-9a-f-]{36}$/)
@@ -245,9 +249,12 @@ test('imports and duplicates only append fresh sanitized custom presets to the l
     {name:'Coordinator',role:'Coordinator',prompt:'Lead carefully.',model:F,effort:'max',scope:'',enforce:false,minutes:0},
     {name:'Developer',role:'Builder',prompt:'Build it.',model:'',effort:'',scope:'src/ui',enforce:true,minutes:10},
     {name:'Reviewer',role:'Reviewer',prompt:'Review it.',model:O,effort:'high',scope:'',enforce:false,minutes:0}]})
-  assert.deepEqual(preset,stored);assert.notEqual(preset,stored);assert.notEqual(preset.profiles,stored.profiles)
+  // The response carries only identity metadata, never the imported settings.
+  assert.deepEqual(response,{preset:{id:stored.id,name:'Partner team',builtin:false}})
   assert.equal(Object.getPrototypeOf(stored),Object.prototype)
-  assert.doesNotMatch(JSON.stringify([stored,preset]),/secret|ghp_|hunter2|TOKEN|apiKey|password|polluted/)
+  assert.doesNotMatch(JSON.stringify([stored,response]),/secret|ghp_|hunter2|TOKEN|apiKey|password|polluted|allowClaude|providers|consent|provider/)
+  // Provider neutrality: importing a Claude-routed team changes nothing outside the library.
+  assert.deepEqual(others(),settingsBefore)
   assert.equal(({} as any).polluted,undefined)
   raw.profiles[1].prompt='mutated source';raw.coordinator.model=O
   assert.equal(stored.profiles[1].prompt,'Build it.');assert.equal(stored.coordinator.model,F)
@@ -265,7 +272,7 @@ test('imports and duplicates only append fresh sanitized custom presets to the l
     const copy=act(db,gamma,{action:'import',team:{...structuredClone(source),name}}).preset
     assert.equal(db.presets.length,before+1)
     const added=db.presets.at(-1)
-    assert.deepEqual(copy,added)
+    assert.deepEqual(copy,{id:added.id,name,builtin:false})
     assert.ok(!ids.has(added.id),'fresh id for '+name);ids.add(added.id)
     assert.match(added.id,/^custom-/)
     assert.equal(added.name,name);assert.equal(added.builtin,false);assert.equal(Object.isFrozen(added),false)
@@ -384,7 +391,7 @@ test('imported presets activate only by explicit apply, which guards enforced sc
     ['parent',/for Security Auditor\./],['sibling',/for Security Auditor\./],['missing',/for Security Auditor\./]]
   for(const [key,reason] of weaker){
     rejects(db,alpha,{action:'apply',presetId:id[key]},reason)
-    rejects(db,alpha,{action:'apply',presetId:id[key],confirm:false},/weaken scope protection/)
+    rejects(db,alpha,{action:'apply',presetId:id[key],confirm:false},/weaken protections/)
     for(const confirm of ['true',1,'yes',{},[true]])rejects(db,alpha,{action:'apply',presetId:id[key],confirm},/Confirm with true or false/)
   }
   assert.deepEqual(db.boards,boardsBefore)
@@ -396,8 +403,8 @@ test('imported presets activate only by explicit apply, which guards enforced sc
   assert.equal(narrowed.profiles.find(p=>p.name==='Developer').scope,'./src/ui/')
   assert.deepEqual(beta,boardsBefore[1])
   // Going back to a wider scope is weakening relative to the current team, for apply and reset alike.
-  rejects(db,alpha,{action:'apply',presetId:'quick-fixes'},/weaken scope protection for Developer/)
-  rejects(db,alpha,{action:'reset'},/weaken scope protection for Developer/)
+  rejects(db,alpha,{action:'apply',presetId:'quick-fixes'},/weaken protections for Developer/)
+  rejects(db,alpha,{action:'reset'},/weaken protections for Developer/)
   rejects(db,alpha,{action:'reset',confirm:'true'},/Confirm with true or false/)
   rejects(db,alpha,{action:'reset',confirm:1},/Confirm with true or false/)
   const restored=act(db,alpha,{action:'reset',confirm:true}).team
@@ -429,4 +436,159 @@ test('imported presets activate only by explicit apply, which guards enforced sc
   assert.deepEqual(db.presets[0],original)
   assert.deepEqual(beta,boardsBefore[1])
   assert.deepEqual(alpha.tasks,[{id:'t1',title:'Keep me'}]);assert.equal(alpha.memory,'Project notes')
+})
+
+test('missing protected profiles and new write access need strict confirmation, and Default is fully restorable',()=>{
+  const {db,alpha,beta,original}=fixture()
+  // A persisted legacy Default without Developer. Built-ins add the required profile back.
+  const legacy={...structuredClone(original),profiles:original.profiles.filter(p=>p.name!=='Developer')}
+  db.presets=[legacy]
+  assert.deepEqual(ensureTeams(db)[0],legacy)
+  teamFor(db,alpha)
+  act(db,alpha,{action:'apply',presetId:'economy'})
+  assert.ok(alpha.team.profiles.some(p=>p.name==='Developer'&&p.role==='Builder'))
+  const before=structuredClone(alpha.team)
+  rejects(db,alpha,{action:'reset'},/weaken protections for Developer\./)
+  rejects(db,alpha,{action:'reset',confirm:false},/weaken protections for Developer\./)
+  for(const confirm of ['true',1,'yes',{},[true]])rejects(db,alpha,{action:'reset',confirm},/Confirm with true or false/)
+  assert.deepEqual(alpha.team,before)
+  const restored=act(db,alpha,{action:'reset',confirm:true}).team
+  assert.deepEqual(restored,legacy);assert.deepEqual(db.presets[0],legacy)
+  assert.notEqual(restored.profiles,db.presets[0].profiles);assert.equal(Object.isFrozen(restored),false)
+
+  // Read-only profiles that would gain write access are a weakened restriction too.
+  const fresh=fixture()
+  teamFor(fresh.db,fresh.alpha)
+  const variant=(name:string,profile:string,changes:object)=>{
+    const t=structuredClone(fresh.db.presets[0]);t.name=name
+    t.profiles=t.profiles.map(p=>p.name===profile?{...p,...changes}:p);return t
+  }
+  const auditor=act(fresh.db,fresh.beta,{action:'import',team:variant('Auditor writes','Security Auditor',{role:'Builder'})}).preset.id
+  const architect=act(fresh.db,fresh.beta,{action:'import',team:variant('Architect writes','Architect',{role:'Builder'})}).preset.id
+  const calmer=act(fresh.db,fresh.beta,{action:'import',team:variant('Frontend reads','Frontend',{role:'Researcher'})}).preset.id
+  rejects(fresh.db,fresh.alpha,{action:'apply',presetId:auditor},/weaken protections for Security Auditor\./)
+  rejects(fresh.db,fresh.alpha,{action:'apply',presetId:architect},/weaken protections for Architect\./)
+  rejects(fresh.db,fresh.alpha,{action:'apply',presetId:architect,confirm:'true'},/Confirm with true or false/)
+  // Removing write access is not weakening and needs no confirmation.
+  act(fresh.db,fresh.alpha,{action:'apply',presetId:calmer})
+  assert.equal(fresh.alpha.team.profiles.find(p=>p.name==='Frontend').role,'Researcher')
+  act(fresh.db,fresh.alpha,{action:'apply',presetId:architect,confirm:true})
+  assert.equal(fresh.alpha.team.profiles.find(p=>p.name==='Architect').role,'Builder')
+  // Going back to Default removes write access again and restores Default exactly without confirmation.
+  assert.deepEqual(act(fresh.db,fresh.alpha,{action:'reset'}).team,fresh.original)
+  assert.equal(fresh.beta.team,undefined)
+  assert.equal(beta.team,undefined)
+})
+
+test('fresh ids skip library ids and ids still referenced by working teams, and deletion keeps working copies',t=>{
+  const {db,alpha,beta}=fixture()
+  const first=act(db,alpha,{action:'import',team:team({name:'First'})}).preset.id
+  // The import team drops the enforced Security Auditor, so applying it needs the restriction confirmation.
+  act(db,alpha,{action:'apply',presetId:first,confirm:true})
+  act(db,beta,{action:'apply',presetId:first,confirm:true})
+  alpha.team.effort='low'
+  const alphaBefore=structuredClone(alpha.team),betaBefore=structuredClone(beta)
+  assert.deepEqual(act(db,alpha,{action:'delete',presetId:first}),{deleted:first})
+  assert.equal(db.presets.some(p=>p.id===first),false)
+  assert.deepEqual(alpha.team,alphaBefore,'the working copy keeps its settings and its old id')
+  assert.deepEqual(beta,betaBefore,'other projects are untouched')
+  // The deleted preset cannot be updated, renamed or deleted again, so it is never recreated by accident.
+  rejects(db,alpha,{action:'save',presetId:first},/Unknown team preset/)
+  rejects(db,alpha,{action:'rename',presetId:first,name:'Again'},/Unknown team preset/)
+  rejects(db,alpha,{action:'delete',presetId:first},/Unknown team preset/)
+  rejects(db,alpha,{action:'apply',presetId:first},/Unknown team preset/)
+
+  const second=act(db,beta,{action:'import',team:team({name:'Second',id:first})}).preset.id
+  assert.notEqual(second,first,'a supplied id is ignored')
+  // Force collisions: the generator first returns the id of the deleted preset that working teams
+  // still reference, then an id already in the library, then a fresh one.
+  const uuid:any=t.mock.method(globalThis.crypto,'randomUUID',(()=>'') as any)
+  const queue:string[]=[first.slice(7),second.slice(7),'00000000-0000-4000-8000-000000000001']
+  uuid.mock.mockImplementation(()=>queue.shift()??'00000000-0000-4000-8000-000000000002')
+  const third=act(db,beta,{action:'import',team:team({name:'Third'})}).preset
+  assert.equal(third.id,'custom-00000000-0000-4000-8000-000000000001')
+  assert.equal(queue.length,0)
+  assert.equal(new Set(db.presets.map(p=>p.id)).size,db.presets.length)
+  // A generator that only produces taken ids fails before anything changes.
+  uuid.mock.mockImplementation(()=>second.slice(7))
+  rejects(db,beta,{action:'import',team:team({name:'Fourth'})},/unique team preset id/)
+  rejects(db,alpha,{action:'save',name:'Fifth'},/unique team preset id/)
+  assert.deepEqual(alpha.team,alphaBefore)
+})
+
+test('rename keeps ids and only renames the current project working copy',()=>{
+  const {db,alpha,beta}=fixture()
+  const {preset}=act(db,alpha,{action:'import',team:team()})
+  act(db,alpha,{action:'apply',presetId:preset.id,confirm:true})
+  act(db,beta,{action:'apply',presetId:preset.id,confirm:true})
+  // Project overrides stay exactly as they are.
+  alpha.team.profiles.find(p=>p.name==='Reviewer').prompt='Alpha override';alpha.team.effort='low'
+  const alphaBefore=structuredClone(alpha.team),betaBefore=structuredClone(beta)
+  assert.deepEqual(act(db,alpha,{action:'rename',presetId:preset.id,name:' Partner v2 '}),{preset:{id:preset.id,name:'Partner v2',builtin:false}})
+  assert.deepEqual(alpha.team,{...alphaBefore,name:'Partner v2'})
+  assert.deepEqual(beta,betaBefore,'other projects keep their working-team name and settings')
+  const stored=db.presets.find(p=>p.id===preset.id)
+  assert.equal(stored.name,'Partner v2');assert.equal(stored.profiles.find(p=>p.name==='Reviewer').prompt,'Review.')
+  // Renaming from a project that uses another team leaves that team alone.
+  act(db,beta,{action:'apply',presetId:'quick-fixes',confirm:true})
+  const betaTeam=structuredClone(beta.team)
+  act(db,beta,{action:'rename',presetId:preset.id,name:'Partner v3'})
+  assert.deepEqual(beta.team,betaTeam)
+  assert.equal(alpha.team.name,'Partner v2')
+  rejects(db,alpha,{action:'rename',presetId:preset.id,name:'Bad\u0007name'},/control characters/)
+  rejects(db,alpha,{action:'import',team:team({name:'Tab\tname'})},/control characters/)
+})
+
+test('requests and stored presets fit the wrapped 128000-character server limit',()=>{
+  const {db,alpha}=fixture()
+  assert.equal(MAX_REQUEST,128000)
+  // The reserve covers a 60-character preset name that is fully JSON-escaped and an 80-character project name.
+  assert.ok(IMPORT_RESERVE>=JSON.stringify('"'.repeat(60)).length-2+80)
+  // The browser sends {...data,board,op}. server.mjs rejects bodies over 128000 characters.
+  const wrapped=(d:any,b:any)=>JSON.stringify({...d,board:b.name,op:'preset'}).length
+  const base={action:'apply',presetId:'quick-fixes',note:''}
+  const pad=MAX_REQUEST-wrapped(base,alpha)
+  const exact={...base,note:'x'.repeat(pad)}
+  assert.equal(wrapped(exact,alpha),MAX_REQUEST)
+  rejects(db,alpha,{...base,note:'x'.repeat(pad+1)},/too large \(128001 of 128000 characters\)/)
+  // The project name is part of the wrapper.
+  const longer=project('Alpha 2','in-memory');db.boards.push(longer)
+  rejects(db,longer,exact,/too large \(128002 of 128000 characters\)/)
+  // A request that already carries board and op is measured the same way.
+  act(db,alpha,{...exact,board:'Alpha',op:'preset'})
+  assert.equal(alpha.team.id,'quick-fixes')
+
+  // Stored presets must be importable again from any project with any valid name.
+  const big=(tail:number)=>team({name:'Large',profiles:[
+    {name:'Coordinator',role:'Coordinator',prompt:'Lead.',model:F,effort:'max',scope:'',enforce:false,minutes:0},
+    {name:'Developer',role:'Builder',prompt:'Build.',model:'',effort:'',scope:'src',enforce:true,minutes:10},
+    {name:'Reviewer',role:'Reviewer',prompt:'Review.',model:O,effort:'high',scope:'',enforce:false,minutes:0},
+    ...Array.from({length:12},(_,i)=>({name:'Analyst '+i,role:'Researcher',prompt:'x'.repeat(10000),model:'',effort:'',scope:'',enforce:false,minutes:0})),
+    {name:'Tail',role:'Researcher',prompt:'y'.repeat(tail),model:'',effort:'',scope:'',enforce:false,minutes:0}]})
+  const body=(t:any)=>{const {id,name,builtin,...rest}=t;return rest}
+  const measured=(t:any)=>JSON.stringify({action:'import',team:{name:'',...body(t)},board:'',op:'preset'}).length+IMPORT_RESERVE
+  const tail=1+MAX_REQUEST-measured(big(1))
+  assert.ok(tail>1&&tail<=10000)
+  const fitting=big(tail),over=big(tail+1)
+  assert.equal(measured(fitting),MAX_REQUEST);assert.equal(presetSize(body(fitting)),MAX_REQUEST)
+  assert.ok(wrapped({action:'import',team:over},alpha)<MAX_REQUEST,'the oversized team itself passes the raw request cap')
+  rejects(db,alpha,{action:'import',team:over},/too large to export and import again \(128001 of 128000 characters/)
+  const {preset}=act(db,alpha,{action:'import',team:fitting})
+  const stored=db.presets.find(p=>p.id===preset.id)
+  assert.equal(presetSize(body(stored)),MAX_REQUEST)
+  // Export round trip: the worst-case name in the longest project name fits exactly.
+  const far=project('P'.repeat(80),'in-memory');db.boards.push(far)
+  const reimport={action:'import',team:{name:'"'.repeat(60),...body(stored)}}
+  assert.equal(wrapped(reimport,far),MAX_REQUEST)
+  const again=act(db,far,reimport).preset
+  assert.deepEqual(body(db.presets.find(p=>p.id===again.id)),body(stored))
+  assert.equal(far.team,undefined)
+  // Saving a working team applies the same limit.
+  act(db,alpha,{action:'apply',presetId:preset.id,confirm:true})
+  const last=()=>alpha.team.profiles.at(-1)
+  last().prompt+='z'
+  rejects(db,alpha,{action:'save',name:'Too big'},/too large to export and import again \(128001 of 128000/)
+  last().prompt=last().prompt.slice(0,-1)
+  act(db,alpha,{action:'save',name:'Just fits'})
+  assert.equal(presetSize(body(db.presets.at(-1))),MAX_REQUEST)
 })
