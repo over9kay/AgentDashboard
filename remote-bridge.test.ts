@@ -180,19 +180,20 @@ test('remote mutations rebuild only supported fields and require literal auto op
  assert.deepEqual(calls,expected)
 })
 
-test('unverified boards permit state, pause and live stop only',async()=>{
+test('unverified boards block remote execution while allowing planning, pause and live stop',async()=>{
  const {b,send,calls}=fixture()
  b.runs.push({id:'run',live:true})
  for(const [mode,check] of [['direct','test'],['manual','test'],['verified','  ']]){
   Object.assign(b,{mode,check})
-  for(const op of ['chat','add','deploy','queue','resumeQueue']){
+  for(const op of ['chat','deploy','queue','resumeQueue']){
    assert.deepEqual(await send({board,op}),{error:'verification'})
   }
+  assert.deepEqual(await send({board,op:'add',title:'Plan',profile:'Developer'}),{ok:true})
   assert.equal((await send({board,op:'state'})).state.mode,mode)
   assert.deepEqual(await send({board,op:'pause'}),{ok:true})
   assert.deepEqual(await send({board,op:'stop',id:'run'}),{ok:true})
  }
- assert.equal(calls.length,6)
+ assert.equal(calls.length,9)
 })
 
 test('invalid input, privileged actions and unknown targets never reach the controller',async()=>{

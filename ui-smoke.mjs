@@ -8,6 +8,8 @@ import os from 'node:os'
 import path from 'node:path'
 import {DatabaseSync} from 'node:sqlite'
 import {chromium} from 'playwright-core'
+import {remoteRequest} from './remote-bridge.mjs'
+const liveGitHub=process.argv.includes('--github')
 
 const origin = 'http://127.0.0.1:15782'
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'orbit-ui-test-'))
@@ -16,7 +18,7 @@ const repo = path.join(tmp, 'Kugelbrause')
 const extra = path.join(tmp, 'Extra project')
 console.log('Fixture:', tmp)
 for (const dir of [app, repo, extra]) fs.mkdirSync(dir)
-for (const file of ['server.mjs','performance.ts','remote-bridge.mjs','sync.ts','git2.ts','github.ts','core.ts','store.ts','control.ts','runtime.ts','codex.mjs','claude.ts']) {
+for (const file of ['server.mjs','performance.ts','remote-bridge.mjs','sync.ts','git2.ts','github.ts','core.ts','store.ts','control.ts','runtime.ts','codex.mjs','claude.ts','projects.ts','import-github.ts']) {
   fs.copyFileSync(path.join(import.meta.dirname, file), path.join(app, file))
 }
 for (const dir of ['dist','node_modules/ws']) {
@@ -249,6 +251,24 @@ async function projectChecks() {
   await page.selectOption('#project','Kugelbrause')
   await status('0 / 2 completed').waitFor()
   console.log('PASS resources, review and attention, settings, origin detection, local project creation and isolation')
+  await page.selectOption('#project',{label:'Import from GitHub'})
+  await page.fill('#github-url','https://github.com/octocat/Hello-World?token=forbidden')
+  await click('Import repository')
+  await page.locator('#github-import [role=alert]').filter({hasText:'HTTPS'}).waitFor()
+  if(liveGitHub){
+    await page.fill('#github-url','https://github.com/octocat/Hello-World.git')
+    const result=await act('importGitHub',()=>click('Import repository'))
+    assert.match(result.id,/^[a-f0-9-]{36}$/)
+    await page.waitForFunction(()=>document.querySelector('#project')?.value==='Hello-World'||document.querySelector('#github-import [role=alert]'),null,{timeout:85000})
+    const alerts=await page.locator('#github-import [role=alert]').allTextContents()
+    assert.equal(await page.inputValue('#project'),'Hello-World',alerts.join(' '))
+    const root=path.join(tmp,'GitHub','octocat','Hello-World')
+    assert.equal(git(root,'remote','get-url','origin'),'https://github.com/octocat/Hello-World.git')
+    assert.equal(git(root,'status','--porcelain'),'')
+    assert.match(git(root,'rev-parse','HEAD'),/^[a-f0-9]{40}$/)
+    await page.selectOption('#project','Kugelbrause')
+    console.log('PASS real GitHub URL import, automatic selection and clean default checkout')
+  }else await page.locator('#github-url').press('Escape')
 }
 
 async function historyChecks() {
@@ -283,6 +303,7 @@ try {
   // Pass through real calls, but fail closed if a control starts an agent.
   await context.route(origin+'/api',route=>{
     const op=route.request().postDataJSON().op
+    if (op==='importGitHub'&&liveGitHub) return route.continue()
     if (['add','assign','config','coordinator','done','edit','github','history','memory','move','profile','project','remove','reset','resetBudget','settings'].includes(op)) {
       return route.continue()
     }
@@ -327,6 +348,15 @@ try {
     const db=JSON.parse(sql.prepare('SELECT doc FROM workspace WHERE id=1').get().doc)
     assert(db.boards.every(b=>!b.runs.length&&!b.auto.length))
     assert(db.boards.some(b=>b.name==='Scratch' && b.tasks.length===0))
+    const store={db,payload:()=>JSON.stringify({resources:{history:[]}})}
+    for(const board of liveGitHub?['Scratch','Hello-World']:['Scratch']){
+      const {dashboard}=await remoteRequest(store,{}, {op:'dashboard',board})
+      assert.equal(dashboard.board,board)
+      assert.equal(dashboard.boards.find(b=>b.name===board).canRun,false)
+      assert(!JSON.stringify(dashboard).includes('orbit-ui-test-'))
+    }
+    if(liveGitHub)assert.equal(db.imports[0].status,'ready')
+    console.log('PASS newly added projects still visible to Studio after restart')
     assert.deepEqual(db.boards[0].tasks[1].depends,[db.boards[0].tasks[0].id])
     assert.equal(db.boards[0].tasks[1].parent,db.boards[0].tasks[0].id)
   } finally { sql.close() }

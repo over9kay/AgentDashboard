@@ -21,7 +21,7 @@ const server=http.createServer(async(req,res)=>{
   if(req.headers.host!==host||!engine)throw Error('Use http://'+host)
   if(req.method==='GET'&&req.url==='/health'){
    res.setHeader('Content-Type','application/json')
-   return res.end(JSON.stringify({version:2,active:engine.active.size,pid:process.pid,remote:remote?.online()??false}))
+   return res.end(JSON.stringify({version:2,active:engine.active.size,imports:engine.imports.size,pid:process.pid,remote:remote?.online()??false}))
   }
   if(req.method==='GET'&&req.url==='/events'){
    res.writeHead(200,{'Content-Type':'text/event-stream','Cross-Origin-Resource-Policy':'same-origin'})
@@ -73,7 +73,7 @@ async function shutdown(){
  engine?.shutdown()
  for(const ws of sockets.clients)ws.close()
  const deadline=Date.now()+12000
- while(engine?.active.size&&Date.now()<deadline)await new Promise(ok=>setTimeout(ok,150))
+ while((engine?.active.size||engine?.imports.size)&&Date.now()<deadline)await new Promise(ok=>setTimeout(ok,150))
  store?.close()
  process.exit()
 }

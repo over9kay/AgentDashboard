@@ -1,6 +1,6 @@
 import {useState} from 'react'
 import {Bot,Plus,FolderGit2,ShieldCheck,ArrowUpRight,Save} from 'lucide-react'
-import {Heading,useOrbit,modelName,effortName,confirmWorker} from './client'
+import {Heading,useOrbit,modelName,effortName,confirmWorker,ImportButton,planningHelp} from './client'
 import {GitHub} from './GitHub.tsx'
 
 function field(label:string,name:string,value:any,min=0,max=1440){
@@ -120,8 +120,10 @@ export function Settings(){
  <div className="stack">
   <div className="panel stack"><h2><FolderGit2/> {b.name}</h2><code>{b.root}</code>
   </div>
+  <ImportButton/>
   <GitHub/>
   <form className="panel stack" onSubmit={add}><h2>Add local project</h2>
+   <small>New projects automatically appear in the owner’s Studio dashboard. {planningHelp}</small>
    <label>Project folder<input name="root" placeholder="Absolute folder path" required/></label>
    <label>Display name<input name="name" placeholder="Defaults to folder name"/></label>
    <label className="row"><input type="checkbox" name="init"/>Initialize Git if needed</label>

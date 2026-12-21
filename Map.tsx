@@ -250,9 +250,10 @@ function Canvas({onChat,onNew,onDeploy,onSettings}:Controller) {
   }
   if(!tasks.length){
     const choices=[
+      b.canRun===false?{id:'chat',title:'Remote setup',description:'View verification requirements',tone:'var(--mint)',open:onChat}:
       {id:'chat',title:'Plan with coordinator',description:'Describe a goal and get a plan',tone:'var(--mint)',open:onChat},
       {id:'create',title:'Create a task',description:'Define your own step',tone:'var(--blue)',open:()=>onNew()},
-      {id:'agents',title:'Configure agents',description:db.profiles.length+' profiles available',tone:'var(--gold)',open:onSettings},
+      {id:'agents',title:b.canRun===false?'View agents':'Configure agents',description:db.profiles.length+' profiles available',tone:'var(--gold)',open:onSettings},
     ]
     choices.forEach(({id,...data},i)=>{
       const item={id,type:'action',position:{x:400,y:-29+i*116},draggable:false,data}
@@ -334,12 +335,15 @@ export default function MissionMap(props:Controller){
   const shelf=useRef<HTMLDivElement>(null)
   const [offset,setOffset]=useState(0)
   function scrollProfiles(){
-    const el=shelf.current!
+    const el=shelf.current
+    if(!el)return
     setOffset(el.scrollWidth<=el.clientWidth+1 ? 0 : el.scrollWidth-el.scrollLeft<=el.clientWidth+1 ? -1 : 1)
   }
   useEffect(()=>{
+    const el=shelf.current
+    if(!el)return
     const observer=new ResizeObserver(scrollProfiles)
-    observer.observe(shelf.current!)
+    observer.observe(el)
     return ()=>observer.disconnect()
   },[db.profiles.length])
   return <>

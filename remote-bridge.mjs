@@ -2,6 +2,8 @@ import {execFileSync} from 'node:child_process'
 import {existsSync} from 'node:fs'
 import {join,resolve} from 'node:path'
 import WebSocket from 'ws'
+import {parseGitHub} from './import-github.ts'
+import {displayName} from './projects.ts'
 
 const endpoint='wss://stats.liquidbrain.games/orbit/device'
 const projects=new Map([
@@ -10,7 +12,12 @@ const projects=new Map([
 ])
 const clip=(s,n)=>String(s??'').slice(0,n)
 const field=(s,n)=>typeof s==='string'&&s.trim()&&s.length<=n
-const paired=b=>projects.has(b.name)&&resolve(b.root).toLowerCase()===resolve(projects.get(b.name)).toLowerCase()
+const paired=b=>{
+ const binding=b.ownerProject
+ const expected=binding?binding.name===b.name&&binding.root:projects.get(b.name)
+ return !!expected&&resolve(b.root).toLowerCase()===resolve(expected).toLowerCase()
+}
+const canRun=b=>b.mode==='verified'&&!!b.check?.trim()
 
 const num=value=>Number.isFinite(value)?value:0
 const shortHash=value=>typeof value==='string'&&/^[a-f0-9]{7,64}$/i.test(value)?value.slice(0,12):''
@@ -52,7 +59,7 @@ function dashboard(store,allowed,selected){
  const model=clean(db.model),effort=clean(db.effort)
  const profiles=db.profiles.slice(0,64).map(p=>({name:clean(p.name),role:identifier(p.role),model:clean(p.model),effort:clean(p.effort)}))
  const boards=allowed.map(b=>{
-  const board={name:b.name,root:'',memory:'',memoryLog:[],mode:identifier(b.mode),paused:!!b.paused,
+  const board={name:b.name,canRun:canRun(b),root:'',memory:'',memoryLog:[],mode:identifier(b.mode),paused:!!b.paused,
    slots:num(b.slots),used:num(b.used),budget:num(b.budget),parallel:!!b.parallel,tasks:[],events:[],chat:[],auto:[],
    runs:b.runs.filter(r=>r.live).slice(0,64).map(r=>({live:true,parentRun:identifier(r.parentRun)}))}
   if(b!==selected)return board
@@ -95,14 +102,17 @@ function dashboard(store,allowed,selected){
   .map(m=>({name:identifier(m.name),levels:m.levels.slice(0,12).map(identifier).filter(Boolean)}))
   .filter(m=>m.name&&m.levels.length)
  const coordinator={model:identifier(db.coordinator?.model)||model,effort:identifier(db.coordinator?.effort)||effort,mixed:db.coordinator?.mixed===true}
- return {board:selected.name,boards,profiles,model,effort,models,coordinator,slots:num(db.slots),
+ const imports=(db.imports||[]).slice(0,8).map(job=>({
+  id:identifier(job.id),name:clip(job.name,80),status:identifier(job.status),error:clean(job.error,360)
+ }))
+ return {board:selected.name,boards,profiles,model,effort,models,coordinator,imports,slots:num(db.slots),
   resources:{...sample(s),total:num(s.total),history:s.history.slice(-31).map(sample)}}
 }
 
 // Exclude settings, logs, project memory and patches. Task/chat text remains private owner data.
 export async function remoteRequest(store,engine,msg){
  const {db}=store
- const allowed=db.boards.filter(b=>paired(b)&&db.boards.filter(a=>a.name===b.name).length===1)
+ const allowed=db.boards.filter(b=>paired(b)&&db.boards.filter(a=>a.name.toLowerCase()===b.name.toLowerCase()).length===1)
  if(!msg||typeof msg!=='object')return {error:'invalid'}
  const {op,board,id,profile}=msg
  const b=(op==='state'||op==='dashboard')&&!board?allowed[0]:allowed.find(a=>a.name===board)
@@ -120,8 +130,16 @@ export async function remoteRequest(store,engine,msg){
  const request={op,board:b.name}
  const knownTask=value=>typeof value==='string'&&b.tasks.some(t=>t.id===value)
  // Do not pass incoming objects to the controller. An operation must opt in here.
- if(!['pause','stop'].includes(op)&&(b.mode!=='verified'||!b.check?.trim()))return {error:'verification'}
+ if(!['pause','stop','add','importGitHub'].includes(op)&&!canRun(b))return {error:'verification'}
  switch(op){
+  case 'importGitHub':{
+   try{
+    parseGitHub(msg.url)
+    request.url=msg.url
+    request.name=displayName(msg.name===undefined?'':msg.name)
+   }catch{return {error:'invalid'}}
+   break
+  }
   case 'coordinator':
   case 'workerModel':{
    const {model,effort,mixed}=msg
@@ -177,9 +195,16 @@ export async function remoteRequest(store,engine,msg){
  }
  try{
   const result=await engine.handle(request)
-  if(op==='add'&&identifier(result?.id))return {ok:true,id:result.id}
+  if((op==='add'||op==='importGitHub')&&identifier(result?.id))return {ok:true,id:result.id}
   return {ok:true}
- }catch{return {error:'declined'}}
+ }catch(e){
+  if(op==='importGitHub'){
+   if(e.message==='This GitHub repository is already in ORBIT')return {error:'alreadyImported'}
+   if(e.message?.startsWith('Project name already'))return {error:'nameTaken'}
+   if(e.message?.startsWith('Two imports'))return {error:'importBusy'}
+  }
+  return {error:'declined'}
+ }
 }
 
 function deviceCredential(){

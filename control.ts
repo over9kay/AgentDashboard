@@ -3,12 +3,14 @@ import {execFile,execFileSync} from 'node:child_process'
 import {setTimeout as delay} from 'node:timers/promises'
 import path from 'node:path'
 import fs from 'node:fs'
-import {requireThat as check,line,number,createPlan,editTask,blockedBy,readyTask,guard,project,promptFor} from './core.ts'
+import {requireThat as check,line,number,createPlan,editTask,blockedBy,readyTask,guard,promptFor} from './core.ts'
 import * as git from './git2.ts'
+import {projectImports,registeredProject} from './projects.ts'
 import {githubStatus} from './github.ts'
 import {runAgent} from './runtime.ts'
 
-export function controller(store:any,launch:any=runAgent){
+export function controller(store:any,launch:any=runAgent,clone?:typeof import('./import-github.ts').cloneGitHub){
+ const imports=projectImports(store,clone)
  const {db,choices,log,flush}=store
  const active=new Map<string,any>(),locks=new Map()
  const profile=(name:string)=>db.profiles.find(a=>a.name===name)
@@ -319,7 +321,7 @@ export function controller(store:any,launch:any=runAgent){
   const root=fs.realpathSync.native(line(d.root,500))
   const name=line(d.name||path.basename(root),80)
   check(fs.statSync(root).isDirectory()&&path.dirname(root)!==root,'Choose a local project folder')
-  check(!db.boards.some(b=>b.name.toLowerCase()===name.toLowerCase()||path.relative(b.root,root)===''),'Project already added')
+  check(!imports.busy(name)&&!db.boards.some(b=>b.name.toLowerCase()===name.toLowerCase()||path.relative(b.root,root)===''),'Project already added')
   const gitAt=(...args:string[])=>execFileSync('git.exe',args,{cwd:root,windowsHide:true,timeout:10000,encoding:'utf8',stdio:'pipe'}).trim()
   if(!fs.existsSync(path.join(root,'.git'))){
    check(d.init===true,'Select initialize to create a Git repository')
@@ -330,7 +332,7 @@ export function controller(store:any,launch:any=runAgent){
    gitAt('commit','--allow-empty','-m','Initialize local ORBIT workspace')
   }
   check(!path.relative(root,gitAt('rev-parse','--show-toplevel')),'Select repository root')
-  const b=project(name,root)
+  const b=registeredProject(name,root)
   db.boards.push(b)
   log(b,'Operator','Project added. Commit project files before starting builders.',undefined,'state')
   return {name}
@@ -353,6 +355,7 @@ export function controller(store:any,launch:any=runAgent){
     return result
    }
    case 'project':return addProject(d)
+   case 'importGitHub':return imports.begin(d.url,d.name)
    case 'config':{
     check(!b.runs.some(r=>r.live),'Finish active work before updating project execution rules')
     check(['auto','cli','app-server'].includes(d.backend))
@@ -507,8 +510,8 @@ export function controller(store:any,launch:any=runAgent){
   dispatch()
   return {}
  }
- return {handle,monitor,active,shutdown(){
-  closing=true;clearInterval(timer)
+ return {handle,monitor,active,imports:imports.active,shutdown(){
+  closing=true;clearInterval(timer);imports.stop()
   for(const b of db.boards)if(b.auto.length||b.runs.some(r=>r.live))b.paused=true
   flush()
   for(const slot of active.values())stop(slot.r,'Server shutting down')

@@ -65,7 +65,7 @@ export function migrate(raw:any,base:string){
   effort:raw?.coordinator?.effort||previous?.effort||effort,mixed:raw?.coordinator?.mixed===true}
  if(previous)Object.assign(previous,{model:coordinator.model,effort:coordinator.effort})
  return {version:2,model,effort,coordinator,backend:raw?.backend||'auto',
-  slots:raw?.slots??4,profiles:savedProfiles,boards}
+  slots:raw?.slots??4,profiles:savedProfiles,boards,imports:Array.isArray(raw?.imports)?raw.imports:[]}
 }
 export function makeTask(title:string){
  return {id:uid(),title:line(title),detail:'',status:'Planned',profile:'Developer',priority:0,scope:'',criteria:'',parent:'',depends:[] as string[],attempts:0,created:Date.now()}

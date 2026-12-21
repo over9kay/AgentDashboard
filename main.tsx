@@ -7,7 +7,7 @@ import {
   ListChecks, ListOrdered, MessageSquare, Network, PanelRight, Pause, PencilLine, Play, Plus, Rocket,
   Settings2, ShieldCheck, Square, Terminal, Trash2, Users, X,
 } from 'lucide-react'
-import { Extras, Provider, useOrbit, claude, disclosure, modelName, effortName, useWorkerModel } from './client'
+import { Extras, Provider, useOrbit, claude, disclosure, modelName, effortName, useWorkerModel, planningHelp } from './client'
 import {studio,toggleStudio} from './studio'
 import MonitorStrip from './MonitorStrip'
 import MissionMap, { tone } from './Map'
@@ -120,14 +120,15 @@ function Brand(){
 }
 
 function Topbar({onNew}:{onNew:()=>void}){
-  const {db,b,send,online}=useOrbit()
+  const {db,b,send,online,setImportOpen}=useOrbit()
   const {models,model,effort,levels,change,disabled}=useWorkerModel()
   return <header className={studio?'row topbar studio-topbar':'row topbar'}>
     <Brand/>
     <label className="top-select row project">
       <FolderGit2/>
-      <select id="project" aria-label="Project" title={b.root} value={b.name} onChange={e=>send('switch',{name:e.target.value})}>
+      <select id="project" aria-label="Project" title={b.root} value={b.name} onChange={e=>e.target.selectedIndex===db.boards.length?setImportOpen(true):send('switch',{name:e.target.value})}>
         {db.boards.map((board:any)=><option key={board.name}>{board.name}</option>)}
+        <option value="">Import from GitHub</option>
       </select>
       <ChevronDown/>
     </label>
@@ -165,6 +166,8 @@ function Rail(){
   </nav>
 }
 
+const planningOnly=(b:any)=>studio&&b.canRun===false
+
 function MapBar(){
   const {b,send,setView,select}=useOrbit()
   const planned = b.tasks.some((t:any)=>t.status==='Planned')
@@ -173,7 +176,8 @@ function MapBar(){
     const question=(parallel?'Run independent tasks in parallel':'Run planned tasks in order')+' in '+b.name+'? '+policy(b)
     if(confirm(question))send('queue',{parallel})
   }
-  return <div className="map-bar row">
+  return <>{planningOnly(b)&&<div className="planning-notice"><ShieldCheck/><span><b>Planning only.</b> Add tasks now. {planningHelp}</span></div>}
+  <div className="map-bar row">
     <h1>Mission map</h1>
     <span className="muted" id="stats">{complete} / {b.tasks.length} completed</span>
     <div className="space"/>
@@ -181,15 +185,15 @@ function MapBar(){
       title={b.localSync.message} onClick={()=>setView('settings')}><FolderGit2/>Git {b.localSync.state}</button>}
     <button className="ghost mode" title={policy(b)} onClick={()=>setView('settings')}><ShieldCheck/>{labels[b.mode]}</button>
     {b.auto.length ?
-      <button onClick={()=>send(b.paused?'resumeQueue':'pause')}>
+      <button disabled={b.paused&&planningOnly(b)} onClick={()=>send(b.paused?'resumeQueue':'pause')}>
         {b.paused?<Play/>:<Pause/>}{b.paused?'Resume':'Pause'} queue ({b.auto.length})
       </button> :
       <>
-        <button id="queue" disabled={!planned} onClick={()=>queue(false)}><ListOrdered/>Run in order</button>
-        <button id="parallel" className="run-parallel" disabled={!planned} onClick={()=>queue(true)}><Play/>Run parallel</button>
+        <button id="queue" disabled={!planned||planningOnly(b)} onClick={()=>queue(false)}><ListOrdered/>Run in order</button>
+        <button id="parallel" className="run-parallel" disabled={!planned||planningOnly(b)} onClick={()=>queue(true)}><Play/>Run parallel</button>
       </>}
     <button className="icon mobile-only" title="Open coordinator" onClick={()=>{select(null);document.getElementById('inspector')?.scrollIntoView()}}><PanelRight/></button>
-  </div>
+  </div></>
 }
 
 function Modal({children,close,title,id}:{children:ReactNode,close:()=>void,title:string,id:string}){
@@ -203,6 +207,97 @@ function Modal({children,close,title,id}:{children:ReactNode,close:()=>void,titl
     <div className="row spread modal-bar"><h2>{title}</h2><button className="ghost icon" title="Close" onClick={close}><X/></button></div>
     {children}
   </dialog>
+}
+
+// Only the opaque job ID survives a reload. Project data comes from the live snapshot.
+const importKey='orbit.pendingImport'
+function rememberImport(id:string){
+  try{
+    if(id)sessionStorage.setItem(importKey,id)
+    else sessionStorage.removeItem(importKey)
+  }catch{ /* Storage may be unavailable in an embedded browser. */ }
+}
+function RepositoryImport(){
+  const {db,online,send,notify,importOpen,setImportOpen}=useOrbit()
+  const [id,track]=useState(()=>{
+    try{return sessionStorage.getItem(importKey)||''}catch{return ''}
+  })
+  const [submitting,setSubmitting]=useState(false)
+  const [error,setError]=useState('')
+  const [slow,setSlow]=useState(false)
+  const imports=db.imports||[]
+  const job=imports.find(item=>item.id===id)
+  const ready=job?.status==='ready'&&db.boards.some(board=>board.name===job.name)
+  const pending=submitting||!!id
+  useEffect(()=>{
+    if(!id)return
+    const timer=setTimeout(()=>setSlow(true),45000)
+    return ()=>{clearTimeout(timer);setSlow(false)}
+  },[id])
+  useEffect(()=>{
+    if(!id||!online||(!ready&&job?.status!=='failed'))return
+    rememberImport('')
+    track('')
+    if(ready){
+      setImportOpen(false)
+      setError('')
+      send('switch',{name:job.name})
+      notify('Imported '+job.name)
+    }else{
+      const reason=job.error||'Import failed. Check the repository URL and GitHub access on your PC.'
+      setError(reason)
+      if(!importOpen)notify(reason)
+    }
+  },[id,online,ready,job?.status,job?.name,job?.error])
+  async function submit(event:FormEvent<HTMLFormElement>){
+    event.preventDefault()
+    if(pending||!online)return
+    const form=new FormData(event.currentTarget)
+    const url=String(form.get('url')).trim(), name=String(form.get('name')).trim()
+    if(!/^https:\/\/github\.com\/[A-Za-z\d-]{1,39}\/[A-Za-z\d_.-]{1,104}\/?$/.test(url)||/(?:github_pat_|gh[pousr]_)/i.test(url)){
+      setError('Use the HTTPS repository address, such as https://github.com/owner/repo. Remove credentials, query strings and file paths.')
+      return
+    }
+    if(/[\\/:*?"<>|@%=#]|\.$|\b(?:github_pat_|gh[pousr]_|bearer\s|www\.|github\.com\b)/i.test(name)){
+      setError('Use a display name without URLs, paths or credentials.')
+      return
+    }
+    setError('')
+    setSubmitting(true)
+    const result=await send('importGitHub',{url,name})
+    setSubmitting(false)
+    if(!result?.id){
+      setError(result?.error||'Import unconfirmed. Check recent imports and your PC connection before retrying.')
+      return
+    }
+    rememberImport(result.id)
+    track(result.id)
+  }
+  if(!importOpen)return pending?<button className="import-progress" onClick={()=>setImportOpen(true)}>
+    <FolderGit2/>Importing {job?.name||'repository'}…
+  </button>:null
+  return <Modal title="Import from GitHub" id="github-import" close={()=>setImportOpen(false)}>
+    <form className="stack" onSubmit={submit} autoComplete="off">
+      <p>ORBIT clones the repository on your PC. The new project appears automatically in the owner’s Studio dashboard.</p>
+      <label>GitHub repository URL<input type="url" required autoFocus id="github-url" name="url" maxLength={512}
+        disabled={pending} placeholder="https://github.com/owner/repo" spellCheck={false} autoCapitalize="none"/></label>
+      <label>Display name <small>(optional)</small><input id="github-name" name="name" disabled={pending}
+        placeholder="Defaults to repository name" maxLength={80}/></label>
+      <small>Private repositories use Git Credential Manager on your PC. Never paste passwords or tokens here.</small>
+      <div className="import-note"><ShieldCheck/><span>{planningHelp}</span></div>
+      {!online&&<small className="gold" role="status">Waiting for the PC to reconnect…</small>}
+      {pending&&<p role="status" className="green">{submitting?'Requesting import…':job?.status==='cloning'?'Cloning '+job.name+'…':'Waiting for the project to appear…'} You can close this window.</p>}
+      {slow&&!job&&online&&<button type="button" onClick={()=>{rememberImport('');track('')}}>Stop tracking this request</button>}
+      {error&&<p className="red" role="alert">{error}</p>}
+      <button className="primary" type="submit" disabled={pending||!online}><FolderGit2/>Import repository</button>
+    </form>
+    {imports.length>0&&<div className="recent-imports stack"><h3>Recent imports</h3>
+      {imports.slice(0,8).map(item=><div key={item.id}>
+        <div className="row spread"><b>{item.name}</b><small className={item.status==='ready'?'green':item.status==='failed'?'red':'gold'}>{item.status}</small></div>
+        {item.status==='failed'&&item.error&&<small>{item.error}</small>}
+      </div>)}
+    </div>}
+  </Modal>
 }
 
 type EditState={id?:string,parent?:string,profile?:string}
@@ -261,6 +356,7 @@ function Deployment({draft,close}:{draft:DeployState,close:()=>void}){
   const profile=workerProfiles(db).find((p:any)=>p.name===name)
   const [text,setText]=useState('')
   async function run(op:string){
+    if(planningOnly(b))return
     setBusy(true)
     const result=await send(op,{id,profile:name,text})
     setBusy(false)
@@ -282,7 +378,7 @@ function Deployment({draft,close}:{draft:DeployState,close:()=>void}){
       </>}
       <div className="row end">
         {!studio&&<button disabled={!task||!profile||busy} title="Save this profile for the next queue" onClick={()=>run('assign')}>Assign only</button>}
-        <button className="primary" disabled={!task||!profile||busy} onClick={()=>run('deploy')}><Rocket/>Deploy now</button>
+        <button className="primary" disabled={!task||!profile||busy||planningOnly(b)} onClick={()=>run('deploy')}><Rocket/>Deploy now</button>
       </div>
     </div>
   </Modal>
@@ -297,21 +393,22 @@ function Chat(){
   const history=useRef<HTMLDivElement>(null)
   const plan=b.runs.find((r:any)=>r.live && r.role==='Coordinator')
   useEffect(()=>{
-    const el=history.current!
-    el.scrollTop=el.scrollHeight
+    const el=history.current
+    if(el)el.scrollTop=el.scrollHeight
   },[b.chat.length,plan?.id,studio?b.chat.at(-1)?.text:null])
   async function submit(e:FormEvent<HTMLFormElement>){
     e.preventDefault()
-    if(!text.trim() || plan || busy || saving)return
+    if(planningOnly(b)||!text.trim() || plan || busy || saving)return
     if(auto && !confirm('Start the proposed plan automatically in '+b.name+'? '+policy(b)))return
     setBusy(true)
     if(await send('chat',{text,auto}))setText('')
     setBusy(false)
   }
   return <>
-    <CoordinatorSettings locked={busy} onPending={setSaving}/>
+    <CoordinatorSettings locked={busy||planningOnly(b)} onPending={setSaving}/>
     <div ref={history} className="history" role="log" aria-label="Coordinator conversation">
-      {!b.chat.length && <motion.div initial={{opacity:0,y:8}} animate={{opacity:1,y:0}} className="welcome">
+      {planningOnly(b)&&<p className="gold">You can create tasks and review the plan here. Coordinator chat and model changes become available once verification is configured on the PC.</p>}
+      {!planningOnly(b)&&!b.chat.length && <motion.div initial={{opacity:0,y:8}} animate={{opacity:1,y:0}} className="welcome">
         <div className="welcome-icon"><Bot/></div>
         <h2>What should we build?</h2>
         <p>Describe the outcome you want. I’ll break it into tasks, suggest agents and flag what needs to happen first.</p>
@@ -328,13 +425,13 @@ function Chat(){
       {plan && <button className="row gold" onClick={()=>openRun(plan.id)}><Activity/>Coordinator working<ChevronRight/></button>}
     </div>
     <form id="chat" className="stack" onSubmit={submit}>
-      <label className="row"><input type="checkbox" checked={auto} onChange={e=>setAuto(e.target.checked)}/>Start proposed tasks automatically</label>
+      <label className="row"><input type="checkbox" disabled={planningOnly(b)} checked={auto} onChange={e=>setAuto(e.target.checked)}/>Start proposed tasks automatically</label>
       <div className="composer">
         <textarea required id="message" rows={3} placeholder="Give the coordinator a goal…" maxLength={studio?6000:12000}
-          value={text} onChange={e=>setText(e.target.value)} disabled={busy}
+          value={text} onChange={e=>setText(e.target.value)} disabled={busy||planningOnly(b)}
           onKeyDown={e=>{if(e.key==='Enter' && !e.shiftKey && !e.nativeEvent.isComposing){e.preventDefault();e.currentTarget.form?.requestSubmit()}}}/>
         <div className="row spread"><small>{auto?'Auto-start enabled':'Review before running'}</small>
-          <button className="primary icon" title="Send message" disabled={busy||saving||!!plan||!text.trim()}><ArrowUp/></button>
+          <button className="primary icon" title="Send message" disabled={planningOnly(b)||busy||saving||!!plan||!text.trim()}><ArrowUp/></button>
         </div>
       </div>
     </form>
@@ -430,7 +527,7 @@ function Details({task:t,edit,deploy}:{task:any,edit:(draft:EditState)=>void,dep
     <div className="assignment stack">
       <div className="row"><Bot/><b>{t.profile}</b><span className="space"/><small>Priority {t.priority}</small></div>
       <small>{workerLabel(db,t,workerProfiles(db).find((p:any)=>p.name===t.profile))}</small>
-      <button className="primary" onClick={()=>deploy({id:t.id,profile:t.profile})}><Rocket/>Assign or deploy agent</button>
+      <button className="primary" disabled={planningOnly(b)} onClick={()=>deploy({id:t.id,profile:t.profile})}><Rocket/>Assign or deploy agent</button>
     </div>
     {t.scope && <div><h3>File scope</h3><p>{t.scope}</p></div>}
     {runs.filter(r=>r.live&&r.workingFiles?.length).map(r=><div key={r.id}><h3>Changed files · {r.profile}</h3><p className="mono">{r.workingFiles.join('\n')}</p></div>)}
@@ -451,7 +548,7 @@ function Details({task:t,edit,deploy}:{task:any,edit:(draft:EditState)=>void,dep
 }
 
 function Workspace({edit,deploy}:{edit:(s:EditState)=>void,deploy:(d:DeployState)=>void}){
-  const {b,selected,select,setView}=useOrbit()
+  const {b,selected,select,setView,notify}=useOrbit()
   const task=b.tasks.find((t:any)=>t.id===selected)
   const last=useRef<string>(null)
   useEffect(()=>{
@@ -461,6 +558,7 @@ function Workspace({edit,deploy}:{edit:(s:EditState)=>void,deploy:(d:DeployState
     }
   },[task?.id])
   const openChat=()=>{
+    if(planningOnly(b)){setView('settings');return}
     select(null)
     requestAnimationFrame(()=>document.getElementById('message')?.focus())
   }
@@ -468,7 +566,7 @@ function Workspace({edit,deploy}:{edit:(s:EditState)=>void,deploy:(d:DeployState
     <div className="map-column">
       <MapBar/>
       <MissionMap onChat={openChat} onSettings={()=>setView('agents')}
-        onNew={profile=>edit({profile})} onDeploy={(id,profile)=>deploy({id,profile})}/>
+        onNew={profile=>edit({profile})} onDeploy={(id,profile)=>planningOnly(b)?notify(planningHelp):deploy({id,profile})}/>
       <LiveFeed/>
     </div>
     <aside id="inspector">
@@ -490,6 +588,7 @@ function Shell(){
   return <div className="orbit">
     <Topbar onNew={()=>edit({})}/>
     <Rail/>
+    <RepositoryImport/>
     <main key={b.name} className={view==='map'?'workspace':'extras'}>
       {view==='map'?<Workspace edit={edit} deploy={deploy}/>:<Extras/>}
     </main>

@@ -31,6 +31,7 @@ function RunModal({id,close}){
 export function Provider({children}){
  const [db,update]=useState<any>(),[view,setView]=useState('map'),[online,connect]=useState(false)
  const [selected,select]=useState<string>(null),[project,setProject]=useState(studio?new URLSearchParams(location.search).get('board')||'':localStorage.board)
+ const [importOpen,setImportOpen]=useState(false)
  const [waiting,notice]=useState('Connecting to ORBIT…')
  const relay=useRef<ReturnType<typeof watchStudio>>(null)
  const [run,openRun]=useState(''),[toast,setToast]=useState('')
@@ -96,7 +97,11 @@ export function Provider({children}){
    const answer=await res.json()
    if(!res.ok)throw Error(answer.error||'Request failed')
    return answer
-  }catch(e){notify(e.message);return null}
+  }catch(e){
+   if(op==='importGitHub')return {error:e.message}
+   notify(e.message)
+   return null
+  }
  }
  const pending=b?issues(b).length+Number(!!b.budget&&b.used>=b.budget):0
  const prev=useRef<number>(null)
@@ -114,7 +119,7 @@ export function Provider({children}){
    <button onClick={()=>relay.current?.refresh()}>Reconnect</button>
  </div>
  if(!b)return <div style={{margin:60,color:'#9fe9d9'}}>Connecting to ORBIT…</div>
- return <Orbit.Provider value={{db,b,send,view,setView,selected,select,online,notify,openRun,pending}}>
+ return <Orbit.Provider value={{db,b,send,view,setView,selected,select,online,notify,openRun,pending,importOpen,setImportOpen}}>
   {children}
   {run&&(studio?<StudioRun key={run} id={run} close={()=>openRun('')}/>:<RunModal key={run} id={run} close={()=>openRun('')}/>)}
   {toast&&createPortal(<button role="alert" className="toast2" onClick={()=>setToast('')}>{toast}</button>,document.querySelector('dialog[open]')||document.body)}
@@ -146,7 +151,7 @@ export function confirmWorker(previous:string,next:string){
 }
 
 export function useWorkerModel(profile?:any){
- const {db,online,send,notify}=useOrbit()
+ const {db,b,online,send,notify}=useOrbit()
  const [pending,setPending]=useState<{model:string,effort:string}|null>(null)
  const current=profile||db
  const model=pending?.model??current.model??''
@@ -172,7 +177,7 @@ export function useWorkerModel(profile?:any){
   const result=studio?await send('workerModel',{profile:profile?.name||'',...next}):await send('settings',next)
   if(!result)setPending(value=>value===next?null:value)
  }
- return {models,model,effort,levels,change,disabled:!!pending||!online||!models.length}
+ return {models,model,effort,levels,change,disabled:!!pending||!online||!models.length||studio&&b.canRun===false}
 }
 
 function StudioWorker({profile}){
@@ -192,10 +197,16 @@ function StudioWorker({profile}){
  </div>
 }
 
+export const planningHelp='To run agents from Studio, open Settings on your PC, choose Verified automatic under Merge mode, enter a combined test command and save.'
+export function ImportButton(){
+ const {setImportOpen}=useOrbit()
+ return <button type="button" className="import-button" onClick={()=>setImportOpen(true)}><FolderGit2/>Import from GitHub</button>
+}
+
 function StudioInfo({view}){
  const {db,b}=useOrbit()
  const captions={
-  settings:['Settings','Execution policy and project connections are managed on the PC.'],
+  settings:['Settings','Manage execution policy on the PC. Imported projects are visible to the Studio owner.'],
   agents:['Agent profiles','Worker models apply across all projects. Change the coordinator model on the mission map.'],
   memory:['Shared memory','Project notes and saved versions stay on the PC.'],
   review:['Review','Review patches and approve changes on the PC.']
@@ -203,7 +214,9 @@ function StudioInfo({view}){
  const [heading,caption]=captions[view]
  return <><Heading caption={caption}>{heading}</Heading>
   {view==='settings'&&<div className="panel stack"><b>{b.name} · {b.mode} merge</b><p>{modelName(db.model)} · {effortName(db.model,db.effort)} · {b.slots} project slots</p>
-   {b.localSync&&<p>Git {b.localSync.state} · {b.localSync.message}</p>}</div>}
+   {b.localSync&&<p>Git {b.localSync.state} · {b.localSync.message}</p>}
+   {b.canRun===false&&<p className="gold">Planning only. {planningHelp}</p>}
+   <ImportButton/></div>}
   {view==='agents'&&<div className="stack">{db.profiles.filter(a=>a.role!=='Coordinator').map(a=><StudioWorker key={a.name} profile={a}/>)}</div>}
   {view==='review'&&<Attention/>}
  </>
@@ -260,7 +273,7 @@ function Attention(){
  }}><Bell/>{alerts?'Disable':'Enable'} background alerts</button>
  <div className="stack alert-list">
  {b.budget>0&&b.used>=b.budget&&<button onClick={()=>setView('resources')}>Token budget reached. Review usage <ChevronRight/></button>}
- {b.paused&&<button onClick={()=>send('resumeQueue')}>Queue paused · Resume {b.auto.length} waiting tasks</button>}
+ {b.paused&&<button disabled={studio&&b.canRun===false} onClick={()=>send('resumeQueue')}>Queue paused · Resume {b.auto.length} waiting tasks</button>}
  {list.map(r=><div key={r.id} className="panel stack">
   <div className="row spread"><h2>{titleOf(b,r)}</h2><span className="gold">{r.approvals?.length?'Permission requested':r.status}</span></div>
   <p>{friendly(r)} · {stamp(r.finished||r.time)}</p>

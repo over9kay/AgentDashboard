@@ -324,3 +324,12 @@ dialog::backdrop {background:#03060aaa;backdrop-filter:blur(4px)}
 .coord-settings label {font-size:12px;cursor:pointer}
 .coord-settings small {display:block;margin-top:6px}
 @media(max-width:360px){.coord-settings {padding-inline:10px}}
+.import-button {border-color:#2c6259;color:var(--mint);background:#112a27;padding:11px}
+.import-note,.planning-notice {display:flex;align-items:flex-start;gap:8px;font-size:12px;line-height:1.55}
+.import-note {padding:12px;color:#b4dace;background:#132521;border:1px solid #26483e;border-radius:9px}
+.planning-notice {background:#292217;color:var(--gold);padding:9px 16px;border-bottom:1px solid #51432b}
+.import-note svg,.planning-notice svg {margin-top:2px}
+.import-progress {position:fixed;bottom:18px;right:18px;z-index:20;max-width:90vw;white-space:normal;overflow-wrap:anywhere;color:var(--mint);border-color:#2c6259}
+.recent-imports {margin-top:20px;padding-top:16px;border-top:1px solid var(--line);overflow-wrap:anywhere}
+.recent-imports b {min-width:0;font-size:13px}
+#github-import p {font-size:13px}
