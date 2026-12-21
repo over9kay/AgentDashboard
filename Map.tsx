@@ -11,7 +11,7 @@ import {useAppearanceSettings} from './Appearance'
 import VisualizerDock from './VisualizerDock'
 import VisualizerCharts from './VisualizerCharts'
 import NodeActivity from './NodeActivity'
-import {activityIndex,liveClock,summarizeActivity} from './node-activity'
+import {ACTIVE_MS,activityIndex,liveClock,summarizeActivity} from './node-activity'
 
 import {
   Activity as ActivityIcon, Archive, ArrowLeft, ArrowRight, ArrowUpRight, Bot, Boxes, ChartNoAxesColumn, CheckCheck, ChevronDown,
@@ -404,6 +404,8 @@ function Canvas({onChat,onNew,onDeploy,onSettings,onAction}:Controller) {
   const [clipboard,setClipboard]=useState<string[]>([])
   const [menu,setMenu]=useState<Menu|null>(null)
   const [visualizer,setVisualizer]=useState<VisualizerRequest|null>(null)
+  // Bumped once when a travelling edge light may have gone quiet without a board update.
+  const [,recheck]=useState(0)
   // The dock lives outside the transformed graph. Charts get the same board as
   // the map (sanitized on Studio Remote) and the effective motion preference.
   const renderChart=useCallback((view:View,ids:string[])=>
@@ -445,8 +447,12 @@ function Canvas({onChat,onNew,onDeploy,onSettings,onAction}:Controller) {
   const edges:Edge[]=[]
   // Shared, cached per board update. Only live targets are summarized.
   const activity=activityIndex(b)
-  const clock=liveClock(Date.now())
+  const now=Date.now()
+  const clock=liveClock(now)
   const quiet=new Set<string>()
+  // Earliest local time at which a moving edge can turn still. Event times are
+  // fixed per board update, so this value is stable across unrelated renders.
+  let wake=Infinity
   function connect(source:string,target:Item,relation?:Relation){
     const hierarchy=relation==='parent'
     const live=!!target.data.live?.length
@@ -478,7 +484,26 @@ function Canvas({onChat,onNew,onDeploy,onSettings,onAction}:Controller) {
     const live=b.runs.filter((r:any)=>r.live && r.task===id)
     const description=label(task)
     // Observed silence of at least 15 seconds stills the thread's light.
-    if(live.length&&summarizeActivity(activity,task,description,clock).state==='quiet')quiet.add(id)
+    if(live.length){
+      const summary=summarizeActivity(activity,task,description,clock)
+      if(summary.state==='quiet')quiet.add(id)
+      else if(!reducedMotion){
+        // The light still travels. Find when the shared summary must call it
+        // quiet: ACTIVE_MS after its last observed event, or, for silence not
+        // yet proven, once the unchanged feed spans ACTIVE_MS. The window end is
+        // never before now plus host skew, so waking at that moment is enough.
+        let deadline=NaN
+        if(summary.state==='active'){
+          const times=activity.tracks.get(id)?.times||[]
+          let last=0
+          for(let j=times.length-1;j>=0;j--)if(times[j]<=summary.end){last=times[j];break}
+          if(last>0)deadline=last+ACTIVE_MS
+        }else if(summary.state==='unavailable'&&activity.valid&&activity.oldest>0)deadline=activity.oldest+ACTIVE_MS
+        const at=deadline-activity.skew
+        // Past deadlines cannot change the state any more; skipping them prevents a render loop.
+        if(at>now&&at<wake)wake=at
+      }
+    }
     const item:Item={id,type:'step',position:{x:395,y:62+(i-(visible.length-1)/2)*(card.height+32)},
       selected:selection.includes(id),
       data:{title,task,live,index:tasks.indexOf(task)+1,description,chosen:selected===id,pinned:pinned(id),
@@ -496,6 +521,13 @@ function Canvas({onChat,onNew,onDeploy,onSettings,onAction}:Controller) {
     if(!shown.has(parent) && !deps.length)connect(hub,item)
   })
   const {positions,drag,move,all,actions,viewport}=useMapLayout(nodes,edges,tasks)
+  // A single timer while some live edge still moves. Board updates recompute
+  // the deadline and replace it; unmounting or reduced motion cancels it.
+  useEffect(()=>{
+    if(!Number.isFinite(wake))return
+    const timer=setTimeout(()=>recheck(n=>n+1),Math.max(0,wake-Date.now())+25)
+    return ()=>clearTimeout(timer)
+  },[wake])
   useEffect(()=>{
     const observer=new ResizeObserver(([entry])=>{
       const {width,height}=entry.contentRect
