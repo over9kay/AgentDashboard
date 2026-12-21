@@ -1,0 +1,131 @@
+import assert from 'node:assert/strict'
+import {EventEmitter} from 'node:events'
+import {PassThrough} from 'node:stream'
+import test from 'node:test'
+import {setImmediate} from 'node:timers/promises'
+import {runAgent, type RuntimeEvent, type RuntimeOptions} from './runtime.ts'
+
+// Simulate the two line protocols without launching processes or spending quota.
+function fixture(settings: Partial<RuntimeOptions> = {}, badInit = false) {
+  const events: RuntimeEvent[] = [], launches: string[][] = [], requests: any[] = []
+  const opts: RuntimeOptions = {cwd:process.cwd(), model:'test-model', prompt:'test', write:true,
+    backend:'auto', effort:'low', onEvent:e => events.push(e), ...settings}
+  let push: (packet: unknown) => void, end: () => void
+  const agent = runAgent(opts, (_cwd, args) => {
+    launches.push(args)
+    const stdin = new PassThrough(), stdout = new PassThrough(), stderr = new PassThrough()
+    const child = Object.assign(new EventEmitter(), {stdin, stdout, stderr})
+    push = packet => stdout.write(JSON.stringify(packet) + '\n')
+    end = () => { stdout.end(); child.emit('exit', 0); child.emit('close', 0) }
+    if (args[0] === 'exec') return child as any
+    stdin.on('finish', end)
+    stdin.on('data', data => {
+      const request = JSON.parse(String(data))
+      const {id, method, params} = request
+      requests.push(request)
+      switch (method) {
+        case 'initialize': return push(badInit ? {id, error:{message:'unavailable'}} : {id, result:{}})
+        case 'account/rateLimits/read': return push({id, result:{rateLimits:{primary:{usedPercent:20,windowDurationMins:300}}}})
+        case 'thread/resume': case 'thread/start':
+          if (opts.threadId) push({method:'thread/tokenUsage/updated', params:{threadId:'thread', turnId:'old',
+            tokenUsage:{total:{totalTokens:100}, last:{totalTokens:30}}}})
+          return push({id, result:{...params, thread:{id:'thread'}, sandbox:opts.write ?
+            {type:'workspaceWrite', networkAccess:false, writableRoots:[], excludeTmpdirEnvVar:true, excludeSlashTmp:true} :
+            {type:'readOnly', networkAccess:false}}})
+        case 'turn/start': return push({id, result:{turn:{id:'turn'}}})
+        case 'turn/steer': return push({id, result:{}})
+        case 'turn/interrupt':
+          push({id, result:{}})
+          push({method:'turn/completed', params:{threadId:'thread', turn:{id:'turn', status:'interrupted'}}})
+      }
+    })
+    return child as any
+  })
+  const notify = (method: string, values: object = {}, id?: string | number) =>
+    push({method, id, params:{threadId:'thread', turnId:'turn', ...values}})
+  const done = () => notify('turn/completed', {turn:{id:'turn', status:'completed'}})
+  return {agent, requests, events, launches, notify, done, push:(p:unknown) => push(p), end:() => end()}
+}
+
+test('resume preserves role policy, streams scoped events and counts only this turn', async () => {
+  const {agent, requests, events, notify, done} = fixture({threadId:'thread', write:false})
+  await setImmediate()
+  const resume = requests.find(r => r.method === 'thread/resume').params
+  assert.equal(resume.sandbox, 'read-only')
+  assert.equal(resume.approvalPolicy, 'never')
+  const turn = requests.find(r => r.method === 'turn/start').params
+  assert.equal(turn.model, 'test-model')
+  assert.equal(turn.effort, 'low')
+  assert.deepEqual(turn.sandboxPolicy, {type:'readOnly', networkAccess:false})
+  await agent.steer('check again')
+  assert.equal(requests.at(-1).params.expectedTurnId, 'turn')
+  notify('item/agentMessage/delta', {itemId:'m', delta:'reply'})
+  notify('item/completed', {item:{type:'reasoning', text:'hidden'}})
+  notify('item/completed', {item:{type:'agentMessage', id:'m', phase:'final_answer', text:'reply'}})
+  notify('item/completed', {threadId:'another', item:{type:'agentMessage', text:'wrong thread'}})
+  notify('thread/tokenUsage/updated', {tokenUsage:{total:{totalTokens:155}, last:{totalTokens:20}}})
+  notify('turn/diff/updated', {diff:'patch'})
+  notify('turn/plan/updated', {plan:[{status:'completed',step:'step'}]})
+  notify('item/commandExecution/requestApproval', {command:'blocked'}, 'read')
+  done()
+  assert.deepEqual(await agent.result, {threadId:'thread', tokens:55, text:'reply', backend:'app-server'})
+  assert(events.some(e => e.type === 'limits' && e.text === '5h 20% used'))
+  assert(events.some(e => e.type === 'plan' && e.data.plan.length === 1))
+  assert(events.some(e => e.type === 'diff' && e.text === 'patch'))
+  assert(events.some(e => e.type === 'delta' && e.text === 'reply'))
+  assert(!events.some(e => e.type === 'approval' || e.text === 'hidden'))
+  assert.deepEqual(requests.at(-1), {id:'read',result:{decision:'decline'}})
+})
+
+test('only explicit one-time approvals pass, unanswered requests expire, stop interrupts', async t => {
+  t.mock.timers.enable({apis:['setTimeout']})
+  const {agent, requests, events, notify} = fixture()
+  await setImmediate()
+  notify('item/commandExecution/requestApproval', {command:'example'}, 1)
+  assert(events.some(e => e.type === 'approval' && e.data.id === '1' && e.text.includes('example')))
+  await agent.approve('1', true)
+  assert.deepEqual(requests.at(-1), {id:1, result:{decision:'accept'}})
+  await assert.rejects(agent.approve('1', true))
+  notify('item/permissions/requestApproval', {permissions:{network:{enabled:true}}}, 2)
+  assert.deepEqual(requests.at(-1).result.permissions, {})
+  notify('item/fileChange/requestApproval', {grantRoot:'other'}, 3)
+  assert.deepEqual(requests.at(-1).result, {decision:'decline'})
+  notify('item/commandExecution/requestApproval', {command:'other example'}, 4)
+  t.mock.timers.tick(5 * 60_000)
+  assert.deepEqual(requests.at(-1), {id:4, result:{decision:'decline'}})
+  assert.equal(events.filter(e => e.type === 'resolved').length, 2)
+  agent.stop()
+  await assert.rejects(agent.result, /Stopped by user/)
+  assert.equal(requests.at(-1).method, 'turn/interrupt')
+})
+
+test('startup failure can fall back to sandboxed CLI, preserving thread and result', async () => {
+  const {agent, launches, push, end} = fixture({threadId:'thread',previousTokens:10}, true)
+  await setImmediate()
+  assert.equal(launches[1][0], 'exec')
+  assert(launches[1].includes('workspace-write'))
+  assert.deepEqual(launches[1].slice(-3), ['resume','thread','-'])
+  assert(!launches[1].includes('--no-subagents'))
+  await assert.rejects(agent.steer('test'), /requires the app server/)
+  push({type:'thread.started', thread_id:'thread'})
+  push({type:'item.completed', item:{type:'agent_message', text:'ok'}})
+  push({type:'turn.completed', usage:{input_tokens:10,output_tokens:4}})
+  end()
+  assert.deepEqual(await agent.result, {threadId:'thread',tokens:4,text:'ok',backend:'cli'})
+})
+
+test('a disconnect after starting a turn never replays work through the CLI', async () => {
+  const {agent, launches, end} = fixture()
+  await setImmediate()
+  end()
+  await assert.rejects(agent.result, /disconnected/)
+  assert.equal(launches.length, 1)
+})
+
+test('an unfinished commentary message cannot pass as a final answer', async () => {
+  const {agent, notify, done} = fixture()
+  await setImmediate()
+  notify('item/completed', {item:{type:'agentMessage',phase:'commentary',text:'working'}})
+  done()
+  await assert.rejects(agent.result, /no final answer/)
+})

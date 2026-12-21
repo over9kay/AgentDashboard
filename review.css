@@ -1,0 +1,129 @@
+.review-page.stack {
+  max-width:1180px; margin:auto; padding:clamp(18px,3vw,42px); gap:22px;
+}
+.review-page.views .heading {margin:0}
+.rv-wrap {flex-wrap:wrap}
+.rv-filters.row,.rv-tabs.row {gap:3px;overflow-x:auto;max-width:100%}
+.rv-filters button,.rv-tabs button {
+  background:transparent;border-color:transparent;color:var(--dim);padding:7px 10px
+}
+.rv-filters button[aria-pressed=true] {
+  border-color:var(--line);background:var(--surface);color:var(--text)
+}
+.rv-filters small {font:12px var(--mono);color:var(--dim)}
+.rv-search {position:relative;max-width:100%}
+.rv-search input {padding-left:34px}
+.rv-search svg {position:absolute;left:11px;color:var(--dim)}
+.rv-list {
+  border:1px solid var(--line);border-radius:13px;
+  overflow:hidden;background:var(--panel)
+}
+button.rv-record {
+  width:100%;display:grid;grid-template-columns:24px minmax(0,1fr) minmax(80px,18%) 155px 16px;
+  gap:15px;text-align:left;background:transparent;
+  padding:15px 20px; border:0;border-radius:0
+}
+button.rv-record+button.rv-record {border-top:1px solid var(--line)}
+.rv-record>svg:last-child {color:var(--dim)}
+.rv-record:focus-visible {outline-offset:-3px}
+.rv-text {display:grid;gap:4px;min-width:0}
+.rv-text>*,.rv-record .rv-state {overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+.rv-text strong {font-weight:600;font-size:14px}
+.rv-ident {font:13px/1.5 var(--mono)}
+.rv-state {font-size:13px;font-weight:550;min-width:0;overflow-wrap:anywhere}
+.rv-record .rv-state {text-align:right}
+.rv-empty.stack {align-items:center;text-align:center;padding:clamp(26px,8vh,80px) 25px}
+.rv-empty>svg.lucide {width:34px;height:34px;color:var(--mint);margin-bottom:6px}
+.rv-empty button {margin-top:5px}
+
+dialog.review-dialog {
+  width:min(940px,94vw);max-width:94vw;max-height:92dvh;
+  padding:0;background:var(--panel);overflow:hidden
+}
+.rv-detail {
+  max-height:91dvh;height:min(810px,91dvh);min-width:0;
+  display:flex;flex-direction:column;overflow:auto
+}
+.rv-detail>header {padding:15px 24px 12px;gap:6px}
+.rv-detail h2 {font-size:20px;overflow:auto;max-height:68px;overflow-wrap:anywhere}
+.rv-meta {gap:9px;color:var(--dim);font-size:12px}
+.rv-meta span {padding-left:10px;border-left:1px solid var(--line);overflow-wrap:anywhere}
+.rv-meta button {margin-left:auto;padding:2px 6px}
+.rv-tabs.row {padding:0 18px;border-bottom:1px solid var(--line);flex:none}
+.rv-tabs button {border-radius:0;padding:10px 12px;border-bottom:2px solid transparent}
+.rv-tabs button[aria-pressed=true] {border-bottom-color:var(--mint);color:var(--mint)}
+.rv-content.stack {flex:1;min-height:145px;overflow:auto;overscroll-behavior:contain;padding:18px 24px 24px}
+.rv-content>* {flex-shrink:0}
+.rv-detail>footer {padding:14px 24px;border-top:1px solid var(--line);background:var(--panel)}
+.rv-detail textarea {flex:1;max-height:140px;font-size:13px}
+.rv-anchor {
+  background:var(--surface);border-left:3px solid var(--blue);
+  padding:5px 8px;max-height:78px;overflow:auto;overflow-wrap:anywhere;justify-content:space-between
+}
+.rv-anchor code {font:12px/1.5 var(--mono)}
+.rv-warning {
+  padding:9px 13px;background:#ffb9490e;border-left:3px solid var(--gold);
+  color:var(--gold);font-size:13px
+}
+.rv-detail pre,.rv-content summary {margin:0;white-space:pre-wrap;overflow-wrap:anywhere}
+.rv-detail pre {
+  padding:13px 15px;border-radius:8px;
+  background:var(--bg);color:#c6d4df;font:13px/1.6 var(--mono)
+}
+.rv-content summary {cursor:pointer;color:var(--blue)}
+.rv-content details[open] summary {margin-bottom:10px}
+.rv-overview.stack,.rv-checks.stack {gap:18px}
+.rv-overview section.stack {gap:7px}
+.rv-overview p.row {align-items:baseline}
+.rv-overview p.row>svg {align-self:flex-start;margin-top:3px}
+.rv-info {margin:0;font:12px/1.5 var(--mono);border-top:1px solid var(--line)}
+.rv-info>div {
+  display:grid;grid-template-columns:min(36%,145px) 1fr;gap:6px;
+  align-items:baseline;border-bottom:1px solid var(--line);padding:7px 2px
+}
+.rv-info dt,.rv-trace time {color:var(--dim)}
+.rv-info dd {margin:0;overflow-wrap:anywhere}
+.rv-info dd button {width:25px;height:22px;margin-left:4px;vertical-align:middle}
+.rv-trace pre {margin-top:6px}
+.rv-trace strong {overflow-wrap:anywhere}
+.rv-trace time {flex:none}
+
+.rv-patch select {flex:1;min-width:min(100%,165px);font:13px var(--mono)}
+.rv-code {overflow:auto;border:1px solid var(--line);border-radius:8px;background:var(--bg);tab-size:4}
+.rv-line {
+  display:flex;min-width:100%;width:max-content;white-space:pre;
+  font:12.5px/22px var(--mono);color:#c5d2dd
+}
+.rv-line code {display:block;font:inherit;padding:0 13px}
+.rv-line.rv-plus {background:#0e372b}
+.rv-line.rv-minus {background:#391e2a}
+.rv-plus {color:#8bf2c9}
+.rv-minus {color:#ffacb7}
+.rv-line.rv-header {background:#192941;color:var(--blue)}
+.rv-line.rv-meta {color:var(--dim);gap:0}
+.rv-line .rv-gutter {
+  position:sticky;left:0;display:grid;grid-template-columns:42px 42px;gap:1px;
+  font:12px/22px var(--mono);color:var(--dim);padding:0 7px 0 0;
+  background:#10171e;text-align:right;border:0;border-right:1px solid var(--line);
+  cursor:default;user-select:none;border-radius:0
+}
+.rv-line button.rv-gutter {cursor:pointer}
+.rv-line button.rv-gutter:hover {background:#275349;color:var(--mint)}
+.rv-line button.rv-gutter:focus-visible {outline-offset:-2px}
+.rv-line .rv-gutter span {padding:0;border:0}
+@media(max-width:700px){
+  button.rv-record {grid-template-columns:20px minmax(0,1fr) 16px;gap:5px 10px;padding:12px}
+  .rv-record .rv-ident {display:none}
+  .rv-record .rv-state {grid-row:2;grid-column:2;text-align:left}
+  .rv-record>svg:last-child {grid-column:3;grid-row:1}
+  .rv-filters button,.rv-tabs button {font-size:12px;padding:8px 7px;gap:3px}
+  .rv-tabs button svg {display:none}
+  .rv-tabs.row {padding:0 7px}
+  .rv-detail>header,.rv-content.stack,.rv-detail>footer {padding:12px}
+  .rv-detail>footer button {font-size:12px;padding:7px 9px}
+  .rv-detail h2 {font-size:17px}
+  .rv-line .rv-gutter {grid-template-columns:32px 32px}
+  .rv-line {font-size:12px}
+  .rv-search,.rv-search input {width:100%}
+  .rv-info>div {grid-template-columns:1fr}
+}

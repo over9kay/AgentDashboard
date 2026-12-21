@@ -1,23 +1,56 @@
-# Orbit
+# ORBIT 2.0
 
-Start with Start Dashboard.cmd on Windows x64. Dependencies are Node.js, Git, an authenticated Codex installation and npm ci. The UI listens at http://127.0.0.1:4782/ on loopback. Keep the service on a trusted local machine.
+A local Windows dashboard for supervising parallel Codex agents. Open [ORBIT](http://127.0.0.1:4782/) or double-click **Start Dashboard.cmd**. On a fresh checkout use Windows x64, Node 26, Git with a configured commit identity, a signed-in Codex installation and Microsoft Edge for tests. Run `npm ci`, `npm run build` and `npm start`. The app uses the Codex account on this computer. Real agent runs consume account quota.
 
-## Builders
+## Start a mission
 
-Start from a clean Git branch with a commit. Run in order for dependent steps or Run parallel for independent tasks. Four total slots include coordinator and readers. A builder sees committed files only. Generated assets, secrets and node_modules are not copied. Use a single builder per task. Pausing stops new assignments, while active work continues.
+1. Select the project. **Settings** adds an existing local repository or initializes a folder with an empty commit. Review and commit the files you want to share with agents before starting. ORBIT requires a clean branch. Untracked files, ignored dependencies and uncommitted changes do not appear in a new worktree.
+2. **Memory** stores project conventions, design decisions and known issues. Every agent receives those notes. Keep private credentials out of instructions and project files. Use **Agents** to add profiles and configure roles, instructions, effort overrides, maximum runtime and file scope.
+3. Choose the default model and effort in the header. Astra Lite is GPT-6.3 Astra with low effort. Profile overrides take precedence. Existing runs keep their model on resume.
+4. Tell the coordinator what to build. It can answer questions or propose up to 24 new steps. **Start proposed tasks automatically** explicitly authorizes scheduling the resulting plan. Leave it off to inspect first. **Run parallel** schedules independent steps from the plan. **Run in order** starts one worker at a time. Both respect prerequisites and prioritize higher priority numbers. Drag cards on **Tasks** to order equal priorities.
+5. Pan, zoom, filter and fold the **Mission map**. Select a step to edit prerequisites, inspect its criteria or create a subtask. Parent links group steps. A dependency controls when a step can run. Drag a worker profile from the map onto a step to assign or deploy it. A task allows one builder at a time and additional read-only agents. Use child tasks for separate writing assignments.
+6. Select a live run to see its plan, diff and activity, steer the agent or stop the run. Open **Attention** for decisions, blocked work and time-limited permission requests. Approval can allow a one-time exception to the worker sandbox. Review the command first. Background alerts are opt-in and require browser permission and an open page.
+7. **Review** shows patches, changed lines, test results, reviewer reports and rollback controls. Click a diff line to attach a comment to guidance for an active or resumable worker. A rollback creates a new, unmerged revert for inspection. It never resets the target branch. **Timeline** replays recorded task snapshots without modifying files. **Resources** shows reported tokens, rate limits when available, slots, host CPU and RAM. Token limits stop new work when reported usage reaches the threshold. In-flight work may exceed it.
 
-Successful builder edits are committed locally and merged into the starting branch after whitespace and Git conflict checks. No remote push occurs. These checks do not prove application compatibility. Check the combined project after parallel runs. Restart Orbit after changing server code.
+## Integration policies
 
-A blocked, failed or conflicting run retains its branch and worktree. Open its report for the path. Inspect with git worktree list, git status in the worktree and git log --all --oneline. Review any uncommitted changes there before manual integration. Do not remove a worktree containing unreviewed changes. A failed queue stops scheduling further steps. Other active runs may still merge.
+| Mode | Behavior |
+|---|---|
+| Manual | Inspect the candidate, then approve or decline. A configured check runs on approval. If the branch or candidate changed, review the new candidate again. |
+| Verified automatic | Run the configured test command on the combined revision and require a separate read-only reviewer to approve it. A failed gate retains the work. |
+| Direct automatic | Merge after Git checks only. Select this only if you accept skipping the project check and independent review. |
 
-## Windows CLI
+Existing 1.x boards keep direct merging. New projects start in manual mode. For projects with reliable checks, select **Verified automatic** and configure the check in **Settings**. Use trusted noninteractive Windows commands that work inside the sandbox. The setup command runs on new builder workspaces and verification candidates. Checks have a ten-minute timeout. Do not configure foreground games or tests that interact with your desktop. Worktrees isolate edits but do not prevent semantic conflicts. Verify application behavior after integration.
 
-Orbit starts the project-local npm Codex CLI. Its child environment omits the desktop app’s two MSIX registration flags, `CODEX_WINDOWS_REGISTERED_CORE` and `CODEX_WINDOWS_SANDBOX_PACKAGE_FAMILY`. This lets the CLI use its own Windows sandbox when Orbit starts from a desktop Codex session. The parent environment stays unchanged. Builders run with `workspace-write` in their worktree. Other roles use `read-only`.
+The scheduler observes per-project and global slot limits. A verification reviewer uses the waiting builder's slot. Declared path overlaps delay new builders. Optional profile restrictions check exact relative files or folder prefixes at merge time. They protect the target branch, not the contents of the isolated worktree. Settings and paths chosen by the operator are trusted.
 
-## Tests
+## Recovery
 
-- `node sandbox-test.mjs` checks that the standalone Windows sandbox permits a workspace edit and rejects both a sibling edit and a read-only edit in a disposable directory.
-- `node integration.mjs --git-only` exercises isolated edits, two merges and a conflict.
-- `node integration.mjs` uses headless Microsoft Edge to create two tasks in an isolated dashboard and click **Run parallel**. This starts two real Astra Lite builders and consumes account quota. Each waits 15 seconds after saving so the test can observe both edits before the first merge. It checks final file contents, merge parents, task completion, cleanup and conflict handling. Screenshots are saved locally as `.state-parallel.png` and `.state-merged.png`.
+- **Pause queue** keeps waiting assignments. Active runs continue and can still merge. **Stop run** interrupts one active run. A restart marks interrupted runs for inspection and pauses their queues. Check retained worktrees and any surviving processes before resuming.
+- Retryable connection failures and verified test or review failures use bounded retries. The builder receives the diagnostics. Disable automatic repair or set retries to zero for manual intervention. Git conflicts stay on their branches. Open the run for its path, inspect the files and provide guidance or resolve manually. Do not delete unreviewed worktrees.
+- Worktrees are normally under `%LOCALAPPDATA%\Orbit\worktrees`. Use `git worktree list` in the project for inspection. A successful integration removes the worker tree and local worker branch. Unusual cleanup failures appear in the report.
+- SQLite data stays beside the server in `.state-orbit.sqlite`. The first run imports the previous `.state.json` without modifying it. One writer owns this state at a time. Stop the service before copying the database and associated WAL files for backup. Activity, command output and agent conversations can contain project details. Keep this folder private.
+- The standalone npm Codex child omits the desktop app's MSIX registration flags `CODEX_WINDOWS_REGISTERED_CORE` and `CODEX_WINDOWS_SANDBOX_PACKAGE_FAMILY` for Windows sandbox compatibility. No parent settings change. The App Server uses persistent threads. CLI fallback is limited to startup failures before a turn starts. Live steering and interactive approvals require App Server.
 
-The integration tests use a temporary Git repository, port 14782 and local worktrees under LocalAppData/Orbit/worktrees. Test repositories remain in the temporary directory for inspection.
+## Optional integrations
+
+**GitHub** detects a GitHub origin locally. With a signed-in GitHub CLI, **Sync pull requests** reads open PRs, CI checks and review status on request. ORBIT never pushes to a remote.
+
+**Remote control** uses an existing authenticated SSH connection. ORBIT listens on 127.0.0.1 and trusts local users. Never publish its port directly. From a trusted second computer with Node, OpenSSH and a copy of `remote.mjs`, run `node remote.mjs user@your-orbit-host` and open [the forwarded dashboard](http://127.0.0.1:4782/). Use the same port locally. Confirm host identity with your SSH configuration. Close the tunnel with Ctrl+C. This does not enable an SSH server or change firewall settings.
+
+## Verification
+
+Run the build first. Tests use disposable repositories and do not require your project files.
+
+| Command | Coverage |
+|---|---|
+| `npm run check` | TypeScript |
+| `npm test` | Git, scheduling, recovery, scope limits, runtime protocol, GitHub fixtures, SQLite, remote command construction |
+| `node sandbox-test.mjs` | Windows workspace and read-only isolation |
+| `npm run test:ui` | Headless Edge against a temporary Orbit server, no agent turns |
+| `node integration.mjs --git-only` | Two Git integrations and conflict isolation |
+| `npm run test:live` | Two live Astra Lite builders from the dashboard, simultaneous edits, automatic merges and conflict handling |
+| `npm run test:workflow` | Real coordinator, builder, test command, independent reviewer and manually approved rollback |
+| `node runtime-live.ts` or `node runtime-live.ts --cli` | Real sandboxed runtime probes including session resume |
+
+The last three rows use account quota. Browser tests use loopback ports 14782 and 15782. Test repositories remain in the temporary directory for inspection. Run `npm run build` after frontend changes and restart the Node service after backend changes.

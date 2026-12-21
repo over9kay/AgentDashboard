@@ -1,0 +1,364 @@
+import {useEffect, useMemo, useRef, useState} from 'react'
+import {
+  Activity, ArrowRight, Check, ChevronRight, Circle, CircleCheck, CircleDashed, Clock3, Copy,
+  FileDiff, FileText, GitBranch, GitCommitHorizontal, GitMerge, ListChecks, MessageSquarePlus,
+  RefreshCw, RotateCcw, Search, Send, ShieldCheck, Square, Terminal, X
+} from 'lucide-react'
+import {useOrbit} from './client'
+import './review.css'
+
+const needsReview = (r:any) => ['Awaiting approval','Needs review'].includes(r.status)
+const short = (sha?:string) => sha?.slice(0,10)
+const titleOf = (b:any,r:any) => b.tasks.find((t:any)=>t.id===r.task)?.title || (r.role==='Coordinator'?'Project plan':r.profile || r.role)
+const tone = (s:string) => ['Succeeded','passed','Merged'].includes(s)?'mint':
+  ['Failed','failed','Blocked','Needs review'].includes(s)?'red':
+  ['Awaiting approval','Interrupted','running'].includes(s)?'gold':s==='Running'?'blue':'dim'
+const time = (at:number) => new Date(at).toLocaleString(undefined,{month:'short',day:'numeric',hour:'2-digit',minute:'2-digit'})
+
+function State({run:r}:{run:any}){
+  const status = r.merge?'Merged':r.status
+  return <span className="rv-state" style={{color:'var(--'+tone(status)+')'}}>{r.live && r.phase || status}</span>
+}
+
+export function Review(){
+  const {b,openRun,setView}=useOrbit()
+  const [filter,setFilter]=useState('All')
+  const [query,setQuery]=useState('')
+  const runs=b.runs.filter((r:any)=>r.role==='Builder')
+  const groups={
+    'All':runs,
+    'Needs review':runs.filter(needsReview),
+    'Running':runs.filter((r:any)=>r.live),
+    'Merged':runs.filter((r:any)=>r.merge),
+  }
+  const visible=groups[filter].filter((r:any)=>[titleOf(b,r),r.profile,r.branch,r.files,r.merge,r.target].join(' ').toLowerCase().includes(query.trim().toLowerCase()))
+  return <section className="review-page stack views">
+    <div className="row spread rv-wrap">
+      <div className="heading"><span className="eyebrow">{b.name} / ORBIT 2.0</span><h1>Review</h1><p>Inspect builder changes, verify checks and manage local merges.</p></div>
+      <button onClick={()=>setView('settings')}><ShieldCheck/>Merge settings</button>
+    </div>
+    <div className="row spread rv-wrap">
+      <div className="rv-filters row">{Object.entries(groups).map(([name,list])=>
+        <button key={name} aria-pressed={name===filter} onClick={()=>setFilter(name)}>{name}<small>{list.length}</small></button>)}</div>
+      <label className="row rv-search"><Search/><input type="search" aria-label="Search reviews" placeholder="Task, file or commit" value={query} onChange={e=>setQuery(e.target.value)}/></label>
+    </div>
+    <div className="rv-list">
+      {visible.map((r:any)=>{
+        const Icon=r.merge?GitMerge:r.live?Activity:FileDiff
+        const files=r.files?.split('\n').length||0
+        return <button className="rv-record" key={r.id} onClick={()=>openRun(r.id)}>
+          <Icon style={{color:'var(--'+tone(r.status)+')'}}/>
+          <span className="rv-text"><strong>{titleOf(b,r)}</strong>
+            <small>{r.profile || r.role} · {time(r.time)}{files?' · '+files+' file'+(files>1?'s':''):''}</small>
+          </span>
+          <span className="rv-text rv-ident"><code>{r.target || 'Worktree'}</code>
+            <small>{short(r.merge || r.candidate || r.commit) || r.mode}</small>
+          </span>
+          <State run={r}/><ChevronRight/>
+        </button>
+      })}
+      {!visible.length && <div className="rv-empty stack">
+        <GitBranch/><h2>{runs.length?'No matching reviews':'No builder runs yet'}</h2>
+        <p className="muted">{runs.length?'Try a different search or filter.':'Builder runs will appear here as soon as they start.'}</p>
+        <button onClick={()=>{if(runs.length){setFilter('All');setQuery('')}else setView('map')}}>{runs.length?'Clear filters':'Open mission map'}<ArrowRight/></button>
+      </div>}
+    </div>
+  </section>
+}
+
+type Row = {text:string,kind:string,old?:number,next?:number,path?:string}
+type FilePatch = {path:string,rows:Row[],add:number,remove:number}
+
+// Git hunk ranges track two independent counters. A deletion belongs to the old
+// path and old line, including in renames and complete file deletions.
+function parsePatch(patch:string):FilePatch[]{
+  const files:FilePatch[]=[]
+  let old=0,next=0,inHunk=false,before='',after=''
+  for(const text of patch.replace(/\n$/,'').split('\n')){
+    if(!files.length || text.startsWith('diff --git ')){
+      inHunk=false
+      before=after=''
+      files.push({path:text.replace(/^diff --git a\/.* b\//,''),rows:[],add:0,remove:0})
+    }
+    const file=files.at(-1)!
+    const range=/^@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@/.exec(text)
+    if(range){
+      old=Number(range[1]);next=Number(range[2]);inHunk=true
+      file.rows.push({text,kind:'header'})
+    }else if(!inHunk){
+      if(text.startsWith('--- '))before=text.slice(4).replace(/^a\//,'').trimEnd()
+      if(text.startsWith('+++ ')){
+        after=text.slice(4).replace(/^b\//,'').trimEnd()
+        file.path=after==='/dev/null'?before:after
+      }
+      file.rows.push({text,kind:'meta'})
+    }else if(text.startsWith('+')){
+      file.add++
+      file.rows.push({text,kind:'plus',path:after,next:next++})
+    }else if(text.startsWith('-')){
+      file.remove++
+      file.rows.push({text,kind:'minus',path:before,old:old++})
+    }else if(text.startsWith(' ')){
+      file.rows.push({text,kind:'context',path:after,old:old++,next:next++})
+    }else file.rows.push({text,kind:'meta'})
+  }
+  return files
+}
+
+function Patch({patch,loading,refresh,comment}:{patch:string,loading:boolean,refresh:()=>void,comment?:(row:Row)=>void}){
+  const files=useMemo(()=>patch?parsePatch(patch):[],[patch])
+  const [selection,setSelection]=useState('')
+  const [limit,setLimit]=useState(600)
+  const index=Math.max(0,files.findIndex(f=>f.path===selection))
+  const file=files[index]
+  return <div className="rv-patch stack">
+    <div className="row rv-wrap">
+      {file && <>
+        <select aria-label="File to review" value={index} onChange={e=>{setSelection(files[Number(e.target.value)].path);setLimit(600)}}>
+          {files.map((f,i)=><option key={i} value={i}>{i+1} / {files.length} · {f.path}</option>)}
+        </select>
+        <code className="rv-plus">+{file.add}</code><code className="rv-minus">−{file.remove}</code>
+      </>}
+      <button className="ghost" disabled={loading} onClick={refresh}><RefreshCw/>{loading?'Loading':'Reload diff'}</button>
+    </div>
+    {!file && !loading && <p className="muted">No file changes to display.</p>}
+    {patch.includes('[Diff truncated.') && <p className="rv-warning">Partial preview. Inspect the remaining changes in Git before approval.</p>}
+    {file && <>
+      {comment && <small className="row muted"><MessageSquarePlus/>Select a line number to attach it to your message.</small>}
+      <div className="rv-code" key={file.path}>
+        {file.rows.slice(0,limit).map((row,i)=>{
+          const gutter=<><span>{row.old}</span><span>{row.next}</span></>
+          return <div key={i} className={'rv-line rv-'+row.kind}>
+            {comment && row.path ?
+              <button className="rv-gutter" title={'Comment on '+row.path+' line '+(row.next??row.old)} onClick={()=>comment(row)}>{gutter}</button>
+              :<span className="rv-gutter">{gutter}</span>}
+            <code>{row.text}</code>
+          </div>
+        })}
+      </div>
+      {file.rows.length>limit && <button onClick={()=>setLimit(limit+600)}>Show more lines</button>}
+    </>}
+  </div>
+}
+
+function Trace({id}:{id:string}){
+  const {b,send}=useOrbit()
+  const [older,setOlder]=useState<any[]>([])
+  const [done,setDone]=useState(false)
+  const [busy,setBusy]=useState(false)
+  const all=[...b.events,...older]
+  async function more(){
+    setBusy(true)
+    const page=await send('history',{before:all.at(-1)?.seq})
+    if(page){
+      setOlder(prev=>[...prev,...page.events])
+      setDone(page.events.length<250)
+    }
+    setBusy(false)
+  }
+  const entries=all.filter(e=>e.run===id)
+  return <div className="rv-trace stack">
+    {!entries.length && <p className="muted">No events for this run in the current window.</p>}
+    {entries.map(e=><div key={e.seq}>
+      <div className="row"><time>{time(e.time)}</time><strong>{e.title}</strong><small>{e.type}</small></div>
+      <pre>{e.msg}</pre>
+    </div>)}
+    {!done && <button onClick={more} disabled={busy}>{busy?'Loading':'Load earlier activity'}</button>}
+  </div>
+}
+
+function RunOverview({r,task}:{r:any,task:any}){
+  const {b,openRun,notify}=useOrbit()
+  const related=b.runs.filter((a:any)=>a.parentRun===r.id || a.id===r.parentRun || a.id===r.reading)
+  const copy=async (text:string)=>{
+    try { await navigator.clipboard.writeText(text);notify('Copied to clipboard') }
+    catch { notify('Select the text to copy it manually') }
+  }
+  return <div className="rv-overview stack">
+    {!!r.plan?.length && <section className="stack">
+      <h3>Agent plan</h3>
+      {r.plan.map((item:any,i:number)=>{
+        const Icon=item.status==='completed'?CircleCheck:item.status==='inProgress'||item.status==='in_progress'?CircleDashed:Circle
+        return <p className="row" key={i}><Icon className={Icon===CircleCheck?'green':Icon===Circle?'muted':'gold'}/>{item.step||item.text}</p>
+      })}
+    </section>}
+    <section className="stack">
+      <h3>{r.live?'Latest activity':'Run report'}</h3>
+      <p>{r.live?r.action||r.message||r.phase:r.result||r.report||'No report recorded.'}</p>
+      {r.lastError && <details><summary>Last diagnostic</summary><pre>{r.lastError}</pre></details>}
+    </section>
+    {task && (task.detail || task.criteria) && <details>
+      <summary>Assignment and acceptance criteria</summary><p>{[task.detail,task.criteria].filter(Boolean).join('\n\n')}</p>
+    </details>}
+    {!!related.length && <section className="stack">
+      <h3>Related runs</h3>
+      {related.map((a:any)=><button key={a.id} onClick={()=>openRun(a.id)}>
+        {a.profile || a.role}<span className="space"/><State run={a}/><ChevronRight/>
+      </button>)}
+    </section>}
+    <dl className="rv-info">
+      {[
+        ['Model', [r.model,r.effort,r.backend].filter(Boolean).join(' · ')],
+        ['Attempt', r.attempt || 1],
+        ['Branch', r.branch], ['Target', r.target],
+        ['Builder base',r.base],['Builder commit',r.commit],['Candidate base',r.candidateBase],
+        [r.merge?'Merged commit':'Candidate',r.merge||r.candidate],['Reverts',r.reverts],
+        ['Worktree',r.cleaned?'Removed':r.dir],['Run ID',r.id],
+      ].filter(([,value])=>value).map(([name,value])=>
+        <div key={name}><dt>{name}</dt><dd>{value}
+          {String(value).length>24 && <button className="ghost icon" title={'Copy '+name} onClick={()=>copy(String(value))}><Copy/></button>}
+        </dd></div>)}
+    </dl>
+  </div>
+}
+
+function Checks({r}:{r:any}){
+  const {b,openRun}=useOrbit()
+  const reviews=b.runs.filter((a:any)=>a.parentRun===r.id)
+  return <div className="rv-checks stack">
+    <h3 className="row"><ListChecks/>Configured check</h3>
+    <p>{r.mode==='direct'?'Automatic merges use Git checks only.':r.checkStatus?'Check '+r.checkStatus+'.':b.check?'No result yet.':'No test command configured.'}</p>
+    {r.checkOutput && <pre>{r.checkOutput}</pre>}
+    {r.setupLog && <details><summary>Worktree setup</summary><pre>{r.setupLog}</pre></details>}
+    <h3 className="row"><ShieldCheck/>Independent review</h3>
+    {!reviews.length && <p>{r.mode==='verified'?'Waiting for the configured check to pass.':'No independent review requested.'}</p>}
+    {reviews.map((a:any)=><section className="stack" key={a.id}>
+      <button onClick={()=>openRun(a.id)}>{a.profile}<span className="space"/><State run={a}/><ChevronRight/></button>
+      <p>{a.live?a.action:a.result}</p>
+    </section>)}
+  </div>
+}
+
+function Detail({summary:s,close}:{summary:any,close:()=>void}){
+  const {b,openRun,send,notify,setView,select}=useOrbit()
+  const task=b.tasks.find((t:any)=>t.id===s.task)
+  const builder=s.role==='Builder'
+  const [tab,setTab]=useState(builder&&needsReview(s)?'Changes':'Overview')
+  const [info,setInfo]=useState<any>(null)
+  const [busy,setBusy]=useState(false)
+  const [loading,setLoading]=useState(false)
+  const [refresh,setRefresh]=useState(0)
+  const [text,setText]=useState('')
+  const [line,setLine]=useState('')
+  const composer=useRef<HTMLTextAreaElement>(null)
+  const scroll=useRef<HTMLDivElement>(null)
+  const api=useRef(send)
+  api.current=send
+  const onDiff=tab==='Changes'
+  useEffect(()=>{
+    let cancelled=false,timer:ReturnType<typeof setTimeout>
+    async function read(){
+      if(!cancelled)setLoading(true)
+      const data=await api.current('evidence',{id:s.id,diff:onDiff})
+      if(cancelled)return
+      if(data)setInfo({...data,withDiff:onDiff})
+      setLoading(false)
+      if(s.live && onDiff)timer=setTimeout(read,5000)
+    }
+    void read()
+    return ()=>{cancelled=true;clearTimeout(timer)}
+  },[s.id,s.live,s.attempt,s.finished,s.candidate,s.checkStatus,onDiff,refresh])
+  useEffect(()=>{scroll.current?.scrollTo(0,0)},[tab])
+  const evidence=info?.run
+  const r={...s,
+    result:evidence?.finished===s.finished ? evidence?.result||s.result : s.result,
+    checkOutput:evidence?.checkStatus===s.checkStatus?evidence?.checkOutput:'',
+  }
+  const enabled=builder && !r.live && !r.cleaned && !r.merge && !!r.dir && !!task && needsReview(r)
+  const ready=enabled && r.mode==='manual' && r.status==='Awaiting approval' && !!r.candidate
+  const canSteer=r.live && !r.stop && ['Implementing','Inspecting','Planning'].includes(r.phase) && r.backend!=='cli'
+  const canResume=!!task && !r.live && !r.parentRun && !r.merge && !r.cleaned && r.role!=='Coordinator'
+  const canMessage=canSteer||canResume
+  const matching=info?.withDiff && evidence?.candidate===r.candidate && evidence?.attempt===r.attempt && evidence?.finished===r.finished
+  const tabs=builder?['Overview','Changes','Checks','Activity']:['Overview','Activity']
+  const elapsed=Math.max(0,Math.floor(((r.finished||Date.now())-r.time)/1000))
+  const tabIcons=[FileText,FileDiff,ListChecks,Terminal]
+  async function action(op:string){
+    if(busy)return
+    if(op==='stop' && !confirm('Stop this run and retain its worktree?'))return
+    if(op==='decline' && !confirm('Decline this merge? The builder branch and worktree will be kept.'))return
+    if(op==='rollback' && !confirm('Prepare a revert of '+short(r.merge)+' for manual review?'))return
+    if(op==='retryMerge' && r.mode!=='manual' && !confirm('Retry integration? Passing changes will merge automatically.'))return
+    const input=[line,text.trim()].filter(Boolean).join('\n')
+    setBusy(true)
+    try{
+      const data=await send(op,{id:r.id,candidate:r.candidate,text:input})
+      if(!data)return
+      if(op==='rollback')openRun(data.id)
+      if(op==='steer'||op==='resume'){
+        setText('');setLine('');notify(op==='steer'?'Guidance sent':'Run resumed')
+      }
+    }finally{setBusy(false)}
+  }
+  function comment(row:Row){
+    const ref=row.next===undefined?'old':'new'
+    const context=short(r.candidate||r.commit||r.base)
+    setLine('Review '+row.path+' ('+ref+' line '+(row.next??row.old)+', '+context+'): '+row.text.slice(0,300))
+    composer.current?.focus()
+  }
+  return <article className="rv-detail">
+    <header className="stack">
+      <div className="row spread">
+        <span className="row"><strong>{r.profile||r.role}</strong><State run={r}/></span>
+        <button className="ghost icon" aria-label="Close run" onClick={close}><X/></button>
+      </div>
+      <h2>{titleOf(b,r)}</h2>
+      <div className="row rv-wrap rv-meta">
+        <Clock3/>{time(r.time)} · {Math.floor(elapsed/60)}m {elapsed%60}s
+        <span>{(r.tokens||0).toLocaleString()} tokens</span>
+        {r.target && <span className="row"><GitBranch/>{r.target}</span>}
+        {(r.merge||r.candidate) && <span className="row"><GitCommitHorizontal/>{short(r.merge||r.candidate)}</span>}
+        {task && <button className="ghost" onClick={()=>{close();setView('map');select(task.id)}}>View task<ArrowRight/></button>}
+      </div>
+    </header>
+    <div className="row rv-tabs">{tabs.map(name=>{
+      const Icon=tabIcons[['Overview','Changes','Checks','Activity'].indexOf(name)]
+      return <button key={name} onClick={()=>setTab(name)} aria-pressed={name===tab}>
+        <Icon/>{name}
+        {name==='Checks' && (r.checkStatus||r.reviewStatus) && <i className="signal" style={{color:'var(--'+tone(r.reviewStatus||r.checkStatus)+')'}}/>}
+      </button>
+    })}</div>
+    <div className="rv-content stack" ref={scroll}>
+      {!!r.conflicts?.length && <p className="rv-warning">Merge conflicts in {r.conflicts.join(', ')}. The builder worktree is retained.</p>}
+      {r.warning && <p className="rv-warning">{r.warning}</p>}
+      {r.approvals?.length>0 && <button onClick={()=>{close();setView('attention')}}>Review permission requests<ArrowRight/></button>}
+      {tab==='Overview' && <RunOverview r={r} task={task}/>}
+      {onDiff && <Patch patch={matching?info.patch:''} loading={loading} refresh={()=>setRefresh(n=>n+1)} comment={canMessage?comment:undefined}/>}
+      {tab==='Checks' && <Checks r={r}/>}
+      {tab==='Activity' && <Trace id={r.id}/>}
+    </div>
+    {(canMessage||enabled||r.live||r.merge) && <footer className="stack">
+      {canMessage && <form className="stack" onSubmit={e=>{e.preventDefault();if(text.trim())void action(canSteer?'steer':'resume')}}>
+        {line && <div className="row rv-anchor"><code>{line}</code><button type="button" className="ghost icon" title="Remove line reference" onClick={()=>setLine('')}><X/></button></div>}
+        <div className="row">
+          <textarea ref={composer} rows={2} placeholder={line?'Describe the change you want…':canSteer?'Guide this agent while it works…':'Describe what the agent should do next…'}
+            aria-label="Guidance for this run" value={text} onChange={e=>setText(e.target.value)} maxLength={11999-line.length} required/>
+          <button disabled={busy || !text.trim() || text.length+line.length>=12000}><Send/>{canSteer?'Send guidance':'Resume'}</button>
+        </div>
+      </form>}
+      {r.live && <div className="row spread">
+        <small>{r.stop || (r.backend==='cli'?'Live guidance requires the app server.':r.phase)}</small>
+        <button className="danger" disabled={busy||!!r.stop} onClick={()=>action('stop')}><Square/>Stop run</button>
+      </div>}
+      {enabled && <div className="row rv-wrap">
+        <button className="danger" disabled={busy} onClick={()=>action('decline')}><X/>Decline</button>
+        <span className="space"/>
+        <button disabled={busy} onClick={()=>action('retryMerge')}><RefreshCw/>{r.mode==='manual'?'Refresh candidate':'Retry integration'}</button>
+        {ready && (onDiff?
+          <button className="primary" disabled={busy||loading||!matching||!info?.patch?.startsWith('diff --git ')} onClick={()=>action('approve')}>
+            <Check/>Approve and merge
+          </button>:<button className="primary" onClick={()=>setTab('Changes')}><FileDiff/>Review diff</button>)}
+      </div>}
+      {r.merge && <div className="row spread rv-wrap"><small>Rollback creates a new change for approval.</small>
+        <button disabled={busy} onClick={()=>action('rollback')}><RotateCcw/>Prepare rollback</button>
+      </div>}
+    </footer>}
+  </article>
+}
+
+export function RunDetail({id,close}:{id:string,close:()=>void}){
+  const {b}=useOrbit()
+  const run=b.runs.find((r:any)=>r.id===id)
+  return run?<Detail key={id} summary={run} close={close}/>:
+    <div className="rv-empty stack"><p>Waiting for run details…</p><button onClick={close}>Close</button></div>
+}

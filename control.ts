@@ -1,0 +1,465 @@
+import {randomUUID as uid} from 'node:crypto'
+import {execFile,execFileSync} from 'node:child_process'
+import {setTimeout as delay} from 'node:timers/promises'
+import path from 'node:path'
+import fs from 'node:fs'
+import {requireThat as check,line,number,createPlan,editTask,blockedBy,readyTask,guard,project,promptFor} from './core.ts'
+import * as git from './git2.ts'
+import {githubStatus} from './github.ts'
+import {runAgent} from './runtime.ts'
+
+export function controller(store:any,launch:any=runAgent){
+ const {db,choices,log,flush}=store
+ const active=new Map<string,any>(),locks=new Map()
+ const profile=(name:string)=>db.profiles.find(a=>a.name===name)
+ const workerCount=()=>Array.from(active.values()).filter(a=>!a.r.parentRun).length
+ const limit=(b:any)=>workerCount()>=db.slots||b.runs.filter(r=>r.live&&!r.parentRun).length>=b.slots
+ const exhausted=(b:any)=>b.budget>0&&b.used>=b.budget
+ const find=(b:any,id:string)=>b.runs.find(a=>a.id===id)
+ const subject=(b:any,r:any)=>b.tasks.find(a=>a.id===r.task)
+ const safe=(model:string,effort:string)=>check(choices.some(a=>a.name===model&&a.levels.includes(effort)),'Unsupported model or effort')
+ const phase=(b:any,r:any,text:string)=>{r.phase=text;r.last=Date.now();log(b,r.profile,text,r,'phase')}
+ let cursor=0,closing=false
+ function dispatch(){
+  if(closing)return
+  for(let n=0;n<db.boards.length&&workerCount()<db.slots;n++){
+   const b=db.boards[cursor++%db.boards.length]
+   const t=readyTask(db,b)
+   if(!t)continue
+   try{
+    const old=t.retryAt&&find(b,t.retryRun)
+    if(old)resume(b,old,t.retryMessage||'Continue and verify the previous attempt.')
+    else start(b,t,profile(t.profile),'',true)
+    n=-1
+   }catch(e){b.paused=true;log(b,'Scheduler',e.message,undefined,'queue',t.id)}
+  }
+ }
+ function occupy(b:any,r:any,main:boolean){
+  const t=subject(b,r)
+  check(!r.live,'Already active')
+  if(!r.parentRun)check(!limit(b),'No available agent slots')
+  r.live=true;r.time=Date.now();r.last=r.time;r.status='Running';r.main=main;r.approvals=[]
+  r.phase='Starting';r.finished=null;r.stop='';r.lastError='';r.dismissed=false;r.workingFiles=[];r.attempt=(r.attempt||0)+1
+  const slot:any={b,r,control:new AbortController()}
+  active.set(r.id,slot)
+  if(main&&t){
+   t.status='Running';t.retryAt=0;t.retryRun=null;t.attempts++
+   b.auto=b.auto.filter(id=>id!==t.id)
+  }
+  log(b,r.profile,'Started · '+(t?.title||'Project plan'),r,'state')
+  return slot
+ }
+ function finish(b:any,r:any,status:string,text:string){
+  const t=subject(b,r)
+  r.finished=Date.now();r.live=false;r.approvals=[];r.status=status;r.result=text;r.phase=status
+  active.delete(r.id)
+  if(r.main&&t)t.status=status
+  if(r.main&&t&&['Failed','Blocked','Needs review'].includes(status)){
+   const retryable=(status==='Failed'&&/network|timeout|temporar|rate limit|server error|connection/i.test(text))||
+    (status==='Needs review'&&b.autoRepair&&r.mode==='verified'&&!r.conflicts?.length&&(r.checkStatus==='failed'||r.reviewStatus==='failed'))
+   if(retryable&&t.attempts<=b.retries&&!exhausted(b)&&!r.stop){
+    t.status='Retrying';t.retryAt=Date.now()+Math.min(60000,3000*2**(t.attempts-1))
+    t.retryRun=r.id
+    t.retryMessage='Repair the failure within this assignment, verify the fix and report results.\n'+text.slice(-2600)+'\n'+(r.checkOutput||'').slice(-2600)
+    if(!b.auto.includes(t.id))b.auto.push(t.id)
+    log(b,'Coordinator','Retry scheduled · '+t.title,r,'queue')
+   }
+  }
+  log(b,r.profile,status+' · '+(t?.title||'Project plan')+(status==='Succeeded'?'':' · '+text.slice(-500)),r,'state')
+  queueMicrotask(dispatch)
+ }
+ function stop(r:any,reason:string){
+  const slot=active.get(r.id)
+  if(!slot)return
+  r.stop=reason;slot.control.abort();slot.agent?.stop()
+  for(const a of active.values())if(a.r.parentRun===r.id)stop(a.r,reason)
+ }
+ function assertLive(r:any){if(r.stop)throw Error(r.stop)}
+ function account(b:any,r:any,delta:number){
+  if(delta<=0||!Number.isFinite(delta))return
+  b.used+=delta;r.tokens=(r.tokens||0)+delta
+  if(exhausted(b)&&!b.paused){b.paused=true;log(b,'Budget','Token limit reached. New work paused.',r,'queue')}
+ }
+ async function ask(b:any,r:any,cwd:string,prompt:string){
+  assertLive(r)
+  const slot=active.get(r.id)
+  let usage=0,partial=''
+  const update=(value:number)=>{
+   if(Number.isFinite(value)&&value>usage){account(b,r,value-usage);usage=value}
+  }
+  const onEvent=({type,text,data}:any)=>{
+   if(!r.live)return
+   r.last=Date.now()
+   if(type==='thread')r.threadId=text
+   if(type==='file'&&r.dir)r.workingFiles=text.split('\n').filter(Boolean).map(name=>path.isAbsolute(name)?path.relative(r.dir,name):name)
+   if(type==='backend')r.backend=text
+   if(type==='plan')r.plan=data?.plan
+   if(type==='limits')b.limits={text,data}
+   if(type==='usage')update(data?.tokens)
+   if(type==='error')r.lastError=text
+   if(type==='diff'){r.diffText=text;return}
+   if(type==='delta'||type==='outputDelta'){
+    partial=(partial+text).slice(-2000);r.action=partial
+    return
+   }
+   if(type==='message'){partial='';r.message=text}
+   if(type==='approval')r.approvals.push({id:data.id,expiresAt:data.expiresAt,text})
+   if(type==='resolved')r.approvals=r.approvals.filter(a=>a.id!==data.id)
+   if(text&&!['thread','limits','backend','usage'].includes(type))r.action=text.slice(-1000)
+   log(b,r.profile,text||type,r,type)
+  }
+  phase(b,r,r.role==='Builder'?'Implementing':r.role==='Coordinator'?'Planning':'Inspecting')
+  slot.agent=launch({cwd,prompt,model:r.model,effort:r.effort,write:r.role==='Builder',backend:db.backend,threadId:r.threadId,previousTokens:r.threadId?b.runs.reduce((sum,a)=>a.threadId===r.threadId?sum+(a.tokens||0):sum,0):0,onEvent})
+  try{
+   const result=await slot.agent.result
+   assertLive(r)
+   if(result.threadId&&result.backend!=='cli')r.threadId=result.threadId
+   r.backend=result.backend
+   update(result.tokens)
+   return String(result.text||'').trim()
+  }finally{slot.agent=null}
+ }
+ function record(b:any,t:any,p:any,extra:any={}){
+  check(p,'Choose a valid profile')
+  const model=p.model||db.model,effort=p.effort||db.effort
+  safe(model,effort)
+  const r={id:uid(),task:t?.id,role:p.role,profile:p.name,model,effort,mode:b.mode,scope:t?.scope||p.scope,allowedScope:p.enforce?p.scope:'',
+   tokens:0,attempt:0,created:Date.now(),...extra}
+  b.runs.unshift(r)
+  return r
+ }
+ async function review(b:any,parent:any,cwd:string){
+  assertLive(parent);check(!exhausted(b),'Token limit reached before review')
+  const t=subject(b,parent)
+  const p=profile('Reviewer'),r=record(b,t,p,{parentRun:parent.id,dir:cwd})
+  occupy(b,r,false);phase(b,parent,'Independent review')
+  let result=''
+  try{
+   result=await ask(b,r,cwd,[guard,p.prompt,'Review the candidate merge in this directory using git diff HEAD^1 HEAD. Check the actual patch against this task:',JSON.stringify(t),'Return a short explanation, then a final line APPROVE only if acceptable. Otherwise end with CHANGES_REQUESTED.'].join('\n'))
+   check(/(^|\n)APPROVE$/.test(result),'Reviewer requested changes.\n'+result)
+   finish(b,r,'Succeeded',result)
+  }catch(e){finish(b,r,'Blocked',e.message);throw e}
+ }
+ async function merge(b:any,r:any,approve=false){
+  phase(b,r,'Waiting for integration')
+  const previous=locks.get(b.root)||Promise.resolve()
+  let release:any
+  const lock=new Promise(resolve=>{release=resolve})
+  locks.set(b.root,lock)
+  await previous
+  try{
+   while(b.runs.some(o=>o.live&&o.reading===r.id)){assertLive(r);r.last=Date.now();await delay(400)}
+   assertLive(r);phase(b,r,'Preparing combined revision')
+   const signal=active.get(r.id).control.signal
+   const status=await git.integrate(b.root,r,{
+    mode:r.mode,approve,check:b.check,signal,
+    log:text=>phase(b,r,text),
+    onCandidate:async cwd=>{
+     if(b.setup){phase(b,r,'Preparing test environment');await git.runCheck(cwd,b.setup,signal)}
+     phase(b,r,'Testing combined revision')
+    },
+    review:cwd=>review(b,r,cwd)
+   })
+   const note=status==='pending'?'Awaiting approval':status==='merged'?'Merged '+r.merge?.slice(0,10):'No changes'
+   log(b,'Git',note+' · '+(r.files||r.branch),r,'merge')
+   finish(b,r,status==='pending'?'Awaiting approval':'Succeeded',(r.report||'')+'\n'+note)
+  }catch(e){
+   finish(b,r,r.stop?'Stopped':'Needs review',(r.report||'')+'\n'+(r.stop||e.message))
+  }finally{release();if(locks.get(b.root)===lock)locks.delete(b.root)}
+ }
+ async function execute(b:any,r:any,p:any,input:string,autoplan=false){
+  const t=subject(b,r)
+  try{
+   let cwd=b.root
+   if(r.role==='Builder'){
+    if(!r.dir){
+     phase(b,r,'Creating worktree')
+     cwd=await git.prepare(b.root,r)
+     log(b,'Git','Created '+r.branch,r,'state')
+    }else{
+     check(!r.cleaned&&fs.existsSync(r.dir),'Retained worktree unavailable')
+     cwd=r.dir
+    }
+    assertLive(r)
+    if(b.setup){phase(b,r,'Preparing worktree');r.setupLog=await git.runCheck(cwd,b.setup,active.get(r.id).control.signal)}
+   }else if(r.reading){
+    const owner=find(b,r.reading)
+    while(owner.live&&['Creating worktree','Preparing worktree'].includes(owner.phase)){assertLive(r);await delay(200)}
+    check(owner.dir&&fs.existsSync(owner.dir),'Builder worktree unavailable')
+    cwd=r.dir=owner.dir
+   }
+   const answer=await ask(b,r,cwd,promptFor(db,b,r,t,p,input))
+   check(answer,'Agent returned no report')
+   r.report=answer
+   if(r.role==='Coordinator'){
+    const {reply,added}=createPlan(db,b,answer)
+    b.chat.push({who:'Coordinator',text:reply})
+    b.coordinatorThread=r.threadId
+    if(autoplan&&added.length){
+     if(!b.auto.length)b.parallel=true
+     b.auto=[...new Set([...b.auto,...added.map(t=>t.id)])]
+     b.supervised=[...(b.supervised||[]),...added.map(t=>t.id)]
+    }
+    finish(b,r,'Succeeded',reply)
+   }else if(r.role==='Builder'&&/(^|\n)DONE$/.test(answer)){
+    await merge(b,r)
+   }else finish(b,r,r.role==='Builder'||/(^|\n)BLOCKED$/.test(answer)?'Blocked':'Succeeded',answer)
+  }catch(e){
+   if(r.role==='Coordinator')b.chat.push({who:'Coordinator',text:r.stop||e.message})
+   finish(b,r,r.stop?'Stopped':'Failed',r.stop||e.message)
+  }
+ }
+ function start(b:any,t:any,p:any,input:string,main:boolean,autoplan=false){
+  check(!limit(b),'All agent slots are busy')
+  check(!exhausted(b),'Project token limit reached')
+  check(p,'Unknown agent profile')
+  const plan=p.role==='Coordinator'
+  check(plan?!t:t,'Select a task')
+  let owner:any
+  if(plan){
+   check(!b.runs.some(r=>r.live&&r.role==='Coordinator'),'Coordinator already active. Send guidance in its run.')
+  }else{
+   if(main){
+    check(!b.runs.some(r=>r.task===t.id&&r.main&&r.live),'This task is already running')
+    check(!['Awaiting approval','Retrying'].includes(t.status),'Resolve the existing attempt first')
+    const block=blockedBy(db,b,{...t,profile:p.name})
+    check(!block,block)
+   }
+   if(p.role==='Builder')check(b.mode!=='verified'||b.check,'Configure a test command for verified merges')
+   if(p.role!=='Builder'){
+    owner=b.runs.find(a=>a.task===t.id&&a.role==='Builder')
+    if(owner?.cleaned||owner?.merge||(!owner?.live&&(!owner?.dir||!fs.existsSync(owner.dir))))owner=undefined
+    if(owner?.live)check(['Creating worktree','Preparing worktree','Implementing'].includes(owner.phase),'Integration underway. Inspect the result after merging.')
+   }
+  }
+  const r=record(b,t,p,{reading:owner?.id,threadId:plan?b.coordinatorThread:undefined})
+  if(plan)b.chat.push({who:'You',text:input})
+  occupy(b,r,main)
+  void execute(b,r,p,input,autoplan)
+  return {id:r.id}
+ }
+ function resume(b:any,r:any,input:string){
+  check(r&&!r.live&&!r.parentRun&&!r.merge&&!r.cleaned&&r.role!=='Coordinator','This run cannot be resumed')
+  check(!exhausted(b),'Project token limit reached')
+  const t=subject(b,r)
+  check(t&&(!r.main||!b.runs.some(a=>a.live&&a.task===r.task&&a.main)),'Task unavailable')
+  if(r.main){
+   check(b.runs.find(a=>a.task===t.id&&a.main)===r,'Resume the latest assignment for this step')
+   check(!blockedBy(db,b,t),'Resolve prerequisites or file overlaps first')
+  }
+  if(r.role==='Builder'&&r.dir)check(fs.existsSync(r.dir),'Worktree unavailable')
+  const p=profile(r.profile)
+  check(p,'Profile unavailable')
+  occupy(b,r,r.main)
+  void execute(b,r,p,input+'\nPrior result: '+(r.result||'').slice(-2000))
+  return {id:r.id}
+ }
+ function monitor(){
+  const now=Date.now()
+  for(const slot of active.values()){
+   const {b,r}=slot
+   if(r.phase==='Implementing'&&r.dir&&!slot.scanning&&now-(slot.scanAt||0)>4000){
+    slot.scanning=true;slot.scanAt=now
+    execFile('git.exe',['--no-optional-locks','status','--porcelain','-z','--untracked-files=normal'],{cwd:r.dir,windowsHide:true,encoding:'utf8',timeout:8000},(err,out)=>{
+     slot.scanning=false
+     if(!err&&r.live&&r.phase==='Implementing'){
+      const files=out.split('\0').filter(Boolean).slice(0,100).map(s=>s.slice(3))
+      if(files.join('\n')!==r.workingFiles.join('\n')){
+       r.workingFiles=files
+       log(b,r.profile,files.length?'Working tree · '+files.join(', '):'No outstanding edits',r,'file')
+      }
+     }
+    })
+   }
+   if(!r.stop&&now-r.time>60000*(profile(r.profile)?.minutes||b.minutes))stop(r,'Runtime limit reached')
+   else if(!r.stop&&slot.agent&&now-r.last>b.stall*60000)stop(r,'No agent activity within stall limit')
+  }
+  for(const b of db.boards){
+   if(b.supervised?.length){
+    const batch=b.tasks.filter(t=>b.supervised.includes(t.id))
+    const blocked=batch.filter(t=>['Failed','Blocked','Stopped','Interrupted','Needs review','Awaiting approval'].includes(t.status))
+    const complete=batch.every(t=>t.status==='Succeeded')
+    const summary=complete?'All '+batch.length+' assigned steps completed.':blocked.length?'Needs attention: '+blocked.map(t=>t.title+' ('+t.status+')').join(', '):''
+    if(summary&&summary!==b.lastSummary){
+     b.chat.push({who:'Coordinator',text:summary});b.lastSummary=summary
+     log(b,'Coordinator',summary,undefined,'state')
+    }
+    if(complete){b.supervised=[];b.lastSummary=''}
+   }
+  }
+  dispatch()
+ }
+ const timer=setInterval(monitor,1500);timer.unref()
+
+ function getBoard(name:string){
+  const b=db.boards.find(b=>b.name===name)
+  check(b,'Unknown project')
+  return b
+ }
+ function addProject(d:any){
+  const root=fs.realpathSync.native(line(d.root,500))
+  const name=line(d.name||path.basename(root),80)
+  check(fs.statSync(root).isDirectory()&&path.dirname(root)!==root,'Choose a local project folder')
+  check(!db.boards.some(b=>b.name.toLowerCase()===name.toLowerCase()||path.relative(b.root,root)===''),'Project already added')
+  const gitAt=(...args:string[])=>execFileSync('git.exe',args,{cwd:root,windowsHide:true,timeout:10000,encoding:'utf8',stdio:'pipe'}).trim()
+  if(!fs.existsSync(path.join(root,'.git'))){
+   check(d.init===true,'Select initialize to create a Git repository')
+   let parent=''
+   try{parent=gitAt('rev-parse','--show-toplevel')}catch{}
+   check(!parent,'Folder is inside an existing repository')
+   gitAt('init','-b','main')
+   gitAt('commit','--allow-empty','-m','Initialize local ORBIT workspace')
+  }
+  check(!path.relative(root,gitAt('rev-parse','--show-toplevel')),'Select repository root')
+  const b=project(name,root)
+  db.boards.push(b)
+  log(b,'Operator','Project added. Commit project files before starting builders.',undefined,'state')
+  return {name}
+ }
+ async function handle(d:any){
+  check(!closing,'Orbit is shutting down')
+  const b=getBoard(d.board)
+  const t=b.tasks.find(t=>t.id===d.id),r=find(b,d.id)
+  const slot=r&&active.get(r.id)
+  const text=()=>line(d.text)
+  const editable=()=>{
+   check(t,'Unknown step')
+   check(!b.runs.some(a=>a.task===t.id&&(a.live||a.status==='Awaiting approval')),'Finish assigned runs or decline the pending merge first')
+  }
+  switch(d.op){
+   case 'project':return addProject(d)
+   case 'config':{
+    check(!b.runs.some(r=>r.live),'Finish active work before updating project execution rules')
+    check(['auto','cli','app-server'].includes(d.backend))
+    check(['direct','manual','verified'].includes(d.mode))
+    const command=line(d.check,2000,true)
+    check(d.mode!=='verified'||command,'Verified mode requires a test command')
+    const settings={mode:d.mode,check:command,setup:line(d.setup,2000,true),slots:number(d.slots,1,16),minutes:number(d.minutes,1,1440),
+     stall:number(d.stall,1,1440),retries:number(d.retries,0,5),budget:number(d.budget,0,1e10),autoRepair:d.autoRepair===true}
+    db.slots=number(d.globalSlots,1,16);db.backend=d.backend
+    Object.assign(b,settings)
+    break
+   }
+   case 'github':{
+    b.github=await git.github(b.root);flush();return {url:b.github}
+   }
+   case 'githubStatus':check(b.github,'Detect the repository first');return githubStatus(b.root,b.github)
+   case 'resetBudget':b.used=0;break
+   case 'dismiss':check(r&&!r.live&&r.status!=='Awaiting approval');r.dismissed=true;break
+   case 'profile':{
+    const name=line(d.name,60)
+    const p=profile(name)
+    check(p||['Reviewer','Builder','Researcher'].includes(d.role))
+    if(d.model||d.effort)safe(d.model,d.effort)
+    const update={model:d.model||'',effort:d.effort||'',scope:line(d.scope,2000,true),enforce:d.enforce===true,prompt:line(d.prompt,10000),minutes:number(d.minutes,0,1440)}
+    if(update.enforce)check(update.scope&&!/[*?:]|\.\./.test(update.scope),'Use explicit project-relative paths to restrict merges')
+    if(p)Object.assign(p,update)
+    else db.profiles.push({...update,name,role:d.role})
+    break
+   }
+   case 'memory':
+    b.memoryLog.unshift({time:Date.now(),text:b.memory})
+    b.memory=line(d.text,40000,true)
+    b.memoryLog=b.memoryLog.slice(0,30)
+    break
+   case 'settings':
+    safe(d.model,d.effort);db.model=d.model;db.effort=d.effort;break
+   case 'chat':return start(b,null,profile('Coordinator'),text(),false,d.auto===true)
+   case 'fresh':check(!b.runs.some(a=>a.live&&a.role==='Coordinator'));b.coordinatorThread=null;b.chat=[];break
+   case 'add':case 'edit':{
+    if(d.op==='edit')editable()
+    const step=editTask(db,b,d,d.op==='edit'?t:undefined)
+    log(b,'Operator',d.op+' · '+step.title,undefined,'task',step.id)
+    return {id:step.id}
+   }
+   case 'assign':
+    editable();check(t.status!=='Retrying'&&profile(d.profile)&&d.profile!=='Coordinator','Reset retrying work before assignment')
+    t.profile=d.profile;break
+   case 'deploy':{
+    const p=profile(d.profile||({Builder:'Developer',Reviewer:'Reviewer',Researcher:'Researcher'} as any)[d.role])
+    check(t&&p&&p.role!=='Coordinator','Choose a task and worker')
+    return start(b,t,p,line(d.text||'',12000,true),p.role==='Builder'||(p.name===t.profile&&t.status==='Planned'))
+   }
+   case 'queue':{
+    check(!exhausted(b),'Token limit reached')
+    b.parallel=d.parallel===true;b.paused=false
+    b.auto=b.tasks.filter(t=>['Planned','Retrying'].includes(t.status)).map(t=>t.id)
+    break
+   }
+   case 'pause':b.paused=true;break
+   case 'resumeQueue':check(!exhausted(b),'Token limit reached');b.paused=false;break
+   case 'stop':check(slot,'No active run');stop(r,'Stopped by operator');break
+   case 'steer':{
+    check(slot?.agent,'Agent is not accepting input')
+    const msg=text()
+    await slot.agent.steer(msg)
+    if(r.role==='Coordinator')b.chat.push({who:'You',text:msg})
+    log(b,'Operator',msg,r,'guidance')
+    return {}
+   }
+   case 'permit':{
+    check(slot?.agent&&r.approvals.some(a=>a.id===d.key),'Request has expired')
+    await slot.agent.approve(d.key,d.allow===true)
+    log(b,'Operator',d.allow?'One-time approval':'Permission denied',r,'state')
+    return {}
+   }
+   case 'resume':return resume(b,r,text())
+   case 'approve':case 'retryMerge':case 'decline':{
+    check(r?.role==='Builder'&&!r.live&&!r.cleaned&&!r.merge&&r.dir&&subject(b,r),'No retained builder')
+    check(b.runs.find(a=>a.task===r.task&&a.main)===r,'Review the latest assignment for this step')
+    check(!b.runs.some(a=>a.live&&a.task===r.task),'Task still active')
+    if(d.op==='decline'){
+     check(['Awaiting approval','Needs review'].includes(r.status))
+     r.status='Declined';subject(b,r).status='Stopped'
+     break
+    }
+    check(['Awaiting approval','Needs review'].includes(r.status),'Review this run before merging')
+    if(d.op==='approve')check(r.mode==='manual'&&r.status==='Awaiting approval'&&d.candidate===r.candidate,'Candidate changed. Review it again.')
+    if(r.mode==='verified')check(b.check,'Restore a verification command first')
+    occupy(b,r,true);void merge(b,r,d.op==='approve')
+    return {id:r.id}
+   }
+   case 'rollback':{
+    check(r?.merge&&!limit(b),'Select a merged change and free a slot')
+    const step=editTask(db,b,{title:'Revert '+r.merge.slice(0,10),profile:'Integrator'})
+    const next=record(b,step,profile('Integrator'),{mode:'manual',report:'Revert '+r.merge})
+    occupy(b,next,true)
+    void git.rollback(b.root,r,next).then(()=>merge(b,next)).catch(e=>finish(b,next,'Needs review',e.message))
+    return {id:next.id}
+   }
+   case 'move':{
+    const i=b.tasks.findIndex(a=>a.id===d.target);check(t&&i>=0)
+    b.tasks.splice(b.tasks.indexOf(t),1);b.tasks.splice(i,0,t);break
+   }
+   case 'done':case 'reset':case 'remove':{
+    editable()
+    if(d.op==='remove'){
+     check(!b.tasks.some(a=>a.depends.includes(t.id)||a.parent===t.id),'Remove task references first')
+     b.tasks=b.tasks.filter(a=>a.id!==t.id)
+    }else{
+     t.status=d.op==='done'?'Succeeded':'Planned';t.attempts=0;t.retryAt=0
+    }
+    b.auto=b.auto.filter(id=>id!==t.id);break
+   }
+   case 'evidence':{
+    check(r,'Unknown run')
+    let patch=''
+    if(d.diff&&r.role==='Builder'&&r.dir){
+     try{patch=await git.diff(b.root,r)}catch(e){patch=r.diffText||e.message}
+    }
+    return {run:r,patch}
+   }
+   case 'history':return {events:store.history(b,Number.isSafeInteger(d.before)?d.before:undefined)}
+   default:throw Error('Unknown action')
+  }
+  log(b,'Operator',d.op+' · '+(t?.title||r?.profile||b.name),r,t?'task':'queue',t?.id)
+  dispatch()
+  return {}
+ }
+ return {handle,monitor,active,shutdown(){
+  closing=true;clearInterval(timer)
+  for(const b of db.boards)if(b.auto.length||b.runs.some(r=>r.live))b.paused=true
+  flush()
+  for(const slot of active.values())stop(slot.r,'Server shutting down')
+ }}
+}

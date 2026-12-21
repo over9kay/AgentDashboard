@@ -1,0 +1,303 @@
+// After npm run build, run with node ui-smoke.mjs. No Codex installation or
+// credentials are copied. The fixture and its SQLite database stay in TEMP.
+import assert from 'node:assert/strict'
+import {execFileSync, spawn} from 'node:child_process'
+import {once} from 'node:events'
+import fs from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
+import {DatabaseSync} from 'node:sqlite'
+import {chromium} from 'playwright-core'
+
+const origin = 'http://127.0.0.1:15782'
+const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'orbit-ui-test-'))
+const app = path.join(tmp, 'AgentDashboard')
+const repo = path.join(tmp, 'Kugelbrause')
+const extra = path.join(tmp, 'Extra project')
+console.log('Fixture:', tmp)
+for (const dir of [app, repo, extra]) fs.mkdirSync(dir)
+for (const file of ['server.mjs','git2.ts','github.ts','core.ts','store.ts','control.ts','runtime.ts','codex.mjs']) {
+  fs.copyFileSync(path.join(import.meta.dirname, file), path.join(app, file))
+}
+for (const dir of ['dist','node_modules/ws']) {
+  fs.cpSync(path.join(import.meta.dirname, dir), path.join(app, dir), {recursive:true})
+}
+const env = Object.fromEntries(Object.entries(process.env).filter(([key])=>!/^GIT_/i.test(key)))
+Object.assign(env, {
+  ORBIT_PORT:'15782', GIT_CONFIG_GLOBAL:path.join(tmp,'empty.gitconfig'), GIT_CONFIG_NOSYSTEM:'1',
+  GIT_AUTHOR_NAME:'UI Test', GIT_AUTHOR_EMAIL:'ui@example.invalid',
+  GIT_COMMITTER_NAME:'UI Test', GIT_COMMITTER_EMAIL:'ui@example.invalid',
+})
+function git(cwd, ...args) {
+  return execFileSync('git.exe', args, {cwd, env, windowsHide:true, encoding:'utf8'}).trim()
+}
+git(repo, 'init', '-b', 'main')
+git(repo, 'commit', '--allow-empty', '-m', 'Fixture')
+git(repo, 'remote', 'add', 'origin', 'git@github.com:orbit-smoke/example.git')
+fs.writeFileSync(path.join(extra, 'keep.txt'), 'untracked\n')
+
+let server, browser, page
+const failures = []
+async function start() {
+  server = spawn(process.execPath, ['server.mjs'], {cwd:app, env, windowsHide:true, stdio:['ignore','pipe','inherit']})
+  const [message] = await Promise.race([
+    once(server.stdout,'data'),
+    once(server,'exit').then(([code])=>{throw Error('Server exited at startup: '+code)}),
+  ])
+  assert.equal(String(message).trim(), origin)
+  const health = await (await fetch(origin+'/health')).json()
+  assert.equal(health.pid, server.pid)
+  assert.equal(health.active, 0)
+}
+async function stop() {
+  if (!server || server.exitCode!==null || server.signalCode!==null) return
+  const ended = once(server,'exit')
+  server.kill()
+  await ended
+}
+const button = name => page.getByRole('button',{name,exact:true})
+const click = name => button(name).click()
+const view = key => page.locator('.rail .'+key).click()
+const task = title => page.locator('.step-body').filter({hasText:title})
+const status = text => page.locator('#stats').filter({hasText:text})
+async function act(op, action, error) {
+  const [res] = await Promise.all([
+    page.waitForResponse(r=>r.url()===origin+'/api' && r.request().postDataJSON().op===op),
+    action(),
+  ])
+  const result = await res.json()
+  assert.equal(res.status(), error ? 400 : 200, op+' '+JSON.stringify(result))
+  if (error) {
+    assert.match(result.error, error)
+    await page.getByRole('alert').filter({hasText:error}).click()
+  }
+  return result
+}
+async function confirmAction(pattern, action, accept=true) {
+  let message
+  page.once('dialog', async d=>{
+    message=d.message()
+    if (accept && pattern.test(message)) await d.accept()
+    else await d.dismiss()
+  })
+  await action()
+  assert.match(message,pattern)
+}
+async function saveTask(title, op='add') {
+  await page.fill('#title',title)
+  const result = await act(op,()=>page.click('#editor .primary'))
+  await page.locator('#modal').waitFor({state:'hidden'})
+  await page.locator('.task-info h2').filter({hasText:title}).waitFor()
+  return result.id
+}
+async function taskChecks() {
+  assert.equal(await page.inputValue('#model'),'gpt-6.3-astra')
+  assert.equal(await page.inputValue('#effort'),'low')
+  await act('settings',()=>page.selectOption('#effort','medium'))
+  await page.locator('.graph-action').first().click()
+  assert(await page.locator('#message').evaluate(el=>el===document.activeElement))
+  await click('Plan a new feature')
+  assert.match(await page.inputValue('#message'),/Plan/)
+  await page.fill('#message','')
+  await page.click('[data-op=new]')
+  await page.fill('#detail','Initial requirements')
+  const first = await saveTask('Design')
+  await click('Add subtask')
+  assert.equal(await page.inputValue('[name=parent]'),first)
+  await page.check('[name=depends][value="'+first+'"]')
+  const second = await saveTask('Implement')
+  await click('Edit')
+  await page.fill('[name=scope]','src/web')
+  await page.fill('[name=criteria]','All tests pass')
+  await saveTask('Build interface','edit')
+  await page.getByText('All tests pass',{exact:true}).waitFor()
+  await page.locator('.fold').click()
+  await task('Build interface').waitFor({state:'hidden'})
+  await click('Expand all')
+  await task('Build interface').waitFor()
+  await task('Design').click()
+  await click('Edit')
+  await page.check('[name=depends][value="'+second+'"]')
+  await act('edit',()=>page.click('#editor .primary'),/Circular/)
+  await page.uncheck('[name=depends][value="'+second+'"]')
+  await page.selectOption('[name=parent]',second)
+  await act('edit',()=>page.click('#editor .primary'),/Circular/)
+  await click('Cancel')
+  await act('remove',()=>confirmAction(/Remove this task/,()=>page.getByTitle('Remove task').click()),/references/)
+  await act('move',()=>page.getByTitle('Move later').click())
+  await view('tasks')
+  const cards = page.locator('.lane .panel')
+  await cards.first().filter({hasText:'Build interface'}).waitFor()
+  await page.getByText('Waiting for Design').waitFor()
+  await page.getByPlaceholder('Filter by title or agent').fill('interface')
+  assert.equal(await cards.count(),1)
+  await page.getByPlaceholder('Filter by title or agent').fill('')
+  await act('move',()=>cards.first().dragTo(cards.last()))
+  await cards.first().filter({hasText:'Design'}).waitFor()
+  await click('Design')
+  await act('done',()=>click('Mark done'))
+  await status('1 / 2 completed').waitFor()
+  await page.selectOption('[aria-label="Filter map by status"]','Succeeded')
+  await task('Build interface').waitFor({state:'hidden'})
+  await page.selectOption('[aria-label="Filter map by status"]','All')
+  await act('reset',()=>click('Reopen'))
+  await status('0 / 2 completed').waitFor()
+  await page.click('[data-op=new]')
+  await saveTask('Discard')
+  await act('remove',()=>confirmAction(/Remove this task/,()=>page.getByTitle('Remove task').click()))
+  await task('Discard').waitFor({state:'hidden'})
+  await confirmAction(/Run independent/,()=>click('Run parallel'),false)
+  await confirmAction(/Run planned/,()=>click('Run in order'),false)
+  console.log('PASS tasks, references, cycle rejection, drag reorder, filters and canceled launches')
+}
+
+async function agentChecks() {
+  await view('agents')
+  await click('New profile')
+  await page.fill('[name=name]','Inspector')
+  await page.selectOption('[name=role]','Reviewer')
+  await page.fill('[name=prompt]','Check for regressions')
+  await page.fill('[name=scope]','tests')
+  await page.fill('[name=minutes]','12')
+  await page.locator('.pair select').first().selectOption('gpt-6.3-astra')
+  await page.selectOption('[name=effort]','medium')
+  await act('profile',()=>click('Save profile'))
+  await page.locator('.role-line').filter({hasText:'Inspector'}).waitFor()
+  await page.fill('[name=prompt]','Check for accessibility regressions')
+  await act('profile',()=>click('Save profile'))
+  await view('map')
+  await page.locator('.profile-list button').filter({hasText:'Inspector'}).dragTo(task('Build interface'))
+  assert.equal(await page.locator('#deploy select').last().inputValue(),'Inspector')
+  await act('assign',()=>click('Assign only'))
+  await task('Build interface').filter({hasText:'Inspector'}).waitFor()
+  await view('memory')
+  for (const note of ['First note','Revised note']) {
+    await page.fill('.views textarea',note)
+    await act('memory',()=>click('Save notes'))
+    await page.getByRole('alert').filter({hasText:'Project memory saved'}).click()
+  }
+  await page.locator('.views summary').first().click()
+  await click('Restore to editor')
+  assert.equal(await page.inputValue('.views textarea'),'First note')
+  console.log('PASS agent creation, editing and assignment, memory and restore preview')
+}
+async function projectChecks() {
+  await view('review')
+  await page.locator('.rv-filters button').filter({hasText:'Merged'}).click()
+  await page.fill('[aria-label="Search reviews"]','missing')
+  assert.equal(await page.locator('.rv-record').count(),0)
+  await view('attention')
+  await page.getByText('No outstanding run decisions.').waitFor()
+  await view('resources')
+  await page.locator('.metrics .panel').first().waitFor()
+  assert.equal(await page.locator('.metrics .panel').count(),5)
+  await act('resetBudget',()=>confirmAction(/Reset the local/,()=>click('Reset project counter')))
+  await click('Configure limits')
+  await page.selectOption('[name=mode]','verified')
+  assert(await page.locator('[name=check]').evaluate(el=>!el.checkValidity()))
+  await page.fill('[name=check]','node --version')
+  await page.fill('[name=budget]','9700')
+  await page.fill('[name=slots]','2')
+  await page.fill('[name=globalSlots]','3')
+  await page.uncheck('[name=autoRepair]')
+  await act('config',()=>confirmAction(/Trust these/,()=>click('Save execution settings')))
+  await act('github',()=>click('Detect GitHub origin'))
+  await page.locator('a[href="https://github.com/orbit-smoke/example"]').waitFor()
+  await page.fill('[name=root]',repo)
+  await act('project',()=>click('Add project'),/already added/)
+  await page.fill('[name=root]',extra)
+  await page.fill('[name=name]','Scratch')
+  await act('project',()=>click('Add project'),/initialize/i)
+  await page.check('[name=init]')
+  await act('project',()=>confirmAction(/If Git is absent/,()=>click('Add project')))
+  await status('0 / 0 completed').waitFor()
+  assert.equal(await page.inputValue('#project'),'Scratch')
+  assert.equal(git(extra,'ls-files'),'')
+  assert.equal(git(extra,'status','--porcelain'),'?? keep.txt')
+  await page.selectOption('#project','Kugelbrause')
+  await status('0 / 2 completed').waitFor()
+  console.log('PASS resources, review and attention, settings, origin detection, local project creation and isolation')
+}
+
+async function historyChecks() {
+  const history=await act('history',()=>view('timeline'))
+  assert(history.events.some(e=>e.frame?.some(t=>t[2]==='Succeeded')))
+  const slider=page.getByLabel('Select checkpoint')
+  const firstTask=history.events.filter(e=>e.frame).reverse().findIndex(e=>e.frame.length)
+  await page.locator('input[type=range]:enabled').waitFor()
+  await slider.press('Home')
+  for(let i=0;i<firstTask;i++) await slider.press('ArrowRight')
+  await page.locator('.chip').filter({hasText:'Design / Planned'}).waitFor()
+  await click('Replay')
+  await page.waitForFunction(i=>Number(document.querySelector('input[type=range]').value)>i,firstTask)
+  await act('history',()=>click('Live'))
+  await page.locator('.chip').first().waitFor({state:'hidden'})
+  await page.fill('[placeholder="Filter events"]','Build interface')
+  await page.locator('details summary').first().click()
+  assert.match(await page.locator('details pre').first().innerText(),/Build interface/)
+  await act('history',()=>click('Load older'))
+  console.log('PASS timeline checkpoints, playback, live view, filtering and pagination request')
+}
+
+try {
+  await start()
+  browser=await chromium.launch({channel:'msedge',headless:true})
+  const context=await browser.newContext({viewport:{width:1440,height:940},reducedMotion:'reduce'})
+  await context.addInitScript(()=>{
+    Element.prototype.requestPointerLock=()=>Promise.resolve()
+    Document.prototype.exitPointerLock=()=>{}
+    Object.defineProperty(Document.prototype,'pointerLockElement',{get:()=>null})
+  })
+  // Pass through real calls, but fail closed if a control starts an agent.
+  await context.route(origin+'/api',route=>{
+    const op=route.request().postDataJSON().op
+    if (['add','assign','config','done','edit','github','history','memory','move','profile','project','remove','reset','resetBudget','settings'].includes(op)) {
+      return route.continue()
+    }
+    failures.push('Unexpected request: '+op)
+    return route.abort()
+  })
+  page=await context.newPage()
+  page.setDefaultTimeout(10000)
+  page.on('pageerror',e=>failures.push(e.message))
+  await page.goto(origin)
+  await taskChecks()
+  await agentChecks()
+  await projectChecks()
+  await historyChecks()
+  await page.goto('about:blank')
+  await stop()
+  await start()
+  await page.goto(origin)
+  await status('0 / 2 completed').waitFor()
+  assert.equal(await page.inputValue('#effort'),'medium')
+  assert.deepEqual(await page.locator('.step-body b').allTextContents(),['Design','Build interface'])
+  await task('Build interface').filter({hasText:'Inspector'}).waitFor()
+  await view('settings')
+  assert.equal(await page.inputValue('[name=mode]'),'verified')
+  assert.equal(await page.inputValue('[name=budget]'),'9700')
+  assert.equal(await page.inputValue('[name=globalSlots]'),'3')
+  assert(!await page.isChecked('[name=autoRepair]'))
+  await view('memory')
+  assert.equal(await page.inputValue('.views textarea'),'Revised note')
+  await view('agents')
+  await page.locator('.role-line').filter({hasText:'Inspector'}).click()
+  assert.equal(await page.inputValue('[name=prompt]'),'Check for accessibility regressions')
+  await historyChecks()
+  const sql=new DatabaseSync(path.join(app,'.state-orbit.sqlite'),{readOnly:true})
+  try {
+    const db=JSON.parse(sql.prepare('SELECT doc FROM workspace WHERE id=1').get().doc)
+    assert(db.boards.every(b=>!b.runs.length&&!b.auto.length))
+    assert(db.boards.some(b=>b.name==='Scratch' && b.tasks.length===0))
+    assert.deepEqual(db.boards[0].tasks[1].depends,[db.boards[0].tasks[0].id])
+    assert.equal(db.boards[0].tasks[1].parent,db.boards[0].tasks[0].id)
+  } finally { sql.close() }
+  assert.deepEqual(failures,[])
+  console.log('PASS restart persistence and zero agent runs')
+} catch (error) {
+  console.error(failures)
+  await page?.screenshot({path:path.join(tmp,'failure.png')}).catch(()=>{})
+  throw error
+} finally {
+  try { await browser?.close() } finally { await stop() }
+}
