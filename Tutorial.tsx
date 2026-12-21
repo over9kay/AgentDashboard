@@ -5,6 +5,7 @@ import {
   Activity,ArrowRight,Bell,Bot,Check,ChevronDown,ChevronLeft,ChevronRight,
   CircleHelp,FileCode2,FolderGit2,GitBranch,GitMerge,History,Import,
   ListChecks,Network,Pause,Play,Settings2,ShieldCheck,Square,Terminal,Users,X,
+  Copy,Download,Eye,Lock,RotateCcw,Sparkles,Upload,
 } from 'lucide-react'
 import {studio} from './studio'
 import {Heading} from './client'
@@ -272,6 +273,71 @@ const evidence:Lesson={
   ]
 }
 
+const builtIns:Lesson={
+  name:'Built-in teams',title:'Pick a team for the job',
+  picture:<Example label="Team presets · Built-in">
+    <Line><Chip tone="active"><Lock/>Default</Chip><Chip>Quick fixes</Chip><Chip>Feature development</Chip></Line>
+    <Line><Chip>Complex engineering</Chip><Chip>UI &amp; design</Chip><Chip>Game development</Chip></Line>
+    <Line><Chip>Debugging</Chip><Chip>Research &amp; planning</Chip></Line>
+    <Line><Chip>Maximum quality</Chip><Chip>Economy</Chip><small>10 built-in</small></Line>
+  </Example>,
+  caption:'The ten built-in teams appear in this order. Preview any of them before applying it to a project.',
+  steps:[
+    <><b>Default</b> is your original setup, captured once and kept permanently. Apply it to return a project to the settings you started with.</>,
+    <><b>Quick fixes</b> suits small, focused corrections. <b>Feature development</b> balances building and review for new functionality. <b>Complex engineering</b> spends more effort on changes that cross several parts of a project.</>,
+    <><b>UI &amp; design</b> focuses on layout, styling and accessibility. <b>Game development</b> targets gameplay and engine code. Checks still must not launch games or interact with your desktop.</>,
+    <><b>Debugging</b> reproduces a problem, finds the cause and confirms the fix. <b>Research &amp; planning</b> investigates and plans before anyone builds.</>,
+    <><b>Maximum quality</b> uses the highest effort and strictest review and consumes the most quota. <b>Economy</b> keeps usage low for routine work.</>,
+  ]
+}
+
+const manageTeams:Lesson={
+  name:'Manage teams',title:'Save, share and reset a team',
+  picture:<Example label="Team presets · This PC">
+    <Line><Users/><b>Recipe book team</b><small>Custom</small></Line>
+    <Line><Chip><RotateCcw/>Reset</Chip><Chip tone="active"><Check/>Save as team</Chip><Chip><Copy/>Duplicate</Chip></Line>
+    <Line><Chip><Download/>Export</Chip><Chip><Upload/>Import</Chip><small>Library on This PC</small></Line>
+  </Example>,
+  caption:'Customizing a project changes only its working copy. Library teams change only when you save.',
+  steps:[
+    <>Choose <b>Reset</b> to discard the project’s customizations and restore the team it was based on. Other projects and the library are unaffected.</>,
+    <>To keep a customized setup, choose <b>Save as team</b> and give it a name. <b>Duplicate</b> copies any team, including a built-in one, as a starting point for your own.</>,
+    <>Use <b>Export</b> to save a team as a file and <b>Import</b> to add one from a file. Review imported instructions and restrictions before applying them.</>,
+    <>Rename, update or delete custom teams on <b>This PC</b>. Built-in teams and the captured <b>Default</b> cannot be changed or deleted.</>,
+  ]
+}
+
+const routing:Lesson={
+  name:'Mixed & Reviewer',title:'Route builders and configure review',
+  picture:<Example label="Team · Recipe book">
+    <Line><Network/><b>Builders</b><Chip tone="active">Mixed</Chip></Line>
+    <Line><ShieldCheck/><b>Reviewer</b><Chip>Configured separately</Chip></Line>
+    <Line><Play/><b>2 running jobs</b><small>Keep their setup</small></Line>
+  </Example>,
+  caption:'A team sets builder routing and the Reviewer independently. Switching teams affects only new work.',
+  steps:[
+    <>With <b>Mixed</b> builder routing, the coordinator chooses a model and effort for each new builder step. A profile pin still takes priority. Open a task to check its choice before starting.</>,
+    <>The <b>Reviewer</b> has its own model, effort and instructions. Changing builder routing never changes the Reviewer, so independent review stays consistent.</>,
+    <>Switching teams leaves running jobs untouched. They finish with the model, effort and restrictions they started with. Work that starts after the switch uses the new team.</>,
+  ]
+}
+
+const fable:Lesson={
+  name:'Claude Fable',title:'Use Claude Fable through Claude Code',
+  picture:<Example label="Model · Claude Fable">
+    <Line><Sparkles/><b>Claude Fable</b><small>via Claude Code</small></Line>
+    <Line><Chip>low</Chip><Chip>medium</Chip><Chip tone="active">high</Chip><Chip>xhigh</Chip><Chip>max</Chip></Line>
+    <Line><Chip tone="warning">No model access</Chip><ArrowRight/><b>Run fails</b><small>No fallback</small></Line>
+  </Example>,
+  caption:'Claude Fable runs through the signed-in Claude Code installation on the PC and uses that account’s access and limits.',
+  steps:[
+    <>Your Claude Code account must have access to Claude Fable. Check the sign-in on the PC before choosing it for a profile, task or team.</>,
+    <>Choose an effort of <b>low</b>, <b>medium</b>, <b>high</b>, <b>xhigh</b> or <b>max</b>. Higher effort can improve difficult work but takes longer and uses more quota.</>,
+    <>Selecting Claude Fable asks for your consent to send instructions, conversations and project files to Anthropic. Keep secrets out of the project and prompts.</>,
+    <>If access is missing or a request fails, the run stops with an explicit error. ORBIT never switches to another model on its own. Fix access or choose a different model, then retry.</>,
+  ]
+}
+
 const lessons:Chapter[]=[
   {
     name:'Start here',label:'First plan',more:[navigation,search,appearance,conversations],title:'Plan your first change',
@@ -353,6 +419,22 @@ const lessons:Chapter[]=[
       <>Set worker defaults in the header. Open the globe’s three-dot menu and choose <b>Coordinator model and effort</b>. Changes save automatically across projects.</>,
       <>Turn on <b>Mixed</b> for per-task choices on new plans. The coordinator can choose the default, Astra, Claude Sonnet or Claude Opus. Pin a worker in <b>Agents → Profiles</b> to keep its choice fixed.</>,
       <>Claude or Mixed can send project files, instructions and conversation context to Anthropic. Keep secrets out of the project and prompts. Use Codex for command-line work or live guidance.</>,
+    ],
+  },
+  {
+    name:'Team presets',label:'Presets',more:[builtIns,manageTeams,routing,fable],title:'Apply a team to one project',
+    picture:<Example label="Team presets · Preview">
+      <Line><Users/><b>Debugging</b><Chip tone="active"><Eye/>Preview</Chip></Line>
+      <Line><Settings2/><b>Builder effort</b><Chip>medium</Chip><ArrowRight/><Chip tone="active">high</Chip></Line>
+      <Line><Lock/><b>Restrictions</b><small>+1 file scope</small></Line>
+      <Line><FolderGit2/><b>Recipe book</b><small>Working copy</small></Line>
+    </Example>,
+    caption:'Preview lists every setting and restriction that will change. Applying a team affects only the selected project.',
+    steps:[
+      <>ORBIT captures your original setup once as <b>Default</b> and keeps it permanently. You can always return to it, whichever teams you try.</>,
+      <>Open <b>Team presets</b> and choose a team. <b>Preview</b> shows each setting and restriction that would change before you apply it.</>,
+      <>Applying a team creates a working copy for the current project. Other projects keep their own teams.</>,
+      <>Customize the working copy as needed. Your edits stay with the project and never alter the library automatically. Save them as a team when you want to reuse them.</>,
     ],
   },
   {
@@ -503,7 +585,7 @@ function Guide({close,start}:{close:()=>void,start:Page}){
   },[index,section])
   return <dialog id="orbit-tutorial" aria-labelledby="guide-label" ref={ref} onCancel={close}>
     <header>
-      <CircleHelp/><h2 id="guide-label">Help &amp; Tutorial <span className="guide-version">3.4</span></h2>
+      <CircleHelp/><h2 id="guide-label">Help &amp; Tutorial <span className="guide-version">3.5</span></h2>
       <small>{studio?'Studio':'Local dashboard'}</small>
       <button id="tutorial-close" aria-label="Close tutorial" onClick={close}><X/></button>
     </header>
@@ -529,9 +611,9 @@ function Guide({close,start}:{close:()=>void,start:Page}){
         </figure>
         <ol>{topic.steps.map((step,i)=><li key={i}>{step}</li>)}</ol>
         {index===0&&section===0&&<div className="guide-jump">
-          <h3>Explore ORBIT 3.4</h3>
+          <h3>Explore ORBIT 3.5</h3>
           <p>Open stats.liquidbrain.games/orbit each day. This PC gives you full controls. If you see Remote on the paired computer, choose Remote → Connect this PC. If the engine is offline, use Start ORBIT on this PC or double-click Start Dashboard.cmd in the AgentDashboard folder.</p>
-          <div className="guide-pages">{[navigation,appearance,nodes,layout,templates,archive,roadmap,files].map(page=>
+          <div className="guide-pages">{[navigation,appearance,builtIns,manageTeams,fable,nodes,layout,templates,archive,roadmap,files].map(page=>
             <button key={page.name} onClick={()=>jump(page)}>{page.name}<ChevronRight/></button>)}
           </div>
         </div>}

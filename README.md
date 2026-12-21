@@ -1,4 +1,4 @@
-# ORBIT 3.4
+# ORBIT 3.5
 
 Use [Studio → ORBIT](https://stats.liquidbrain.games/orbit) as your everyday dashboard. Windows starts the engine in the background when you sign in. The supervisor restarts a crashed engine. The computer must be awake for local work. Cloudflare checks and rollback continue independently.
 
@@ -84,6 +84,31 @@ Commit the files you want agents to use. For an empty GitHub repository, make an
 - Enable **Mixed** to let the coordinator select a model and effort per new step from Astra, Claude Sonnet, Claude Opus and the current worker default. Turning this off keeps existing choices. Open a task to inspect its assignment before starting work. A profile change clears that task's choice. Switching the coordinator model clears the old provider thread but keeps recent ORBIT chat and project context.
 - Claude uses the signed-in native Claude Code installation at `%USERPROFILE%\.local\bin\claude.exe`. Run `claude auth status` locally to check it. Selecting Claude or enabling Mixed can send instructions, recent conversations, project notes, reports, files or patches to Anthropic. Keep secrets out of the workspace and instructions. Claude uses its own account limits. ORBIT does not switch providers after an error.
 - Claude receives file search and read tools. Only builders get Edit and Write. The adapter disables shell tools, slash commands, external MCP servers and session persistence. The CLI enforces these permissions without Windows process isolation. Use Codex for tasks requiring commands or live steering. ORBIT runs configured verification separately. Claude review requires a complete text patch up to 180,000 bytes. Use a Codex reviewer for binary or larger changes.
+- **Claude Fable** runs through the same signed-in Claude Code installation. The account must have access to Claude Fable. Choose an effort of `low`, `medium`, `high`, `xhigh` or `max`. Higher effort takes longer and uses more quota. Selecting Fable asks for consent to send instructions, conversations and project files to Anthropic. If access is missing or a request fails, the run stops with an explicit error. ORBIT never falls back to another model. Fix access or choose a different model, then retry.
+
+## Team presets
+
+A team preset bundles worker and Reviewer models, effort, builder routing and restrictions. **Settings → Help & Tutorial → Team presets** has illustrated lessons.
+
+| Built-in team | Intended for |
+|---|---|
+| Default | Your original setup, captured once and kept permanently. Apply it to return a project to where you started. |
+| Quick fixes | Small, focused corrections. |
+| Feature development | New functionality with balanced building and review. |
+| Complex engineering | Changes that cross several parts of a project and need more effort. |
+| UI & design | Layout, styling and accessibility work. |
+| Game development | Gameplay and engine code. Checks must still not launch games or interact with the desktop. |
+| Debugging | Reproducing a problem, finding the cause and confirming the fix. |
+| Research & planning | Investigation and plans before anyone builds. |
+| Maximum quality | Highest effort and strictest review. Uses the most quota. |
+| Economy | Routine work with low usage. |
+
+- **Preview** lists every setting and restriction a team would change before you apply it.
+- **Applying** a team creates a working copy for the selected project only. Other projects keep their own teams. Customizing the working copy never alters the library automatically.
+- **Reset** discards the project's customizations and restores the team it was based on. **Save as team** stores the customized setup in the library. **Duplicate** copies any team, including a built-in one, as a starting point.
+- **Export** writes a team to a file and **Import** adds one from a file. Review imported instructions and restrictions before applying them. Rename, update and delete custom teams on **This PC**. Built-in teams and the captured Default stay unchanged.
+- With **Mixed** builder routing, the coordinator chooses a model and effort for each new builder step. Profile pins still take priority. The **Reviewer** is configured separately, so changing builder routing never changes independent review.
+- Switching teams leaves running jobs untouched. They finish with the model, effort and restrictions they started with. Work that starts after the switch uses the new team.
 
 ## Integration policies
 
