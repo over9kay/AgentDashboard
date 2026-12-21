@@ -162,7 +162,7 @@ function ProjectDeployments(){
     {b.cloudAlert&&<p className="gold">{b.cloudAlert}</p>}
     {info&&!info.ready&&<div className="stack cloud-hint">
      <h3>Authorize Cloudflare on your PC</h3>
-     <p>Use an authorized server session or set ORBIT_CF_TOKEN, ORBIT_CF_ACCOUNT and ORBIT_CF_BUILD_TOKEN_ID in the server environment. Restart ORBIT and refresh this page.</p>
+     <p>Use an authorized server session or set ORBIT_CF_TOKEN, ORBIT_CF_ACCOUNT and ORBIT_CF_BUILD_TOKEN_ID in the server environment. Restart Nexus and refresh this page.</p>
      {info.authorization?.startsWith('https://')?<Site url={info.authorization} label="Manage GitHub installations"/>:<small>{info.authorization}</small>}
     </div>}
     {info&&!target.repo&&<AddProjectButton/>}

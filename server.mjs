@@ -76,7 +76,7 @@ const server=http.createServer(async(req,res)=>{
   if(desktop)res.setHeader('Content-Security-Policy',res.getHeader('Content-Security-Policy').replace("frame-ancestors 'none'","frame-ancestors https://stats.liquidbrain.games"))
   const file=path.join('dist',desktop||route==='/'?'index.html':route)
   const data=await fs.promises.readFile(file)
-  if(desktop&&!data.includes('data-orbit-desktop="1"'))throw Error('Rebuild ORBIT before connecting to Studio.')
+  if(desktop&&!data.includes('data-orbit-desktop="1"'))throw Error('Rebuild Nexus before connecting to Studio.')
   res.setHeader('Content-Type',({'.html':'text/html;charset=utf-8','.js':'text/javascript;charset=utf-8','.css':'text/css;charset=utf-8','.woff2':'font/woff2','.svg':'image/svg+xml'})[path.extname(file)])
   res.end(data)
  }catch(e){if(!res.headersSent)res.writeHead(400,{'Content-Type':'application/json'});res.end(JSON.stringify({error:e.message}))}

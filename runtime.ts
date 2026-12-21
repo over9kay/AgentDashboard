@@ -37,7 +37,10 @@ export interface AgentRun {
 }
 
 type Launch = (cwd: string, args: string[]) => ChildProcessWithoutNullStreams
-const noAgents = ['--disable','multi_agent','--disable','multi_agent_v2']
+// Keep the signed-in user's Nexus connector out of the agents Nexus launches.
+// Supply a disabled entry even on PCs without a registered stdio client.
+const noAgents = ['--disable','multi_agent','--disable','multi_agent_v2',
+  '-c','mcp_servers.nexus={command="node",enabled=false}']
 const textInput = (text: string) => [{type:'text', text, text_elements:[]}]
 const message = (error: unknown) => error instanceof Error ? error.message : String(error)
 const approvalTimeout = 5 * 60_000
@@ -305,7 +308,7 @@ export function runAgent(options: RuntimeOptions, launch: Launch = launchCodex):
     async function start() {
       emit('backend', backend)
       if (!app) { child.stdin.end(prompt); return }
-      await call('initialize', {clientInfo:{name:'orbit', title:'Orbit', version:'3.0.0'},
+      await call('initialize', {clientInfo:{name:'orbit', title:'Nexus', version:'3.6.0'},
         capabilities:{experimentalApi:false, requestAttestation:false}})
       if (stopped || finished) return
       // A server that initialized successfully must report policy or turn

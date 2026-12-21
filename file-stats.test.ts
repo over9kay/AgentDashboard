@@ -29,13 +29,14 @@ function mock(responses:{diff?:any,list?:any,measure?:(name:string)=>any}){
 const ok=(stdout:string)=>({code:0,stdout,truncated:false})
 
 test('numstat parsing handles binary, deleted, renamed and unusual names without guessing',()=>{
- const output=['4\t1\tsrc/app.ts','-\t-\timages/logo.png','0\t7\tremoved.md','2\t2\tdir with space/tab\tname.ts',
+ const output=['4\t1\tsrc/app.ts','-\t-\timages/logo.png','0\t7\tremoved.md','2\t2\tdir with space/file name.ts',
+  '2\t2\tdir with space/tab\tname.ts', // Control characters are intentionally hidden.
   '5\t0\tÜnïcødé/日本.txt','1\t1\t','old/name.ts','new/name.ts','9\t9\t'+'9'.repeat(30)+'.ts'].join('\0')+'\0'
  assert.deepEqual(parseNumstat(output),[
   {path:'src/app.ts',added:4,removed:1},
   {path:'images/logo.png',added:null,removed:null},
   {path:'removed.md',added:0,removed:7},
-  {path:'dir with space/tab\tname.ts',added:2,removed:2},
+  {path:'dir with space/file name.ts',added:2,removed:2},
   {path:'Ünïcødé/日本.txt',added:5,removed:0},
   {path:'new/name.ts',added:1,removed:1},
   {path:'9'.repeat(30)+'.ts',added:9,removed:9}
@@ -47,7 +48,7 @@ test('numstat parsing handles binary, deleted, renamed and unusual names without
 
 test('unsafe, absolute, repository-internal and duplicate paths are omitted',()=>{
  const names=['../escape.ts','/abs.ts','C:/abs.ts','c:rel.ts','a\\b.ts','.git/config','sub/.GIT/hooks','a//b','./a',
-  'line\nbreak.ts','bidi\u202e.ts','bad\uFFFD.ts','x'.repeat(1025)]
+  'line\nbreak.ts','tab\tname.ts','bidi\u202e.ts','bad\uFFFD.ts','x'.repeat(1025)]
  for(const name of names)assert.equal(safePath(name),false,name)
  assert.equal(safePath('.github/workflows/ci.yml'),true)
  assert.equal(safePath('.gitignore'),true)
@@ -72,7 +73,7 @@ test('collection compares with the base, measures only safe untracked files and 
  fs.writeFileSync(path.join(dir,'big.bin'),'x'.repeat(100))
  fs.mkdirSync(path.join(dir,'folder'))
  const {exec,calls}=mock({
-  diff:ok(['4\t1\tsrc/app.ts','-\t-\timages/logo.png','0\t7\tremoved.md','2\t2\tdir with space/tab\tname.ts',
+  diff:ok(['4\t1\tsrc/app.ts','-\t-\timages/logo.png','0\t7\tremoved.md','2\t2\tdir with space/file name.ts','2\t2\tdir with space/tab\tname.ts',
    '1\t0\t../escape.ts','3\t3\t.git/config'].join('\0')+'\0'),
   list:ok('new.txt\0big.bin\0folder\0missing.txt\0src/app.ts\0'),
   measure:name=>name==='new.txt'?{code:1,stdout:'3\t0\tnew.txt\0',truncated:false}:assert.fail('Unexpected read of '+name)
@@ -80,7 +81,7 @@ test('collection compares with the base, measures only safe untracked files and 
  const stats=await collectFileStats(dir,base,{exec,limits:{untrackedBytes:50}})
  assert.deepEqual(stats,[
   {path:'big.bin',added:null,removed:null},
-  {path:'dir with space/tab\tname.ts',added:2,removed:2},
+  {path:'dir with space/file name.ts',added:2,removed:2},
   {path:'folder',added:null,removed:null},
   {path:'images/logo.png',added:null,removed:null},
   {path:'missing.txt',added:null,removed:null},
@@ -125,6 +126,15 @@ test('symbolic links are never measured',async t=>{
  catch{t.skip('Symbolic links are unavailable for this account');return}
  const {exec,calls}=mock({list:ok('link.txt\0'),measure:()=>assert.fail('Link target read')})
  assert.deepEqual(await collectFileStats(dir,base,{exec}),[{path:'link.txt',added:null,removed:null}])
+ assert.equal(calls.filter(c=>c.args.includes('--no-index')).length,0)
+})
+
+test('a directory junction outside the worktree is never measured',async t=>{
+ const dir=folder(t),outside=folder(t)
+ fs.writeFileSync(path.join(outside,'secret.txt'),'private')
+ fs.symlinkSync(outside,path.join(dir,'linked'),process.platform==='win32'?'junction':'dir')
+ const {exec,calls}=mock({list:ok('linked/secret.txt\0'),measure:()=>assert.fail('Link target read')})
+ assert.deepEqual(await collectFileStats(dir,base,{exec}),[{path:'linked/secret.txt',added:null,removed:null}])
  assert.equal(calls.filter(c=>c.args.includes('--no-index')).length,0)
 })
 

@@ -23,9 +23,9 @@ const unavailableModel=/not_found_error|\b404\b|issue with the selected model|(?
 // Classify CLI diagnostics without ever repeating them, because they can echo private prompt or account details.
 function explain(label:string,text:string){
  if(accessDenied.test(text))return 'Claude Code was denied access to '+label+'. Confirm your Claude plan or organization allows '+
-  label+', sign in again with the native Claude Code CLI, then retry. ORBIT never falls back to another model.'
+  label+', sign in again with the native Claude Code CLI, then retry. Nexus never falls back to another model.'
  if(unavailableModel.test(text))return label+' is unavailable to this Claude Code installation or account. Update the native '+
-  'Claude Code CLI, confirm model access or choose another model in ORBIT. ORBIT never falls back to another model.'
+  'Claude Code CLI, confirm model access or choose another model in Nexus. Nexus never falls back to another model.'
  return ''
 }
 
@@ -102,7 +102,7 @@ export function runClaude(opts:RuntimeOptions,launch:Launch=launchCli):AgentRun{
    if(!problem){problem=reason;current?.kill()}
   }
   const restricted='Claude Code did not confirm the requested tool and permission restrictions'
-  const mismatch='Claude Code reported a model outside the requested '+family.label+' family. ORBIT never falls back to another model.'
+  const mismatch='Claude Code reported a model outside the requested '+family.label+' family. Nexus never falls back to another model.'
   // Optional identifiers are validated whenever the CLI reports them.
   const matches=(id:unknown)=>id===undefined||reportedModel(model.name,id)
   const note=(value:unknown)=>{

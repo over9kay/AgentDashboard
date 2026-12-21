@@ -106,11 +106,12 @@ export async function syncPair(pair:Pair) {
 // Hooks use a pinned, untracked copy. A future dashboard checkout or builder
 // worktree must never change which program Git runs on a local commit.
 const hookNames=['post-commit','post-merge']
+// Keep recognizing existing installations when updating the hook.
 const hookMarker='# Managed by ORBIT local sync'
 function hookBody(){
   const node=process.execPath.replaceAll('\\','/').replaceAll("'", "'\\''")
   return ["#!/bin/sh",hookMarker,'if [ -d .git ] && [ -z "$ORBIT_SYNC_ACTIVE" ]; then',
-    "  '"+node+"' .git/orbit-local-sync.mts hook || echo 'ORBIT sync paused. Check the dashboard.' >&2",
+    "  '"+node+"' .git/orbit-local-sync.mts hook || echo 'Nexus sync paused. Check the dashboard.' >&2",
     'fi','exit 0',''].join('\n')
 }
 export async function installPair(pair:Pair,base=import.meta.dirname){
@@ -179,7 +180,7 @@ if(import.meta.main){
     const pair:Pair=JSON.parse(fs.readFileSync(path.join(import.meta.dirname,'orbit-local-sync.json'),'utf8'))
     if(same(process.cwd(),pair.root)||same(process.cwd(),pair.peer)){
       const result=await syncPair(pair)
-      if(result.state!=='synced')console.error('ORBIT sync paused. '+result.message)
+      if(result.state!=='synced')console.error('Nexus sync paused. '+result.message)
     }
   }else if(action==='install'){
     const pair={root:real(root),branch,peer:real(peer),peerBranch}

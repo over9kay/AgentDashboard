@@ -86,15 +86,26 @@ function LineSample({type}:{type:string}){
  return <svg className="vc-sample" width="22" height="8" aria-hidden="true"><line x1="1" y1="4" x2="21" y2="4" className={'vc-sample-line vc-type-'+type}/></svg>
 }
 
+// Stable profile colours connect a thread to its files even when several builders are active.
+function profileInk(name:string,group:RoleGroup){
+ if(group==='review')return '#c0a3ff'
+ if(group==='coord')return '#ffca82'
+ if(group==='other')return '#9daec2'
+ if(group==='research')return '#84bfff'
+ const known=new Map([['Developer','#64e6c7'],['Frontend','#75baff'],['Integrator','#ffbc71'],['Performance Engineer','#ff99be']])
+ return known.get(name)||['#87d2f3','#b7d883','#98a9ff','#eb9dca'][Array.from(name||'').reduce((n,c)=>n+c.charCodeAt(0),0)%4]
+}
+const ink=(color:string)=>({'--tone':color} as React.CSSProperties)
+
 // ---------------------------------------------------------------- Thread flow
 
 function FlowChart({flow,size,still,item,active}:{flow:Flow,size:Size,still:boolean,item:ItemProps,active:string}){
  const {w,h}=size
  const compact=w<480
  const cx=w/2,cy=h/2
- const ring=compact?7:9
- const R=Math.max(52,Math.min(w,h)/2-(compact?16:46))
- const {segments,groups}=useMemo(()=>chordLayout(flow.nodes),[flow])
+ const ring=compact?6:7,uid=useId().replace(/[^a-zA-Z0-9]/g,'')
+ const R=Math.max(52,Math.min(h/2-21,w/2-(compact?20:152)))
+ const {segments}=useMemo(()=>chordLayout(flow.nodes),[flow])
  const anchors=useMemo(()=>strandAnchors(flow.links,segments),[flow,segments])
  const nodeByKey=useMemo(()=>new Map(flow.nodes.map(n=>[n.key,n])),[flow])
  const pt=(a:number,r:number)=>[cx+r*Math.cos(a),cy+r*Math.sin(a)]
@@ -108,6 +119,22 @@ function FlowChart({flow,size,still,item,active}:{flow:Flow,size:Size,still:bool
   const qx=cx+((x0+x1)/2-cx)*0.18,qy=cy+((y0+y1)/2-cy)*0.18
   return 'M'+f(x0)+' '+f(y0)+'Q'+f(qx)+' '+f(qy)+' '+f(x1)+' '+f(y1)
  }
+ // Lay labels out in two sorted columns. On crowded maps only the selected/active labels fit.
+ const budget=Math.floor((h-14)/41)
+ const callouts=new Map<string,{y:number,side:number}>()
+ if(!compact)for(const side of [-1,1]){
+  const points=flow.nodes.flatMap(n=>{
+   const seg=segments.get(n.key)
+   if(!seg)return []
+   const angle=(seg.a0+seg.a1)/2
+   return Math.sign(Math.cos(angle))===side?[{n,y:pt(angle,R+ring+6)[1],priority:active==='n:'+n.key?2:n.live?1:0}]:[]
+  }).sort((a,b)=>b.priority-a.priority).slice(0,budget).sort((a,b)=>a.y-b.y)
+  let last=-20
+  for(const [i,p] of points.entries()){
+   const y=Math.min(h-22-41*(points.length-i-1),Math.max(last+41,p.y))
+   callouts.set(p.n.key,{side,y});last=y
+  }
+ }
  const selNode=active.startsWith('n:')?active.slice(2):''
  const selLink=active.startsWith('l:')?flow.links.find(l=>'l:'+l.key===active):undefined
  const hot=new Set(selNode?[selNode]:selLink?[selLink.source,selLink.target]:[])
@@ -117,7 +144,7 @@ function FlowChart({flow,size,still,item,active}:{flow:Flow,size:Size,still:bool
   <circle cx={cx} cy={cy} r={R-1} className="vc-orbit"/>
   <circle cx={cx} cy={cy} r={R+ring+3} className="vc-orbit vc-orbit-outer"/>
   <g className="vc-links">
-   {flow.links.map(l=>{
+   {flow.links.map((l,i)=>{
     const a=anchors.get(l.key)
     if(!a)return null
     const d=strand(a.s,a.t)
@@ -125,14 +152,20 @@ function FlowChart({flow,size,still,item,active}:{flow:Flow,size:Size,still:bool
     const selected='l:'+l.key===active,related=selected||hot.has(l.source)&&(!!selNode)||hot.has(l.target)&&(!!selNode)
     const label=l.label+': '+(src?.label||'Unknown')+' to '+(dst?.label||'Unknown')+(l.live?' · live':'')
     const [mx,my]=pt((a.s+a.t)/2,0)
+    const color=(node:typeof src)=>node?profileInk(node.profiles[0],node.group):'#94adbf'
+    const gradient='strand'+uid+'-'+i
+    const [x0,y0]=pt(a.s,R-2),[x1,y1]=pt(a.t,R-2)
     return <g key={l.key} {...item('l:'+l.key,label)}
      className={'vc-item vc-link vc-type-'+l.type+' vc-g-'+(src?.group||'other')+(selected?' is-selected':'')+(related&&!selected?' is-related':'')+
       (active&&!related?' is-dim':'')+(l.focus?'':' is-context')}>
      <title>{label}</title>
+     <defs><linearGradient id={gradient} gradientUnits="userSpaceOnUse" x1={x0} y1={y0} x2={x1} y2={y1}>
+      <stop stopColor={color(src)}/><stop offset="1" stopColor={color(dst)}/>
+     </linearGradient></defs>
      <path d={d} className="vc-link-hit"/>
-     <path d={d} className="vc-link-line"/>
+     <path d={d} className="vc-link-line" style={{stroke:'url(#'+gradient+')'}}/>
      {l.live&&(still?<circle cx={f((mx+pt(a.s,R-2)[0]+pt(a.t,R-2)[0])/3)} cy={f((my+pt(a.s,R-2)[1]+pt(a.t,R-2)[1])/3)} r="2.4" className="vc-dot"/>:<>
-      <circle r="2.2" className="vc-dot"><animateMotion dur="2.8s" repeatCount="indefinite" path={d}/></circle>
+      <circle r="2.2" className="vc-dot"><animateMotion begin={(-i*.37)+"s"} dur="2.8s" repeatCount="indefinite" path={d}/></circle>
       {l.type==='shared'&&<circle r="2.2" className="vc-dot"><animateMotion dur="2.8s" repeatCount="indefinite" path={d} keyPoints="1;0" keyTimes="0;1" calcMode="linear"/></circle>}
      </>)}
     </g>
@@ -145,22 +178,28 @@ function FlowChart({flow,size,still,item,active}:{flow:Flow,size:Size,still:bool
     const selected='n:'+n.key===active,related=hot.has(n.key)
     const label=groupLabel(n.group).replace(/s$/,'')+': '+n.label+' · '+n.status+(n.live?' · live':'')+(n.focus?'':' · context')
     const [lx,ly]=pt((s.a0+s.a1)/2,R+ring+6)
-    return <g key={n.key} {...item('n:'+n.key,label)}
+    const pos=callouts.get(n.key),color=profileInk(n.profiles[0],n.group)
+    const elbow=cx+(pos?.side||1)*(R+25)
+    const chars=Math.max(9,Math.floor((cx-R-51)/7.6))
+    return <g key={n.key} {...item('n:'+n.key,label)} style={ink(color)}
      className={'vc-item vc-node vc-g-'+n.group+(selected?' is-selected':'')+(related&&!selected?' is-related':'')+(active&&!related?' is-dim':'')+
       (n.focus?'':' is-context')+(n.noRuns?' is-idle':'')}>
      <title>{label}</title>
      <path d={arc(s.a0-0.004,s.a1+0.004,R-4,R+ring+4)} className="vc-seg-hit"/>
      <path d={arc(s.a0,s.a1,R,R+ring)} className="vc-seg"/>
+     {pos&&<g transform={'translate('+elbow+' '+pos.y+')'}>
+       <path d={'M'+(lx-elbow)+' '+(ly-pos.y)+' L0 0 H'+(pos.side*8)} fill="none" stroke={color} opacity=".53"/>
+       <circle cx={pos.side*8} cy={0} r="2.3" fill={color}/>
+       <text textAnchor={pos.side>0?'start':'end'} x={pos.side*15} y="-2" fontSize="12.5" fontWeight="600" fill={color}>
+        {clip(n.profiles.join(' + ')||'Planned',chars)}
+       </text>
+       <text textAnchor={pos.side>0?'start':'end'} x={pos.side*15} y="13" fontSize="11" fill="var(--vc-dim)">{clip(n.label,chars)}</text>
+     </g>}
      {n.live&&<circle cx={f(lx)} cy={f(ly)} r="2.6" className={'vc-live'+(still?'':' is-pulse')}/>}
     </g>
    })}
   </g>
-  {!compact&&groups.map(g=>{
-   const mid=(g.a0+g.a1)/2,[x,y]=pt(mid,R+ring+18),c=Math.cos(mid)
-   return <text key={g.id} x={f(x)} y={f(y+3)} textAnchor={c>0.25?'start':c<-0.25?'end':'middle'} className={'vc-group-label vc-g-'+g.id}>
-    {g.label.toUpperCase()}<tspan className="vc-group-count"> {g.count}</tspan></text>
-  })}
-  <g className="vc-center" aria-hidden="true">
+  <g className="vc-center" aria-hidden="true" style={{paintOrder:"stroke",stroke:"#0f1b2c",strokeWidth:4}}>
    {focusNode?<>
     <text x={cx} y={cy-4} textAnchor="middle" className="vc-center-title">{clip(focusNode.label,Math.max(10,Math.floor(R/4.6)))}</text>
     <text x={cx} y={cy+13} textAnchor="middle" className="vc-center-sub">{groupLabel(focusNode.group).replace(/s$/,'')+' · '+focusNode.status}</text>
@@ -177,19 +216,24 @@ function FlowChart({flow,size,still,item,active}:{flow:Flow,size:Size,still:bool
 function TimelineChart({tl,size,now,still,item,active,pid}:{tl:Timeline,size:Size,now:number,still:boolean,item:ItemProps,active:string,pid:string}){
  const compact=size.w<520
  const labelW=compact?0:Math.round(Math.min(200,Math.max(128,size.w*0.25)))
- const axisH=24
- const rowH=compact?34:Math.max(22,Math.min(30,Math.floor((size.h-axisH-6)/Math.max(1,tl.rows.length))))
- const height=Math.max(size.h,axisH+tl.rows.length*rowH+6)
- const x0=labelW+10,x1=Math.max(x0+40,size.w-(compact?12:58))
+ const axisH=30
+ const rowH=Math.max(compact?52:44,Math.floor((size.h-axisH-2)/Math.max(1,tl.rows.length)))
+ const height=axisH+tl.rows.length*rowH+2
+ const x0=labelW+10,x1=Math.max(x0+40,size.w-(compact?10:76))
  const span=Math.max(1,tl.t1-tl.t0)
  const sx=(t:number)=>x0+(t-tl.t0)/span*(x1-x0)
- const ticks=timeTicks(tl.t0,tl.t1,Math.max(2,Math.floor((x1-x0)/88)))
+ const ticks=timeTicks(tl.t0,tl.t1,Math.max(1,Math.floor((x1-x0)/70)))
+ const showNow=tl.open&&now>=tl.t0&&now<=tl.t1
+ const badgeX=Math.max(20,Math.min(size.w-20,sx(now)))
+ const elapsed=(ms:number)=>span<3600000?String(Math.floor(ms/60000)).padStart(2,'0')+':'+String(Math.floor(ms/1000)%60).padStart(2,'0'):formatDuration(ms)
  const index=new Map(tl.rows.map((r,i)=>[r.key,i]))
  const sel=active.startsWith('r:')?active.slice(2):''
  const rowY=(i:number)=>axisH+i*rowH
- const barOf=(i:number)=>{const y=rowY(i);return compact?{y:y+17,h:10}:{y:y+Math.round((rowH-Math.min(12,rowH-10))/2),h:Math.min(12,rowH-10)}}
+ const barH=Math.min(compact?26:38,rowH-(compact?30:18))
+ const barOf=(i:number)=>({y:rowY(i)+Math.round((rowH-barH)/2)+(compact?9:0),h:barH})
  const fills:Record<string,string>={wait:'url(#'+pid+'-wait)',unrecorded:'url(#'+pid+'-unknown)'}
- return <svg className="vc-svg" width={size.w} height={height} role="group" aria-roledescription="Gantt chart"
+ const brief={wait:'Wait',review:'Review',test:'Check',start:'Start',work:'Work',unrecorded:'No log',phase:'Private'}
+ return <svg className="vc-svg vc-timeline" width={size.w} height={height} role="group" aria-roledescription="Gantt chart"
   aria-label={'Run timeline: '+tl.rows.length+' runs over '+formatDuration(span)}>
   <defs>
    <pattern id={pid+'-wait'} width="6" height="6" patternUnits="userSpaceOnUse" patternTransform="rotate(45)">
@@ -200,13 +244,23 @@ function TimelineChart({tl,size,now,still,item,active,pid}:{tl:Timeline,size:Siz
    </pattern>
   </defs>
   <g className="vc-axis" aria-hidden="true">
-   {ticks.map(t=><g key={t.t}>
-    <line x1={f(sx(t.t))} x2={f(sx(t.t))} y1={axisH-4} y2={height} className="vc-grid"/>
-    <text x={f(sx(t.t))} y={14} textAnchor={t.t===tl.t0?'start':'middle'} className="vc-tick">{t.label}</text>
-   </g>)}
-   {tl.open&&now>=tl.t0&&now<=tl.t1&&<g className="vc-now">
-    <line x1={f(sx(now))} x2={f(sx(now))} y1={axisH-6} y2={height}/>
-    <text x={f(sx(now)-4)} y={14} textAnchor="end">now</text>
+   {!compact&&<>
+    <text x={8} y={18} className="vc-lane-heading">Agent / task</text>
+    <text x={size.w-5} y={18} textAnchor="end" className="vc-lane-heading">Elapsed</text>
+   </>}
+   {ticks.map(t=>{
+    const x=sx(t.t),label=elapsed(t.t-tl.t0)
+    // Keep the entire label inside the stage and reserve the live marker's space.
+    const half=label.length*3.6,cx=Math.max(half+3,Math.min(size.w-half-3,x))
+    return <g key={t.t}>
+     <line x1={f(x)} x2={f(x)} y1={axisH-4} y2={height} className="vc-grid"/>
+     {(!showNow||Math.abs(cx-badgeX)>half+24)&&<text x={f(cx)} y={18} textAnchor="middle" className="vc-tick">{label}</text>}
+    </g>
+   })}
+   {showNow&&<g className="vc-now">
+    <line x1={f(sx(now))} x2={f(sx(now))} y1={axisH-7} y2={height}/>
+    <rect x={f(badgeX-18)} y={3} width={36} height={20} rx={5} fill="var(--mint)" fillOpacity=".14"/>
+    <text x={f(badgeX)} y={17} textAnchor="middle">Now</text>
    </g>}
   </g>
   {tl.rows.map((row,i)=>{
@@ -216,28 +270,45 @@ function TimelineChart({tl,size,now,still,item,active,pid}:{tl:Timeline,size:Siz
    const label=r.profile+' · '+row.title
    const aria=label+' · '+r.status+(row.waiting?' · '+row.waiting:'')+(row.start!=null&&row.end!=null?' · '+formatDuration(row.end-row.start):'')
    const lastEnd=row.end!=null?sx(row.end):row.start!=null?sx(row.start):x0
-   const indent=Math.min(row.depth,3)
-   const chars=Math.max(6,Math.floor((compact?size.w-16-indent*10:labelW-12-indent*12)/6.4))
+   const labelX=8+Math.min(row.depth,3)*12
+   const chars=Math.max(5,Math.floor(((compact?size.w-85:labelW)-labelX-8)/7))
+   const mid=bar.y+bar.h/2
+   const tone=profileInk(r.profile,r.group)
    return <g key={row.key} {...item('r:'+row.key,aria)}
+    color={tone} style={ink(tone)}
     className={'vc-item vc-row vc-g-'+r.group+(selected?' is-selected':'')+(row.focus?'':' is-context')}>
     <title>{aria}</title>
-    <rect x="0" y={y} width={size.w} height={rowH} className="vc-row-bg"/>
-    <text x={compact?8+indent*10:8+indent*12} y={compact?y+12:y+rowH/2+4} className="vc-row-label">
-     {row.depth?'↳ ':''}{clip(label,chars)}
-    </text>
-    {row.start==null?<text x={x0} y={bar.y+bar.h-1} className="vc-row-note">No start time recorded</text>:<>
+    <line x1={0} x2={size.w} y1={y} y2={y} stroke="var(--vc-line)"/>
+    <rect x="1" y={y} width={size.w-2} height={rowH} rx={5} className="vc-row-bg"/>
+    <svg x={labelX} y={y} width={Math.max(1,(compact?size.w-85:labelW)-labelX)} height={rowH} overflow="hidden">
+     <text x={0} y={compact?bar.y-y-7:rowH/2-2} className="vc-row-label">
+      {row.depth?'↳ ':''}{clip(compact?label:r.profile,chars)}
+     </text>
+     {!compact&&<text x={0} y={rowH/2+14} className="vc-row-task">{clip(row.title,chars)}</text>}
+    </svg>
+    {row.start==null?<text x={x0} y={mid+4} className="vc-row-note">No start time recorded</text>:<>
      {row.segments.filter(s=>s.end!=null).map(s=>{
-      const a=sx(s.start),b=Math.max(a+1.5,sx(s.end))
-      return <rect key={s.key} x={f(a)} y={bar.y} width={f(b-a)} height={bar.h} rx="2"
-       className={'vc-bar vc-kind-'+s.kind+(s.current?' is-current':'')} style={fills[s.kind]?{fill:fills[s.kind]}:undefined}/>
+      const a=sx(s.start),width=Math.max(1.5,sx(s.end)-a-1)
+      const room=Math.floor((width-12)/6.8)
+      const full=s.kind==='unrecorded'?'No phase log':s.label
+      const caption=full.length<=room?full:brief[s.kind]
+      const phase=s.kind==='wait'?'var(--gold)':s.kind==='test'?'var(--blue)':s.kind==='review'?'var(--vc-violet)':s.kind==='unrecorded'||s.kind==='phase'?'#9dadbf':tone
+      return <g key={s.key} color={phase}>
+       <title>{s.label+' · '+formatDuration(s.end-s.start)}</title>
+       <rect x={f(a)} y={bar.y} width={f(width)} height={bar.h} rx={Math.min(5,width/5)}
+        className={'vc-bar vc-kind-'+s.kind+(s.current?' is-current':'')} style={fills[s.kind]?{fill:fills[s.kind]}:undefined}/>
+       {caption.length<=room&&<svg x={f(a+6)} y={bar.y} width={f(width-12)} height={bar.h} overflow="hidden">
+        <text y={bar.h/2+4} className="vc-phase">{caption}</text>
+       </svg>}
+      </g>
      })}
      {row.endState==='unknown'&&<>
       <path d={'M'+f(sx(row.start))+' '+(bar.y-1)+'l4 '+(bar.h/2+1)+'l-4 '+(bar.h/2+1)+'l-4 '+(-bar.h/2-1)+'z'} className="vc-start-mark"/>
-      {!row.segments.some(s=>s.end!=null)&&<text x={f(sx(row.start)+8)} y={bar.y+bar.h-1} className="vc-row-note">end not recorded</text>}
+      {!row.segments.some(s=>s.end!=null)&&<text x={f(Math.min(x1-101,sx(row.start)+8))} y={mid+4} className="vc-row-note">End not recorded</text>}
      </>}
      {row.endState==='live'&&<circle cx={f(lastEnd)} cy={bar.y+bar.h/2} r="3" className={'vc-live'+(still?'':' is-pulse')}/>}
-     {row.waiting&&<Hourglass x={f(Math.min(lastEnd+5,size.w-14))} y={bar.y+bar.h/2-6} width={12} height={12} className="vc-wait-icon" aria-hidden="true"/>}
-     {!compact&&row.end!=null&&<text x={f(lastEnd+(row.waiting?20:6))} y={bar.y+bar.h-2} className="vc-duration">{formatDuration(row.end-row.start)}</text>}
+     {row.waiting&&<Hourglass x={size.w-74} y={compact?bar.y-17:mid-6} width={12} height={12} className="vc-wait-icon" aria-hidden="true"/>}
+     {row.end!=null&&<text x={size.w-5} y={compact?bar.y-7:mid+4} textAnchor="end" className="vc-duration">{formatDuration(row.end-row.start)}</text>}
     </>}
    </g>
   })}
@@ -273,16 +344,19 @@ function FilesChart({files,size,item,active,pid}:{files:Files,size:Size,item:Ite
    const selected=t.key===sel
    const counts=files.remote?t.events+(t.events===1?' update':' updates'):t.measure==='aggregate'?t.contributorCount+' runs':changeLabel(t.added,t.removed,t.measure).replace(' (some counts unknown)',' · partial').replace(' (no line changes)','')
    const label=files.remote?t.label+' · '+t.dir+' · '+counts:t.measure==='aggregate'?t.label:t.path+' · '+counts+(t.shared?' · shared across '+t.worktrees+' worktrees':'')
-   const chars=Math.floor((w-14)/6.6)
-   return <g key={t.key} {...item('t:'+t.key,label)}
+   const chars=Math.floor((w-17)/7.2)
+   const owners=Array.from(new Set(t.contributors.map(c=>c.profile))).filter(Boolean)
+   const large=w>145&&h>113
+   return <g key={t.key} {...item('t:'+t.key,label)} style={ink(profileInk(owners[0],t.group))}
     className={'vc-item vc-tile vc-g-'+t.group+' vc-measure-'+t.measure+(t.shared?' is-shared':'')+(selected?' is-selected':'')+(active&&!selected?' is-dim':'')}>
     <title>{label}</title>
-    <rect x={f(x+1)} y={f(y+1)} width={f(Math.max(0,w-2))} height={f(Math.max(0,h-2))} rx="4" className="vc-tile-box"/>
+    <rect x={f(x+1)} y={f(y+1)} width={f(Math.max(0,w-2))} height={f(Math.max(0,h-2))} rx="7" className="vc-tile-box"/>
     {t.measure==='unknown'&&w>6&&h>6&&<rect x={f(x+1)} y={f(y+1)} width={f(w-2)} height={f(h-2)} rx="4" className="vc-tile-hatch" style={{fill:'url(#'+pid+'-unknown)'}}/>}
     {t.shared&&w>10&&h>10&&<rect x={f(x+4)} y={f(y+4)} width={f(w-8)} height={f(h-8)} rx="3" className="vc-tile-shared"/>}
+    {h>80&&w>76&&owners.length>0&&<text x={f(x+9)} y={f(y+h-12)} fontSize="11.5" fill="var(--tone)">{clip(owners.join(' + '),chars)}</text>}
     {w>58&&h>24&&chars>3&&<text x={f(x+8)} y={f(y+17)} className="vc-tile-label">{clip(t.label,chars)}</text>}
     {w>58&&h>40&&chars>3&&<text x={f(x+8)} y={f(y+31)} className="vc-tile-sub">{clip(files.remote?t.dir:t.dir||'project root',chars)}</text>}
-    {w>58&&h>56&&chars>3&&<text x={f(x+8)} y={f(y+45)} className={'vc-tile-count'+(t.measure==='unknown'?' is-unknown':'')}>{clip(counts+(t.shared?' · shared':''),chars)}</text>}
+    {w>58&&h>56&&chars>3&&<text x={f(x+8)} y={f(y+(large?59:45))} style={large?{fontSize:14,fontWeight:600}:undefined} className={'vc-tile-count'+(t.measure==='unknown'?' is-unknown':'')}>{clip(counts+(t.shared?' · shared':''),large?Math.floor((w-15)/9):chars)}</text>}
    </g>
   })}
  </svg>
@@ -377,7 +451,7 @@ export default function VisualizerCharts({board,scope,view,reduced}:{board:any,s
  if(model.truncated.runs)notes.push(<span key="tr">{'Latest '+model.runs.length+' runs analysed'}</span>)
 
  const legend=current==='flow'?<>
-  {GROUPS.slice(0,4).map(g=><Chip key={g.id} tone={g.id}>{g.label}</Chip>)}
+  <span>{flow?.nodes.length||0} threads</span>
   <span className="vc-sep" aria-hidden="true"/>
   {(Object.keys(LINK_TYPES) as (keyof typeof LINK_TYPES)[]).filter(t=>!remote||t!=='shared').map(t=>
    <span key={t} className="vc-chip" title={LINK_TYPES[t].legend}><LineSample type={t}/>{LINK_TYPES[t].label}</span>)}
@@ -385,7 +459,7 @@ export default function VisualizerCharts({board,scope,view,reduced}:{board:any,s
   <Chip tone="build">Work phase</Chip><Chip kind="hatch" tone="coord">Wait</Chip><Chip tone="review">Review</Chip>
   <Chip tone="research">Check</Chip>{remote&&<Chip kind="phase">Phase details on This PC</Chip>}<Chip kind="hatch">Phases not recorded</Chip><Chip kind="dash" tone="review">Handoff</Chip>
  </>:remote?null:<>
-  {GROUPS.slice(0,4).map(g=><Chip key={g.id} tone={g.id}>{g.label}</Chip>)}
+  <span>Area by lines changed</span>
   <Chip kind="shared">Shared path</Chip><Chip kind="hatch">Counts unknown</Chip>
  </>
 

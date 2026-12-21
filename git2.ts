@@ -136,7 +136,7 @@ async function snapshot(root: string, r: any) {
   await git(r.dir,'diff','--cached','--check',base,'--')
   if (await git(r.dir,'diff','--cached','--name-only','HEAD','--')) {
     const parent = r.commit || base
-    await git(r.dir,'commit','-m',(r.reverts ? 'Revert '+r.reverts : 'Orbit builder '+r.id))
+    await git(r.dir,'commit','-m',(r.reverts ? 'Revert '+r.reverts : 'Nexus builder '+r.id))
     const [commit,previous] = (await git(r.dir,'rev-list','--parents','-1','HEAD')).split(' ')
     if (previous !== parent) throw Error('Builder history changed during commit')
     r.commit = oid(commit)
@@ -387,7 +387,7 @@ export async function rollback(root: string, original: any, r: any): Promise<voi
   const info = await target(root)
   if (info.branch !== original.target) throw Error('Return to '+original.target+' to revert this merge')
   const history = (await git(root,'rev-list','--parents','-1',merge)).split(' ')
-  if (history.length !== 3 || history[2] !== original.commit) throw Error('This is not the expected Orbit merge')
+  if (history.length !== 3 || history[2] !== original.commit) throw Error('This is not the expected Nexus merge')
   await git(root,'merge-base','--is-ancestor',merge,info.head)
   r.reverts = merge
   const cwd = await prepare(root,r)

@@ -43,7 +43,7 @@ function ProjectConnections(){
    <p>Open Nexus on your paired computer to enable projects and review proposals. The Remote view keeps proposals and local paths private.</p></section>:
   <section className="panel stack">
     <h2 className="row"><ShieldCheck/>Access to {b.name}</h2>
-    <p>Enabled clients can read project names and status summaries, then propose work. You review each proposal below before the assistant can start it once or guide its active run.</p>
+    <p>A connected assistant is a chat in ChatGPT, Claude or a local app that can ask Nexus about this project. It can read status summaries and propose work. You decide what starts.</p>
     {!localPath&&<p className="gold">Restart the paired engine to enable connections.</p>}
     <div className="nx-clients">{Object.entries(names).map(([client,label])=>{
       const enabled=b.nexus?.access?.[client]===true
@@ -60,7 +60,7 @@ function ProjectConnections(){
   {!studio&&<section className="panel stack" aria-label="Proposal inbox">
     <h2 className="row"><Bot/>Proposal inbox <small>{active.length} open</small></h2>
     {!verified&&<p className="gold">Configure verified merging in General before approving work.</p>}
-    {!active.length&&<p>New proposals will appear here. Try asking a connected assistant to propose a task for {b.name}.</p>}
+    {!active.length&&<p>Try asking “Propose a task in Nexus for {b.name}.” Review the details here, select Approve once, then ask the same assistant to start it. For a different project, add it in Nexus and enable its connection first.</p>}
     {active.map(p=><article className="nx-proposal" key={p.id}>
       <small>{names[p.client]}{p.connectionId&&' · Connection '+p.connectionId.slice(0,8)} · {when(p.created)} · {p.status}</small>
       <h3 dir="auto">{p.title}</h3>

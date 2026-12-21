@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 import {Readable,Writable} from 'node:stream'
 import {nexusAdmin,nexusRpc} from './nexus-mcp.ts'
 import {serve} from './nexus-stdio.mjs'
+import {migrate} from './core.ts'
 
 const secret='PRIVATE_MARKER'
 const grantA='11111111-1111-4111-8111-111111111111'
@@ -225,6 +226,19 @@ test('Approval is local, immutable, project and connector specific and consumed 
  assert.equal(b.nexus.proposals[0].run,'job')
  assert.deepEqual(calls,[{op:'add',board:'Open',title:submit.title,detail:submit.detail,profile:'Developer'},
    {op:'deploy',board:'Open',id:'task',profile:'Developer'}])
+})
+
+test('Reloading an interrupted launch keeps its approval consumed and clears the inbox',async()=>{
+ const {b,admin,pending,store}=fixture()
+ const a=await pending()
+ admin({action:'approve',id:a.proposalId})
+ b.nexus.proposals[0].status='starting'
+ const db=migrate(structuredClone(store.db),import.meta.dirname)
+ const state=db.boards[0].nexus
+ assert.equal(state.proposals[0].status,'failed')
+ assert.equal(state.proposals[0].approval,undefined)
+ assert.equal(state.audit[0].action,'launch interrupted')
+ assert.deepEqual(migrate(db,import.meta.dirname).boards[0].nexus,state)
 })
 
 test('Changed approval content, project policy, disabled access or unavailable execution fail closed',async()=>{

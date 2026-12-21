@@ -12,7 +12,8 @@ test('each direct view maps to one section and survives a round trip',()=>{
       assert.equal(railTarget(section,view,0),view)
     }
   }
-  assert.equal(keys.size,17)
+  assert.equal(keys.size,18)
+  assert.equal(sectionFor('connections').key,'settings')
   assert.equal(sectionFor('deployments').key,'settings')
 })
 

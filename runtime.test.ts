@@ -129,6 +129,7 @@ test('startup failure can fall back to sandboxed CLI, preserving thread and resu
   const {agent, launches, push, end} = fixture({threadId:'thread',previousTokens:10}, true)
   await setImmediate()
   assert.equal(launches[1][0], 'exec')
+  for(const args of launches) assert(args.includes('mcp_servers.nexus={command="node",enabled=false}'))
   assert(launches[1].includes('workspace-write'))
   assert.deepEqual(launches[1].slice(-3), ['resume','thread','-'])
   assert(!launches[1].includes('--no-subagents'))

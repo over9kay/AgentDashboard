@@ -3,7 +3,7 @@ import {Check,Palette,RotateCcw,SlidersHorizontal} from 'lucide-react'
 import {Heading} from './client'
 import './appearance.css'
 
-const themes={orbit:'Orbit',dusk:'Dusk',contrast:'Contrast'}
+const themes={orbit:'Nexus',dusk:'Dusk',contrast:'Contrast'}
 const accents={Mint:'#6ae9c8',Sky:'#80ceff',Iris:'#c1acff',Rose:'#ffa9cd',Amber:'#ffd28b'}
 const sizes={compact:'Compact',default:'Default',roomy:'Roomy'}
 const fonts={small:'Small',default:'Default',large:'Large'}

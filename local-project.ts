@@ -66,7 +66,7 @@ function initialize(root:string,create:boolean){
   try{fs.mkdirSync(root)}catch(e:any){throw Error(e.code==='EEXIST'?exists:'Choose a writable parent folder.')}
  }
  gitAt(root,'init','--template=','-b','main')
- gitAt(root,'-c','user.name=ORBIT','-c','user.email=orbit@localhost','commit','--allow-empty','-m','Initialize local ORBIT workspace')
+ gitAt(root,'-c','user.name=Nexus','-c','user.email=orbit@localhost','commit','--allow-empty','-m','Initialize local Nexus workspace')
 }
 
 function target(d:any){

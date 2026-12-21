@@ -27,7 +27,7 @@ export function openStore(base:string){
  const owner=new DatabaseSync('.state-orbit-owner.sqlite')
  try{owner.exec('BEGIN EXCLUSIVE')}catch{
   owner.close()
-  throw Error('This ORBIT workspace already has an active server.')
+  throw Error('This Nexus workspace already has an active server.')
  }
  const sql=new DatabaseSync('.state-orbit.sqlite')
  sql.exec('PRAGMA journal_mode=WAL; PRAGMA busy_timeout=3000; CREATE TABLE IF NOT EXISTS workspace(id INTEGER PRIMARY KEY,doc TEXT NOT NULL); CREATE TABLE IF NOT EXISTS events(seq INTEGER PRIMARY KEY,board TEXT NOT NULL,doc TEXT NOT NULL); CREATE INDEX IF NOT EXISTS board_events ON events(board,seq)')

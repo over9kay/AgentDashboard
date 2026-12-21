@@ -169,3 +169,23 @@
   .vc .vc-item:focus-visible :is(.vc-seg,.vc-tile-box,.vc-link-line,.vc-row-bg) {stroke:Highlight;stroke-width:3}
   .vc .vc-chip>i {forced-color-adjust:none;background:CanvasText;box-shadow:none}
 }
+
+/* Run timeline lanes */
+.vc .vc-timeline .vc-lane-heading {font-size:11.5px;font-weight:600;fill:#b5c6d8}
+.vc .vc-timeline :is(.vc-tick,.vc-duration) {font-size:11.5px;fill:#acbed1}
+.vc .vc-timeline .vc-now text {font-size:11.5px;font-weight:600}
+.vc .vc-timeline .vc-grid {stroke:#304257;stroke-dasharray:2 4}
+.vc .vc-timeline .vc-row-label {font-size:12.5px;font-weight:600;fill:currentColor}
+.vc .vc-timeline .vc-row-task {font-size:11.5px;fill:#aebfd0}
+.vc .vc-timeline .vc-row.is-context .vc-row-label {fill:#93a6b9}
+.vc .vc-timeline .vc-phase {font-size:11.5px;font-weight:600;fill:currentColor}
+.vc .vc-timeline .vc-bar:not(.vc-kind-wait,.vc-kind-unrecorded) {
+  fill:currentColor;fill-opacity:.14;stroke:currentColor;stroke-width:1;stroke-opacity:.56
+}
+.vc .vc-timeline .vc-bar.is-current {filter:none;stroke-opacity:.92}
+.vc .vc-timeline .vc-row:is(:hover,.is-selected) .vc-bar {stroke-opacity:1}
+.vc .vc-timeline .vc-row.is-context:not(.is-selected,:hover) .vc-bar {opacity:.55}
+.vc .vc-timeline .vc-live {fill:currentColor;filter:none;stroke:var(--vc-panel);stroke-width:1}
+.vc .vc-timeline .vc-hatch-line.vc-hatch-wait {stroke-opacity:.28}
+.vc .vc-timeline .vc-hatch-line.vc-hatch-unknown {stroke-opacity:.28}
+.vc .vc-timeline .vc-handoffs {pointer-events:none}

@@ -54,6 +54,13 @@ export function migrate(raw:any,base:string){
    for(const t of b.tasks)t.sessionId??=b.sessionId
   }
   if(!old.used)b.used=old.used??b.runs.reduce((n,r)=>n+(r.tokens||0),0)
+  // A launch interrupted between consumption and confirmation must never
+  // regain its one-time approval or stay stuck in the active proposal inbox.
+  for(const p of b.nexus?.proposals||[])if(p.status==='starting'){
+   p.status='failed';p.updated=Date.now();delete p.approval
+   b.nexus.audit.unshift({at:p.updated,client:p.client,action:'launch interrupted',id:p.id})
+   b.nexus.audit.length=Math.min(100,b.nexus.audit.length)
+  }
   if(b.auto.length||b.runs.some(r=>r.live)){
    b.paused=true
    for(const r of b.runs)if(r.live){

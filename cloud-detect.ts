@@ -42,7 +42,7 @@ export function detect(root:string,repo:string,options:Partial<Plan>={}){
  const worker=options.worker||known?.worker||(/^[a-z0-9][a-z0-9-]{0,62}$/.test(config?.name||'')?config.name:repo.split('/')[1].toLowerCase().replace(/[^a-z0-9]+/g,'-').replace(/^-|-$/g,'').slice(0,54))
  const domain=options.domain||''
  const restricted=options.private??(template==='private'||config?.workers_dev===false)
- const framework=known?.private?'ORBIT Studio':known?'Super Funky Ball':config?'Wrangler':deps.vite?'Vite':deps.astro?'Astro':deps['react-scripts']?'Create React App':api?'Worker API':'Static assets'
+ const framework=known?.private?'Nexus Studio':known?'Super Funky Ball':config?'Wrangler':deps.vite?'Vite':deps.astro?'Astro':deps['react-scripts']?'Create React App':api?'Worker API':'Static assets'
  const folder=deps['react-scripts']?'build':deps.vite||deps.astro?'dist':read('public/index.html')?'public':read('site/index.html')?'site':''
  const scripts=pkg.scripts||{}
  const runner=read('pnpm-lock.yaml')?'pnpm':read('yarn.lock')?'yarn':'npm'
