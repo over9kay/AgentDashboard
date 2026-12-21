@@ -16,6 +16,17 @@ export function validWorkspaceAction(d){
  const optional=(key,f)=>d[key]===undefined||f(d[key])
  const offset=optional('offset',n=>Number.isSafeInteger(n)&&n>=0&&n<=1e7)
  const {op,action:a,id}=d
+ if(op==='cloud'){
+  const template=v=>['auto','website','game','api','private'].includes(v)
+  if(a==='detect')return fields('template')&&optional('template',template)
+  if(['inspect','setup'].includes(a))return fields('worker','domain','private','existing','preview','template','autoRollback')&&
+   text(d.worker,63)&&/^[a-z0-9][a-z0-9-]*$/.test(d.worker)&&text(d.domain,253)&&(!d.domain||/^(?:[a-z0-9][a-z0-9-]{0,62}\.)+[a-z]{2,63}$/.test(d.domain))&&
+   template(d.template)&&['private','existing','preview','autoRollback'].every(k=>typeof d[k]==='boolean')&&
+   !(d.private&&(d.preview||d.domain||d.autoRollback))
+  if(a==='logs')return fields('id')&&token(id)
+  if(a==='secret')return fields('name','value')&&text(d.name,128)&&/^[A-Za-z_][A-Za-z_0-9]*$/.test(d.name)&&text(d.value,5000)&&!!d.value&&!d.value.includes('\0')
+  return ['history','advice','preview','release','redeploy','rollback','health'].includes(a)&&fields()
+ }
  if(op==='archive'){
   const tab=['tasks','runs','conversations','changes'].includes(d.tab)
   if(a==='list')return tab&&fields('tab','offset','q')&&offset&&optional('q',s=>text(s,200))

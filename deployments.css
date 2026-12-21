@@ -1,0 +1,33 @@
+.deployments .row{flex-wrap:wrap}
+.deployments .stack{min-width:0}
+.deployments .panel{gap:16px}
+.deployments .panel h2 svg,.cloud-route>svg{color:var(--mint)}
+.deployments button{white-space:normal}
+.deployments .cloud-summary{background:linear-gradient(112deg,color-mix(in srgb,var(--mint) 8%,var(--panel)),var(--panel) 65%)}
+.cloud-route{display:grid;grid-template-columns:1fr auto 1fr auto 1fr;gap:14px;align-items:center}
+.cloud-route div{padding:12px 16px;background:var(--bg);border:1px solid var(--line);border-radius:10px}
+.cloud-route small,.cloud-run small{display:block;margin-block:3px}
+.cloud-columns{display:grid;grid-template-columns:minmax(0,1.65fr) minmax(290px,1fr);gap:18px}
+.cloud-steps,.cloud-choice{display:flex;gap:6px;padding:0;margin:0}
+.cloud-steps li{display:flex;align-items:center;gap:5px;font:13px var(--mono);flex:1;padding-block:10px;border-bottom:2px solid var(--line);color:var(--dim)}
+.cloud-steps [aria-current]{color:var(--mint);border-color:currentColor}
+.cloud-choice button{flex:1}
+.cloud-choice [aria-pressed=true]{color:var(--mint);border-color:currentColor}
+.cloud-columns fieldset{margin:0;padding:0;border:none}
+.cloud-spec{display:grid;grid-template-columns:auto minmax(0,1fr);gap:12px 20px;margin:0;font-size:13px}
+.cloud-spec dt{color:var(--dim)}
+.cloud-spec dd{margin:0}
+.cloud-hint,.cloud-spec{padding:14px;border-radius:10px;background:var(--bg)}
+.cloud-run{border-top:1px solid var(--line);padding-top:14px}
+.deployments a svg{vertical-align:middle}
+@media(max-width:870px){
+ .cloud-columns{grid-template-columns:minmax(0,1fr)}
+}
+@media(max-width:610px){
+ .cloud-route{grid-template-columns:minmax(0,1fr);gap:6px}
+ .cloud-route div{padding:6px 12px}
+ .cloud-route>svg{display:none}
+ .deployments .panel{padding:14px}
+ .cloud-spec{gap:8px 12px}
+ .cloud-steps li{font-size:12px}
+}

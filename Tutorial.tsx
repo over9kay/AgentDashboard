@@ -68,7 +68,7 @@ const navigation:Lesson={
     <>On desktop, hover over the sidebar to read labels. Choose <b>Pin sidebar</b> to keep them visible. On a phone, tap a section in the navigation bar.</>,
     <>Use <b>Mission Control</b> to switch between <b>Map</b> and <b>Task Board</b>. ORBIT remembers the last tab for each section of a project. When a decision is pending, <b>Review</b> opens <b>Attention</b>.</>,
     <>Open <b>Agents</b> to manage profiles or check active runs. Use <b>Timeline</b> for the roadmap, execution log and history. Find files, resources and memory under <b>Project</b>.</>,
-    <>Use <b>Search and bookmarks</b> to jump straight to an item. Open <b>Settings</b> for <b>General</b>, <b>Appearance</b> or <b>Help &amp; Tutorial</b>.</>,
+    <>Use <b>Search and bookmarks</b> to jump straight to an item. Open <b>Settings</b> for <b>General</b>, <b>Deployments</b>, <b>Appearance</b> or <b>Help &amp; Tutorial</b>.</>,
   ]
 }
 
@@ -301,6 +301,19 @@ const lessons:Chapter[]=[
     ],
   },
   {
+    name:'Deployments',title:'Publish a project on Cloudflare',
+    picture:<Example label="Settings · Deployments">
+      <Line><Chip><FolderGit2/>GitHub</Chip><ArrowRight/><Chip>orbit-deploy</Chip></Line>
+      <Line><Chip tone="active"><Check/>Build passed</Chip><ArrowRight/><Chip>Worker</Chip></Line>
+    </Example>,
+    caption:'The production branch is orbit-deploy. A push to that branch can change the live site.',
+    steps:[
+      <>Open <b>Settings → Deployments</b> or select the setup option during GitHub import. Check the detected repository, template and commands. Only connect code you trust.</>,
+      <>Choose a new or existing Worker. Review its domain, access and preview settings before connecting. A private GitHub repository can still publish a public site.</>,
+      <>For ongoing updates, enable verified merging, then turn on both switches under <b>Automatic publishing</b>. Check deployment history and logs after a release.</>,
+    ],
+  },
+  {
     name:'Map & dependencies',label:'Links',more:[nodes,layout,templates],title:'Show what has to happen first',
     picture:<TaskGraph/>,
     caption:'Both tasks on the right depend on the filter definition. They can start together once it succeeds.',
@@ -487,7 +500,7 @@ function Guide({close,start}:{close:()=>void,start:Page}){
   },[index,section])
   return <dialog id="orbit-tutorial" aria-labelledby="guide-label" ref={ref} onCancel={close}>
     <header>
-      <CircleHelp/><h2 id="guide-label">Help &amp; Tutorial <span className="guide-version">3.1</span></h2>
+      <CircleHelp/><h2 id="guide-label">Help &amp; Tutorial <span className="guide-version">3.2</span></h2>
       <small>{studio?'Studio':'Local dashboard'}</small>
       <button id="tutorial-close" aria-label="Close tutorial" onClick={close}><X/></button>
     </header>
@@ -513,7 +526,7 @@ function Guide({close,start}:{close:()=>void,start:Page}){
         </figure>
         <ol>{topic.steps.map((step,i)=><li key={i}>{step}</li>)}</ol>
         {index===0&&section===0&&<div className="guide-jump">
-          <h3>Explore ORBIT 3.1</h3>
+          <h3>Explore ORBIT 3.2</h3>
           <div className="guide-pages">{[navigation,appearance,nodes,layout,templates,archive,roadmap,files].map(page=>
             <button key={page.name} onClick={()=>jump(page)}>{page.name}<ChevronRight/></button>)}
           </div>

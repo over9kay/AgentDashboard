@@ -46,12 +46,12 @@ export function watchStudio(project:string,update:(value:any)=>void,connect:(val
 }
 
 export async function studioAction(request:any){
- if(!['graph','files','roadmap','archive','add','chat','deploy','stop','queue','pause','resumeQueue','coordinator','workerModel','importGitHub','verification','publishing'].includes(request.op))
+ if(!['cloud','graph','files','roadmap','archive','add','chat','deploy','stop','queue','pause','resumeQueue','coordinator','workerModel','importGitHub','verification','publishing'].includes(request.op))
   throw Error('This action is available on the PC only.')
  let response:Response
  try{
   response=await fetch('/orbit/action',{method:'POST',headers:{'Content-Type':'application/json'},
-   body:JSON.stringify(request),signal:AbortSignal.timeout(12000)})
+   body:JSON.stringify(request),signal:AbortSignal.timeout(request.op==='cloud'?97000:12000)})
  }catch{throw Error('No confirmation. Check activity before trying again.')}
  if(response.status===403){expired();return null}
  const answer=await response.json()

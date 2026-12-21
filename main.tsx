@@ -230,7 +230,8 @@ function rememberImport(id:string){
   }catch{ /* Storage may be unavailable in an embedded browser. */ }
 }
 function RepositoryImport(){
-  const {db,online,send,notify,importOpen,setImportOpen}=useOrbit()
+  const {db,online,send,notify,importOpen,setImportOpen,setView}=useOrbit()
+  const [setupCloud,setSetupCloud]=useState(false)
   const [id,track]=useState(()=>{
     try{return sessionStorage.getItem(importKey)||''}catch{return ''}
   })
@@ -254,6 +255,8 @@ function RepositoryImport(){
       setImportOpen(false)
       setError('')
       send('switch',{name:job.name})
+      if(setupCloud)setView('deployments')
+      setSetupCloud(false)
       notify('Imported '+job.name)
     }else{
       const reason=job.error||'Import failed. Check the repository URL and GitHub access on your PC.'
@@ -296,6 +299,8 @@ function RepositoryImport(){
       <label>Display name <small>(optional)</small><input id="github-name" name="name" disabled={pending}
         placeholder="Defaults to repository name" maxLength={80}/></label>
       <small>Private repositories use Git Credential Manager on your PC. Never paste passwords or tokens here.</small>
+      <label className="row"><input type="checkbox" id="github-deployments" disabled={pending} checked={setupCloud}
+        onChange={event=>setSetupCloud(event.target.checked)}/>Open Cloudflare deployment setup after import</label>
       <div className="import-note"><ShieldCheck/><span>{planningHelp}</span></div>
       {!online&&<small className="gold" role="status">Waiting for the PC to reconnect…</small>}
       {pending&&<p role="status" className="green">{submitting?'Requesting import…':job?.status==='cloning'?'Cloning '+job.name+'…':'Waiting for the project to appear…'} You can close this window.</p>}

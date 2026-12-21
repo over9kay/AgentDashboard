@@ -15,12 +15,14 @@
   "dependencies": {
     "@openai/codex": "0.179.0",
     "@xyflow/react": "13.1.0",
+    "cf": "1.1.0",
     "echarts": "6.1.0",
     "elkjs": "0.12.2",
     "lucide-react": "1.94.0",
     "motion": "15.0.3",
     "react": "19.3.1",
     "react-dom": "19.3.1",
+    "wrangler": "4.176.0",
     "ws": "8.23.4"
   },
   "devDependencies": {

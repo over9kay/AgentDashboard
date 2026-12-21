@@ -15,6 +15,7 @@ const HistoryView=lazy(()=>import('./History'))
 const FilesView=lazy(()=>import('./Files'))
 const Roadmap=lazy(()=>import('./ProjectRoadmap'))
 const Resources=lazy(()=>import('./Resources'))
+const Deployments=lazy(()=>import('./Deployments'))
 const stamp=(time:number)=>new Date(time).toLocaleString()
 const friendly=(r:any)=>r.profile||r.role
 const titleOf=(b:any,r:any)=>b.tasks.find(t=>t.id===r.task)?.title||friendly(r)
@@ -126,7 +127,7 @@ export function Provider({children}){
   if(issues(b).some(item=>item.id===r.id))setView('attention')
   openRun(r.id)
  }
- const pending=b?issues(b).length+Number(!!b.budget&&b.used>=b.budget)+Number(!!b.paused):0
+ const pending=b?issues(b).length+Number(!!b.budget&&b.used>=b.budget)+Number(!!b.paused)+Number(!!b.cloudAlert):0
  const prev=useRef<number>(null)
  useEffect(()=>{
   if(!b)return
@@ -256,13 +257,13 @@ export function Extras(){
  const Contents=({
   tasks:Tasks,agents:Profiles,active:ActiveRuns,attention:Attention,review:Review,merged:Review,
   timeline:RoadmapView,execution:Execution,history:HistoryView,files:FilesView,resources:Resources,memory:Memory,
-  settings:Settings,appearance:Appearance,help:Tutorial,
+  settings:Settings,deployments:Deployments,appearance:Appearance,help:Tutorial,
  } as any)[view]
  return <div key={view==='history'?historyTarget.revision||0:view} className="views"><Suspense fallback={<p>Loading…</p>}><Contents/></Suspense></div>
 }
 export function Heading({children,caption}:{children:any,caption:string}){
  const {b}=useOrbit()
- return <div className="heading"><span className="eyebrow">{b.name} / ORBIT 3.1</span><h1>{children}</h1><p>{caption}</p></div>
+ return <div className="heading"><span className="eyebrow">{b.name} / ORBIT 3.2</span><h1>{children}</h1><p>{caption}</p></div>
 }
 const hue=(status:string)=>status==='Succeeded'?'green':status==='Planned'?'blue':status==='Running'||status==='Retrying'?'gold':'red'
 function Tasks(){
@@ -311,6 +312,7 @@ function Attention(){
   localStorage.alerts=alerts?'no':'yes';toggle(!alerts)
  }}><Bell/>{alerts?'Disable':'Enable'} background alerts</button>
  <div className="stack alert-list">
+ {b.cloudAlert&&<button className="gold" style={{whiteSpace:'normal'}} onClick={()=>setView('deployments')}>Deployment · {b.cloudAlert} <ChevronRight/></button>}
  {b.budget>0&&b.used>=b.budget&&<button onClick={()=>setView('resources')}>Token budget reached. Review usage <ChevronRight/></button>}
  {b.paused&&<button disabled={studio&&b.canRun===false} onClick={()=>send('resumeQueue')}>Queue paused · Resume {b.auto.length} waiting tasks</button>}
  {list.map(r=><div key={r.id} className="panel stack">

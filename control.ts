@@ -1,4 +1,5 @@
 import {destination,publish} from './publishing.ts'
+import {manager} from './cloud.ts'
 import {tmpdir} from 'node:os'
 import {prepareDependencies,type Environment} from './dependencies.ts'
 import {randomUUID as uid} from 'node:crypto'
@@ -31,6 +32,22 @@ export function controller(store:any,launch:any=runAgent,clone?:typeof import('.
  const phase=(b:any,r:any,text:string)=>{r.phase=text;r.last=Date.now();log(b,r.profile,text,r,'phase')}
  const verification=verificationManager(store,consult)
  const imports=projectImports(store,clone,verification.register)
+ const cloud=manager(store,async(b,info)=>{
+  check(!b.paused&&!limit(b)&&!exhausted(b),'Coordinator unavailable')
+  const cwd=fs.mkdtempSync(path.join(tmpdir(),'orbit-cloud-'))
+  const r=record(b,null,profile('Coordinator'),{deploymentAdvice:true})
+  try{
+   occupy(b,r,false)
+   const message=(await ask(b,r,cwd,[guard,'Give short, plain-language Cloudflare deployment advice. Do not use tools, write code, request credentials or make changes. Recommend a template, verification and safe next step. Do not claim to have inspected files.',
+    JSON.stringify({framework:info.framework,warnings:info.warnings,template:info.plan.template,hasBuild:!!info.plan.build})].join('\n'))).slice(0,2000)
+   finish(b,r,'Succeeded',message)
+   return {message}
+  }catch{if(r.live)finish(b,r,'Failed','Could not prepare deployment advice.');return {error:'Coordinator advice unavailable.'}}
+  finally{try{fs.rmdirSync(cwd)}catch{}}
+ })
+ const refreshCloud=()=>void cloud.monitor().catch(()=>{})
+ const cloudTimer=setInterval(refreshCloud,90000)
+ cloudTimer.unref()
  let cursor=0,closing=false
  function verifyNode(b:any,t:any){
   check(t&&t.kind==='verification'&&!t.archivedAt,'Choose a verification node')
@@ -452,6 +469,7 @@ export function controller(store:any,launch:any=runAgent,clone?:typeof import('.
    throw Error('Wait for project verification to finish')
   }
   if(d.op==='archive')return archiveAction(db,b,d,store,remote)
+  if(d.op==='cloud')return cloud.handle(b,d)
   if(d.op==='roadmap')return roadmap(b,d)
   if(d.op==='files'){
    check(validWorkspaceAction(d),'Invalid file request')
@@ -660,7 +678,7 @@ export function controller(store:any,launch:any=runAgent,clone?:typeof import('.
   return {}
  }
  return {handle,monitor,active,imports:imports.active,verifications:verification.active,shutdown(){
-  closing=true;clearInterval(timer);imports.stop();verification.stop()
+  closing=true;clearInterval(timer);clearInterval(cloudTimer);cloud.stop();imports.stop();verification.stop()
   for(const b of db.boards)if(b.auto.length||b.runs.some(r=>r.live))b.paused=true
   flush()
   for(const slot of active.values())stop(slot.r,'Server shutting down')

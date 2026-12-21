@@ -121,6 +121,7 @@
   .section-shell>.section-switcher {padding:6px 10px}
   .section-switcher>strong {display:none}
   .section-tabs {width:100%}
+  .section-tabs:has(#tab-deployments){flex-wrap:wrap}
   .section-switcher .section-tabs button {flex:auto;padding:8px 5px;font-size:12px}
 }
 @media(max-width:335px){

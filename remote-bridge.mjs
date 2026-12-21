@@ -67,6 +67,8 @@ function dashboard(store,allowed,selected){
    runs:b.runs.filter(r=>r.live).slice(0,64).map(r=>({live:true,parentRun:identifier(r.parentRun)}))}
   if(b!==selected)return board
   b=activeBoard(b)
+  if(b.cloudAlert)board.cloudAlert=clean(b.cloudAlert,250)
+  if(b.releases)board.releases=b.releases.slice(0,20).map(({id,at,sha,status,branch})=>({id,at,sha,status,branch}))
   if(b.publishing?.enabled){
    const {url,branch,deploy}=b.publishing
    board.publishing={enabled:true,url:clip(url,170),branch:clip(branch,120),deploy:deploy===true}
@@ -158,7 +160,7 @@ export async function remoteRequest(store,engine,msg){
   if(!request)return {error:'invalid'}
   try{return {ok:true,data:await engine.handle(request,true)}}catch{return {error:'declined'}}
  }
- if(['graph','files','roadmap','archive'].includes(op)){
+ if(['cloud','graph','files','roadmap','archive'].includes(op)){
   if(!validWorkspaceAction(msg))return {error:'invalid'}
   if(op==='graph'&&msg.action==='verify'&&!canRun(b))return {error:'verification'}
   try{

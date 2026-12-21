@@ -156,7 +156,7 @@ export function Verification(){
 }
 
 export function Publishing(){
- const {b,send,notify}=useOrbit()
+ const {b,send,notify,setView,view}=useOrbit()
  const [busy,setBusy]=useState(false)
  const cfg=b.publishing
  const locked=busy||b.mode!=='verified'||b.runs.some(r=>r.live)
@@ -182,6 +182,7 @@ export function Publishing(){
   <p>Point your host or workflow at <code>orbit-deploy</code>. ORBIT updates it after a successful push and skips changes limited to recognized tests and docs. Hosting rules on other branches still apply.</p>}
   {locked&&!busy&&<small>Enable verified merging and finish active runs to turn publishing on.</small>}
   {b.publishStatus&&<strong role="status">{b.publishStatus}</strong>}
+  {view==='settings'&&<button onClick={()=>setView('deployments')}>Manage deployments <ArrowUpRight/></button>}
  </section>
 }
 

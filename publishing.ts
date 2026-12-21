@@ -6,7 +6,7 @@ const exec=promisify(execFile)
 const branchPattern=/^[a-zA-Z0-9][a-zA-Z0-9._/-]{0,119}$/
 const hash=/^[a-f0-9]{40}$/
 const release='refs/heads/orbit-deploy'
-const git=async(root:string,...args:string[])=>{
+export const git=async(root:string,...args:string[])=>{
  const {stdout}=await exec(process.platform==='win32'?'C:/Program Files/Git/cmd/git.exe':'git',
   ['-c','credential.interactive=false','-c','push.followTags=false','-c','push.recurseSubmodules=no',...args],
   {cwd:root,windowsHide:true,timeout:60000,maxBuffer:4*1024*1024,env:{...process.env,GIT_TERMINAL_PROMPT:'0',GCM_INTERACTIVE:'never',GIT_NO_REPLACE_OBJECTS:'1'}})
@@ -17,7 +17,7 @@ export async function destination(root:string,run=git){
  if(raw!==await run(root,'remote','get-url','origin')||raw.includes('\n'))throw Error('Multiple destinations')
  const url=parseGitHub(raw.replace(/^git@github\.com:/,'https://github.com/')).url
  const branch=await run(root,'symbolic-ref','--short','HEAD')
- if(!branchPattern.test(branch)||branch==='orbit-deploy'||(branch.startsWith('orbit/')&&!(branch==='orbit/kugelbrause'&&url==='https://github.com/over9kay/SuperFunkyBall')))throw Error('Unsupported branch')
+ if(!branchPattern.test(branch)||['orbit-deploy','orbit-preview'].includes(branch)||(branch.startsWith('orbit/')&&!(branch==='orbit/kugelbrause'&&url==='https://github.com/over9kay/SuperFunkyBall')))throw Error('Unsupported branch')
  return {url,branch}
 }
 export function needsRelease(paths:string[]){

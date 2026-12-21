@@ -3,7 +3,7 @@ import {ArrowUpRight,GitPullRequest,RefreshCw} from 'lucide-react'
 import {useOrbit} from './client'
 
 export function GitHub(){
-  const {b,send,notify}=useOrbit()
+  const {b,send,notify,setView}=useOrbit()
   const [snapshot,update]=useState<any>()
   const [busy,setBusy]=useState('')
   const url=b.github
@@ -20,6 +20,7 @@ export function GitHub(){
     <h2 className="row"><GitPullRequest/>GitHub</h2>
     <button type="button" disabled={!!busy} onClick={()=>load('github')}>Detect GitHub origin</button>
     <small>Detection reads local Git settings only.</small>
+    <button type="button" onClick={()=>setView('deployments')}>Set up Cloudflare deployments <ArrowUpRight/></button>
     {url && <>
       <a href={url} target="_blank" rel="noreferrer">{url.slice('https://github.com/'.length)} <ArrowUpRight/></a>
       <div className="row tools">

@@ -147,6 +147,12 @@ function ProjectRoadmap(){
  const selectedTask=item?.git?all.entries.get(item.task):item
  const colorAt=(p:any)=>p.git?lanes[p.lane%lanes.length]:color(p)
  return <section className="road panel stack" aria-label="Project roadmap">
+  {!!b.releases?.length&&<div className="row road-tools" aria-label="Recent Cloudflare builds">
+   <button onClick={()=>setView('deployments')}>Deployments <ArrowRight/></button>
+   {b.releases.slice(0,5).map(r=><button key={r.id} title={new Date(r.at).toLocaleString()} onClick={()=>setView('deployments')}>
+    <span className={r.status==='success'?'green':'gold'}>{r.branch==='orbit-preview'?'Preview':'Production'} · {r.status}</span>
+    <code>{r.sha?.slice(0,7)}</code></button>)}
+  </div>}
   <div className="row road-tools">
    <div className="row road-range">{['Day','Week','Month','All'].map(key=><button key={key} aria-pressed={key===zoom} onClick={()=>setZoom(key)}>{key}</button>)}</div>
    <button onClick={today}><CalendarDays/>Today</button>

@@ -1,4 +1,4 @@
-# ORBIT 3.1
+# ORBIT 3.2
 
 A local Windows dashboard for supervising parallel Codex agents. Open [ORBIT](http://127.0.0.1:4782/) or double-click **Start Dashboard.cmd**. On a fresh checkout use Windows x64, Node 26, Git with a configured commit identity, a signed-in Codex installation and Microsoft Edge for tests. Run `npm ci`, `npm run build` and `npm start`. The app uses the Codex account on this computer. Real agent runs consume account quota.
 
@@ -150,6 +150,10 @@ For **Trigger deployment when needed**, connect your hosting provider or deploym
 
 ### Cloudflare Builds
 
-ORBIT only pushes Git branches. Cloudflare watches orbit-deploy for AgentDashboard and SuperFunkyBall, including manual updates to that branch. The PC may go offline after the push. Disabling the trigger stops ORBIT from advancing the branch. Check Cloudflare Builds or the GitHub commit check for the deployment result.
+On GitHub import, select **Open Cloudflare deployment setup after import**, or open **Settings → Deployments**. Review the template, Worker, public visibility and optional unused domain. Only connect trusted repositories. Their build scripts run with Cloudflare deployment authority. For private repositories, grant the Cloudflare GitHub app access to the selected repository when prompted. ORBIT uses the signed-in cf and Wrangler CLIs on the paired PC. Account and build-token identifiers can be overridden with ORBIT_CF_ACCOUNT and ORBIT_CF_BUILD_TOKEN_ID.
+
+The wizard detects common static outputs, Vite, Astro, Create React App and simple Worker entry points. It generates configuration at build time. For custom routing, unsupported configurations and overlapping workflows, review the warning and ask the coordinator. Private Workers need a separate authenticated front end. Secrets are sent directly to the Worker through the paired PC. Never print secrets in build logs.
+
+Use **Publish preview** for a separate public preview on supported projects. **Publish release** advances orbit-deploy to the current synchronized GitHub commit. To automate this after verified merges, enable both publishing switches. Turning them off leaves direct GitHub pushes active. **Redeploy** explicitly queues a new production build. Cloudflare builds independently after a push. ORBIT polls release history every 90 seconds while running. Automatic rollback requires a known previous deployment, a matching successful production build and three server errors on the verified public URL. Rollback restores Worker code, not database contents. Recheck secrets after restoring an older version.
 
 The dashboard build runs node studio-build.mjs --worker and publishes orbit-studio-private with no public routes. Liquid Brain serves its assets through the ORBIT_UI service binding after owner checks. The game release script in SuperFunkyBall verifies the build and phone archive and handles race admission. Keep just one deploy trigger per project. For a new project, select its private repo in the GitHub app, connect its Worker and restrict production builds to orbit-deploy.
