@@ -1,3 +1,5 @@
+import {tmpdir} from 'node:os'
+import {prepareDependencies,type Environment} from './dependencies.ts'
 import {randomUUID as uid} from 'node:crypto'
 import {execFile,execFileSync} from 'node:child_process'
 import {setTimeout as delay} from 'node:timers/promises'
@@ -11,8 +13,6 @@ import {githubStatus} from './github.ts'
 import {runAgent} from './runtime.ts'
 
 export function controller(store:any,launch:any=runAgent,clone?:typeof import('./import-github.ts').cloneGitHub){
- const verification=verificationManager(store)
- const imports=projectImports(store,clone,verification.register)
  const {db,choices,log,flush}=store
  const active=new Map<string,any>(),locks=new Map()
  const profile=(name:string)=>db.profiles.find(a=>a.name===name)
@@ -23,6 +23,8 @@ export function controller(store:any,launch:any=runAgent,clone?:typeof import('.
  const subject=(b:any,r:any)=>b.tasks.find(a=>a.id===r.task)
  const safe=(model:string,effort:string)=>check(choices.some(a=>a.name===model&&a.levels.includes(effort)),'Unsupported model or effort')
  const phase=(b:any,r:any,text:string)=>{r.phase=text;r.last=Date.now();log(b,r.profile,text,r,'phase')}
+ const verification=verificationManager(store,consult)
+ const imports=projectImports(store,clone,verification.register)
  let cursor=0,closing=false
  function dispatch(){
   if(closing)return
@@ -123,14 +125,50 @@ export function controller(store:any,launch:any=runAgent,clone?:typeof import('.
    return String(result.text||'').trim()
   }finally{slot.agent=null}
  }
+ async function consult(b:any,signals:Record<string,number|boolean>,signal:AbortSignal){
+  signal.throwIfAborted()
+  check(!b.paused&&!limit(b)&&!exhausted(b),'Coordinator unavailable')
+  const developer=profile('Developer')
+  check(developer?.role==='Builder'&&!developer.enforce,'Developer must be available for the test file')
+  const focus={
+   behavior:'Test a public function with representative inputs and boundary cases.',
+   data:'Validate real data against expected structure and cross-field rules.',
+   markup:'Check the structure, linked assets and interactions described by the page markup.',
+   contract:'Check a meaningful project contract with both valid and invalid examples.'
+  }
+  const prompt=[guard,'Choose a verification strategy for a project with no recognized safe test suite. This is classification only. Do not use tools, inspect the PC or write files.',
+   'Return exactly one JSON object with two keys. Choose suite "node" for JS/TS or web, "python" for Python or portable file checks. Choose focus "behavior", "data", "markup" or "contract". No commands, paths or additional text. A separate developer will inspect the project and implement focused regression tests.',
+   'Committed file counts and manifest flags:',JSON.stringify(signals)].join('\n')
+  const cwd=fs.mkdtempSync(path.join(tmpdir(),'orbit-strategy-'))
+  try{
+   const r=record(b,null,profile('Coordinator'),{verificationAdvice:true})
+   occupy(b,r,false)
+   const cancel=()=>stop(r,'Verification cancelled')
+   signal.addEventListener('abort',cancel,{once:true})
+   try{
+    const reply=await ask(b,r,cwd,prompt)
+    const result=JSON.parse(reply.replace(/^\x60{3}(?:json)?\s*|\s*\x60{3}$/gi,''))
+    check(Object.keys(result).length===2&&['node','python'].includes(result.suite)&&
+     typeof result.focus==='string'&&Object.hasOwn(focus,result.focus),'Invalid verification response')
+    const summary=focus[result.focus as keyof typeof focus]
+    finish(b,r,'Succeeded',summary)
+    return {id:'coordinator-'+result.suite,focus:summary}
+   }catch(e){finish(b,r,r.stop?'Stopped':'Failed','Could not select a supported verification strategy.');throw e}
+   finally{signal.removeEventListener('abort',cancel)}
+  }finally{fs.rmdirSync(cwd)}
+ }
  function record(b:any,t:any,p:any,extra:any={}){
   check(p,'Choose a valid profile')
+  if(t?.verificationSetup&&p.role==='Builder'&&p.enforce){
+   const scope=p.scope.split(/[,;\n]/).map(s=>s.trim().replace(/^\.\//,''))
+   check(scope.includes(t.verificationSetup),'The profile scope does not include the planned test file')
+  }
   // A task-specific route never overrides a pinned profile or the independent verification reviewer.
   const route=p.role==='Coordinator'?db.coordinator:p.model?p:
    (!extra.parentRun&&t?.profile===p.name&&t?.model?t:db)
   const {model,effort}=route||db
   safe(model,effort)
-  const r={id:uid(),task:t?.id,role:p.role,profile:p.name,model,effort,mode:b.mode,scope:t?.scope||p.scope,allowedScope:p.enforce?p.scope:'',
+  const r={id:uid(),task:t?.id,role:p.role,profile:p.name,model,effort,mode:b.mode,scope:t?.scope||p.scope,allowedScope:t?.verificationSetup||(p.enforce?p.scope:''),
    tokens:0,attempt:0,created:Date.now(),...extra}
   b.runs.unshift(r)
   return r
@@ -162,6 +200,7 @@ export function controller(store:any,launch:any=runAgent,clone?:typeof import('.
   const lock=new Promise(resolve=>{release=resolve})
   locks.set(b.root,lock)
   await previous
+  let deps:Environment|undefined
   try{
    while(b.runs.some(o=>o.live&&o.reading===r.id)){assertLive(r);r.last=Date.now();await delay(400)}
    assertLive(r);phase(b,r,'Preparing combined revision')
@@ -172,11 +211,12 @@ export function controller(store:any,launch:any=runAgent,clone?:typeof import('.
     beforeAdvance:b.localSync?()=>requireSynced(b,r):undefined,
     mode:r.mode,approve,check:b.check,signal,
     log:text=>phase(b,r,text),
+    executeCheck:(cwd,command,signal)=>git.runCheck(cwd,(deps?.prefix||'')+command,signal),
     validateOutput:output=>assertTestResults(b,output),
     onCandidate:async cwd=>{
      try{
       await assertSuite(b,cwd)
-      if(b.setup){phase(b,r,'Preparing test environment');await git.runCheck(cwd,b.setup,signal)}
+      deps=await prepareDependencies(b,cwd,signal,label=>phase(b,r,label))
      }catch(e){r.checkStatus='failed';r.checkOutput=e.message;throw e}
      phase(b,r,'Testing combined revision')
     },
@@ -197,7 +237,10 @@ export function controller(store:any,launch:any=runAgent,clone?:typeof import('.
     Object.assign(b.verification,{status:'failed',message:'Candidate verification failed. The project was not advanced. Inspect the run or assign a repair.'})
    }
    finish(b,r,r.stop?'Stopped':'Needs review',(r.report||'')+'\n'+(r.stop||e.message))
-  }finally{release();if(locks.get(b.root)===lock)locks.delete(b.root)}
+  }finally{
+   release();if(locks.get(b.root)===lock)locks.delete(b.root)
+   await deps?.cleanup().catch(()=>log(b,'Verification','Unable to remove temporary dependencies.',r,'info'))
+  }
  }
  async function execute(b:any,r:any,p:any,input:string,autoplan=false){
   const t=subject(b,r)
@@ -214,7 +257,12 @@ export function controller(store:any,launch:any=runAgent,clone?:typeof import('.
      cwd=r.dir
     }
     assertLive(r)
-    if(b.setup){phase(b,r,'Preparing worktree');r.setupLog=await git.runCheck(cwd,b.setup,active.get(r.id).control.signal)}
+    if(b.setup||b.verification?.selected){
+     phase(b,r,'Preparing worktree')
+     const deps=await prepareDependencies(b,cwd,active.get(r.id).control.signal,label=>log(b,r.profile,label,r,'phase'),git.runCheck,true)
+     r.setupLog=deps.output
+     await deps.cleanup()
+    }
    }else if(r.reading){
     const owner=find(b,r.reading)
     while(owner.live&&['Creating worktree','Preparing worktree'].includes(owner.phase)){assertLive(r);await delay(200)}

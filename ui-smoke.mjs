@@ -18,7 +18,7 @@ const repo = path.join(tmp, 'Kugelbrause')
 const extra = path.join(tmp, 'Extra project')
 console.log('Fixture:', tmp)
 for (const dir of [app, repo, extra]) fs.mkdirSync(dir)
-for (const file of ['server.mjs','performance.ts','remote-bridge.mjs','sync.ts','git2.ts','github.ts','core.ts','store.ts','control.ts','runtime.ts','codex.mjs','claude.ts','projects.ts','import-github.ts','verification.ts','verification-detect.ts']) {
+for (const file of ['server.mjs','performance.ts','remote-bridge.mjs','sync.ts','git2.ts','github.ts','core.ts','store.ts','control.ts','runtime.ts','codex.mjs','claude.ts','projects.ts','import-github.ts','verification.ts','verification-detect.ts','dependencies.ts','dependencies-npm.ts','dependencies-python.ts']) {
   fs.copyFileSync(path.join(import.meta.dirname, file), path.join(app, file))
 }
 for (const dir of ['dist','node_modules/ws']) {
@@ -200,6 +200,45 @@ async function agentChecks() {
   assert.equal(await page.inputValue('.views textarea'),'First note')
   console.log('PASS agent creation, editing and assignment, memory and restore preview')
 }
+async function tutorialChecks(mobile) {
+  const help=page.getByRole('button',{name:'Help & tutorial',exact:true})
+  const guide=page.locator('dialog#orbit-tutorial')
+  await help.click()
+  await guide.waitFor()
+  assert.match(await guide.locator('#tutorial-title').innerText(),/first change/)
+  const picker=guide.locator('#tutorial-contents')
+  assert.equal(await picker.isVisible(),mobile)
+  const topics=await picker.locator('option').allTextContents()
+  const areas=['Add a project','Map & dependencies','Roles & assignment','Models & effort','Tests & setup',
+    'First tests','Run the plan','Review & merge','Trace & recovery','Git & sync','Budget & history','Studio & the PC','Troubleshooting']
+  for(const name of areas) {
+    const index=topics.findIndex(text=>text.endsWith('. '+name))
+    assert(index>=0,name)
+    if(mobile)await picker.selectOption(String(index))
+    else await guide.locator('nav button').filter({hasText:name}).click()
+    assert.equal(await picker.inputValue(),String(index))
+    assert(await guide.locator('figure .lesson-scene').isVisible())
+    assert((await guide.locator('ol li').count())>=2)
+    assert(await guide.evaluate(el=>[el,el.querySelector('article'),el.querySelector('figure')]
+      .every(node=>node.scrollWidth<=node.clientWidth+1)),name)
+    if(name==='Map & dependencies')assert.match(await guide.innerText(),/Run after/)
+    if(name==='Tests & setup')assert.match(await guide.innerText(),/public npm or Python/)
+    if(name==='First tests')assert.match(await guide.innerText(),/Ask coordinator/)
+    if(name==='Budget & history')assert(await guide.locator('figure svg').isVisible())
+  }
+  await guide.locator('#tutorial-previous').click()
+  assert.match(await guide.locator('#tutorial-title').innerText(),/owner dashboard/)
+  await guide.locator('#tutorial-next').click()
+  assert.equal(await guide.locator('#tutorial-next').innerText(),'Done')
+  await guide.locator('#tutorial-next').click()
+  await page.locator('#tutorial-open:focus').waitFor()
+  await help.press('Enter')
+  await guide.waitFor()
+  if(mobile)await guide.locator('#tutorial-close').click()
+  else await page.keyboard.press('Escape')
+  await guide.waitFor({state:'detached'})
+  await page.locator('#tutorial-open:focus').waitFor()
+}
 async function projectChecks() {
   await view('review')
   await page.locator('.rv-filters button').filter({hasText:'Merged'}).click()
@@ -220,6 +259,7 @@ async function projectChecks() {
   assert.match(readings[2],/^RAM, \d+%, \d+\.\d GB/)
   for(const width of [360,390,512,768,775,930,1024,1135,1440]){
     await page.setViewportSize({width,height:940})
+    if(width===360||width===1440)await tutorialChecks(width===360)
     assert(await strip.evaluate(el=>[el,...el.children].every(box=>box.scrollWidth<=box.clientWidth)
       && el.closest('.topbar') && el.getBoundingClientRect().right<=innerWidth
       && el.previousElementSibling.matches('.project') && el.nextElementSibling.matches('.online')

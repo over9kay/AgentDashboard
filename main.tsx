@@ -13,6 +13,7 @@ import MonitorStrip from './MonitorStrip'
 import MissionMap, { tone } from './Map'
 import '@xyflow/react/dist/style.css'
 import './ui.css'
+import Tutorial from './Tutorial'
 
 const views = [
   ['map','Mission map',Network],['tasks','Tasks',ListChecks],['agents','Agents',Users],
@@ -163,6 +164,7 @@ function Rail(){
       className={'icon '+key} data-label={title} onClick={()=>setView(key)}>
       <Icon/>{key==='attention' && pending>0 && <span>{pending}</span>}
     </button>)}
+    <Tutorial/>
   </nav>
 }
 

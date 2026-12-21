@@ -99,10 +99,11 @@ export function Verification(){
  const current=applied?.label||selected||(custom?'Custom settings':'No test suite')
  const choice=suites.find(option=>option.id===draft)||suites.find(option=>option.id===selected)
  const bootstrap=choice?.id.startsWith('bootstrap-')
+ const setupTask=selected.startsWith('coordinator-')&&b.tasks.find(t=>t.id===b.verification?.taskId&&t.profile==='Developer'&&t.status==='Planned')
  const busy=!!pending||status==='scanning'||status==='checking'
  const disabled=busy||!online
  useEffect(()=>{pick('');setError('')},[selected,b.name])
- async function request(action:'select'|'scan'|'test'){
+ async function request(action:'select'|'scan'|'test'|'assist'|'create'){
   if(disabled)return
   if(action==='select'){
    if(!choice)return
@@ -110,7 +111,7 @@ export function Verification(){
   }
   setError('')
   setPending(action)
-  const result=await send('verification',action==='select'?{action,id:choice.id}:{action})
+  const result=action==='create'?await send('deploy',{id:setupTask.id,profile:'Developer'}):await send('verification',action==='select'?{action,id:choice.id}:{action})
   setPending('')
   if(!result)setError('Could not confirm the request. Check the latest test status before retrying.')
   else if(action==='scan')pick('')
@@ -127,10 +128,13 @@ export function Verification(){
     <b>{current}</b>
     <p>{message||(custom?'Your custom settings stay in place until you apply a replacement.':'ORBIT scans tracked files without running project code. When no checks are configured, it applies the recommended suite.')}</p>
     <div className="row verify-actions">
+     {starters&&<button className="primary" id="verification-assist" disabled={disabled} onClick={()=>request('assist')}>Ask coordinator</button>}
+     {setupTask&&<button className="primary" id="verification-create" disabled={disabled} onClick={()=>request('create')}>Create &amp; verify tests</button>}
      <button id="verification-scan" disabled={disabled} onClick={()=>request('scan')}>Detect tests</button>
      <button id="verification-test" disabled={disabled||(!selected&&!approved)||status==='stale'} onClick={()=>request('test')}>Test now</button>
     </div>
-    <small>Test now runs the {approved?'approved custom check':'applied ORBIT suite'} in a sandbox.</small>
+    <small>Test now runs the {approved?'approved custom check':'applied ORBIT suite'} in a sandbox. ORBIT prepares supported public npm packages and Python wheels automatically in isolated environments. Private registries, native builds and missing runtimes may require setup on the PC.</small>
+    {starters&&<small>Ask coordinator uses your coordinator model to plan a test task. You choose when to start it.</small>}
    </div>
    <div className="stack">
     {suites.length>0?<><div className="row verify-choice">

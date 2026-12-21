@@ -26,7 +26,7 @@ const identifier=value=>typeof value==='string'&&/^[\w.-]{1,80}$/.test(value)?va
 const clean=(value,n=100)=>typeof value==='string'?value.slice(0,n)
  .replace(/(?:file:\/\/\/|\b[a-z]:[\\/]|\\\\|(?<![\w/:])(?:~|\.\.?)?\/)[^\r\n"<>]*/gi,'[path]')
  .replace(/(?<![\w./\\-])(?:\.\.?\\|[\w.-]+[\\/])[\w.\\/-]+/g,'[path]'):''
-const phases=new Set(['Starting','Creating worktree','Preparing worktree','Implementing','Planning','Inspecting',
+const phases=new Set(['Starting','Creating worktree','Installing npm dependencies','Resolving public npm dependencies','Downloading missing npm packages','Preparing Python dependencies','Preparing worktree','Implementing','Planning','Inspecting',
  'Waiting for integration','Preparing combined revision','Preparing test environment','Testing combined revision',
  'Independent review','Configured check passed','Awaiting approval'])
 const eventLabels=new Map(Object.entries({
@@ -66,7 +66,7 @@ function dashboard(store,allowed,selected){
   if(b!==selected)return board
   if(b.verification){
    const {status,selected:choice,options,message}=b.verification
-   board.verification={status:identifier(status),selected:identifier(choice),message:clean(message,360),
+   board.verification={status:identifier(status),taskId:identifier(b.verification.taskId),selected:identifier(choice),message:clean(message,360),
     options:options.slice(0,24).map(o=>({id:identifier(o.id),label:clean(o.label),reason:clean(o.reason,200)}))}
   }
   board.hasCustomCheck=!!(b.check||b.setup)&&!b.verification?.selected

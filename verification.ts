@@ -1,9 +1,10 @@
-import {requireThat as check} from './core.ts'
-import {detectVerification,bootstrapRecipe,type Recipe} from './verification-detect.ts'
+import {editTask,requireThat as check} from './core.ts'
+import {prepareDependencies} from './dependencies.ts'
+import {detectVerification,projectFacts,assistedRecipe,assistedFile,assistedCases,bootstrapRecipe,type Recipe} from './verification-detect.ts'
 import {runCheck,testSnapshot} from './git2.ts'
 
 const scanning='Checking the committed project for supported tests…'
-const none='No supported tests found. Choose a starter suite and ask the coordinator to add tests, or commit tests and detect again.'
+const none='No supported tests found. Ask the coordinator to plan tests or choose a starter suite. If the project is empty, commit the files first.'
 const stale='The selected suite no longer matches the committed project. Detect tests again and choose a current suite.'
 const noTests='No passing tests were reported. Add runnable tests before merging.'
 const blocked='Wait for queued work, agent runs and verification to finish.'
@@ -13,13 +14,13 @@ const item=({id,label,reason}:Recipe)=>({id,label,reason})
 const blank=(b:any)=>b.mode==='manual'&&!b.setup&&!b.check
 const optionsFor=(recipes:Recipe[],selected:string)=>{
  const options=recipes.map(item)
- const starter=bootstrapRecipe(selected)
+ const starter=bootstrapRecipe(selected)||assistedRecipe(selected)
  if(starter)options.push(item(starter))
  return options
 }
 
 export function validAction(data:any){
- if(!data||!['scan','select','test'].includes(data.action))return false
+ if(!data||!['scan','select','test','assist'].includes(data.action))return false
  const keys=['board','op','action']
  if(data.action==='select'){
   if(typeof data.id!=='string'||!/^[a-z0-9][a-z0-9-]{0,63}$/.test(data.id))return false
@@ -33,6 +34,12 @@ export function validAction(data:any){
 export async function assertSuite(b:any,cwd:string){
  const id=managed(b)
  if(!id)return
+ const assisted=assistedRecipe(id)
+ if(assisted){
+  if(assisted.check!==b.check||b.setup)throw Error(stale)
+  if(!await assistedCases(cwd,id))throw Error(noTests)
+  return
+ }
  const recipes=await detectVerification(cwd)
  const starter=bootstrapRecipe(id)
  const recipe=starter||recipes.find(r=>r.id===id)
@@ -45,8 +52,8 @@ export function assertTestResults(b:any,output:string){
  if(!id)return
  const text=output.replace(/\x1b\[[\d;]*m/g,'')
  if(/(?:^|\n)(?:# |ℹ )?pass\s+0\b|(?:^|\n)\s*Ran 0 tests?\b|no tests (?:found|ran|collected)|Tests:\s+0 passed/im.test(text))throw Error(noTests)
- if(['bootstrap-node','node-test'].includes(id)&&!/(?:^|\n)(?:# |ℹ )?pass\s+[1-9]\d*\b/m.test(text))throw Error(noTests)
- if(['bootstrap-python','python-unittest'].includes(id)){
+ if(['bootstrap-node','coordinator-node','node-test'].includes(id)&&!/(?:^|\n)(?:# |ℹ )?pass\s+[1-9]\d*\b/m.test(text))throw Error(noTests)
+ if(['bootstrap-python','coordinator-python','python-unittest'].includes(id)){
   const ran=Number(/Ran (\d+) tests?\b/.exec(text)?.[1]||0)
   const skipped=Number(/skipped=(\d+)/.exec(text)?.[1]||0)
   if(ran<=skipped||!/^\s*OK\b/m.test(text))throw Error(noTests)
@@ -57,7 +64,8 @@ export function assertTestResults(b:any,output:string){
  if(id==='cargo-test'&&!/\b[1-9]\d* passed\b/.test(text))throw Error(noTests)
 }
 
-export function verificationManager(store:any){
+type Advisor=(b:any,signals:Record<string,number|boolean>,signal:AbortSignal)=>Promise<{id:string,focus:string}>
+export function verificationManager(store:any,advise?:Advisor){
  const {db,flush,log}=store
  const active=new Map<any,AbortController>()
  const busy=(b:any)=>active.has(b)||b.auto.length||b.runs.some(r=>r.live)
@@ -66,14 +74,38 @@ export function verificationManager(store:any){
   log(b,'Verification',message,undefined,'state')
   flush()
  }
- const setRecipe=(b:any,recipe:Recipe,recipes:Recipe[])=>{
+ const setRecipe=(b:any,recipe:Recipe,recipes:Recipe[],message='',taskId='')=>{
   Object.assign(b,{mode:'verified',check:recipe.check,setup:recipe.setup})
-  b.verification={selected:recipe.id,options:optionsFor(recipes,recipe.id)}
+  b.verification={selected:recipe.id,options:optionsFor(recipes,recipe.id),taskId}
+  if(message)return publish(b,'configured',message)
   publish(b,'configured',bootstrapRecipe(recipe.id)?
    'Starter suite selected. Your first change must include runnable tests.':
    'Verified automatic merging is on. Every merge requires passing tests and independent review.')
  }
- async function scan(b:any,signal:AbortSignal,id?:string){
+ async function assist(b:any,signal:AbortSignal,automatic:boolean){
+  if(!advise||signal.aborted)return publish(b,'none',none)
+  try{
+   const {signals,files}=await projectFacts(b.root)
+   if(!files.size||automatic&&!Object.values(signals).some(Boolean))return publish(b,'none',none)
+   publish(b,'scanning','The coordinator is choosing a test strategy from committed project types…')
+   const {id,focus}=await advise(b,signals,signal)
+   signal.throwIfAborted()
+   const suite=assistedRecipe(id)
+   const file=assistedFile(id)
+   check(suite&&blank(b)&&!files.has(file)&&!b.tasks.some(t=>t.verificationSetup===file&&t.status!=='Succeeded'),'Unavailable test file')
+   const runner=id==='coordinator-node'?'node:test and node:assert/strict using require':'unittest.TestCase and self.assert methods'
+   const task=editTask(db,b,{title:'Add focused verification tests',profile:'Developer',priority:100,scope:file,
+    detail:'Create only '+file+' using '+runner+'. '+focus+' Inspect the committed implementation and exercise its real behavior or data contracts with specific expected values and edge cases. Keep tests offline and noninteractive. Do not start a game, browser, subprocess or server. Do not modify the implementation, configuration or other tests. If no meaningful check is possible, report BLOCKED.',
+    criteria:'At least one meaningful passing test, including an assertion which would catch an actual regression. No always-true checks, skips, file existence alone or mock-only tests. ORBIT runs the selected suite and requires independent review.'})
+   task.verificationSetup=file
+   const message='The coordinator chose '+(id==='coordinator-node'?'Node':'Python')+'. '+focus+' Choose Create & verify tests to run the planned Developer task.'
+   b.chat.push({who:'Coordinator',text:message})
+   setRecipe(b,suite,[],message,task.id)
+  }catch{
+   if(!signal.aborted)publish(b,'none','No strategy was applied. Check the coordinator, available slots, committed files and budget. Retry with Ask coordinator or choose a starter suite.')
+  }
+ }
+ async function scan(b:any,signal:AbortSignal,id?:string,assistance?:'auto'|'requested'){
   const selected=managed(b)
   const recipes=await detectVerification(b.root)
   if(signal.aborted)return
@@ -85,9 +117,10 @@ export function verificationManager(store:any){
    return setRecipe(b,choice,recipes)
   }
   if(blank(b)&&recipes.length)return setRecipe(b,recipes[0],recipes)
-  if(selected&&!bootstrapRecipe(selected)&&!recipes.some(r=>r.id===selected&&r.check===b.check&&r.setup===b.setup)){
+  if(selected&&!bootstrapRecipe(selected)&&!assistedRecipe(selected)&&!recipes.some(r=>r.id===selected&&r.check===b.check&&r.setup===b.setup)){
    return publish(b,'stale',stale)
   }
+  if(blank(b)&&assistance)return assist(b,signal,assistance==='auto')
   if(blank(b))return publish(b,'none',none)
   publish(b,configured(b)?'configured':'none','Current settings preserved. '+(recipes.length?'Choose a suite to replace them.':'No other supported tests found.'))
  }
@@ -97,13 +130,14 @@ export function verificationManager(store:any){
    const head=await testSnapshot(b.root,signal,async cwd=>{
     stage='suite'
     await assertSuite(b,cwd)
-    if(b.setup){
-     stage='setup'
-     await runCheck(cwd,b.setup,signal)
-    }
-    stage='tests'
-    const output=await runCheck(cwd,b.check,signal)
-    assertTestResults(b,output)
+    stage='setup'
+    const deps=await prepareDependencies(b,cwd,signal,label=>publish(b,'checking',label+'…'))
+    try{
+     stage='tests'
+     publish(b,'checking','Running checks in an isolated worktree…')
+     const output=await runCheck(cwd,deps.prefix+b.check,signal)
+     assertTestResults(b,output)
+    }finally{await deps.cleanup()}
     stage='cleanup'
    })
    if(!signal.aborted)publish(b,'passed','Checks passed on '+head.slice(0,10)+'. Each proposed merge is tested again.')
@@ -111,7 +145,7 @@ export function verificationManager(store:any){
    if(signal.aborted)return
    const message=e.message===noTests?noTests:e.message===stale?stale:
     stage==='checkout'?'A clean Git branch with a commit is required to test the current project.':
-    stage==='setup'?'Dependency setup failed. Check the lockfile, required tools and offline package cache.':
+    stage==='setup'?'Dependency setup failed. Check the manifest, registry connection and installed runtime. Private packages and source builds may need manual setup.':
     stage==='cleanup'?'The checkout changed during tests. Inspect the worktree on the PC.':
     'Checks failed. Review the suite, installed tools and dependencies, or assign a repair task.'
    // Raw output can include credentials, full host paths and source excerpts.
@@ -119,11 +153,12 @@ export function verificationManager(store:any){
    publish(b,message===stale?'stale':'failed',message)
   }
  }
- function begin(b:any,request:any){
+ function begin(b:any,request:any,registration=false){
   check(validAction(request),'Invalid verification request')
   check(!busy(b),blocked)
   const {action,id}=request
   const testing=action==='test'
+  if(action==='assist')check(blank(b),'Current verification settings must be preserved')
   if(testing)check(configured(b),'Select a test suite first')
   if(action==='select'){
    const shown=b.verification?.options?.some(o=>o.id===id)
@@ -136,12 +171,12 @@ export function verificationManager(store:any){
   Object.assign(b.verification,{status:testing?'checking':'scanning',message:testing?'Testing the current commit in an isolated worktree…':scanning})
   flush()
   const {signal}=task
-  void (testing?test(b,signal):scan(b,signal,id)).catch(()=>{
+  void (testing?test(b,signal):scan(b,signal,id,registration?'auto':action==='assist'?'requested':undefined)).catch(()=>{
    if(!signal.aborted)publish(b,'failed','Verification could not finish. Check the project and try again.')
   }).finally(()=>{active.delete(b);if(!signal.aborted)flush()})
   return {}
  }
- const register=(b:any)=>begin(b,{action:'scan'})
+ const register=(b:any)=>begin(b,{action:'scan'},true)
  for(const b of db.boards){
   if(b.verification?.status==='scanning'&&!busy(b))register(b)
   else if(['scanning','checking'].includes(b.verification?.status)){

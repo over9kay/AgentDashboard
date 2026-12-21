@@ -2,7 +2,7 @@ import {execFile} from 'node:child_process'
 import path from 'node:path'
 
 export type Recipe={id:string,label:string,check:string,setup:string,reason:string}
-const ci='npm.cmd ci --offline --ignore-scripts --no-audit --no-fund --logs-max=0'
+export const ci='npm.cmd ci --offline --ignore-scripts --no-audit --no-fund --logs-max=0'
 const recipe=(id:string,label:string,check:string,reason:string,setup=''):Recipe=>({id,label,check,reason,setup})
 export function bootstrapRecipe(id:string):Recipe|undefined{
  if(id==='bootstrap-node')return recipe(id,'Create Node tests','node --test','Add Node tests before verification.')
@@ -62,6 +62,40 @@ async function snapshot(root:string,revision:string){
   }
  }
  return {files,sources}
+}
+
+
+// Only structural facts leave the detector. No paths, source, manifest text or
+// project instructions enter the coordinator's selection prompt.
+export async function projectFacts(root:string){
+ const {files,sources}=await snapshot(root,'HEAD')
+ const names=[...files]
+ const count=(pattern:RegExp)=>names.filter(file=>pattern.test(file)).length
+ const pkg=JSON.parse(sources.get('package.json')||'{}')
+ const signals={
+  javascript:count(/\.[cm]?jsx?$/i),typescript:count(/\.[cm]?tsx?$/i),python:count(/\.py$/i),
+  web:count(/\.(?:html?|css|svg)$/i),go:count(/\.go$/i),rust:count(/\.rs$/i),
+  data:count(/\.(?:csv|tsv|jsonl|ndjson|geojson|parquet)$/i),
+  otherCode:count(/\.(?:sql|java|kt|cs|cpp|hpp|c|h|sh|ps1|swift|rb|php|lua|dart|gd|rs|vue|svelte|ipynb|toml|json|ya?ml|xml|r)$/i),
+  npm:files.has('package.json'),pythonManifest:files.has('requirements.txt')||files.has('pyproject.toml')
+ }
+ const locked=files.has('package-lock.json')||files.has('npm-shrinkwrap.json')
+ const dependencies=['dependencies','devDependencies','optionalDependencies','peerDependencies'].some(k=>Object.keys(pkg?.[k]||{}).length>0)
+ return {signals,locked,dependencies,files}
+}
+
+export function assistedRecipe(id:string):Recipe|undefined{
+ if(id==='coordinator-node')return recipe(id,'Coordinator · Node tests','node --test orbit.verify.test.cjs','Run focused checks in orbit.verify.test.cjs.')
+ if(id==='coordinator-python')return recipe(id,'Coordinator · Python tests','python -B -m unittest test_orbit_verify','Run focused checks in test_orbit_verify.py.')
+}
+export const assistedFile=(id:string)=>id==='coordinator-node'?'orbit.verify.test.cjs':'test_orbit_verify.py'
+export async function assistedCases(root:string,id:string){
+ const {sources}=await snapshot(root,'HEAD')
+ const code=sources.get(assistedFile(id))||''
+ if(!code||launch.test(code)||/\b(?:playwright|puppeteer|selenium|webbrowser|pygame|child_process|subprocess)\b/.test(code))return false
+ return id==='coordinator-node'
+  ?jsCases.test(code)&&code.includes('node:test')&&code.includes('node:assert')&&/\bassert(?:\.\w+)?\s*\(/.test(code)
+  :/\bTestCase\b/.test(code)&&/^\s+def test\w*\s*\(/m.test(code)&&/\bself\.assert\w+\s*\(/.test(code)
 }
 
 const interactive=/\b(?:playwright|puppeteer|cypress|selenium|webdriver|electron|storybook|browser|headful|headed|interactive|watch|watchAll|ui|e2e|serve|preview|start|dev|open)\b|--passWithNoTests|--pass-with-no-tests/i

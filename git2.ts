@@ -11,6 +11,7 @@ export type IntegrationOptions = {
   check: string
   approve?: boolean
   review?: (cwd: string) => Promise<void>
+  executeCheck?: typeof runCheck
   validateOutput?: (output:string) => void
   onCandidate?: (cwd: string) => void | Promise<void>
   beforeAdvance?: () => Promise<void>
@@ -217,7 +218,7 @@ async function checkCandidate(cwd: string, r: any, opts: IntegrationOptions) {
   r.checkStatus = 'running'
   opts.log('Running configured check on '+r.candidate.slice(0,10))
   try {
-    r.checkOutput = await runCheck(cwd,opts.check,opts.signal)
+    r.checkOutput = await (opts.executeCheck??runCheck)(cwd,opts.check,opts.signal)
     opts.validateOutput?.(r.checkOutput)
     r.checkStatus = 'passed'
     opts.log('Configured check passed')

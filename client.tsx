@@ -197,14 +197,14 @@ function StudioWorker({profile}){
  </div>
 }
 
-export const planningHelp='ORBIT checks tracked files and selects a recommended test suite without running project code. If none is found, choose a test runner in Settings.'
+export const planningHelp='ORBIT checks committed files without running project code. If no suite fits, your coordinator can use a model turn to plan tests. You decide when to run them.'
 export function verificationHint(b:any){
  const status=b.verification?.status
  if(status==='scanning')return 'Looking for tests in tracked files…'
  if(status==='checking')return 'Running the selected tests in the sandbox…'
  if(status==='stale')return 'Project files changed. Detect tests again in Settings.'
  if(status==='failed')return 'Review the failed check in Settings before running agents.'
- if(status==='none')return 'Choose a test runner in Settings to start writing tests.'
+ if(status==='none')return 'Open Settings to ask the coordinator or choose a test runner.'
  return 'You can add tasks now. Set up verified merges in Settings to run agents.'
 }
 export function ImportButton(){
