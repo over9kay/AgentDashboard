@@ -57,7 +57,7 @@ type Lesson={name:string,title:string,picture:ReactNode,caption:string,steps:Rea
 type Chapter=Lesson&{label?:string,more?:Lesson[]}
 
 const navigation:Lesson={
-  name:'Navigation',title:'Find your way around ORBIT',
+  name:'Navigation',title:'Find your way around Nexus',
   picture:<Example label="Workspace">
     <Line><Network/><b>Mission Control</b><Chip tone="active">Map</Chip><Chip>Task Board</Chip></Line>
     <Line><Users/><b>Agents</b><small>Profiles · Active Runs</small></Line>
@@ -68,7 +68,7 @@ const navigation:Lesson={
   caption:'Select a section, then choose a tab. With a tab focused, use the left and right arrow keys to switch.',
   steps:[
     <>On desktop, hover over the sidebar to read labels. Choose <b>Pin sidebar</b> to keep them visible. On a phone, tap a section in the navigation bar.</>,
-    <>Use <b>Mission Control</b> to switch between <b>Map</b> and <b>Task Board</b>. ORBIT remembers the last tab for each section of a project. When a decision is pending, <b>Review</b> opens <b>Attention</b>.</>,
+    <>Use <b>Mission Control</b> to switch between <b>Map</b> and <b>Task Board</b>. Nexus remembers the last tab for each section of a project. When a decision is pending, <b>Review</b> opens <b>Attention</b>.</>,
     <>Open <b>Agents</b> to manage profiles or check active runs. Use <b>Timeline</b> for the roadmap, execution log and history. Find files, resources and memory under <b>Project</b>.</>,
     <>Use <b>Search and bookmarks</b> to jump straight to an item. Open <b>Settings</b> for <b>General</b>, <b>Deployments</b>, <b>Appearance</b> or <b>Help &amp; Tutorial</b>.</>,
   ]
@@ -335,7 +335,7 @@ const fable:Lesson={
     <>Your Claude Code account must have access to Claude Fable. Check the sign-in on the PC before choosing it for a profile, task or team.</>,
     <>Choose an effort of <b>low</b>, <b>medium</b>, <b>high</b>, <b>xhigh</b> or <b>max</b>. Higher effort can improve difficult work but takes longer and uses more quota.</>,
     <>Selecting Claude Fable asks for your consent to send instructions, conversations and project files to Anthropic. Keep secrets out of the project and prompts.</>,
-    <>If access is missing or a request fails, the run stops with an explicit error. ORBIT never switches to another model on its own. Fix access or choose a different model, then retry.</>,
+    <>If access is missing or a request fails, the run stops with an explicit error. Nexus never switches to another model on its own. Fix access or choose a different model, then retry.</>,
   ]
 }
 
@@ -576,11 +576,11 @@ const activityWindows:Lesson={
 const threadFlow:Lesson={
   name:'Thread flow',title:'See how threads relate',
   picture:<ThreadFlow/>,
-  caption:'Arcs are agent threads grouped by role. Strands are relationships ORBIT recorded, not conversations.',
+  caption:'Arcs are agent threads grouped by role. Strands are relationships Nexus recorded, not conversations.',
   steps:[
     <>Each arc segment is one thread: a task and its agent runs. Segments are grouped and colored by role: mint Builders, blue Researchers, violet Reviewers, gold Coordination and grey Other. A dot beside an arc marks a live thread. Faded arcs are context outside the scope. A faint dashed arc has no runs yet.</>,
     <>Curved strands join related threads. A solid strand is a <b>Dependency</b>, long dashes a <b>Parent</b>, short dashes a <b>Reviewer handoff</b>, dots a <b>Worktree inspection</b> and dash-dots <b>Shared files</b>, the same relative path changed in separate worktrees. A strand takes the color of the thread it starts from.</>,
-    <>Strands are observed relationships, not communication. ORBIT does not record agents talking to each other, so a strand never means a message was sent. A light travels along a live strand.</>,
+    <>Strands are observed relationships, not communication. Nexus does not record agents talking to each other, so a strand never means a message was sent. A light travels along a live strand.</>,
     <>Select an arc to show its name in the center and highlight its strands. On busy boards quieter threads and extra links are left out, and a note says how many.</>,
   ]
 }
@@ -616,9 +616,9 @@ const activityLimits:Lesson={
     <Line><Activity/><b>Reduced motion</b><Chip>Still dots</Chip></Line>
     <Line><Chip tone="warning">—</Chip><b>Not recorded</b><small>Never estimated</small></Line>
   </Example>,
-  caption:'Charts show only what ORBIT recorded. Studio Remote receives less detail than This PC.',
+  caption:'Charts show only what Nexus recorded. Studio Remote receives less detail than This PC.',
   steps:[
-    <>Every chart is built from recorded tasks, runs and events. Missing values stay unknown and say so, for example <b>Time not recorded</b> or <b>end not recorded</b>. ORBIT never fills gaps with estimates.</>,
+    <>Every chart is built from recorded tasks, runs and events. Missing values stay unknown and say so, for example <b>Time not recorded</b> or <b>end not recorded</b>. Nexus never fills gaps with estimates.</>,
     <>History is limited to what the board still holds: the newest tasks, the latest runs and a recent event feed. Notes in each window say when older items are left out. The task graph covers only the last 60 seconds.</>,
     <>In <b>Settings → Appearance</b>, <b>Reduced</b> animation intensity, or <b>System</b> with reduced motion on your device, stops pulses and travelling lights. Live items keep a still dot.</>,
     <><b>This PC</b> shows file paths, line counts, shared-file links and detailed phases. Owner-only <b>Studio Remote</b> receives sanitized activity. Thread flow omits shared-file links, Run timeline shows sanitized phases and File activity counts working-file updates per run without names or line counts. Remote keeps fewer recent events, so task graphs show <b>≥</b> or <b>—</b> more often.</>,
@@ -667,7 +667,7 @@ const lessons:Chapter[]=[
       <>Choose a new or existing Worker. Review its domain, access and preview settings before connecting. A private GitHub repository can still publish a public site.</>,
       <>For ongoing updates, enable verified merging, then turn on both switches under <b>Automatic publishing</b>. Check deployment history and logs after a release.</>,
       <>In the owner’s Studio, open <b>Settings → Deployments</b> to see uptime and incidents. Choose a safe read-only path such as <b>/health</b> and a short piece of text a healthy response always contains. Check it before enabling automatic rollback.</>,
-      <>If your PC is offline, open ORBIT in Studio to see cloud checks for all monitored projects. Rollback restores a previous Worker version. Database changes stay in place.</>,
+      <>If your PC is offline, open Nexus in Studio to see cloud checks for all monitored projects. Rollback restores a previous Worker version. Database changes stay in place.</>,
     ],
   },
   {
@@ -719,7 +719,7 @@ const lessons:Chapter[]=[
     </Example>,
     caption:'Preview lists every setting and restriction that will change. Applying a team affects only the selected project.',
     steps:[
-      <>ORBIT captures your original setup once as <b>Default</b> and keeps it permanently. You can always return to it, whichever teams you try.</>,
+      <>Nexus captures your original setup once as <b>Default</b> and keeps it permanently. You can always return to it, whichever teams you try.</>,
       <>Open <b>Team presets</b> and choose a team. <b>Preview</b> shows each setting and restriction that would change before you apply it.</>,
       <>Applying a team creates a working copy for the current project. Other projects keep their own teams.</>,
       <>Customize the working copy as needed. Your edits stay with the project and never alter the library automatically. Save them as a team when you want to reuse them.</>,
@@ -735,7 +735,7 @@ const lessons:Chapter[]=[
     caption:'Detection reads tracked files. Test now executes the configured checks in a sandbox.',
     steps:[
       <>Open <b>Settings → General → Project verification</b>. New projects use a recommended test suite when detected. Use <b>Detect tests</b> after changing the project. Read the reason for a recommendation before using <b>Apply</b> to replace a configuration.</>,
-      <>Choose <b>Test now</b> on a clean, committed revision. In an isolated worktree, ORBIT tries offline setup first, then public npm or Python package sources for supported projects. Private registries, native builds and missing runtimes may need manual setup on the PC.</>,
+      <>Choose <b>Test now</b> on a clean, committed revision. In an isolated worktree, Nexus tries offline setup first, then public npm or Python package sources for supported projects. Private registries, native builds and missing runtimes may need manual setup on the PC.</>,
       <>Read the result. A passing test run checks the current revision. Verified merges still test the combined changes and require independent review.</>,
     ],
   },
@@ -748,7 +748,7 @@ const lessons:Chapter[]=[
     </Example>,
     caption:'A starter suite defines how to run tests. It cannot pass until there are real tests to run.',
     steps:[
-      <>When an imported code project has no recognized suite, ORBIT asks the coordinator whether Node built-in tests or Python unittest fit. For an existing project, open <b>Settings → General → Project verification</b> and choose <b>Ask coordinator</b> when offered.</>,
+      <>When an imported code project has no recognized suite, Nexus asks the coordinator whether Node built-in tests or Python unittest fit. For an existing project, open <b>Settings → General → Project verification</b> and choose <b>Ask coordinator</b> when offered.</>,
       <>If a runner fits, review the proposed <b>Developer</b> task on the mission map. Choose <b>Create &amp; verify tests</b> in <b>Settings → General</b> to run it. The change must pass tests and independent review before merging.</>,
       <>If neither runner fits, inspect the project on the PC. Configure a trusted, noninteractive check there or add a supported suite, commit it and detect again. Studio only offers approved choices.</>,
     ],
@@ -835,15 +835,30 @@ const lessons:Chapter[]=[
   {
     name:'Studio & the PC',title:'Work from the owner dashboard',
     picture:<Example label="Studio">
-      <Line><Chip tone="active">ORBIT</Chip><ArrowRight/><b>Studio navigation</b></Line>
+      <Line><Chip tone="active">Nexus</Chip><ArrowRight/><b>Studio navigation</b></Line>
       <Line><Settings2/><b>Settings · General</b><small>Approved test suites</small></Line>
       <Line><ShieldCheck/><b>On the PC</b><small>Commands &amp; diffs</small></Line>
     </Example>,
-    caption:'Studio sends owner actions to ORBIT on the PC. The PC runs the work.',
+    caption:'Studio sends owner actions to Nexus on the PC. The PC runs the work.',
     steps:[
-      <>Keep ORBIT running on the PC. Open <b>ORBIT</b> in Studio. Select the ORBIT logo at the top left to bring back the Studio navigation.</>,
+      <>Keep Nexus running on the PC. Open <b>Nexus</b> in Studio. Select the Nexus logo at the top left to bring back the Studio navigation.</>,
       <>Add tasks before setup is finished. When chat or deployment is disabled, open <b>Settings → General</b> and configure verified merges. Use the approved test choices there.</>,
       <>Use the PC for local folders, custom commands, detailed patches, permission decisions and manual approvals. Studio shows a limited activity summary.</>,
+    ],
+  },
+  {
+    name:'Connections',title:'Ask another chat to use Nexus',
+    picture:<Example label="One request, one approval">
+      <Line><MessageSquare/><b>Claude or ChatGPT</b><Chip>Propose a fix</Chip></Line>
+      <Line><ShieldCheck/><b>You</b><Chip tone="active">Approve once</Chip></Line>
+      <Line><Play/><b>Same chat</b><ArrowRight/><Chip>Start task</Chip></Line>
+    </Example>,
+    caption:'Nexus shows the exact request before a worker can change files. You can reject it or revoke an unused approval.',
+    steps:[
+      <>Choose an existing project. If it is missing, use <b>+ Add project</b> first. In <b>This PC → Settings → Connections</b>, enable a web app or local clients for just this project.</>,
+      <>Follow the setup in Connections. Keep this PC online. Ask your chat “Which projects can you see in Nexus?” Then ask it to propose one task.</>,
+      <>Review the proposal and publishing rules in the inbox. Click <b>Approve once</b>, then ask the same assistant to start. A Developer works in a separate Git worktree. Checks and review run before merge.</>,
+      <>Ask for status anytime. You can send live guidance to the first attempt of an active Codex app-server builder. For other workers, follow the run in Nexus.</>,
     ],
   },
   {
@@ -912,8 +927,8 @@ function Guide({close,start}:{close:()=>void,start:Page}){
         </figure>
         <ol>{topic.steps.map((step,i)=><li key={i}>{step}</li>)}</ol>
         {index===0&&section===0&&<div className="guide-jump">
-          <h3>Explore ORBIT 3.6</h3>
-          <p>Open stats.liquidbrain.games/orbit each day. This PC gives you full controls. If you see Remote on the paired computer, choose Remote → Connect this PC. If the engine is offline, use Start ORBIT on this PC or double-click Start Dashboard.cmd in the AgentDashboard folder.</p>
+          <h3>Explore Nexus 3.6</h3>
+          <p>Open stats.liquidbrain.games/nexus each day. This PC gives you full controls. If you see Remote on the paired computer, choose Remote → Connect this PC. If the engine is offline, use Start Nexus on this PC or double-click Start Dashboard.cmd in the AgentDashboard folder.</p>
           <div className="guide-pages">{[navigation,appearance,openActivity,threadFlow,builtIns,manageTeams,fable,nodes,layout,templates,archive,roadmap,files].map(page=>
             <button key={page.name} onClick={()=>jump(page)}>{page.name}<ChevronRight/></button>)}
           </div>
