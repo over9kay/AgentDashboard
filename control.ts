@@ -6,11 +6,13 @@ import fs from 'node:fs'
 import {requireThat as check,line,number,createPlan,editTask,blockedBy,readyTask,guard,promptFor} from './core.ts'
 import * as git from './git2.ts'
 import {projectImports,registeredProject} from './projects.ts'
+import {verificationManager,assertSuite,assertTestResults} from './verification.ts'
 import {githubStatus} from './github.ts'
 import {runAgent} from './runtime.ts'
 
 export function controller(store:any,launch:any=runAgent,clone?:typeof import('./import-github.ts').cloneGitHub){
- const imports=projectImports(store,clone)
+ const verification=verificationManager(store)
+ const imports=projectImports(store,clone,verification.register)
  const {db,choices,log,flush}=store
  const active=new Map<string,any>(),locks=new Map()
  const profile=(name:string)=>db.profiles.find(a=>a.name===name)
@@ -165,16 +167,24 @@ export function controller(store:any,launch:any=runAgent,clone?:typeof import('.
    assertLive(r);phase(b,r,'Preparing combined revision')
    const signal=active.get(r.id).control.signal
    if(b.localSync)await requireSynced(b,r)
+   if(r.mode==='direct'&&b.mode==='verified')r.mode='verified'
    const status=await git.integrate(b.root,r,{
     beforeAdvance:b.localSync?()=>requireSynced(b,r):undefined,
     mode:r.mode,approve,check:b.check,signal,
     log:text=>phase(b,r,text),
+    validateOutput:output=>assertTestResults(b,output),
     onCandidate:async cwd=>{
-     if(b.setup){phase(b,r,'Preparing test environment');await git.runCheck(cwd,b.setup,signal)}
+     try{
+      await assertSuite(b,cwd)
+      if(b.setup){phase(b,r,'Preparing test environment');await git.runCheck(cwd,b.setup,signal)}
+     }catch(e){r.checkStatus='failed';r.checkOutput=e.message;throw e}
      phase(b,r,'Testing combined revision')
     },
     review:cwd=>review(b,r,cwd)
    })
+   if(status==='merged'&&b.verification?.selected&&r.checkStatus==='passed'&&r.reviewStatus==='passed'){
+    Object.assign(b.verification,{status:'passed',message:'Tests and independent review passed for '+r.merge.slice(0,10)+'.'})
+   }
    if(status==='merged'&&b.localSync){
     const sync=await store.syncLocal(b)
     if(sync?.state==='blocked')r.warning=[r.warning,'Local sync paused. '+sync.message].filter(Boolean).join('\n')
@@ -183,6 +193,9 @@ export function controller(store:any,launch:any=runAgent,clone?:typeof import('.
    log(b,'Git',note+' · '+(r.files||r.branch),r,'merge')
    finish(b,r,status==='pending'?'Awaiting approval':'Succeeded',(r.report||'')+'\n'+note)
   }catch(e){
+   if(b.verification?.selected&&r.checkStatus==='failed'&&!r.stop){
+    Object.assign(b.verification,{status:'failed',message:'Candidate verification failed. The project was not advanced. Inspect the run or assign a repair.'})
+   }
    finish(b,r,r.stop?'Stopped':'Needs review',(r.report||'')+'\n'+(r.stop||e.message))
   }finally{release();if(locks.get(b.root)===lock)locks.delete(b.root)}
  }
@@ -334,12 +347,16 @@ export function controller(store:any,launch:any=runAgent,clone?:typeof import('.
   check(!path.relative(root,gitAt('rev-parse','--show-toplevel')),'Select repository root')
   const b=registeredProject(name,root)
   db.boards.push(b)
+  verification.register(b)
   log(b,'Operator','Project added. Commit project files before starting builders.',undefined,'state')
   return {name}
  }
  async function handle(d:any){
   check(!closing,'Orbit is shutting down')
   const b=getBoard(d.board)
+  if(verification.active.has(b)&&['config','queue','resumeQueue','deploy','chat','resume','approve','retryMerge','rollback'].includes(d.op)){
+   throw Error('Wait for project verification to finish')
+  }
   const t=b.tasks.find(t=>t.id===d.id),r=find(b,d.id)
   const slot=r&&active.get(r.id)
   const text=()=>line(d.text)
@@ -354,6 +371,7 @@ export function controller(store:any,launch:any=runAgent,clone?:typeof import('.
     flush()
     return result
    }
+   case 'verification':return verification.begin(b,d)
    case 'project':return addProject(d)
    case 'importGitHub':return imports.begin(d.url,d.name)
    case 'config':{
@@ -365,6 +383,7 @@ export function controller(store:any,launch:any=runAgent,clone?:typeof import('.
     const settings={mode:d.mode,check:command,setup:line(d.setup,2000,true),slots:number(d.slots,1,16),minutes:number(d.minutes,1,1440),
      stall:number(d.stall,1,1440),retries:number(d.retries,0,5),budget:number(d.budget,0,1e10),autoRepair:d.autoRepair===true}
     db.slots=number(d.globalSlots,1,16);db.backend=d.backend
+    if(b.mode!==settings.mode||b.check!==settings.check||b.setup!==settings.setup)delete b.verification
     Object.assign(b,settings)
     break
    }
@@ -510,8 +529,8 @@ export function controller(store:any,launch:any=runAgent,clone?:typeof import('.
   dispatch()
   return {}
  }
- return {handle,monitor,active,imports:imports.active,shutdown(){
-  closing=true;clearInterval(timer);imports.stop()
+ return {handle,monitor,active,imports:imports.active,verifications:verification.active,shutdown(){
+  closing=true;clearInterval(timer);imports.stop();verification.stop()
   for(const b of db.boards)if(b.auto.length||b.runs.some(r=>r.live))b.paused=true
   flush()
   for(const slot of active.values())stop(slot.r,'Server shutting down')

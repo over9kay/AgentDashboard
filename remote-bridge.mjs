@@ -4,6 +4,7 @@ import {join,resolve} from 'node:path'
 import WebSocket from 'ws'
 import {parseGitHub} from './import-github.ts'
 import {displayName} from './projects.ts'
+import {validAction} from './verification.ts'
 
 const endpoint='wss://stats.liquidbrain.games/orbit/device'
 const projects=new Map([
@@ -63,6 +64,12 @@ function dashboard(store,allowed,selected){
    slots:num(b.slots),used:num(b.used),budget:num(b.budget),parallel:!!b.parallel,tasks:[],events:[],chat:[],auto:[],
    runs:b.runs.filter(r=>r.live).slice(0,64).map(r=>({live:true,parentRun:identifier(r.parentRun)}))}
   if(b!==selected)return board
+  if(b.verification){
+   const {status,selected:choice,options,message}=b.verification
+   board.verification={status:identifier(status),selected:identifier(choice),message:clean(message,360),
+    options:options.slice(0,24).map(o=>({id:identifier(o.id),label:clean(o.label),reason:clean(o.reason,200)}))}
+  }
+  board.hasCustomCheck=!!(b.check||b.setup)&&!b.verification?.selected
   // Keep the newest tasks and messages within a shared per-section text budget.
   let remaining=240000
   function bounded(text,max){
@@ -130,8 +137,13 @@ export async function remoteRequest(store,engine,msg){
  const request={op,board:b.name}
  const knownTask=value=>typeof value==='string'&&b.tasks.some(t=>t.id===value)
  // Do not pass incoming objects to the controller. An operation must opt in here.
- if(!['pause','stop','add','importGitHub'].includes(op)&&!canRun(b))return {error:'verification'}
+ if(!['pause','stop','add','importGitHub','verification'].includes(op)&&!canRun(b))return {error:'verification'}
  switch(op){
+  case 'verification':
+   if(!validAction(msg))return {error:'invalid'}
+   request.action=msg.action
+   if(msg.action==='select')request.id=id
+   break
   case 'importGitHub':{
    try{
     parseGitHub(msg.url)

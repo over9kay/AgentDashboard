@@ -1,4 +1,4 @@
-import {useState} from 'react'
+import {useEffect,useState} from 'react'
 import {Bot,Plus,FolderGit2,ShieldCheck,ArrowUpRight,Save} from 'lucide-react'
 import {Heading,useOrbit,modelName,effortName,confirmWorker,ImportButton,planningHelp} from './client'
 import {GitHub} from './GitHub.tsx'
@@ -76,9 +76,85 @@ function LocalSync(){
   <small>Only commits sync between these branches. Commit your local edits to share them.{sync.checked>0&&' Last checked '+new Date(sync.checked).toLocaleString()}</small>
  </section>
 }
+const starterSuites=[
+ {id:'bootstrap-node',label:'Node built-in tests',reason:'Use the Node test runner for the first JavaScript tests.'},
+ {id:'bootstrap-python',label:'Python unittest',reason:'Use unittest discovery for the first Python tests.'}
+]
+const statusLabels={scanning:'Detecting tests',none:'No suite detected',configured:'Configured',checking:'Testing',passed:'Passed',failed:'Failed',stale:'Needs review'}
+
+export function Verification(){
+ const {b,online,send}=useOrbit()
+ const [draft,pick]=useState('')
+ const [pending,setPending]=useState('')
+ const [error,setError]=useState('')
+ const {status,selected='',options=[],message}=b.verification||{}
+ const custom=!selected&&(b.mode==='verified'||b.hasCustomCheck||!!b.check||!!b.setup)
+ const approved=custom&&b.mode==='verified'&&(b.canRun===true||!!b.check?.trim())
+ const starters=status==='none'&&b.mode==='manual'&&!custom&&!options.some(option=>!option.id.startsWith('bootstrap-'))
+ const suites=options.filter(option=>!option.id.startsWith('bootstrap-')||option.id===selected||starters)
+ if(starters)for(const suite of starterSuites){
+  if(!suites.some(option=>option.id===suite.id))suites.push(suite)
+ }
+ const applied=suites.find(option=>option.id===selected)||starterSuites.find(option=>option.id===selected)
+ const current=applied?.label||selected||(custom?'Custom settings':'No test suite')
+ const choice=suites.find(option=>option.id===draft)||suites.find(option=>option.id===selected)
+ const bootstrap=choice?.id.startsWith('bootstrap-')
+ const busy=!!pending||status==='scanning'||status==='checking'
+ const disabled=busy||!online
+ useEffect(()=>{pick('');setError('')},[selected,b.name])
+ async function request(action:'select'|'scan'|'test'){
+  if(disabled)return
+  if(action==='select'){
+   if(!choice)return
+   if((custom||selected||b.mode==='direct')&&!confirm('Replace the current merge and test settings for '+b.name+' with verified automatic merges using '+choice.label+'?'))return
+  }
+  setError('')
+  setPending(action)
+  const result=await send('verification',action==='select'?{action,id:choice.id}:{action})
+  setPending('')
+  if(!result)setError('Could not confirm the request. Check the latest test status before retrying.')
+  else if(action==='scan')pick('')
+ }
+ return <section className="panel stack" id="verification" aria-label="Project verification" aria-busy={busy}>
+  <div className="row spread">
+   <h2 className="row"><ShieldCheck/>Project verification</h2>
+   <span id="verification-status" role="status" className={status==='passed'?'green':status==='failed'?'red':'gold'}>
+    {pending?'Sending request…':statusLabels[status]||(custom?'Custom':'Not scanned')}
+   </span>
+  </div>
+  <div className="verify-grid">
+   <div className="stack">
+    <b>{current}</b>
+    <p>{message||(custom?'Your custom settings stay in place until you apply a replacement.':'ORBIT scans tracked files without running project code. When no checks are configured, it applies the recommended suite.')}</p>
+    <div className="row verify-actions">
+     <button id="verification-scan" disabled={disabled} onClick={()=>request('scan')}>Detect tests</button>
+     <button id="verification-test" disabled={disabled||(!selected&&!approved)||status==='stale'} onClick={()=>request('test')}>Test now</button>
+    </div>
+    <small>Test now runs the {approved?'approved custom check':'applied ORBIT suite'} in a sandbox.</small>
+   </div>
+   <div className="stack">
+    {suites.length>0?<><div className="row verify-choice">
+     <label className="space">Test suite<select id="verification-choice" disabled={disabled} value={choice?.id||''} onChange={e=>pick(e.target.value)}>
+      <option value="" disabled>Choose a suite</option>
+      {suites.map(option=><option key={option.id} value={option.id}>{option.label}</option>)}
+     </select></label>
+     <button className="primary" id="verification-apply" disabled={disabled||!choice||(choice.id===selected&&status!=='stale')} onClick={()=>request('select')}>Apply</button>
+    </div>
+    {choice?.reason&&<small>{choice.reason}</small>}
+    {(bootstrap||starters)&&<p>Choose a test runner, apply it, then ask the coordinator to write the first tests. At least one test must run and the suite must pass before merging.</p>}
+    <small>Applying a suite enables automatic merges after tests and independent review pass.</small></>:
+    <p>{custom?'Detect tests to see available ORBIT suites. Applying one replaces your custom configuration.':'Verified merges require passing tests and independent review. Detect tests to find a suite or choose a runner for your first tests.'}</p>}
+   </div>
+  </div>
+  {!online&&<small className="gold">Waiting for the PC to reconnect…</small>}
+  {error&&<small className="red" role="alert">{error}</small>}
+ </section>
+}
+
 export function Settings(){
  const {db,b,send,notify}=useOrbit()
  const [mode,choose]=useState(b.mode)
+ useEffect(()=>choose(b.mode),[b.mode])
  async function save(e:any){
   e.preventDefault()
   const d:any=Object.fromEntries(new FormData(e.target))
@@ -95,6 +171,7 @@ export function Settings(){
   if(result)send('switch',{name:result.name})
  }
  return <><Heading caption="Configure execution rules for this workspace. Changes apply to new work.">Project settings</Heading>
+ <Verification/>
  {b.localSync&&<LocalSync key={b.name}/>}
  <div className="settings-grid flip">
  <form className="panel stack" id="execution" onSubmit={save}>
@@ -102,8 +179,8 @@ export function Settings(){
   <label>Merge mode<select name="mode" value={mode} onChange={e=>choose(e.target.value)}>
    <option value="manual">Manual approval</option><option value="verified">Verified automatic</option><option value="direct">Direct automatic</option></select></label>
   <p>{mode==='manual'?'Review the proposed diff before merging. Configured tests run on approval.':mode==='verified'?'A combined build must pass the test command and a separate read-only review.':'Merge after Git checks only. Tests and independent review are skipped.'}</p>
-  <label>Setup command<input name="setup" defaultValue={b.setup} placeholder="Optional · local dependency setup"/></label>
-  <label>Combined test command<input name="check" defaultValue={b.check} required={mode==='verified'} placeholder="Example · npm test"/></label>
+  <label>Setup command<input name="setup" key={'setup:'+b.setup} defaultValue={b.setup} placeholder="Optional · local dependency setup"/></label>
+  <label>Combined test command<input name="check" key={'check:'+b.check} defaultValue={b.check} required={mode==='verified'} placeholder="Example · npm test"/></label>
   <small>Use trusted, noninteractive, sandbox-compatible commands. Never start a desktop game. Setup runs per worktree.</small>
   <h2>Scheduling</h2>
   <div className="pair">

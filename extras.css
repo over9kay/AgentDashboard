@@ -30,3 +30,13 @@
 .toast2{position:fixed;inset:auto 20px 20px auto;max-width:min(500px,90vw);border:1px solid var(--gold);background:#14212c;color:var(--gold);white-space:pre-wrap;text-align:left;overflow-wrap:anywhere;z-index:2000;padding:15px 22px;box-shadow:0 10px 24px #0007}
 @media(max-width:1060px){.views .kanban{grid-template-columns:repeat(2,minmax(0,1fr))}}
 @media(max-width:760px){.views .settings-grid,.views .settings-grid.flip,.views .pair,.views .kanban{grid-template-columns:1fr}.views .row{flex-wrap:wrap}.views .usage{grid-template-columns:1fr 1fr}}
+#verification {margin-bottom:20px;gap:16px;background:linear-gradient(112deg,#112421,var(--panel) 48%);border-color:#294740}
+#verification h2 svg {color:var(--mint)}
+#verification-status {font:600 12px var(--mono);letter-spacing:.03em}
+#verification .verify-grid {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px 30px}
+#verification .stack {gap:8px}
+#verification p {font-size:13px}
+#verification .verify-choice {align-items:end}
+#verification .verify-choice label {min-width:140px}
+#verification .verify-actions {flex-wrap:wrap}
+@media(max-width:760px){#verification .verify-grid{grid-template-columns:minmax(0,1fr)}}

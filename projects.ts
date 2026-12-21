@@ -19,7 +19,7 @@ export function registeredProject(name:string,root:string){
  return {...project(name,root),ownerProject:{name,root}}
 }
 
-export function projectImports(store:any,clone=cloneGitHub){
+export function projectImports(store:any,clone=cloneGitHub,onProject?:(board:any)=>void){
  const {db,flush,log}=store
  const active=new Map<string,AbortController>()
  const base=store.importBase??path.resolve(import.meta.dirname,'..','GitHub')
@@ -57,7 +57,8 @@ export function projectImports(store:any,clone=cloneGitHub){
     const b={...registeredProject(title,result.root),github:url}
     db.boards.push(b)
     job.status='ready'
-    log(b,'Operator','Imported from GitHub. Set up verified merges on the PC to run agents remotely.',undefined,'state')
+    onProject?.(b)
+    log(b,'Operator','Imported from GitHub. Checking the project for verification tests.',undefined,'state')
    }catch(error){
     if(signal.signal.aborted)return
     job.status='failed'

@@ -7,7 +7,7 @@ import {
   ListChecks, ListOrdered, MessageSquare, Network, PanelRight, Pause, PencilLine, Play, Plus, Rocket,
   Settings2, ShieldCheck, Square, Terminal, Trash2, Users, X,
 } from 'lucide-react'
-import { Extras, Provider, useOrbit, claude, disclosure, modelName, effortName, useWorkerModel, planningHelp } from './client'
+import { Extras, Provider, useOrbit, claude, disclosure, modelName, effortName, useWorkerModel, planningHelp, verificationHint } from './client'
 import {studio,toggleStudio} from './studio'
 import MonitorStrip from './MonitorStrip'
 import MissionMap, { tone } from './Map'
@@ -176,7 +176,7 @@ function MapBar(){
     const question=(parallel?'Run independent tasks in parallel':'Run planned tasks in order')+' in '+b.name+'? '+policy(b)
     if(confirm(question))send('queue',{parallel})
   }
-  return <>{planningOnly(b)&&<div className="planning-notice"><ShieldCheck/><span><b>Planning only.</b> Add tasks now. {planningHelp}</span></div>}
+  return <>{planningOnly(b)&&<div className="planning-notice"><ShieldCheck/><span className="space">{verificationHint(b)}</span><button id="verification-open" onClick={()=>setView('settings')}>Settings</button></div>}
   <div className="map-bar row">
     <h1>Mission map</h1>
     <span className="muted" id="stats">{complete} / {b.tasks.length} completed</span>
@@ -385,7 +385,7 @@ function Deployment({draft,close}:{draft:DeployState,close:()=>void}){
 }
 
 function Chat(){
-  const {b,send,openRun}=useOrbit()
+  const {b,send,openRun,setView}=useOrbit()
   const [saving,setSaving]=useState(false)
   const [auto,setAuto]=useState(false)
   const [text,setText]=useState('')
@@ -407,7 +407,7 @@ function Chat(){
   return <>
     <CoordinatorSettings locked={busy||planningOnly(b)} onPending={setSaving}/>
     <div ref={history} className="history" role="log" aria-label="Coordinator conversation">
-      {planningOnly(b)&&<p className="gold">You can create tasks and review the plan here. Coordinator chat and model changes become available once verification is configured on the PC.</p>}
+      {planningOnly(b)&&<div className="stack"><p className="gold">{verificationHint(b)}</p><button id="verification-chat" onClick={()=>setView('settings')}>Open verification settings</button></div>}
       {!planningOnly(b)&&!b.chat.length && <motion.div initial={{opacity:0,y:8}} animate={{opacity:1,y:0}} className="welcome">
         <div className="welcome-icon"><Bot/></div>
         <h2>What should we build?</h2>
@@ -566,7 +566,7 @@ function Workspace({edit,deploy}:{edit:(s:EditState)=>void,deploy:(d:DeployState
     <div className="map-column">
       <MapBar/>
       <MissionMap onChat={openChat} onSettings={()=>setView('agents')}
-        onNew={profile=>edit({profile})} onDeploy={(id,profile)=>planningOnly(b)?notify(planningHelp):deploy({id,profile})}/>
+        onNew={profile=>edit({profile})} onDeploy={(id,profile)=>planningOnly(b)?notify(verificationHint(b)):deploy({id,profile})}/>
       <LiveFeed/>
     </div>
     <aside id="inspector">

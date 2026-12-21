@@ -7,6 +7,8 @@ const cli=path.join(import.meta.dirname,'node_modules/@openai/codex-win32-x64/ve
 // Windows sandbox without changing the environment of Orbit or the desktop.
 export function launchCodex(cwd,args){
  const env={...process.env}
+ // Keep a parent node:test runner from suppressing independent child suites.
+ delete env.NODE_TEST_CONTEXT
  delete env.CODEX_WINDOWS_REGISTERED_CORE
  delete env.CODEX_WINDOWS_SANDBOX_PACKAGE_FAMILY
  const child=spawn(cli,args,{cwd,env,windowsHide:true})

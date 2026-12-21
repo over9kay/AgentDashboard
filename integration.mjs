@@ -20,7 +20,7 @@ const names=['alpha','beta']
 const suffix=gitOnly?'verified':randomUUID().slice(0,8)
 for(const x of [...names,'conflict'])fs.writeFileSync(path.join(root,x+'.txt'),'initial-'+suffix+'\n')
 git('add','.');git('commit','-m','Fixture')
-for(const file of ['server.mjs','performance.ts','remote-bridge.mjs','sync.ts','git2.ts','github.ts','core.ts','store.ts','control.ts','runtime.ts','codex.mjs','claude.ts','projects.ts','import-github.ts'])
+for(const file of ['server.mjs','performance.ts','remote-bridge.mjs','sync.ts','git2.ts','github.ts','core.ts','store.ts','control.ts','runtime.ts','codex.mjs','claude.ts','projects.ts','import-github.ts','verification.ts','verification-detect.ts'])
  fs.copyFileSync(file,path.join(app,file))
 fs.cpSync('dist',path.join(app,'dist'),{recursive:true})
 const server=spawn(process.execPath,['server.mjs'],{cwd:app,env:{...process.env,ORBIT_PORT:'14782'},windowsHide:true,stdio:['ignore','pipe','inherit']})

@@ -11,6 +11,7 @@ export type IntegrationOptions = {
   check: string
   approve?: boolean
   review?: (cwd: string) => Promise<void>
+  validateOutput?: (output:string) => void
   onCandidate?: (cwd: string) => void | Promise<void>
   beforeAdvance?: () => Promise<void>
   log: (text: string) => void
@@ -172,8 +173,8 @@ async function candidate(root: string, r: any, head: string) {
   return true
 }
 
-// Only a command explicitly configured by the operator may reach a shell. Never
-// substitute task text, model output, file names or branch names into this string.
+// Use only operator-approved commands or fixed verification presets. Never
+// interpolate repository content, task text, model output or file names.
 export async function runCheck(cwd: string, command: string, signal?: AbortSignal): Promise<string> {
   signal?.throwIfAborted()
   if (!command.trim()) throw Error('A command is required')
@@ -217,12 +218,37 @@ async function checkCandidate(cwd: string, r: any, opts: IntegrationOptions) {
   opts.log('Running configured check on '+r.candidate.slice(0,10))
   try {
     r.checkOutput = await runCheck(cwd,opts.check,opts.signal)
+    opts.validateOutput?.(r.checkOutput)
     r.checkStatus = 'passed'
     opts.log('Configured check passed')
   } catch (e: any) {
     r.checkOutput = e.output || e.message
     r.checkStatus = 'failed'
     throw e
+  }
+}
+
+// Exercise a saved check against a detached copy. The user's checkout is
+// never the command's working directory, even on failure or cancellation.
+export async function testSnapshot(root:string,signal:AbortSignal,runTest:(cwd:string)=>Promise<void>){
+  const before=await target(root)
+  signal.throwIfAborted()
+  const cwd=worktree(randomUUID())
+  await git(root,'worktree','add','--detach',cwd,before.head)
+  try {
+    signal.throwIfAborted()
+    await runTest(cwd)
+    const result=await inspect(cwd)
+    if(result.branch!=='HEAD'||result.head!==before.head||await dirty(cwd))throw Error('Test changed checkout')
+    const after=await target(root)
+    if(after.head!==before.head||after.branch!==before.branch)throw Error('Project changed')
+    return before.head
+  }finally{
+    try{
+      const current=await inspect(cwd)
+      if(current.branch==='HEAD'&&current.head===before.head)await git(root,'worktree','remove',cwd)
+      else throw Error('Changed test worktree')
+    }catch{throw Error('Inspect retained verification worktree on the PC at '+cwd)}
   }
 }
 

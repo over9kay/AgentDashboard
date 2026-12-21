@@ -3,7 +3,7 @@ import {createPortal} from 'react-dom'
 import {AlertCircle,ArrowRight,CheckCircle2,Play,Pause,Plus,ChevronRight,Clock3,ShieldCheck,Save,FolderGit2,Link2,History,Settings2,Bell} from 'lucide-react'
 import {Review,RunDetail} from './Review'
 import './extras.css'
-import {Profiles,Settings} from './Settings'
+import {Profiles,Settings,Verification} from './Settings'
 import {studio,watchStudio,studioAction,toggleStudio} from './studio'
 
 const Orbit=createContext<any>(null)
@@ -197,7 +197,16 @@ function StudioWorker({profile}){
  </div>
 }
 
-export const planningHelp='To run agents from Studio, open Settings on your PC, choose Verified automatic under Merge mode, enter a combined test command and save.'
+export const planningHelp='ORBIT checks tracked files and selects a recommended test suite without running project code. If none is found, choose a test runner in Settings.'
+export function verificationHint(b:any){
+ const status=b.verification?.status
+ if(status==='scanning')return 'Looking for tests in tracked files…'
+ if(status==='checking')return 'Running the selected tests in the sandbox…'
+ if(status==='stale')return 'Project files changed. Detect tests again in Settings.'
+ if(status==='failed')return 'Review the failed check in Settings before running agents.'
+ if(status==='none')return 'Choose a test runner in Settings to start writing tests.'
+ return 'You can add tasks now. Set up verified merges in Settings to run agents.'
+}
 export function ImportButton(){
  const {setImportOpen}=useOrbit()
  return <button type="button" className="import-button" onClick={()=>setImportOpen(true)}><FolderGit2/>Import from GitHub</button>
@@ -206,17 +215,16 @@ export function ImportButton(){
 function StudioInfo({view}){
  const {db,b}=useOrbit()
  const captions={
-  settings:['Settings','Manage execution policy on the PC. Imported projects are visible to the Studio owner.'],
+  settings:['Settings','Choose tests for this project and review its merge policy.'],
   agents:['Agent profiles','Worker models apply across all projects. Change the coordinator model on the mission map.'],
   memory:['Shared memory','Project notes and saved versions stay on the PC.'],
   review:['Review','Review patches and approve changes on the PC.']
  }
  const [heading,caption]=captions[view]
  return <><Heading caption={caption}>{heading}</Heading>
-  {view==='settings'&&<div className="panel stack"><b>{b.name} · {b.mode} merge</b><p>{modelName(db.model)} · {effortName(db.model,db.effort)} · {b.slots} project slots</p>
+  {view==='settings'&&<><Verification/><div className="panel stack"><b>{b.name} · {b.mode} merge</b><p>{modelName(db.model)} · {effortName(db.model,db.effort)} · {b.slots} project slots</p>
    {b.localSync&&<p>Git {b.localSync.state} · {b.localSync.message}</p>}
-   {b.canRun===false&&<p className="gold">Planning only. {planningHelp}</p>}
-   <ImportButton/></div>}
+   <ImportButton/></div></>}
   {view==='agents'&&<div className="stack">{db.profiles.filter(a=>a.role!=='Coordinator').map(a=><StudioWorker key={a.name} profile={a}/>)}</div>}
   {view==='review'&&<Attention/>}
  </>

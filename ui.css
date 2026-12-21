@@ -333,3 +333,9 @@ dialog::backdrop {background:#03060aaa;backdrop-filter:blur(4px)}
 .recent-imports {margin-top:20px;padding-top:16px;border-top:1px solid var(--line);overflow-wrap:anywhere}
 .recent-imports b {min-width:0;font-size:13px}
 #github-import p {font-size:13px}
+.planning-notice {align-items:center}
+#verification-open {padding:6px 10px;color:var(--gold);background:#372d1d;border-color:#675134}
+@media(max-width:395px) {
+  .rail {padding-inline:4px;gap:1px}
+  .rail button {width:auto;min-width:0;flex:1}
+}

@@ -250,7 +250,7 @@ function Canvas({onChat,onNew,onDeploy,onSettings}:Controller) {
   }
   if(!tasks.length){
     const choices=[
-      b.canRun===false?{id:'chat',title:'Remote setup',description:'View verification requirements',tone:'var(--mint)',open:onChat}:
+      b.canRun===false?{id:'chat',title:'Test settings',description:'Set up verified merges',tone:'var(--mint)',open:onChat}:
       {id:'chat',title:'Plan with coordinator',description:'Describe a goal and get a plan',tone:'var(--mint)',open:onChat},
       {id:'create',title:'Create a task',description:'Define your own step',tone:'var(--blue)',open:()=>onNew()},
       {id:'agents',title:b.canRun===false?'View agents':'Configure agents',description:db.profiles.length+' profiles available',tone:'var(--gold)',open:onSettings},
