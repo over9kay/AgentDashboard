@@ -2,11 +2,13 @@
 // credentials are copied. The fixture and its SQLite database stay in TEMP.
 import assert from 'node:assert/strict'
 import {execFileSync, spawn} from 'node:child_process'
-import {once} from 'node:events'
+import {EventEmitter, once} from 'node:events'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import {DatabaseSync} from 'node:sqlite'
+import {PassThrough} from 'node:stream'
+import {pathToFileURL} from 'node:url'
 import {chromium} from 'playwright-core'
 import {remoteRequest} from './remote-bridge.mjs'
 const liveGitHub=process.argv.includes('--github')
@@ -19,9 +21,12 @@ const extra = path.join(tmp, 'Extra project')
 const linked = path.join(tmp, 'Existing checkout')
 const fresh = path.join(tmp, 'New project')
 const freshRemote='https://github.com/orbit-smoke/new-project'
+// In-process engine fixtures for mocked agent runs. They never become Studio or server projects.
+const engineMain = path.join(tmp, 'Engine main')
+const engineOther = path.join(tmp, 'Engine other')
 console.log('Fixture:', tmp)
-for (const dir of [app, repo, extra, linked]) fs.mkdirSync(dir)
-for (const file of ['server.mjs','desktop-proof.mjs','performance.ts','remote-bridge.mjs','sync.ts','git2.ts','github.ts','core.ts','store.ts','control.ts','runtime.ts','codex.mjs','claude.ts','projects.ts','import-github.ts','verification.ts','verification-detect.ts','dependencies.ts','dependencies-npm.ts','dependencies-python.ts','graph.ts','orbit-actions.js','archive.ts','project-files.ts','roadmap.ts']) {
+for (const dir of [app, repo, extra, linked, engineMain, engineOther]) fs.mkdirSync(dir)
+for (const file of ['server.mjs','desktop-proof.mjs','performance.ts','remote-bridge.mjs','sync.ts','git2.ts','github.ts','core.ts','store.ts','control.ts','runtime.ts','codex.mjs','claude.ts','projects.ts','import-github.ts','verification.ts','verification-detect.ts','dependencies.ts','dependencies-npm.ts','dependencies-python.ts','graph.ts','orbit-actions.js','archive.ts','project-files.ts','roadmap.ts','team-presets.ts']) {
   fs.copyFileSync(path.join(import.meta.dirname, file), path.join(app, file))
 }
 for(const file of ['local-project.ts','publishing.ts','cloud.ts','cloud-client.ts','cloud-types.ts','cloud-detect.ts','cf-setup.ts','cf-ops.ts','cf-cli-setup.ts','cf-cli-ops.ts'])
@@ -293,10 +298,10 @@ async function agentChecks() {
   await page.fill('[name=minutes]','12')
   await confirmAction(/Anthropic/,()=>page.locator('.pair select').first().selectOption('claude-opus'))
   await page.selectOption('[name=effort]','medium')
-  await act('profile',()=>click('Save profile'))
+  await act('profile',()=>click('Save to working team'))
   await page.locator('.role-line').filter({hasText:'Inspector'}).waitFor()
   await page.fill('[name=prompt]','Check for accessibility regressions')
-  await act('profile',()=>click('Save profile'))
+  await act('profile',()=>click('Save to working team'))
   await view('map')
   await page.locator('.profile-list button').filter({hasText:'Inspector'}).dragTo(task('Build interface'))
   assert.equal(await page.locator('#deploy select').last().inputValue(),'Inspector')
@@ -524,6 +529,536 @@ async function projectChecks() {
   }
 }
 
+// ORBIT 3.5 team presets. Every scenario runs on the isolated Linked fixture project through
+// page-scoped controls and the fixture engine. No agent or provider is ever started.
+const presetIds=['default','quick-fixes','feature-development','complex-engineering','ui-design','game-development','debugging','research-planning','maximum-quality','economy']
+const builtinPresets=['Default','Quick fixes','Feature development','Complex engineering','UI & design','Game development','Debugging','Research & planning','Maximum quality','Economy']
+const defaultProfiles=['Coordinator','Developer','Architect','Frontend','Researcher','Reviewer','QA Engineer','Integrator','Performance Engineer']
+const fableLevels=['low','medium','high','xhigh','max']
+const fableOptions=[['low','Low',false],['medium','Medium',false],['high','High',false],['xhigh','Extra high',false],['max','Max',false]]
+const defaultDeveloper='Implement a focused change using the existing conventions. Verify it.'
+const privateMarkers=['LINKED_PRIVATE_PROMPT','src/linked-private','IMPORT_PRIVATE','Imported crew','Game development focus','presets']
+const presetActions=[]
+let customPrompt=''
+const library=()=>page.locator('ul.tp-list[aria-label="Preset library"]')
+const presetNames=()=>library().locator(':scope > li .tp-name').allTextContents()
+const presetGroup=name=>library().locator('[role=group][aria-label="Actions for '+name+'"]')
+const working=()=>page.locator('.tp-current')
+const workingName=()=>working().locator('.tp-name').innerText()
+const badge=()=>working().locator('.tp-badge').allTextContents()
+const presetDialog=()=>page.locator('dialog.tp-dialog[open]')
+const chip=()=>page.locator('.team-chip')
+const chipState=()=>chip().locator('.team-chip-state').allTextContents()
+const optionsOf=selector=>page.locator(selector+' option').evaluateAll(list=>list.map(o=>[o.value,o.textContent,o.disabled]))
+const routing=value=>({model:value.model,effort:value.effort})
+async function until(read,expected,label){
+  let value
+  for(let i=0;i<100;i++){
+    value=await read()
+    if(JSON.stringify(value)===JSON.stringify(expected))return
+    await page.waitForTimeout(100)
+  }
+  assert.deepEqual(value,expected,label)
+}
+async function inViewport(locator){
+  return locator.evaluate(el=>{
+    const box=el.getBoundingClientRect()
+    return box.width>0&&box.height>0&&box.left>=0&&box.right<=innerWidth+1
+  })
+}
+// Direct same-origin engine requests from the page, for inputs the UI never sends.
+async function api(body){
+  return page.evaluate(async data=>{
+    const res=await fetch('/api',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data)})
+    return {status:res.status,body:await res.json()}
+  },body)
+}
+async function switchProject(name,tasks){
+  await page.selectOption('#project',name)
+  await page.waitForFunction(n=>document.querySelector('#project')?.value===n,name)
+  await status(tasks).waitFor()
+}
+const crew=(extra={})=>({name:'API crew',model:'gpt-6.3-astra',effort:'low',coordinator:{model:'gpt-6.3-astra',effort:'low',mixed:false},
+  profiles:[{name:'Coordinator',role:'Coordinator',prompt:'Plan.'},{name:'Developer',role:'Builder',prompt:'Build.'},{name:'Reviewer',role:'Reviewer',prompt:'Review.'}],...extra})
+
+async function teamChecks(){
+  const dialog=presetDialog()
+  await switchProject('Linked','0 / 0 completed')
+  // The mission map names the active preset of this project only.
+  await chip().filter({hasText:'Default'}).waitFor()
+  assert.deepEqual(await chipState(),[])
+  assert.match(await chip().getAttribute('title'),/Active team for Linked/)
+  assert(await inViewport(chip()))
+  await chip().click()
+  await page.locator('#tab-agents[aria-selected="true"]').waitFor()
+  await until(presetNames,builtinPresets,'ten built-in presets')
+  assert.equal(await library().locator(':scope > li').filter({hasText:'Built-in'}).count(),10)
+  assert.equal(await library().locator('button[aria-label^="Rename "],button[aria-label^="Delete "]').count(),0)
+  assert.equal(await workingName(),'Default')
+  await until(badge,['Saved'])
+  // Default is the original configuration of this workspace.
+  const defaults=await library().locator(':scope > li').first().locator('.tp-facts li').allTextContents()
+  assert.deepEqual(defaults.slice(0,3),['Coordinator gpt-6.3-astra · Lite','Workers gpt-6.3-astra · Lite','Mixed off'])
+
+  // Built-ins are immutable and invalid input is rejected without changing anything.
+  const rejected=[
+    [{action:'rename',presetId:'default',name:'Mine'},/Built-in/],
+    [{action:'delete',presetId:'default'},/Built-in/],
+    [{action:'save',presetId:'default',name:'Default'},/Built-in/],
+    [{action:'save',presetId:'economy'},/Built-in/],
+    [{action:'explode'},/Unsupported team action/],
+    [{action:'apply',presetId:'missing'},/Unknown team preset/],
+    [{action:'apply',presetId:'economy',confirm:'yes'},/Confirm with true or false/],
+    [{action:'import',team:'x'},/Choose a team to import/],
+    [{action:'import',team:crew({name:'Bad\u0007name'})},/control characters/],
+    [{action:'import',team:crew({model:'gpt-unknown'})},/Unsupported model or effort/],
+    [{action:'import',team:crew({coordinator:{model:'claude-fable',effort:'ultra',mixed:true}})},/Unsupported model or effort for the coordinator/],
+    [{action:'import',team:crew({profiles:crew().profiles.filter(p=>p.name!=='Developer')})},/Developer profile/],
+    [{action:'import',team:crew({profiles:crew().profiles.map(p=>p.name==='Developer'?{...p,enforce:true,scope:'../outside'}:p)})},/project-relative paths/],
+    [{action:'import',team:crew({name:'economy'})},/already exists/],
+  ]
+  for(const [body,error] of rejected){
+    const result=await api({...body,op:'preset',board:'Linked'})
+    assert.equal(result.status,400,JSON.stringify(body))
+    assert.match(result.body.error,error)
+  }
+  await until(presetNames,builtinPresets,'rejected requests leave the library unchanged')
+  assert.equal(await workingName(),'Default')
+  console.log('PASS ten built-ins, immutable Default, original configuration and rejected preset input')
+
+  // Preview and consent. Cancelling changes nothing.
+  const preview=name=>presetGroup(name).getByRole('button',{name:'Preview & apply',exact:true}).click()
+  const applyButton=dialog.getByRole('button',{name:'Apply preset',exact:true})
+  const acks=dialog.locator('.tp-acks input[type=checkbox]')
+  await preview('Game development')
+  await dialog.waitFor()
+  assert.equal(await dialog.locator('.modal-bar h2').innerText(),'Apply Game development')
+  const summary=await dialog.innerText()
+  assert.match(summary,/Replaces the working team for Linked only/)
+  assert.match(summary,/Claude Fable · Max/)
+  assert.match(summary,/Mixed routing/)
+  assert.equal(await acks.count(),1)
+  assert.match(await dialog.locator('.tp-acks').innerText(),/Anthropic[\s\S]*Allow Claude for coordinator, Mixed routing, Reviewer in Linked/)
+  assert(await applyButton.isDisabled())
+  await dialog.getByRole('button',{name:'Cancel',exact:true}).click()
+  await dialog.waitFor({state:'hidden'})
+  assert.equal(await workingName(),'Default')
+  await preview('Game development')
+  await acks.check()
+  await act('preset',()=>applyButton.click())
+  await dialog.waitFor({state:'hidden'})
+  await until(workingName,'Game development')
+  await until(badge,['Saved'])
+  await presetGroup('Game development').getByRole('button',{name:'Preview',exact:true}).waitFor()
+  // Reviewer settings and Mixed routing follow the applied team.
+  await page.locator('.role-line').filter({hasText:'Reviewer'}).filter({hasText:'Claude Opus · High · override'}).waitFor()
+  await page.locator('.role-line').filter({hasText:'QA Engineer'}).filter({hasText:'team default or Mixed'}).waitFor()
+  await page.locator('.role-line').filter({hasText:'Claude Fable · Max · coordinator'}).waitFor()
+
+  // Mission map label, Fable coordinator and its five effort choices.
+  await view('map')
+  await chip().filter({hasText:'Game development'}).waitFor()
+  await until(chipState,['Mixed'])
+  await until(()=>page.inputValue('#coordinator-model'),'claude-fable')
+  assert.equal(await page.inputValue('#coordinator-effort'),'max')
+  assert(await page.isChecked('#coordinator-mixed'))
+  assert.equal(await page.locator('#coordinator-model option[value="claude-fable"]').innerText(),'Claude Fable')
+  assert.deepEqual(await optionsOf('#coordinator-effort'),fableOptions)
+  for(const [width,height] of [[360,740],[1440,940]]){
+    await page.setViewportSize({width,height})
+    await chip().filter({hasText:'Game development'}).waitFor()
+    assert(await inViewport(chip()),'Team label at '+width)
+  }
+  // Claude Fable as the worker default needs consent, then offers exactly five efforts.
+  await confirmAction(/Anthropic[\s\S]*Claude Fable[\s\S]*Linked/,()=>page.selectOption('#model','claude-fable'),false)
+  assert.equal(await page.inputValue('#model'),'gpt-6.3-astra')
+  await act('settings',()=>confirmAction(/Claude Fable/,()=>page.selectOption('#model','claude-fable')))
+  await until(()=>page.inputValue('#model'),'claude-fable')
+  assert.deepEqual(await optionsOf('#effort'),fableOptions)
+  await until(chipState,['Modified','Mixed'])
+  for(const effort of fableLevels){
+    await page.locator('#effort:enabled').waitFor()
+    if(await page.inputValue('#effort')!==effort)await act('settings',()=>page.selectOption('#effort',effort))
+    await until(()=>page.inputValue('#effort'),effort)
+  }
+  await page.locator('#model:enabled').waitFor()
+  await act('settings',()=>page.selectOption('#model','gpt-6.3-astra'))
+  await page.locator('#effort:enabled').waitFor()
+  await act('settings',()=>page.selectOption('#effort','medium'))
+  await until(chipState,['Mixed'])
+  console.log('PASS preview, consent, apply, Reviewer, Mixed, Fable efforts and the map label on desktop and mobile')
+
+  // Project-specific profile customization marks only this team as modified.
+  await view('agents')
+  await page.locator('.role-line[aria-pressed="true"]').filter({hasText:'Developer'}).waitFor()
+  const prompt=page.locator('textarea[name=prompt]')
+  const developerPrompt=await prompt.inputValue()
+  assert.match(developerPrompt,/Game development focus/)
+  customPrompt=developerPrompt+'\nLINKED_PRIVATE_PROMPT keep scope tidy.'
+  await prompt.fill(customPrompt)
+  await page.fill('[name=scope]','src/linked-private')
+  await act('profile',()=>click('Save to working team'))
+  await until(badge,['Modified'])
+  await working().getByText('Built-in presets are protected. Save as a new preset to keep these changes.').waitFor()
+  assert.equal(await working().getByRole('button',{name:'Update Game development'}).count(),0)
+  await working().getByRole('button',{name:'Review 2 changes',exact:true}).click()
+  await dialog.waitFor()
+  assert.equal(await dialog.locator('.modal-bar h2').innerText(),'Changes since Game development')
+  assert.match(await dialog.innerText(),/Instructions[\s\S]*File scope/)
+  await dialog.locator('.tp-dialog-actions').getByRole('button',{name:'Close',exact:true}).click()
+  await dialog.waitFor({state:'hidden'})
+
+  // Unsaved drafts never follow a project switch, and other projects keep their own teams.
+  await prompt.fill('UNSAVED_DRAFT')
+  await switchProject('Kugelbrause','0 / 2 completed')
+  await chip().filter({hasText:'Default'}).waitFor()
+  await until(chipState,['Modified','Mixed'])
+  await view('agents')
+  assert.equal(await workingName(),'Default')
+  await until(badge,['Modified'])
+  await until(()=>page.locator('textarea[name=prompt]').inputValue(),defaultDeveloper)
+  await switchProject('Linked','0 / 0 completed')
+  await view('agents')
+  await until(()=>page.locator('textarea[name=prompt]').inputValue(),customPrompt)
+  console.log('PASS project-specific customization, modified indicators, stale-form prevention and board isolation')
+
+  // Save as, duplicate, rename, update and delete custom presets.
+  await working().getByRole('button',{name:'Save as new preset',exact:true}).click()
+  await dialog.waitFor()
+  const presetName=dialog.getByLabel('Preset name')
+  assert.equal(await presetName.inputValue(),'Game development variant')
+  await presetName.fill('Economy')
+  await dialog.getByText('A preset with this name already exists.').waitFor()
+  assert(await dialog.getByRole('button',{name:'Save preset',exact:true}).isDisabled())
+  await presetName.fill('Linked team')
+  await act('preset',()=>dialog.getByRole('button',{name:'Save preset',exact:true}).click())
+  await dialog.waitFor({state:'hidden'})
+  await until(presetNames,[...builtinPresets,'Linked team'])
+  await until(workingName,'Linked team')
+  await until(badge,['Saved'])
+  await library().locator('[aria-label="Duplicate Linked team"]').click()
+  await dialog.waitFor()
+  assert.equal(await presetName.inputValue(),'Linked team copy')
+  assert.match(await dialog.innerText(),/Duplicate of Linked team/)
+  await act('preset',()=>dialog.getByRole('button',{name:'Add to library',exact:true}).click())
+  await dialog.waitFor({state:'hidden'})
+  await until(presetNames,[...builtinPresets,'Linked team','Linked team copy'])
+  assert.equal(await workingName(),'Linked team')
+  await library().locator('[aria-label="Rename Linked team copy"]').click()
+  await dialog.waitFor()
+  await presetName.fill('Shared team')
+  await act('preset',()=>dialog.getByRole('button',{name:'Rename',exact:true}).click())
+  await dialog.waitFor({state:'hidden'})
+  await until(presetNames,[...builtinPresets,'Linked team','Shared team'])
+  await page.fill('[name=minutes]','30')
+  await act('profile',()=>click('Save to working team'))
+  await until(badge,['Modified'])
+  await working().getByRole('button',{name:'Update Linked team',exact:true}).click()
+  await dialog.waitFor()
+  const updateButton=dialog.getByRole('button',{name:'Update preset',exact:true})
+  assert(await updateButton.isDisabled())
+  await acks.check()
+  await act('preset',()=>updateButton.click())
+  await dialog.waitFor({state:'hidden'})
+  await until(badge,['Saved'])
+  await library().locator('[aria-label="Delete Shared team"]').click()
+  await dialog.waitFor()
+  await act('preset',()=>dialog.getByRole('button',{name:'Delete preset',exact:true}).click())
+  await dialog.waitFor({state:'hidden'})
+  await until(presetNames,[...builtinPresets,'Linked team'])
+  console.log('PASS saving as, duplicating, renaming, updating and deleting custom presets')
+
+  // Exports carry only team settings. Imports drop unknown fields and invalid files change nothing.
+  const [download]=await Promise.all([page.waitForEvent('download'),library().locator('[aria-label="Export Linked team"]').click()])
+  assert.equal(download.suggestedFilename(),'linked-team.orbit-team.json')
+  const exported=JSON.parse(fs.readFileSync(await download.path(),'utf8'))
+  assert.equal(exported.format,'orbit-team-preset')
+  assert.equal(exported.version,1)
+  assert.equal(exported.name,'Linked team')
+  assert.deepEqual(Object.keys(exported.team).sort(),['coordinator','effort','model','profiles'])
+  assert.deepEqual(exported.team.coordinator,{model:'claude-fable',effort:'max',mixed:true})
+  for(const p of exported.team.profiles)assert.deepEqual(Object.keys(p).sort(),['effort','enforce','minutes','model','name','prompt','role','scope'])
+  assert.equal(exported.team.profiles.find(p=>p.name==='Developer').minutes,30)
+  assert.doesNotMatch(JSON.stringify(exported),/orbit-ui-test-|"id"|builtin/)
+  const imported={...exported,name:'Imported crew',team:{...exported.team,id:'default',builtin:true,apiKey:'IMPORT_PRIVATE_TOKEN',root:'C:\\IMPORT_PRIVATE',
+    profiles:exported.team.profiles.map(p=>({...p,token:'IMPORT_PRIVATE_TOKEN'}))}}
+  const variant=change=>JSON.stringify({...imported,team:{...imported.team,...change}})
+  await page.locator('.team-presets summary').filter({hasText:'Paste JSON instead'}).click()
+  const paste=page.getByLabel('Preset JSON')
+  const sentBefore=presetActions.length
+  for(const [source,message] of [
+    ['{not json',/The file is not valid JSON/],
+    [JSON.stringify({...imported,format:'other'}),/Unsupported file format/],
+    [variant({profiles:imported.team.profiles.filter(p=>p.name!=='Developer')}),/exactly one profile named .Developer/],
+    [variant({model:'gpt-unknown'}),/unavailable on this PC/],
+    [variant({coordinator:{model:'claude-fable',effort:'ultra',mixed:true}}),/not supported by Claude Fable/],
+    [variant({profiles:imported.team.profiles.map(p=>p.name==='Developer'?{...p,prompt:'Use api_key = abcd1234efgh5678 here'}:p)}),/appears to contain a credential/],
+  ]){
+    await paste.fill(source)
+    await page.getByRole('button',{name:'Check import',exact:true}).click()
+    await page.locator('.tp-error').filter({hasText:message}).waitFor()
+    assert.equal(await dialog.count(),0)
+  }
+  assert.equal(presetActions.length,sentBefore,'invalid imports are never sent')
+  await until(presetNames,[...builtinPresets,'Linked team'])
+  await paste.fill(JSON.stringify(imported))
+  await page.getByRole('button',{name:'Check import',exact:true}).click()
+  await dialog.waitFor()
+  assert.equal(await presetName.inputValue(),'Imported crew')
+  assert.match(await dialog.innerText(),/Credentials, identifiers, provider settings and other data are discarded/)
+  const sent=page.waitForRequest(r=>r.url()===origin+'/api'&&r.method()==='POST'&&r.postDataJSON()?.action==='import')
+  await act('preset',()=>dialog.getByRole('button',{name:'Add to library',exact:true}).click())
+  assert.doesNotMatch((await sent).postData(),/IMPORT_PRIVATE|builtin|"id"/)
+  await dialog.waitFor({state:'hidden'})
+  await until(presetNames,[...builtinPresets,'Linked team','Imported crew'])
+  assert.equal(await workingName(),'Linked team')
+  console.log('PASS sanitized export, sanitized import and invalid import handling')
+
+  // Resetting restores Default and refreshes open forms. Applying a custom preset asks for consent again.
+  await working().getByRole('button',{name:'Reset to Default',exact:true}).click()
+  await dialog.waitFor()
+  assert.equal(await dialog.locator('.tp-acks').count(),0)
+  await act('preset',()=>dialog.getByRole('button',{name:'Reset team',exact:true}).click())
+  await dialog.waitFor({state:'hidden'})
+  await until(workingName,'Default')
+  await until(badge,['Saved'])
+  await until(()=>page.locator('textarea[name=prompt]').inputValue(),defaultDeveloper)
+  await preview('Linked team')
+  await dialog.waitFor()
+  assert(await applyButton.isDisabled())
+  await acks.check()
+  await act('preset',()=>applyButton.click())
+  await dialog.waitFor({state:'hidden'})
+  await until(workingName,'Linked team')
+  await until(badge,['Saved'])
+  await until(()=>page.locator('textarea[name=prompt]').inputValue(),customPrompt)
+
+  // Reload keeps the project team, its label and the other project's team.
+  await page.reload()
+  await page.waitForFunction(()=>document.querySelector('#project')?.value==='Linked')
+  await chip().filter({hasText:'Linked team'}).waitFor()
+  await until(chipState,['Mixed'])
+  await switchProject('Kugelbrause','0 / 2 completed')
+  await chip().filter({hasText:'Default'}).waitFor()
+  await until(chipState,['Modified','Mixed'])
+  console.log('PASS resetting, reapplying with consent and team persistence after reload')
+}
+
+async function teamPersistenceChecks(){
+  await switchProject('Linked','0 / 0 completed')
+  await chip().filter({hasText:'Linked team'}).waitFor()
+  await until(chipState,['Mixed'])
+  await view('agents')
+  await until(presetNames,[...builtinPresets,'Linked team','Imported crew'])
+  assert.equal(await workingName(),'Linked team')
+  await until(badge,['Saved'])
+  await until(()=>page.locator('textarea[name=prompt]').inputValue(),customPrompt)
+  assert.equal(await page.inputValue('[name=minutes]'),'30')
+  await switchProject('Kugelbrause','0 / 2 completed')
+  console.log('PASS team presets and project teams persist after an engine restart')
+}
+
+// Engine scenarios with mocked providers on in-memory fixtures. The sources are loaded from the
+// temporary copy, so a missing source in the copy list fails here too.
+async function engineChecks(){
+  const load=file=>import(pathToFileURL(path.join(app,file)).href)
+  const [{controller},core,{teamFor},{claudeModels,runClaude}]=await Promise.all(['control.ts','core.ts','team-presets.ts','claude.ts'].map(load))
+  const {migrate,migrateTeams}=core
+  assert.deepEqual(claudeModels().find(m=>m.name==='claude-fable')?.levels,fableLevels)
+
+  // Original configuration migration. Default captures the legacy setup once and every board owns a copy.
+  const legacy={model:'gpt-6.3-astra',effort:'medium',coordinator:{model:'claude-sonnet',effort:'high',mixed:true},
+    profiles:core.profiles().map(p=>p.name==='Reviewer'?{...p,model:'claude-opus',effort:'high'}:p),
+    boards:[{name:'Engine main',root:engineMain},{name:'Engine other',root:engineOther}]}
+  const db=migrateTeams(migrate(structuredClone(legacy),app))
+  const [main,other]=db.boards
+  const base=db.presets[0]
+  assert.deepEqual(db.presets.map(p=>p.id),presetIds)
+  assert(db.presets.every(p=>p.builtin===true&&Object.isFrozen(p)))
+  assert.deepEqual([base.name,base.model,base.effort],['Default','gpt-6.3-astra','medium'])
+  assert.deepEqual(base.coordinator,{model:'claude-sonnet',effort:'high',mixed:true})
+  assert.deepEqual(routing(base.profiles.find(p=>p.name==='Reviewer')),{model:'claude-opus',effort:'high'})
+  assert.deepEqual(base.profiles.map(p=>p.name),defaultProfiles)
+  for(const b of [main,other]){
+    assert.deepEqual(b.team,base)
+    assert.notEqual(b.team,base)
+  }
+  assert.notEqual(main.team.profiles,other.team.profiles)
+  const later=JSON.parse(JSON.stringify(db))
+  Object.assign(later,{model:'claude-opus',effort:'max'})
+  const reloaded=migrateTeams(migrate(later,app))
+  assert.deepEqual(reloaded.presets,db.presets,'Default is never regenerated from later global settings')
+  assert.deepEqual(reloaded.boards.map(b=>b.team),db.boards.map(b=>b.team))
+
+  // Mocked Codex runs and a mocked native Claude Code CLI that reports Fable as unavailable.
+  const jobs=[],cli=[]
+  function codex(options){
+    const task=Promise.withResolvers()
+    const job={options,result:task.promise,emit:options.onEvent,
+      complete(text='Report ready'){task.resolve({text,tokens:0,backend:'cli'})},
+      fail(reason){task.reject(Error(reason))},stop(){task.reject(Error('Stopped'))},async steer(){},async approve(){}}
+    jobs.push(job)
+    return job
+  }
+  const help='--restricted --safe-mode --strict-mcp-config --disable-slash-commands --no-session-persistence --permission-prompts --permission-mode --tools --effort'
+  const plugins=['cc-plugin-agents-md','cc-plugin-telemetry','cc-plugin-privacy','cc-plugin-plugin-authoring','cc-plugin-verbs'].map(name=>({name,source:name+'@builtin'}))
+  function claudeCli(cwd,args){
+    cli.push(args)
+    const stdin=new PassThrough(),stdout=new PassThrough(),stderr=new PassThrough()
+    let closed=false
+    const child=Object.assign(new EventEmitter(),{stdin,stdout,stderr,kill(){end(1)}})
+    function end(code=0){
+      if(closed)return
+      closed=true
+      stdout.end();stderr.end('private-detail');child.emit('close',code)
+    }
+    const write=packet=>stdout.write(JSON.stringify(packet)+'\n')
+    if(args[0]==='--help')queueMicrotask(()=>{stdout.write(help+'\n');end()})
+    else setImmediate(()=>{
+      write({type:'system',subtype:'init',model:'claude-fable-5-2',permissionMode:'dontAsk',tools:['Read','Glob','Grep'],skills:[],slash_commands:[],mcp_servers:[],plugins})
+      write({type:'result',subtype:'success',is_error:true,result:'not_found_error: private-model',session_id:'private-session',usage:{input_tokens:1,output_tokens:1}})
+    })
+    return child
+  }
+  const choices=[{name:'gpt-6.3-astra',levels:['low','medium','high','xhigh','max','ultra']},...claudeModels()]
+  const store={db,choices,flush(){},log(b,title,msg,r,type){b.events.unshift({title,msg:String(msg),type,run:r?.id,time:Date.now()})}}
+  const c=controller(store,options=>options.model.startsWith('claude-')?runClaude(options,claudeCli):codex(options))
+  const send=(op,fields={})=>c.handle({board:main.name,op,...fields})
+  const add=async title=>(await send('add',{title,profile:'Researcher'})).id
+  const member=name=>teamFor(db,main).profiles.find(p=>p.name===name)
+  const settle=async(test,label)=>{
+    for(let i=0;i<400&&!test();i++)await new Promise(resolve=>setTimeout(resolve,5))
+    assert(test(),label)
+  }
+  const remoteStore={db,choices,payload:()=>JSON.stringify({resources:{history:[]}})}
+  const remoteEngine={handle(d,remote){failures.push('Remote request reached the engine: '+d.op);return c.handle(d,remote)}}
+  main.ownerProject={name:main.name,root:main.root}
+  try{
+    await send('profile',{name:'Researcher',role:'Researcher',prompt:'ENGINE_PRIVATE original focus',scope:'docs/engine-private',minutes:5,model:'',effort:''})
+    const first=await add('Inspect retained configuration')
+    await send('deploy',{id:first,profile:'Researcher'})
+    assert.equal(jobs.length,1)
+    assert.deepEqual(routing(jobs[0].options),{model:'gpt-6.3-astra',effort:'medium'})
+    assert.match(jobs[0].options.prompt,/ENGINE_PRIVATE original focus/)
+    const run=main.runs.find(r=>r.task===first)
+
+    // Management stays on This PC. Remote requests are rejected before reaching the engine.
+    await assert.rejects(c.handle({board:main.name,op:'preset',action:'reset'},true),/This PC/)
+    for(const action of ['apply','reset','save','rename','delete','import']){
+      assert.deepEqual(await remoteRequest(remoteStore,remoteEngine,{op:'preset',board:main.name,action,presetId:'economy',name:'Remote',team:crew()}),{error:'invalid'})
+    }
+    assert.equal(teamFor(db,main).profiles.find(p=>p.name==='Researcher').prompt,'ENGINE_PRIVATE original focus')
+
+    // Switching teams while the job runs keeps the job's configuration.
+    await send('preset',{action:'apply',presetId:'maximum-quality'})
+    const applied=teamFor(db,main)
+    assert.equal(applied.name,'Maximum quality')
+    assert.deepEqual(applied.coordinator,{model:'claude-fable',effort:'max',mixed:true})
+    assert.deepEqual(routing(applied),{model:'gpt-6.3-astra',effort:'max'})
+    assert.deepEqual(routing(member('Reviewer')),{model:'claude-fable',effort:'max'})
+    assert.deepEqual(routing(member('QA Engineer')),{model:'',effort:''})
+    assert.equal(run.live,true)
+    assert.deepEqual(routing(run),{model:'gpt-6.3-astra',effort:'medium'})
+    assert.equal(main.snapshots[run.teamId].profiles.find(p=>p.name==='Researcher').prompt,'ENGINE_PRIVATE original focus')
+    assert.deepEqual(other.team,db.presets[0])
+    jobs[0].emit({type:'thread',text:'engine-session'})
+    jobs[0].fail('temporary connection failure')
+    const firstTask=main.tasks.find(t=>t.id===first)
+    await settle(()=>firstTask.status==='Retrying','transient failure schedules a retry')
+    firstTask.retryAt=Date.now()-1
+    c.monitor()
+    assert.equal(jobs.length,2)
+    assert.deepEqual(routing(jobs[1].options),{model:'gpt-6.3-astra',effort:'medium'})
+    assert.equal(jobs[1].options.threadId,'engine-session')
+    assert.match(jobs[1].options.prompt,/ENGINE_PRIVATE original focus/)
+    assert.doesNotMatch(jobs[1].options.prompt,/Maximum quality focus/)
+    // The original 5 minute Researcher limit applies. The applied team would allow the 45 minute project default.
+    assert.equal(member('Researcher').minutes,0)
+    run.time-=60_000*6
+    c.monitor()
+    await settle(()=>!run.live,'the retained runtime limit stops the retry')
+    assert.equal(run.status,'Stopped')
+    assert.match(run.result,/Runtime limit/)
+    const second=await add('Inspect with the applied team')
+    await send('deploy',{id:second,profile:'Researcher'})
+    assert.deepEqual(routing(jobs[2].options),{model:'gpt-6.3-astra',effort:'max'})
+    assert.match(jobs[2].options.prompt,/Maximum quality focus/)
+    assert.doesNotMatch(jobs[2].options.prompt,/ENGINE_PRIVATE/)
+    jobs[2].complete('Fresh evidence')
+    await settle(()=>!main.runs.some(r=>r.live),'new work finishes')
+    console.log('PASS running jobs, retries and runtime limits keep their configuration after a team switch')
+
+    // Reviewer settings accept every Fable effort and reject unadvertised ones.
+    for(const effort of fableLevels){
+      await send('workerModel',{profile:'Reviewer',model:'claude-fable',effort})
+      assert.deepEqual(routing(member('Reviewer')),{model:'claude-fable',effort})
+    }
+    await assert.rejects(send('workerModel',{profile:'Reviewer',model:'claude-fable',effort:'ultra'}),/Unsupported/)
+    await assert.rejects(send('coordinator',{model:'claude-fable',effort:'ultra',mixed:true}),/Unsupported/)
+    assert.deepEqual(routing(member('Reviewer')),{model:'claude-fable',effort:'max'})
+
+    // Mixed routing offers Fable with its five efforts and rejects invalid plans atomically.
+    await send('coordinator',{model:'gpt-6.3-astra',effort:'high',mixed:true})
+    await send('chat',{text:'Plan Fable research'})
+    const planner=jobs.at(-1)
+    assert.equal(planner.options.coordinator,true)
+    assert.deepEqual(routing(planner.options),{model:'gpt-6.3-astra',effort:'high'})
+    assert.match(planner.options.prompt,/Mixed routing is enabled/)
+    assert.match(planner.options.prompt,/"claude-fable","levels":\["low","medium","high","xhigh","max"\]/)
+    planner.complete(JSON.stringify({reply:'Ready',steps:fableLevels.map(effort=>({title:'Fable '+effort,profile:'Researcher',model:'claude-fable',effort}))}))
+    await settle(()=>main.tasks.filter(t=>t.model==='claude-fable').length===5,'Mixed plan routes five Fable steps')
+    for(const effort of fableLevels)assert.equal(main.tasks.find(t=>t.title==='Fable '+effort).effort,effort)
+    await settle(()=>!main.runs.some(r=>r.live),'planner finishes')
+    const count=main.tasks.length
+    await send('chat',{text:'Plan an unsupported Fable effort'})
+    jobs.at(-1).complete(JSON.stringify({reply:'Ready',steps:[{title:'Fable valid',profile:'Researcher',model:'claude-fable',effort:'high'},
+      {title:'Fable ultra',profile:'Researcher',model:'claude-fable',effort:'ultra'}]}))
+    await settle(()=>!main.runs.some(r=>r.live),'invalid plan finishes')
+    assert.equal(main.runs[0].status,'Failed')
+    assert.match(main.runs[0].result,/Unsupported model or effort/)
+    assert.equal(main.tasks.length,count)
+
+    // An unavailable model fails explicitly without falling back to another model.
+    const target=main.tasks.find(t=>t.title==='Fable xhigh')
+    const launched=jobs.length
+    await send('deploy',{id:target.id,profile:'Researcher'})
+    const attempt=main.runs[0]
+    assert.deepEqual(routing(attempt),{model:'claude-fable',effort:'xhigh'})
+    await settle(()=>!attempt.live,'unavailable model run ends')
+    assert.equal(attempt.status,'Failed')
+    assert.match(attempt.result,/Claude Fable is unavailable/)
+    assert.match(attempt.result,/never falls back to another model/)
+    assert.doesNotMatch(attempt.result,/private-/)
+    assert.equal(target.status,'Failed')
+    assert.equal(cli.length,2)
+    assert.deepEqual(cli[0],['--help'])
+    assert.equal(cli[1][cli[1].indexOf('--model')+1],'fable')
+    assert.equal(cli[1][cli[1].indexOf('--effort')+1],'xhigh')
+    assert.equal(jobs.length,launched,'no other model was launched')
+    assert.equal(main.runs.filter(r=>r.task===target.id).length,1)
+    console.log('PASS Reviewer settings, Mixed routing, Claude Fable efforts and unavailable-model errors without fallback')
+
+    // Remote payloads carry only the label and routing, never prompts, scopes or the library.
+    const {dashboard}=await remoteRequest(remoteStore,remoteEngine,{op:'dashboard',board:main.name})
+    const {state}=await remoteRequest(remoteStore,remoteEngine,{op:'state',board:main.name})
+    assert.equal(dashboard.team,'Maximum quality')
+    assert.equal(state.team,'Maximum quality')
+    assert.equal('presets' in dashboard,false)
+    for(const p of dashboard.profiles)assert.deepEqual(Object.keys(p).sort(),['effort','model','name','role'])
+    for(const text of [JSON.stringify(dashboard),JSON.stringify(state)]){
+      for(const secret of ['ENGINE_PRIVATE','engine-private','Maximum quality focus','private-'])assert(!text.includes(secret),secret)
+    }
+    // Persistence after reload keeps the project team and the snapshot of retained runs.
+    const restored=migrateTeams(migrate(JSON.parse(JSON.stringify(db)),app))
+    assert.deepEqual(restored.presets,JSON.parse(JSON.stringify(db.presets)))
+    assert.deepEqual(restored.boards[0].team,JSON.parse(JSON.stringify(teamFor(db,main))))
+    assert.equal(restored.boards[0].snapshots[run.teamId].profiles.find(p=>p.name==='Researcher').prompt,'ENGINE_PRIVATE original focus')
+    assert.deepEqual(restored.boards[1].team,JSON.parse(JSON.stringify(db.presets[0])))
+    assert.equal(other.runs.length,0)
+    console.log('PASS protected remote payloads, rejected remote management and engine persistence')
+  }finally{c.shutdown()}
+}
+
 async function workspaceChecks(){
   await view('timeline')
   await page.locator('.road-graph').waitFor()
@@ -599,7 +1134,16 @@ try {
   })
   // Pass through real calls, but fail closed if a control starts an agent.
   await context.route(origin+'/api',route=>{
-    const {op,privateRepo,root,url,name,githubUrl,board}=route.request().postDataJSON()
+    const {op,privateRepo,root,url,name,githubUrl,board,action}=route.request().postDataJSON()
+    if(op==='preset'){
+      // Team presets are only managed on the isolated Linked fixture project.
+      presetActions.push(action)
+      if(board!=='Linked'){
+        failures.push('Unexpected team preset project: '+board)
+        return route.abort()
+      }
+      return route.continue()
+    }
     if(op==='connectGitHub'&&!privateRepo&&githubUrl===freshRemote&&board==='New project')return route.continue()
     if(op==='project'&&(privateRepo||![fresh,repo,extra,linked].includes(root))){
       failures.push('Unexpected project destination')
@@ -624,6 +1168,7 @@ try {
   await taskChecks()
   await agentChecks()
   await projectChecks()
+  await teamChecks()
   await historyChecks()
   await page.goto('about:blank')
   await stop()
@@ -651,11 +1196,30 @@ try {
   assert.equal(await page.inputValue('[name=prompt]'),'Check for accessibility regressions')
   await historyChecks()
   await workspaceChecks()
+  await teamPersistenceChecks()
   const sql=new DatabaseSync(path.join(app,'.state-orbit.sqlite'),{readOnly:true})
   try {
     const db=JSON.parse(sql.prepare('SELECT doc FROM workspace WHERE id=1').get().doc)
     assert(db.boards.every(b=>!b.runs.length&&!b.auto.length))
     assert(db.boards.some(b=>b.name==='Scratch' && b.tasks.length===0))
+    // The saved library, Default and each project's own team after restart.
+    const astraLow={model:'gpt-6.3-astra',effort:'low',mixed:false}
+    assert.deepEqual(db.presets.map(p=>p.id).slice(0,10),presetIds)
+    assert.deepEqual(db.presets.map(p=>p.name),[...builtinPresets,'Linked team','Imported crew'])
+    const base=db.presets[0]
+    assert.deepEqual([base.model,base.effort,base.coordinator],['gpt-6.3-astra','low',astraLow])
+    assert.deepEqual(base.profiles.map(p=>p.name),defaultProfiles)
+    assert.deepEqual([db.model,db.effort,db.coordinator],['gpt-6.3-astra','low',astraLow],'project changes never edit global settings')
+    assert(!JSON.stringify(db).includes('IMPORT_PRIVATE'))
+    const saved=name=>db.boards.find(b=>b.name===name)
+    const linkedTeam=saved('Linked').team
+    assert.deepEqual([linkedTeam.id,linkedTeam.name],[db.presets[10].id,'Linked team'])
+    assert.deepEqual(linkedTeam.coordinator,{model:'claude-fable',effort:'max',mixed:true})
+    assert.deepEqual(routing(linkedTeam.profiles.find(p=>p.name==='Reviewer')),{model:'claude-opus',effort:'high'})
+    assert.equal(linkedTeam.profiles.find(p=>p.name==='Developer').prompt,customPrompt)
+    assert.deepEqual([saved('Kugelbrause').team.id,saved('Kugelbrause').team.coordinator],['default',{model:'claude-sonnet',effort:'high',mixed:true}])
+    for(const name of ['AgentDashboard','Scratch','New project'])assert.deepEqual(saved(name).team,base,name)
+    console.log('PASS saved library, immutable Default and isolated project teams after restart')
     const store={db,payload:()=>JSON.stringify({resources:{history:[]}})}
     const added=['Scratch','New project','Linked']
     if(liveGitHub)added.push('Hello-World')
@@ -667,9 +1231,25 @@ try {
     }
     if(liveGitHub)assert.equal(db.imports[0].status,'ready')
     console.log('PASS newly added projects still visible to Studio after restart')
+    // Remote views of the Linked project expose only the active label and routing.
+    const {dashboard:linkedView}=await remoteRequest(store,{},{op:'dashboard',board:'Linked'})
+    const {state:linkedState}=await remoteRequest(store,{},{op:'state',board:'Linked'})
+    assert.equal(linkedView.team,'Linked team')
+    assert.equal(linkedState.team,'Linked team')
+    assert.deepEqual(linkedView.coordinator,{model:'claude-fable',effort:'max',mixed:true})
+    for(const p of linkedView.profiles)assert.deepEqual(Object.keys(p).sort(),['effort','model','name','role'])
+    for(const text of [JSON.stringify(linkedView),JSON.stringify(linkedState)]){
+      for(const marker of privateMarkers)assert(!text.includes(marker),marker)
+    }
+    const refuse={handle(){failures.push('Remote team preset request reached the engine')}}
+    for(const action of ['apply','reset','save','rename','delete','import']){
+      assert.deepEqual(await remoteRequest(store,refuse,{op:'preset',board:'Linked',action,presetId:'economy',name:'Remote',team:crew()}),{error:'invalid'})
+    }
+    console.log('PASS protected remote views and rejected remote team management')
     assert.deepEqual(db.boards[0].tasks[1].depends,[db.boards[0].tasks[0].id])
     assert.equal(db.boards[0].tasks[1].parent,db.boards[0].tasks[0].id)
   } finally { sql.close() }
+  await engineChecks()
   assert.deepEqual(failures,[])
   console.log('PASS restart persistence and zero agent runs')
 } catch (error) {

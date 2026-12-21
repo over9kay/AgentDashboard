@@ -92,12 +92,38 @@ try{
  await frame.locator('.rail [data-section=settings]').click()
  await frame.getByRole('heading',{name:'Project settings'}).waitFor()
  await frame.locator('a[href="https://github.com/orbit-smoke/orbit-project"]').first().waitFor()
- // The owner projection exposes the new board without forwarding its local path.
+ // This PC manages team presets. A private profile edit stays in the project's working team.
+ const agents=async()=>{
+  await frame.locator('.rail [data-section=agents]').click()
+  const tab=frame.locator('#tab-agents')
+  await tab.waitFor()
+  if(await tab.getAttribute('aria-selected')!=='true')await tab.click()
+ }
+ await agents()
+ const presets=frame.locator('ul.tp-list[aria-label="Preset library"] > li')
+ await presets.first().waitFor()
+ assert.equal(await presets.count(),10)
+ assert.equal(await frame.locator('.tp-current .tp-name').innerText(),'Default')
+ await frame.locator('textarea[name=prompt]').fill('Keep LOCAL_PRIVATE_PROMPT out of remote views.')
+ await frame.getByRole('button',{name:'Save to working team',exact:true}).click()
+ await frame.locator('.tp-current .tp-badge').filter({hasText:'Modified'}).waitFor()
+ // The owner projection exposes the new board without forwarding its local path or private team settings.
  const next=once(child,'message')
  child.send({op:'dashboard',board:name})
  const [{dashboard}]=await next
  assert.equal(dashboard.board,name)
- assert.ok(!JSON.stringify(dashboard).includes('LOCAL_PRIVATE_CHECKOUT'))
+ assert.equal(dashboard.team,'Default')
+ assert.equal('presets' in dashboard,false)
+ assert.ok(!JSON.stringify(dashboard).includes('LOCAL_PRIVATE'))
+ const status=once(child,'message')
+ child.send({op:'state',board:name})
+ const [{state}]=await status
+ assert.equal(state.team,'Default')
+ assert.ok(!JSON.stringify(state).includes('LOCAL_PRIVATE'))
+ // Remote team preset management is refused by the bridge.
+ const refused=once(child,'message')
+ child.send({op:'preset',board:name,action:'reset'})
+ assert.deepEqual((await refused)[0],{error:'invalid'})
  await frame.getByRole('button',{name:'Open Studio navigation'}).click()
  await page.locator('html.studio-open').waitFor()
  await page.keyboard.press('Escape')
@@ -125,6 +151,13 @@ try{
  // On a remote device the same menu must only accept GitHub imports.
  remoteBoard=dashboard
  await frame.getByRole('button',{name:'Remote',exact:true}).waitFor()
+ // Remote devices only see the active preset label. Management controls are absent.
+ await agents()
+ await frame.getByText(/Remote access shows the active preset only/).waitFor()
+ assert.match(await frame.locator('.tp-current').innerText(),/Active · Default/)
+ assert.equal(await frame.locator('ul.tp-list').count(),0)
+ for(const label of ['Save as new preset','Reset to Default','Import JSON file'])assert.equal(await frame.getByRole('button',{name:label}).count(),0)
+ assert.deepEqual(leaks,[])
  await picker.selectOption({value:''})
  for(const label of ['Open local folder','Create new project']){
    assert(await dialog.getByRole('button',{name:label}).isDisabled())
