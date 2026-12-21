@@ -7,7 +7,7 @@ export const hub='coordinator'
 export const shortcuts=['chat','create','agents']
 export const sizes={
   hub:{width:248,height:300},
-  step:{width:258,height:124},
+  step:{width:258,height:154},
   action:{width:280,height:84},
 }
 
@@ -65,12 +65,47 @@ export function freePosition(at:XYPosition,positions:Layout,moving=''){
   return {x:at.x,y:down-at.y<=at.y-up?down:up}
 }
 
+// Older saved positions used 124px cards. Keep intentional overlaps and
+// horizontal placement. Settle only collisions introduced by the activity
+// strip, then work back up from the fixed coordinator if a stack reached it.
+// Replace entries on the local copy. Never mutate the saved points.
+function settleCards(placed:Layout){
+  const legacyHeight=124
+  const gap=6
+  const rows=Object.entries(placed).filter(([id])=>!shortcuts.includes(id))
+    .sort(([,a],[,b])=>a.y-b.y)
+  const stacked=([id,a]:[string,XYPosition],[lower,b]:[string,XYPosition])=>
+    id!==hub && b.y-a.y>=legacyHeight && a.x+sizes.step.width>b.x && b.x+sizeOf(lower).width>a.x
+  for(let i=1;i<rows.length;i++){
+    const [id,p]=rows[i]
+    if(id===hub)continue
+    let y=p.y
+    for(let j=0;j<i;j++){
+      const bottom=placed[rows[j][0]].y+sizes.step.height
+      if(y<bottom&&stacked(rows[j],rows[i]))y=bottom+gap
+    }
+    if(y!==p.y)placed[id]={x:p.x,y}
+  }
+  const anchor=rows.findIndex(([id])=>id===hub)
+  for(let i=anchor-1;i>=0;i--){
+    const [id,p]=rows[i]
+    let y=placed[id].y
+    for(let j=i+1;j<=anchor;j++){
+      const limit=placed[rows[j][0]].y-sizes.step.height
+      if(y>limit&&stacked(rows[i],rows[j]))y=limit-gap
+    }
+    if(y!==placed[id].y)placed[id]={x:p.x,y}
+  }
+}
+
 export function placeNodes(nodes:{id:string,position:XYPosition}[],saved:Layout,automatic:Layout):Layout{
   const placed:Layout={}
   for(const node of nodes)if(saved[node.id])placed[node.id]=saved[node.id]
+  const restoring=Object.keys(saved).length>0
+  if(restoring)settleCards(placed)
   for(const node of nodes){
     const id=node.id, base=automatic[id]||node.position
-    if(!placed[id])placed[id]=Object.keys(saved).length?freePosition(base,placed,id):base
+    if(!placed[id])placed[id]=restoring?freePosition(base,placed,id):base
   }
   return placed
 }

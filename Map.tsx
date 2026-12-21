@@ -25,7 +25,7 @@ import {
 import { useOrbit, modelName, effortName } from './client'
 import { MapMenu, menuPoint, type Choice, type MenuPoint } from './MapMenu'
 import {
-  descendants, descriptive, executable, hub, linkProblem, offset, shortcuts, sizes,
+  descendants, descriptive, executable, freePosition, hub, linkProblem, offset, placeNodes, shortcuts, sizes,
   type Layout, type Link, type Relation,
 } from './mapGraph'
 import './map.css'
@@ -37,62 +37,8 @@ let visualizerSerial=0
 // Dock windows re-render while dragged; unchanged scopes skip the chart work.
 const Charts=memo(VisualizerCharts)
 
-// Task cards carry a 24px activity strip plus its spacing below the existing
-// content. Layout, collision checks and React Flow use this rendered size.
-const activityRoom=30
-const card={width:sizes.step.width,height:sizes.step.height+activityRoom}
-const measures={hub:sizes.hub,step:card,action:sizes.action}
-const boxOf=(id:string)=>id===hub?sizes.hub:shortcuts.includes(id)?sizes.action:card
 // Shows run activity for nodes that agents or checks can execute.
 const runnable=(t:any)=>executable(t)||t?.kind==='verification'
-
-// Same rule as mapGraph.freePosition, measured with the taller task card.
-function freeSpot(at:XYPosition,positions:Layout,moving=''){
-  const self=boxOf(moving)
-  const nearby=Object.entries(positions).flatMap(([id,p])=>{
-    const box=boxOf(id)
-    if(p.x+box.width+22<=at.x||at.x+self.width+22<=p.x)return []
-    return [{min:p.y-self.height-24,max:p.y+box.height+24}]
-  }).sort((a,b)=>a.min-b.min)
-  let down=at.y,up=at.y
-  for(const {min,max} of nearby)if(down>min&&down<max)down=max
-  for(const {min,max} of nearby.reverse())if(up>min&&up<max)up=min
-  return {x:at.x,y:down-at.y<=at.y-up?down:up}
-}
-
-// Saved layouts may predate the activity strip. A card moves down only where
-// the taller card above would now cover a neighbour that was clear at the
-// previous height, cascading in vertical order. Horizontal placement, order
-// and intentional overlaps are kept; nothing is saved until the user moves.
-const settleGap=6
-function settle(kept:Layout):Layout{
-  const ids=Object.keys(kept).filter(id=>id!==hub&&!shortcuts.includes(id))
-    .sort((a,b)=>kept[a].y-kept[b].y||kept[a].x-kept[b].x)
-  const out:Layout={...kept}
-  for(let i=1;i<ids.length;i++){
-    const p=kept[ids[i]]
-    let y=p.y
-    for(let j=0;j<i;j++){
-      const q=kept[ids[j]]
-      if(Math.abs(q.x-p.x)>=card.width||p.y-q.y<sizes.step.height)continue
-      y=Math.max(y,out[ids[j]].y+card.height+settleGap)
-    }
-    if(y!==p.y)out[ids[i]]={x:p.x,y}
-  }
-  return out
-}
-
-function placeNodes(nodes:{id:string,position:XYPosition}[],saved:Layout,automatic:Layout):Layout{
-  const kept:Layout={}
-  for(const node of nodes)if(saved[node.id])kept[node.id]=saved[node.id]
-  const placed=settle(kept)
-  const restoring=Object.keys(saved).length>0
-  for(const node of nodes){
-    const id=node.id, base=automatic[id]||node.position
-    if(!placed[id])placed[id]=restoring?freeSpot(base,placed,id):base
-  }
-  return placed
-}
 
 const kinds={
   task:{name:'Task',icon:SquareCheck,color:'var(--blue)'},
@@ -266,7 +212,7 @@ async function arrange(ids:string[],edges:Edge[]) {
       'elk.layered.considerModelOrder.strategy':'NODES_AND_EDGES',
       'elk.layered.crossingMinimization.forceNodeModelOrder':'true',
     },
-    children:ids.map(id=>({id,...(id===hub?sizes.hub:card)})),
+    children:ids.map(id=>({id,...(id===hub?sizes.hub:sizes.step)})),
     edges:edges.map(e=>({id:e.id,sources:[e.source],targets:[e.target]})),
   })
   return Object.fromEntries(graph.children!.map(n=>[n.id,{x:n.x!,y:n.y!}]))
@@ -504,7 +450,7 @@ function Canvas({onChat,onNew,onDeploy,onSettings,onAction}:Controller) {
         if(at>now&&at<wake)wake=at
       }
     }
-    const item:Item={id,type:'step',position:{x:395,y:62+(i-(visible.length-1)/2)*(card.height+32)},
+    const item:Item={id,type:'step',position:{x:395,y:62+(i-(visible.length-1)/2)*(sizes.step.height+32)},
       selected:selection.includes(id),
       data:{title,task,live,index:tasks.indexOf(task)+1,description,chosen:selected===id,pinned:pinned(id),
         board:b,reduced:reducedMotion,
@@ -551,11 +497,11 @@ function Canvas({onChat,onNew,onDeploy,onSettings,onAction}:Controller) {
     setFocus(id)
   }
   function spot(p:XYPosition){
-    return freeSpot(offset(screenToFlowPosition(p),-card.width/2,-card.height/2),tasks.length?all:{[hub]:positions[hub]})
+    return freePosition(offset(screenToFlowPosition(p),-sizes.step.width/2,-sizes.step.height/2),tasks.length?all:{[hub]:positions[hub]})
   }
   function adjacent(id:string,before=false){
     const at=offset(positions[id],before?-355:355,id===hub?62:0)
-    return tasks.length?freeSpot(at,all):at
+    return tasks.length?freePosition(at,all):at
   }
   function create(kind:Kind,info:any={}){
     if(info.parent)setFolded(ids=>ids.filter(id=>id!==info.parent))
@@ -571,18 +517,18 @@ function Canvas({onChat,onNew,onDeploy,onSettings,onAction}:Controller) {
     if(!ids.length)return
     const first=all[ids[0]]
     if(!first)return
-    const target=at||offset(first,36,card.height+30)
+    const target=at||offset(first,36,sizes.step.height+30)
     const next:Layout={}
     for(const id of ids){
       const pos=all[id]||first
-      next[id]=freeSpot(offset(target,pos.x-first.x,pos.y-first.y),{...all,...next})
+      next[id]=freePosition(offset(target,pos.x-first.x,pos.y-first.y),{...all,...next})
     }
     void send('graph',{action:'duplicate',ids,positions:next})
   }
   function group(ids:string[]){
     if(!ids.length)return
     const pts=ids.map(id=>positions[id])
-    const position=freeSpot({x:Math.min(...pts.map(p=>p.x))-350,y:pts.reduce((n,p)=>n+p.y,0)/pts.length},all)
+    const position=freePosition({x:Math.min(...pts.map(p=>p.x))-350,y:pts.reduce((n,p)=>n+p.y,0)/pts.length},all)
     void send('graph',{action:'group',ids,position})
   }
   function menuFor(target:Element,point:MenuPoint){
@@ -841,7 +787,7 @@ function Canvas({onChat,onNew,onDeploy,onSettings,onAction}:Controller) {
     }}>
     <ReactFlow<Item> nodes={nodes.map(n=>({
       ...n,position:drag[n.id]||positions[n.id],
-      measured:measures[n.type],style:{pointerEvents:'all'},
+      measured:sizes[n.type],style:{pointerEvents:'all'},
     }))}
       edges={edges} nodeTypes={nodeTypes} edgeTypes={edgeTypes}
       // Anchor at pointer-down. With a positive threshold XYDrag takes the first

@@ -143,7 +143,7 @@ dialog::backdrop {background:#03060aaa;backdrop-filter:blur(4px)}
 .action-icon .lucide {width:20px;height:20px}
 .step:hover,.graph-action:not(:disabled):hover,.step.chosen,.step.dropping {border-color:var(--tone);box-shadow:0 0 24px color-mix(in srgb,var(--tone) 13%,transparent)}
 .step.dropping {outline:2px dashed var(--tone);outline-offset:4px}
-/* Height matches the card size used for layout in Map.tsx: 124px content plus a 30px activity row. */
+/* Height matches the card size used for layout in mapGraph.ts: 124px content plus a 30px activity row. */
 .step {width:258px;height:154px}
 .step[data-activity] .step-body {padding-bottom:45px}
 .step[data-activity] .fold {bottom:41px}
