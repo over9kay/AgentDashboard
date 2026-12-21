@@ -38,6 +38,12 @@ async function credential(){
 }
 export const cf:CF={account,tokenId,async request(path,method='GET',body?,full=false){
  if(!/^\/(?:workers|zones|builds)[/?]/.test(path)||path.includes('..')||path.includes('\\'))throw Error('Invalid Cloudflare path')
+ // Wrangler's OAuth grant can list zones but does not include DNS reads.
+ // Use the signed-in cf profile for this one exact, read-only collision check.
+ const record=/^\/zones\/([0-9a-f]{32})\/dns_records\?name=([a-z0-9][a-z0-9.-]{0,252})$/.exec(path)
+ if(!direct&&record&&method==='GET'&&!full){
+  return run(['dns','records','list','--zone',record[1],'--name',record[2],'--per-page','1'])
+ }
  if(!direct&&path.startsWith('/builds/')){
   const result=await cliOps(path,method,body,run)
   return full?{result}:result

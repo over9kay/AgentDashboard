@@ -147,7 +147,11 @@ export async function setup(cf:CF,plan:Plan,apply:boolean,lookup=github,previewO
   }
   step='checking the domain'
   const attach=domain?await checkDomain(cf,domain,worker):undefined
-  if(!apply&&(attach||missing.length))return {...stop('Ready to connect. Cloudflare will check GitHub app access during setup.'),ready:true}
+  // Cloudflare rejects domain attachment before a Worker's first deployment
+  // (100124). Generated Wrangler builds already bind this exact hostname.
+  // Keep the DNS collision check on setup and every manual publish.
+  const bindOnDeploy=!!attach&&plan.deploy.includes(JSON.stringify({pattern:domain,custom_domain:true}))
+  if(!apply&&((attach&&!bindOnDeploy)||missing.length))return {...stop('Ready to connect. Cloudflare will check GitHub app access during setup.'),ready:true}
   if(missing.length){
    let saved=current.find(t=>sameRepo(t.repo_connection,connection))?.repo_connection
    if(!saved){
@@ -172,7 +176,7 @@ export async function setup(cf:CF,plan:Plan,apply:boolean,lookup=github,previewO
     if(branch==='orbit-deploy')status.trigger=created.trigger_uuid
    }
   }
-  if(attach){
+  if(attach&&!bindOnDeploy){
    step='attaching the domain'
    if(await checkDomain(cf,domain,worker)){
     const result=await cf.request('/workers/domains','PUT',attach)
@@ -180,9 +184,9 @@ export async function setup(cf:CF,plan:Plan,apply:boolean,lookup=github,previewO
    }
   }
   status.tag=w.id
-  if(domain)status.url='https://'+domain
+  if(domain&&!bindOnDeploy)status.url='https://'+domain
   else if(!plan.private&&w.subdomain?.enabled&&/^https:\/\/[a-z0-9_-]+\.[a-z0-9-]+\.workers\.dev\/?$/.test(w.subdomain.url))status.url=w.subdomain.url
-  return {...status,connected:true,message:'Cloudflare Builds is connected to orbit-deploy.'}
+  return {...status,connected:true,message:'Cloudflare Builds is connected to orbit-deploy.'+(bindOnDeploy?' The custom domain will attach on the first successful release.':'')}
  }catch(error){
   if(error instanceof SetupError)return stop(error.message)
   return stop('Cloudflare setup stopped while '+step+'. Check access and refresh before retrying.')

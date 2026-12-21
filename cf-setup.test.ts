@@ -108,6 +108,15 @@ test('missing tokens and GitHub permissions fail safely without creating a Worke
  assert.doesNotMatch(JSON.stringify(result),/sensitive/)
  assert.deepEqual(workers,[])
 })
+test('a generated custom domain binds on first deployment and still checks for conflicts on release',async()=>{
+ const {run,dns,writes}=fixture()
+ const p={domain:'app.example.com',deploy:'printf '+JSON.stringify({pattern:'app.example.com',custom_domain:true})}
+ assert.equal((await run(p)).connected,true)
+ assert.equal(writes.includes('PUT /workers/domains'),false)
+ assert.equal((await run({...p,existing:true},false)).connected,true)
+ dns.push({type:'A'})
+ assert.equal((await run({...p,existing:true},false)).connected,false)
+})
 test('concurrent setup cannot create duplicate triggers',async()=>{
  const {run,triggers}=fixture()
  const results=await Promise.all([run(),run()])
