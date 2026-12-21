@@ -141,3 +141,9 @@ Run the build first. Tests use disposable repositories and do not require your p
 | `node runtime-live.ts` or `node runtime-live.ts --cli` | Real sandboxed runtime probes including session resume |
 
 The last three rows use account quota. Browser tests use loopback ports 14782 and 15782. Test repositories remain in the temporary directory for inspection. Run `npm run build` after frontend changes and restart the Node service after backend changes.
+
+## Automatic publishing
+
+In Settings, **Automatic publishing** applies only to the selected project. Turn on **Push verified merges to GitHub** and confirm the repository and current branch. GitHub must already have the previous revision. A failed push leaves the local merge intact. Check Settings for the latest result and reconcile the branch manually before continuing.
+
+For **Trigger deployment when needed**, connect your hosting provider or deployment workflow to the `orbit-deploy` branch first. ORBIT advances that branch after a successful push, skipping recognized tests and documentation. Existing workflows watching the project branch still run independently. The host reports the actual rollout. Both options start off. Turning off automatic pushes also disables the deployment trigger.

@@ -67,6 +67,11 @@ function dashboard(store,allowed,selected){
    runs:b.runs.filter(r=>r.live).slice(0,64).map(r=>({live:true,parentRun:identifier(r.parentRun)}))}
   if(b!==selected)return board
   b=activeBoard(b)
+  if(b.publishing?.enabled){
+   const {url,branch,deploy}=b.publishing
+   board.publishing={enabled:true,url:clip(url,170),branch:clip(branch,120),deploy:deploy===true}
+   board.publishStatus=clean(b.publishStatus,220)
+  }
   board.layout=b.layout
   board.pins=b.pins.slice(0,80)
   board.autoArchiveDays=num(b.autoArchiveDays)
@@ -141,6 +146,17 @@ export async function remoteRequest(store,engine,msg){
    tasks:b.tasks.filter(t=>!t.archivedAt).map(t=>({id:t.id,title:clip(t.title,240),detail:clip(t.detail,320),status:t.status,profile:t.profile,depends:t.depends})),
    runs:b.runs.filter((r,i)=>r.live||i<24).map(r=>({id:r.id,task:r.task,profile:r.profile,status:r.status,live:!!r.live,phase:clip(r.phase,140)})),
    chat:b.chat.slice(-12).map(m=>({who:m.who,text:clip(m.text,2400)}))}}
+ }
+ if(op==='publishing'){
+  const action={op,board}
+  const valid=(input)=>{if(Object.keys(input).some(k=>!['op','board','action','deploy','url','branch'].includes(k)))return
+      if(['inspect','off'].includes(input.action)&&Object.keys(input).length===3)return {...action,action:input.action}
+      if(input.action==='enable'&&typeof input.deploy==='boolean'&&typeof input.url==='string'&&input.url.length<=170&&typeof input.branch==='string'&&input.branch.length<=120)
+        return {...action,action:'enable',url:input.url,branch:input.branch,deploy:input.deploy}
+      return}
+  const request=valid(msg)
+  if(!request)return {error:'invalid'}
+  try{return {ok:true,data:await engine.handle(request,true)}}catch{return {error:'declined'}}
  }
  if(['graph','files','roadmap','archive'].includes(op)){
   if(!validWorkspaceAction(msg))return {error:'invalid'}

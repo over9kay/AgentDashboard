@@ -6,7 +6,7 @@ import './extras.css'
 import Tutorial from './Tutorial'
 import Appearance from './Appearance'
 import ActiveRuns from './ActiveRuns'
-import {Profiles,Settings,Verification} from './Settings'
+import {Profiles,Settings,Verification,Publishing} from './Settings'
 import {studio,watchStudio,studioAction,toggleStudio} from './studio'
 
 const Orbit=createContext<any>(null)
@@ -244,7 +244,7 @@ function StudioInfo({view}){
  }
  const [heading,caption]=captions[view]
  return <><Heading caption={caption}>{heading}</Heading>
-  {view==='settings'&&<><Verification/><div className="panel stack"><b>{b.name} · {b.mode} merge</b><p>{modelName(db.model)} · {effortName(db.model,db.effort)} · {b.slots} project slots</p>
+  {view==='settings'&&<><Verification/><Publishing key={b.name}/><div className="panel stack"><b>{b.name} · {b.mode} merge</b><p>{modelName(db.model)} · {effortName(db.model,db.effort)} · {b.slots} project slots</p>
    {b.localSync&&<p>Git {b.localSync.state} · {b.localSync.message}</p>}
    <ImportButton/></div></>}
   {view==='agents'&&<div className="stack">{db.profiles.filter(a=>a.role!=='Coordinator').map(a=><StudioWorker key={a.name} profile={a}/>)}</div>}

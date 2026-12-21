@@ -19,6 +19,20 @@ function fixture(){
  return {b,store,calls,send}
 }
 
+test('owner publishing rejects extra parameters and scopes changes to the paired project',async()=>{
+ const {send,calls,b}=fixture()
+ const request={op:'publishing',board,action:'enable',url:'https://github.com/example/project',branch:'main',deploy:false}
+ for(const bad of [{command:'run'},{deploy:'true'},{action:'other'},{url:null}]){
+  assert.deepEqual(await send({...request,...bad}),{error:'invalid'})
+ }
+ assert.equal(calls.length,0)
+ await send(request)
+ assert.deepEqual(calls,[request])
+ Object.assign(b,{publishing:{...request,enabled:true,extra:'private'}})
+ const {dashboard}=await send({op:'dashboard'})
+ assert.deepEqual(dashboard.boards[0].publishing,{enabled:true,url:request.url,branch:'main',deploy:false})
+})
+
 test('owner model controls accept only advertised pairs and preserve verification settings',async()=>{
  const {b,store}=fixture()
  const choices=[{name:'fixture',levels:['low']},{name:'claude-sonnet',levels:['low','high']}]

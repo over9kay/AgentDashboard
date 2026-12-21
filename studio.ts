@@ -46,7 +46,7 @@ export function watchStudio(project:string,update:(value:any)=>void,connect:(val
 }
 
 export async function studioAction(request:any){
- if(!['graph','files','roadmap','archive','add','chat','deploy','stop','queue','pause','resumeQueue','coordinator','workerModel','importGitHub','verification'].includes(request.op))
+ if(!['graph','files','roadmap','archive','add','chat','deploy','stop','queue','pause','resumeQueue','coordinator','workerModel','importGitHub','verification','publishing'].includes(request.op))
   throw Error('This action is available on the PC only.')
  let response:Response
  try{

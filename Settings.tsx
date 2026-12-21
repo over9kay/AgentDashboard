@@ -155,6 +155,34 @@ export function Verification(){
  </section>
 }
 
+export function Publishing(){
+ const {b,send,notify}=useOrbit()
+ const [busy,setBusy]=useState(false)
+ const cfg=b.publishing
+ const locked=busy||b.mode!=='verified'||b.runs.some(r=>r.live)
+ async function change(enabled:boolean,deploy=false){
+  setBusy(true)
+  try{
+   if(!enabled){await send('publishing',{action:'off'});return}
+   const info=await send('publishing',{action:'inspect'})
+   if(!info)return
+   if(!info.target)return notify('Use a checked-out GitHub branch with one matching fetch and push origin.')
+   const {url,branch}=info.target
+   if(!confirm('Publish future verified merges for '+b.name+' to '+url+' on '+branch+'? '+(deploy?'ORBIT will also update orbit-deploy for release changes. Connect your host to that branch.':'ORBIT will only push the project branch. Existing automation on that branch may deploy.')))return
+   await send('publishing',{action:'enable',url,branch,deploy})
+  }finally{setBusy(false)}
+ }
+ return <section className="panel stack" aria-label="Automatic publishing">
+  <h2 className="row"><FolderGit2/>Automatic publishing</h2>
+  <small>{b.name} · {cfg?.enabled?cfg.url+' · '+cfg.branch:'Off'}</small>
+  <label className="row"><input id="publish-push" type="checkbox" checked={!!cfg?.enabled} disabled={cfg?.enabled?busy:locked} onChange={e=>change(e.target.checked)}/>Push verified merges to GitHub</label>
+  <label className="row"><input id="publish-deploy" type="checkbox" checked={!!cfg?.deploy} disabled={!cfg?.enabled||locked} onChange={e=>change(true,e.target.checked)}/>Trigger deployment when needed</label>
+  <p>Point your host or workflow at <code>orbit-deploy</code>. ORBIT updates it after a successful push and skips changes limited to recognized tests and docs. Hosting rules on other branches still apply.</p>
+  {locked&&!busy&&<small>Enable verified merging and finish active runs to turn publishing on.</small>}
+  {b.publishStatus&&<strong role="status">{b.publishStatus}</strong>}
+ </section>
+}
+
 export function Settings(){
  const {db,b,send,notify}=useOrbit()
  const [mode,choose]=useState(b.mode)
@@ -176,6 +204,7 @@ export function Settings(){
  }
  return <><Heading caption="Configure execution rules for this workspace. Changes apply to new work.">Project settings</Heading>
  <Verification/>
+ <Publishing key={b.name}/>
  {b.localSync&&<LocalSync key={b.name}/>}
  <div className="settings-grid flip">
  <form className="panel stack" id="execution" onSubmit={save}>

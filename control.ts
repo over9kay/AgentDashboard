@@ -1,3 +1,4 @@
+import {destination,publish} from './publishing.ts'
 import {tmpdir} from 'node:os'
 import {prepareDependencies,type Environment} from './dependencies.ts'
 import {randomUUID as uid} from 'node:crypto'
@@ -255,6 +256,13 @@ export function controller(store:any,launch:any=runAgent,clone?:typeof import('.
     const sync=await store.syncLocal(b)
     if(sync?.state==='blocked')r.warning=[r.warning,'Local sync paused. '+sync.message].filter(Boolean).join('\n')
    }
+   if(status==='merged'){
+    const message=await publish(b,r)
+    if(message){
+     b.publishStatus=message
+     log(b,'Git',message,r,'info')
+    }
+   }
    const note=status==='pending'?'Awaiting approval':status==='merged'?'Merged '+r.merge?.slice(0,10):'No changes'
    log(b,'Git',note+' · '+(r.files||r.branch),r,'merge')
    finish(b,r,status==='pending'?'Awaiting approval':'Succeeded',(r.report||'')+'\n'+note)
@@ -465,6 +473,17 @@ export function controller(store:any,launch:any=runAgent,clone?:typeof import('.
    check(!b.runs.some(a=>a.task===t.id&&(a.live||a.status==='Awaiting approval')),'Finish assigned runs or decline the pending merge first')
   }
   switch(d.op){
+   case 'publishing':{
+    if(d.action==='off'){delete b.publishing;delete b.publishStatus;flush();return {ok:true}}
+    const target=await destination(b.root).catch(()=>null)
+    if(d.action==='inspect')return {target}
+    check(target&&d.action==='enable'&&typeof d.deploy==='boolean'&&target.url===d.url&&target.branch===d.branch,'Check your GitHub destination again.')
+    check(b.mode==='verified'&&!b.runs.some(r=>r.live),'Wait for an idle project with verified merging enabled.')
+    b.publishing={...target,enabled:true,deploy:d.deploy}
+    b.publishStatus='Ready for the next verified merge.'
+    flush()
+    return {ok:true}
+   }
    case 'syncNow':{
     check(b.localSync&&store.syncLocal,'This project has no paired local repository')
     const result=await store.syncLocal(b)
