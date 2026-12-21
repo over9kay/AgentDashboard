@@ -679,7 +679,9 @@ function Canvas({onChat,onNew,onDeploy,onSettings,onAction}:Controller) {
       measured:sizes[n.type],style:{pointerEvents:'all'},
     }))}
       edges={edges} nodeTypes={nodeTypes} edgeTypes={edgeTypes}
-      nodesDraggable nodeDragThreshold={3}
+      // Anchor at pointer-down. With a positive threshold XYDrag takes the first
+      // movement as its origin, losing the entire drag on coalesced input.
+      nodesDraggable nodeDragThreshold={0}
       nodesFocusable={false} deleteKeyCode={null} multiSelectionKeyCode={['Meta','Control','Shift']}
       onNodesChange={changes=>{
         const entries=changes.toArray()

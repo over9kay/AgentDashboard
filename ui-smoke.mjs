@@ -92,22 +92,29 @@ async function saveTask(title, op='add') {
   await page.locator('.task-info h2').filter({hasText:title}).waitFor()
   return result.id
 }
+async function dragAndUndo(node, steps) {
+  // Fast input can deliver the entire drag in one mousemove. Check the actual
+  // displacement as well as the save so dropping the first delta fails the test.
+  await node.hover()
+  const p=await node.boundingBox()
+  const x=p.x+p.width/2,y=p.y+p.height/2
+  await act('graph',async()=>{
+    await page.mouse.move(x,y)
+    await page.mouse.down()
+    await page.mouse.move(x+42,y+10,{steps})
+    await page.mouse.up()
+  })
+  const end=await node.boundingBox()
+  assert(Math.abs(end.x-p.x-42)<2 && Math.abs(end.y-p.y-10)<2, JSON.stringify({p,end,steps}))
+  await act('graph',()=>page.locator('button[title^="Undo layout"]').click())
+}
 async function taskChecks() {
   assert.equal(await page.inputValue('#model'),'gpt-6.3-astra')
   assert.equal(await page.inputValue('#effort'),'low')
   await act('settings',()=>page.selectOption('#effort','medium'))
   assert.equal(await page.inputValue('#coordinator-effort'),'low')
-  const shortcut=page.locator('.graph-action').first()
-  await shortcut.waitFor()
-  await act('graph',async()=>{
-    const p=await shortcut.boundingBox()
-    const x=p.x+p.width/2,y=p.y+p.height/2
-    await page.mouse.move(x,y)
-    await page.mouse.down()
-    await page.mouse.move(x+42,y+10,{steps:10})
-    await page.mouse.up()
-  })
-  await act('graph',()=>page.locator('button[title^="Undo layout"]').click())
+  await dragAndUndo(page.locator('.graph-action').first(),1)
+  await dragAndUndo(page.locator('.hub'),10)
   await page.locator('[aria-label="Actions for Coordinator"]').click()
   await page.getByText('Coordinator model and effort',{exact:true}).click()
   const options=page.locator('dialog#coordinator-options')
@@ -142,6 +149,7 @@ async function taskChecks() {
   await page.click('[data-op=new]')
   await page.fill('#detail','Initial requirements')
   const first = await saveTask('Design')
+  await dragAndUndo(task('Design'),1)
   await click('Add subtask')
   assert.equal(await page.inputValue('[name=parent]'),first)
   await page.check('[name=depends][value="'+first+'"]')
