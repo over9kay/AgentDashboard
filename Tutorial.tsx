@@ -130,7 +130,7 @@ const nodes:Lesson={
     <>Open <b>Node</b>, right-click empty space or press and hold on the map. Pick a type. Use <b>Task</b> for an agent assignment, <b>Note</b> for context or <b>Group</b> to fold related nodes together.</>,
     <>Use <b>Verification</b> to run the project’s saved tests. Add a <b>Decision</b> when later work should wait for you. Make it a prerequisite, then choose <b>Approve decision</b> only when ready.</>,
     <>Use a <b>Milestone</b> to mark a goal. Add a target date to place it on the roadmap. Once its prerequisites succeed, choose <b>Complete milestone</b>.</>,
-    <>Open the coordinator’s menu for <b>Manage nodes</b>. Search the list to open or archive a node, or use <b>Restore from History</b> to find archived work.</>,
+    <>Drag the globe or a card to move it, even on an empty map. The globe speeds up as agents work. Use <b>Manage nodes</b> in its menu to add or archive nodes.</>,
   ]
 }
 
@@ -186,7 +186,7 @@ const roadmap:Lesson={
   </div>,
   caption:'Follow a branch into a merge on the left. A dated release milestone sits to the right of Today.',
   steps:[
-    <>Open <b>Timeline</b>. On the project roadmap choose <b>Day</b>, <b>Week</b>, <b>Month</b> or <b>All</b>. Scroll sideways or choose <b>Today</b> to return. Long gaps are compressed.</>,
+    <>Open <b>Timeline</b>. On the project roadmap choose <b>Day</b>, <b>Week</b>, <b>Month</b> or <b>All</b>. Drag the graph to pan. Scroll or pinch to zoom. Use <b>Fit roadmap</b> for the overview or click the percentage to reset. Long gaps are compressed.</>,
     <>Search for a feature, task or commit. Filter by activity, agent, branch or tag. Choose <b>Older commits</b> to extend the history when available.</>,
     <>Select a commit to inspect changed files and line counts. Follow <b>Task history</b> or an agent’s result to see linked work. Below the roadmap, replay saved events on the PC without changing files.</>,
   ]
@@ -300,7 +300,7 @@ const lessons:Chapter[]=[
     </Example>,
     caption:'A pinned profile wins over the task’s model. Otherwise the worker uses the task choice or the header default.',
     steps:[
-      <>Set worker defaults in the header. Choose the planner’s model and reasoning effort separately in <b>Coordinator</b>. Model settings apply across projects.</>,
+      <>Set worker defaults in the header. Open the globe’s three-dot menu and choose <b>Coordinator model and effort</b>. Changes save automatically across projects.</>,
       <>Turn on <b>Mixed</b> for per-task choices on new plans. The coordinator can choose the default, Astra, Claude Sonnet or Claude Opus. Pin a worker in <b>Agents</b> to keep its choice fixed.</>,
       <>Claude or Mixed can send project files, instructions and conversation context to Anthropic. Keep secrets out of the project and prompts. Use Codex for command-line work or live guidance.</>,
     ],
@@ -340,7 +340,7 @@ const lessons:Chapter[]=[
       <Line><Chip tone="active"><Play/>Run parallel</Chip><small>01 → 02 + 03</small></Line>
       <Line><Pause/><b>Pause queue</b><small>2 running</small></Line>
     </Example>,
-    caption:'Parallel workers still wait for prerequisites, available slots and compatible file scopes.',
+    caption:'Workers can run together. On Windows, npm installs take turns and temporary file locks retry automatically.',
     steps:[
       <>Check the active project, planned tasks and merge mode. Choose <b>Run in order</b> for one worker at a time or <b>Run parallel</b> for independent work.</>,
       <>Higher priority numbers go first among ready tasks. On the PC, drag cards in <b>Tasks</b> to order equal priorities. If a decision blocks work, inspect it before choosing <b>Approve decision</b>.</>,

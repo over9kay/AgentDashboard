@@ -1,6 +1,7 @@
-import React,{useEffect,useMemo,useRef,useState} from 'react'
-import {GitBranch,Flag,Clock,ArrowRight,Plus,ChevronLeft,RefreshCw,CalendarDays,Bot} from 'lucide-react'
+import React,{useEffect,useMemo,useState} from 'react'
+import {GitBranch,Flag,Clock,ArrowRight,Plus,Minus,Focus,ChevronLeft,RefreshCw,CalendarDays,Bot} from 'lucide-react'
 import {useOrbit} from './client'
+import {useRoadmapSize,useRoadmapViewport} from './roadmapViewport'
 import './roadmap.css'
 
 const mint='#69e8cb',lilac='#bca2ff',gold='#ffd08a',blue='#78b7ff',red='#ff8389'
@@ -32,7 +33,6 @@ export function coordinates(commits:any[],tasks:any[],zoom:string,available=900)
   by.set(c.id,point);points.push(point)
  }
  const now=Date.now(),past=tasks.filter(t=>!planned(t)),future=tasks.filter(t=>planned(t)&&t.due)
- const occupied:number[]=[]
  const stride=Math.max(zoom==='Day'?100:zoom==='Week'?68:zoom==='Month'?43:30,
    Math.min(145,(available-285)/(commits.length+tasks.length||1)))
  const unit=zoom==='Day'?day:zoom==='Week'?7*day:zoom==='Month'?30*day:Infinity
@@ -55,32 +55,27 @@ export function coordinates(commits:any[],tasks:any[],zoom:string,available=900)
   const item={...t,x,at:last,lane:start++%3}
   by.set(t.id,item);points.push(item)
  }
- const max=Math.max(2,count+(past.length?2:0)),height=145+max*36
- for(const p of points.sort((a,b)=>a.x-b.x)){
-  p.y=75+p.lane*36
-  const key=p.lane
-  const label=human(p)||planned(p)||p.refs?.length||p.parents?.length>1||!p.git
-  if(label&&(!occupied[key]||p.x-occupied[key]>143)){p.label=true;occupied[key]=p.x}
- }
+ const max=Math.max(2,count+(past.length?2:0)),height=145+max*44
+ points.sort((a,b)=>a.x-b.x)
+ for(const p of points)p.y=82+p.lane*44
  return {points,by,today,height,width:Math.max(available-2,x+180)}
 }
 
 export default function Roadmap(){
+ const {b}=useOrbit()
+ return <ProjectRoadmap key={b.name}/>
+}
+
+function ProjectRoadmap(){
  const {b,send,showHistory,select,setView}=useOrbit()
  const [commits,setCommits]=useState<any[]>([]),[tasks,setTasks]=useState<any[]>([])
  const [zoom,setZoom]=useState('All'),[query,search]=useState(''),[agent,setAgent]=useState(''),[branch,setBranch]=useState('')
  const [pick,choose]=useState(''),[head,setHead]=useState(''),[more,setMore]=useState(false),[busy,loading]=useState(true)
  const [files,changes]=useState<any>(null),[filter,setFilter]=useState('All activity')
  const [retry,refresh]=useState(0),[failure,setFailure]=useState(false)
- const track=useRef<HTMLDivElement>(null)
- const [available,setAvailable]=useState(900)
- useEffect(()=>{
-  const el=track.current
-  if(!el)return
-  const observer=new ResizeObserver(()=>setAvailable(el.clientWidth))
-  observer.observe(el)
-  return ()=>observer.disconnect()
- },[])
+ const viewport=useRoadmapSize()
+ const {track,size}=viewport
+ const available=size.width||900
  const last=b.events.find(e=>e.type==='merge'||e.type==='task'||e.type==='state')?.seq
  useEffect(()=>{
   let cancel=false
@@ -125,8 +120,21 @@ export default function Roadmap(){
  },[commits,tasks,zoom,agent,branch,query,filter,available])
  const {graph,upcoming}=all
  const item=graph.by.get(pick)||upcoming.find(t=>t.id===pick)
- function today(){const el=track.current;if(el)el.scrollLeft=Math.max(0,graph.today-el.clientWidth*.68)}
- useEffect(today,[busy,zoom,filter,agent,branch,query])
+ const {scale,minimum,maximum,zoom:zoomBy,fit,today,reset}=useRoadmapViewport(viewport,graph,
+   JSON.stringify([busy,zoom,filter,agent,branch,query]))
+ const px=(value:number)=>Math.round(value*scale)
+ const labelSize=Math.round(Math.max(13,Math.min(18,13*scale)))
+ const marker=Math.max(.4,Math.min(1.55,Math.sqrt(scale)))
+ const occupied:number[]=[]
+ function shortcuts(e:React.KeyboardEvent){
+  if(e.ctrlKey||e.altKey||e.metaKey)return
+  if(e.key==='+'||e.key==='=')zoomBy(1.25)
+  else if(e.key==='-')zoomBy(.8)
+  else if(e.key==='0')reset()
+  else if(e.key==='Home')today()
+  else return
+  e.preventDefault()
+ }
  useEffect(()=>{
   changes(null)
   if(!item?.git)return
@@ -142,6 +150,12 @@ export default function Roadmap(){
   <div className="row road-tools">
    <div className="row road-range">{['Day','Week','Month','All'].map(key=><button key={key} aria-pressed={key===zoom} onClick={()=>setZoom(key)}>{key}</button>)}</div>
    <button onClick={today}><CalendarDays/>Today</button>
+   <div className="row road-zoom" role="group" aria-label="Roadmap zoom">
+    <button title="Zoom out" aria-label="Zoom out" disabled={scale<=minimum} onClick={()=>zoomBy(.8)}><Minus/></button>
+    <button className="mono" title="Reset zoom and show today" aria-label="Reset roadmap zoom" onClick={reset}>{Math.round(scale*100)}%</button>
+    <button title="Zoom in" aria-label="Zoom in" disabled={scale>=maximum} onClick={()=>zoomBy(1.25)}><Plus/></button>
+    <button title="Fit roadmap" aria-label="Fit roadmap" onClick={fit}><Focus/></button>
+   </div>
    <span className="space"/>
    <button className="ghost" title="Refresh roadmap" onClick={()=>refresh(retry+1)}><RefreshCw/></button>
    <button onClick={()=>navigate('suggest')}><Bot/>Suggest milestones</button>
@@ -153,39 +167,54 @@ export default function Roadmap(){
    <select aria-label="Roadmap agent" value={agent} onChange={e=>setAgent(e.target.value)}><option value="">All agents</option>{all.agents.map(v=><option key={v}>{v}</option>)}</select>
    <select aria-label="Branch or tag" value={branch} onChange={e=>setBranch(e.target.value)}><option value="">All branches</option>{[...new Set(commits.flatMap(c=>c.refs))].map(v=><option key={v}>{v}</option>)}</select>
   </div>
-  <div className="road-scroll" ref={track} tabIndex={0} aria-label="Scrollable project graph">
-   {busy?<p>Reading project history…</p>:<svg className="road-graph" height={graph.height} width={graph.width} role="group" aria-label="Commit and task graph">
-    <rect x={graph.today} width={graph.width-graph.today} height={graph.height} fill="#8aaeff09"/>
-    <line x1={graph.today} x2={graph.today} y1={36} y2={graph.height} stroke={mint} strokeDasharray="3 5"/>
-    <text className="road-now" x={graph.today} y={23} textAnchor="middle">TODAY</text>
+  <div className="road-scroll" ref={track} tabIndex={0} role="region" aria-label="Scrollable project graph"
+    aria-describedby="road-help" onKeyDown={shortcuts} style={{height:Math.min(430,Math.max(260,graph.height+24))}}>
+   {busy?<p>Reading project history…</p>:<div className="road-canvas" style={{padding:size.height/2+'px '+size.width/2+'px'}}>
+   <svg className="road-graph" height={px(graph.height)} width={px(graph.width)} role="group" aria-label="Commit and task graph">
+    <rect x={px(graph.today)} width={px(graph.width-graph.today)} height={px(graph.height)} fill="#8aaeff09"/>
+    <line x1={px(graph.today)} x2={px(graph.today)} y1={px(36)} y2={px(graph.height)} stroke={mint} strokeDasharray="3 5"/>
+    <text className="road-now" x={px(graph.today)} y={px(28)-5} textAnchor="middle">TODAY</text>
     {graph.points.map(p=>{
-     const x=p.x
-     if(x-previous<112||Math.abs(x-graph.today)<75||stamp(p.at)===previousDate)return null
+     const x=px(p.x)
+     if(x-previous<124||Math.abs(x-px(graph.today))<91||stamp(p.at)===previousDate)return null
      previousDate=stamp(p.at)
      previous=x
-     return <g key={'d'+p.id}><text x={x} y={23} textAnchor="middle">{stamp(p.at)}</text><line x1={x} x2={x} y1={36} y2={graph.height} stroke="#ffffff0c"/></g>
+     return <g key={'d'+p.id}><text x={x} y={px(28)-5} textAnchor="middle">{previousDate}</text><line x1={x} x2={x} y1={px(36)} y2={px(graph.height)} stroke="#ffffff0c"/></g>
     })}
     {graph.points.flatMap(p=>(p.git?p.parents:p.depends).map(id=>{
      const from=graph.by.get(id)
      if(!from)return null
-     const m=(from.x+p.x)/2
-     return <path key={p.id+id} d={['M',from.x,from.y,'C',m,from.y,m,p.y,p.x,p.y].join(' ')} fill="none" stroke={colorAt(from)} opacity={.75} strokeWidth={1.8} strokeDasharray={planned(p)?'5 5':''}/>
+     const m=px((from.x+p.x)/2)
+     return <path key={p.id+id} d={['M',px(from.x),px(from.y),'C',m,px(from.y),m,px(p.y),px(p.x),px(p.y)].join(' ')} fill="none" stroke={colorAt(from)} opacity={.75} strokeWidth={1.8*marker} strokeDasharray={planned(p)?'5 5':''}/>
     }))}
     {graph.points.map(p=>{
-     const c=colorAt(p),active=pick===p.id,label=p.refs?.[0]||p.title
-     return <g key={p.id} transform={'translate('+p.x+' '+p.y+')'} tabIndex={0} role="button" className="road-dot" aria-label={p.title}
+     const c=colorAt(p),active=pick===p.id,label=short(p.refs?.[0]||p.title,19)
+     const x=px(p.x),width=Math.ceil(label.length*labelSize*.62)
+     const named=!p.git||p.refs?.length||p.parents?.length>1
+     const show=named&&scale>=.78&&x>=(occupied[p.lane]||0)
+     const lift=Math.round(13*marker)+1
+     if(show)occupied[p.lane]=x+width+18
+     return <g key={p.id} transform={'translate('+x+' '+px(p.y)+')'} tabIndex={0} role="button" className="road-dot" aria-label={p.title}
        onKeyDown={e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();choose(p.id)}}} onClick={()=>choose(p.id)}>
        <title>{stamp(p.at)+' · '+p.title}</title>
-       {p.label&&<text x={-8} y={-13} fill={c}>{short(label,19)}</text>}
-       <circle r={active?14:11} fill={c} opacity={active?.23:.08}/>
-       {human(p)||p.refs?.some(s=>s.startsWith('tag: '))?<path d="M0 -8 L8 0 L0 8 L-8 0Z" fill={planned(p)?'#101920':gold} stroke={gold} strokeWidth={2}/>:<circle r={p.id===head?7:p.git?4.7:6} strokeWidth={2} fill={planned(p)?'#111923':c} stroke={c}/>}
-       {p.parents?.length>1&&<circle r={2.5} fill="#111923"/>}
+       {show&&<g transform={'translate(-8 '+(-lift)+')'}>
+        <rect x={-3} y={-labelSize} width={width+6} height={labelSize+lift-3} fill="transparent" pointerEvents="all"/>
+        <rect x={-3} y={-labelSize} rx={3} width={width+6} height={labelSize+4} className="road-backplate"/>
+        <text fill={c} style={{fontSize:labelSize}}>{label}</text>
+       </g>}
+       <g transform={'scale('+marker+')'}>
+        <circle r={active?14:11} fill={c} opacity={active?.23:.08}/>
+        {human(p)||p.refs?.some(s=>s.startsWith('tag: '))?<path d="M0 -8 L8 0 L0 8 L-8 0Z" fill={planned(p)?'#101920':gold} stroke={gold} strokeWidth={2}/>:<circle r={p.id===head?7:p.git?4.7:6} strokeWidth={2} fill={planned(p)?'#111923':c} stroke={c}/>}
+        {p.parents?.length>1&&<circle r={2.5} fill="#111923"/>}
+       </g>
       </g>
     })}
-    {!graph.points.length&&<text x={35} y={80}>No dated activity for this selection.</text>}
-   </svg>}
+   </svg>
+   </div>}
+   {!busy&&!graph.points.length&&<p>No dated activity for this selection.</p>}
   </div>
   <div className="row road-tools road-legend"><span><GitBranch/>Git history</span><span><Flag/>Milestone</span><span><Clock/>Planned</span><small className="space">Intervals compressed · {commits.length} commits loaded</small>
+   <small id="road-help">Drag to pan · Scroll or pinch to zoom</small>
    {more&&<button onClick={async()=>{const page=await send('roadmap',{action:'page',offset:commits.length});if(page){setCommits([...commits,...page.items]);setMore(page.more)}}}><ChevronLeft/>Older commits</button>}
   </div>
   {failure&&<small className="gold">The roadmap could not refresh. Try again when the PC is connected.</small>}

@@ -1,4 +1,4 @@
-import { memo, useEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
+import { useEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
 import {
   Background, BackgroundVariant, BaseEdge, Handle, Panel, Position, ReactFlow, ReactFlowProvider,
   getBezierPath, useReactFlow, useViewport,
@@ -6,75 +6,7 @@ import {
 } from '@xyflow/react'
 import type ELK from 'elkjs/lib/elk.bundled.js'
 
-// Draw a tilted grid on a sphere. Split each curve at the horizon to give the
-// front and back of the wireframe different weights.
-function meridians() {
-  const paths = ['', '']
-  for (let line = 0; line < 48; line++) {
-    let last = -1
-    for (let step = 0; step <= 120; step++) {
-      const u = line < 32 ? line / 32 : step / 120
-      const v = line < 32 ? step / 120 : (line - 31) / 17
-      const lat = (v - 0.5) * Math.PI
-      const lon = u * 2 * Math.PI
-      const x = Math.cos(lat) * Math.cos(lon)
-      const y = Math.sin(lat)
-      const z = Math.cos(lat) * Math.sin(lon)
-      const side = z * Math.cos(0.39) + y * Math.sin(0.39) > 0 ? 1 : 0
-      const height = y * Math.cos(0.39) - z * Math.sin(0.39)
-      paths[side] += (last === side ? 'L' : 'M') + (79 * x).toFixed(1) + ' ' + (79 * height).toFixed(1)
-      last = side
-    }
-  }
-  return paths
-}
-
-const sphere = meridians()
-const Orb = memo(function Orb() {
-  return <svg className="orb" viewBox="-150 -150 300 300" fill="none" aria-hidden="true">
-    <defs>
-      <radialGradient id="o-body" cx=".35" cy=".27" r=".79">
-        <stop stopColor="#3abfaf"/><stop offset=".38" stopColor="#126463"/>
-        <stop offset=".78" stopColor="#092c36"/><stop offset=".95" stopColor="#0d726f"/><stop offset="1" stopColor="#6affeb"/>
-      </radialGradient>
-      <radialGradient id="o-halo">
-        <stop stopColor="#07ffdc" stopOpacity=".4"/><stop offset=".58" stopColor="#07ffdc" stopOpacity=".18"/>
-        <stop offset="1" stopColor="#07ffdc" stopOpacity="0"/>
-      </radialGradient>
-      <linearGradient id="o-thread" x1="0" x2=".95" y1=".1" y2="1">
-        <stop stopColor="white"/><stop offset=".56" stopColor="#76ffda"/><stop offset="1" stopColor="#2b9e9d"/>
-      </linearGradient>
-    </defs>
-    <circle r="149" fill="url(#o-halo)"/>
-    <g stroke="#78f8dc">
-      <circle r="138" opacity=".17" strokeWidth=".8"/>
-      <circle r="128" opacity=".45" strokeWidth="2" strokeDasharray=".7 5.25"/>
-      <circle r="105" opacity=".33" strokeWidth=".7" strokeDasharray="1 3"/>
-      <g className="orbit-tracks">
-        <circle r="138" strokeDasharray="34 160 8 450 16 206" opacity=".9"/>
-        <circle r="117" strokeDasharray="128 200 60 345" opacity=".6" strokeWidth=".8"/>
-        <circle cy="-138" r="3" fill="#85ffe9"/>
-        <circle cy="117" r="2" fill="#85ffe9"/>
-      </g>
-      <g transform="rotate(-27)">
-        <ellipse rx="119" ry="33" stroke="#f8c583" strokeWidth="1.2" opacity=".8"/>
-        <ellipse rx="113" ry="43" opacity=".6"/>
-      </g>
-      <ellipse rx="100" ry="91" transform="rotate(32)" opacity=".55" strokeWidth=".7"/>
-      <circle r="79.5" fill="url(#o-body)" strokeWidth="1.5"/>
-      <g transform="rotate(24)">
-        <path d={sphere[0]} opacity=".22" strokeWidth=".65"/>
-        <path d={sphere[1]} stroke="url(#o-thread)" strokeWidth=".88"/>
-      </g>
-      <g transform="rotate(-27)">
-        <path d="M-119 0a119 33 0 0 0 238 0" stroke="#ffd28f" strokeWidth="1.6"/>
-        <path d="M-113 0a113 43 0 0 0 226 0" strokeWidth="1"/>
-        <circle cx="-108" cy="14" r="4.5" fill="#ffd08c" stroke="white" className="satellite"/>
-        <circle cx="92" cy="25" r="3" fill="white" className="satellite"/>
-      </g>
-    </g>
-  </svg>
-})
+import Orb from './Globe'
 
 import {
   Archive, ArrowLeft, ArrowRight, ArrowUpRight, Bot, Boxes, ChartNoAxesColumn, CheckCheck, ChevronDown,
@@ -88,7 +20,7 @@ import {
 import { useOrbit } from './client'
 import { MapMenu, menuPoint, type Choice, type MenuPoint } from './MapMenu'
 import {
-  descendants, descriptive, executable, freePosition, hub, linkProblem, offset, placeNodes, sizes,
+  descendants, descriptive, executable, freePosition, hub, linkProblem, offset, placeNodes, shortcuts, sizes,
   type Layout, type Link, type Relation,
 } from './mapGraph'
 import './map.css'
@@ -143,7 +75,7 @@ function MenuButton({data}: {data:NodeData}){
 function Hub({data}:NodeProps<Item>) {
   return <div className="map-coordinator">
     <button className="hub" onClick={data.open}>
-      <Orb/>
+      <Orb planning={data.description==='Planning'} workers={data.count||0}/>
       <b>Coordinator</b>
       <span className="label"><i className="signal" style={style(data.tone)}/>{data.description}</span>
     </button>
@@ -232,12 +164,10 @@ function Controls({reset,arrange,undo,redo,menu,canUndo,canRedo,hasNodes}:{
     <span className="mono">{Math.round(zoom*100)}%</span>
     <button title="Zoom in" onClick={()=>zoomIn()}><Plus/></button>
     <button title="Fit map" onClick={()=>fitView(fit)}><Focus/></button>
-    {hasNodes&&<>
-      <button title="Auto-arrange" onClick={arrange}><Network/></button>
-      <button className="map-reset" title="Reset node positions" onClick={reset}><Layers/></button>
-      <button title="Undo layout (Ctrl+Z)" disabled={!canUndo} onClick={undo}><Undo2/></button>
-      <button title="Redo layout (Ctrl+Shift+Z)" disabled={!canRedo} onClick={redo}><Redo2/></button>
-    </>}
+    {hasNodes&&<button title="Auto-arrange" onClick={arrange}><Network/></button>}
+    <button className="map-reset" title="Reset node positions" onClick={reset}><Layers/></button>
+    <button title="Undo layout (Ctrl+Z)" disabled={!canUndo} onClick={undo}><Undo2/></button>
+    <button title="Redo layout (Ctrl+Shift+Z)" disabled={!canRedo} onClick={redo}><Redo2/></button>
   </Panel>
 }
 
@@ -273,7 +203,7 @@ function useMapLayout(nodes:Item[],edges:Edge[],tasks:any[]) {
   const topology=JSON.stringify([nodes.map(n=>n.id),edges.map(e=>e.id)])
   const signature=JSON.stringify(saved)
   const positions=useMemo(()=>placeNodes(nodes,saved,automatic),[topology,signature,automatic])
-  const active=new Set([hub,...tasks.map(t=>t.id)])
+  const active=new Set([hub,...shortcuts,...tasks.map(t=>t.id)])
   function save(layout:Layout){
     const next=Object.fromEntries(Object.entries(layout).filter(([id])=>active.has(id)))
     const token=++revision.current
@@ -350,7 +280,9 @@ function useMapLayout(nodes:Item[],edges:Edge[],tasks:any[]) {
     return ()=>cancelAnimationFrame(id)
   },[automatic,fitView])
   return {
-    positions,drag,move,all:{...saved,...positions},
+    positions,drag,move,
+    // Empty-map shortcuts are saved but never occupy space in the working graph.
+    all:Object.fromEntries(Object.entries({...saved,...positions}).filter(([id])=>!shortcuts.includes(id))),
     actions:{undo,redo,reset,arrange:organize,canUndo:!!history.past.length,canRedo:!!history.future.length},
   }
 }
@@ -401,9 +333,11 @@ function Canvas({onChat,onNew,onDeploy,onSettings,onAction}:Controller) {
   const selection=picked.filter(id=>shown.has(id))
   const copied=clipboard.filter(id=>lookup.has(id))
   const plan=b.runs.some((r:any)=>r.live && r.role==='Coordinator')
+  const workers=b.runs.filter(r=>r.live&&r.role!=='Coordinator').length
   const openNode=(id:string,point:MenuPoint)=>setMenu({id,point,page:'node'})
-  const nodes:Item[]=[{id:hub,type:'hub',position:{x:0,y:0},draggable:!!tasks.length,selectable:false,
-    data:{title:'Coordinator',description:plan?'Planning':'Standby',tone:plan?'var(--gold)':'var(--mint)',
+  const nodes:Item[]=[{id:hub,type:'hub',position:{x:0,y:0},draggable:true,selectable:false,
+    data:{title:'Coordinator',count:workers,description:plan?'Planning':workers?workers+' active':'Standby',
+      tone:plan||workers?'var(--gold)':'var(--mint)',
       open:onChat,menu:point=>openNode(hub,point)}}]
   const edges:Edge[]=[]
   function connect(source:string,target:Item,relation?:Relation){
@@ -422,7 +356,7 @@ function Canvas({onChat,onNew,onDeploy,onSettings,onAction}:Controller) {
       {id:'agents',title:b.canRun===false?'View agents':'Configure agents',description:db.profiles.length+' profiles available',tone:'var(--gold)',open:onSettings},
     ]
     choices.forEach(({id,...data},i)=>{
-      const item={id,type:'action',position:{x:400,y:-29+i*116},draggable:false,selectable:false,data}
+      const item={id,type:'action',position:{x:400,y:-29+i*116},draggable:true,selectable:false,data}
       nodes.push(item)
       connect(hub,item)
     })
@@ -552,7 +486,7 @@ function Canvas({onChat,onNew,onDeploy,onSettings,onAction}:Controller) {
       addSelection(selection)
       add(Network,'Auto-arrange',actions.arrange,{group:'layout',disabled:!shown.size})
       add(Focus,'Fit map',()=>fitView(fit),{group:'layout'})
-      add(Layers,'Reset node positions',actions.reset,{group:'layout',disabled:!tasks.length})
+      add(Layers,'Reset node positions',actions.reset,{group:'layout'})
       add(ListTree,'Manage nodes',()=>onAction('manage'),{group:'board'})
     }else if(page==='create'){
       if(!t&&id!==hub)return null
@@ -602,6 +536,7 @@ function Canvas({onChat,onNew,onDeploy,onSettings,onAction}:Controller) {
       add(Flag,'Add milestone',()=>create('milestone',{position:adjacent(hub)}))
       add(ListTree,'Manage nodes',()=>onAction('manage'),{hint:'Add / remove'})
       add(MessageSquare,'Plan with coordinator',onChat,{group:'work'})
+      add(SlidersHorizontal,'Coordinator model and effort',()=>onAction('coordinatorSettings'),{group:'work'})
       add(Route,'Create roadmap',()=>onAction('roadmap'),{group:'work'})
       add(Rocket,'Deploy agents',()=>onAction('deploy',{}),{group:'work',disabled:!tasks.some(executable)})
       add(UserRound,'Configure agents',onSettings,{group:'work'})
@@ -701,6 +636,7 @@ function Canvas({onChat,onNew,onDeploy,onSettings,onAction}:Controller) {
 
   return <div className="flow-area orbit-map" ref={panel} tabIndex={0} role="region"
     aria-label="Mission map. Shift and click to select multiple nodes. Shift and F10 opens actions."
+    aria-description="Drag a card or the coordinator to reposition it. Drag a port to make a connection."
     onKeyDownCapture={keyboard}
     onContextMenu={e=>{
       const target=e.target as HTMLElement
@@ -743,6 +679,7 @@ function Canvas({onChat,onNew,onDeploy,onSettings,onAction}:Controller) {
       measured:sizes[n.type],style:{pointerEvents:'all'},
     }))}
       edges={edges} nodeTypes={nodeTypes} edgeTypes={edgeTypes}
+      nodesDraggable nodeDragThreshold={3}
       nodesFocusable={false} deleteKeyCode={null} multiSelectionKeyCode={['Meta','Control','Shift']}
       onNodesChange={changes=>{
         const entries=changes.toArray()

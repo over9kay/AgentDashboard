@@ -43,7 +43,8 @@ function workerLabel(db:any,task:any,profile:any){
 type Routing={model:string,effort:string,mixed:boolean}
 const routingHelp='For each new task, the coordinator can choose the default worker model, Astra, Claude Sonnet or Claude Opus. A model pinned in the worker profile takes priority. Turning Mixed off keeps choices already saved on planned tasks.'
 
-function CoordinatorSettings({locked,onPending}:{locked:boolean,onPending:(saving:boolean)=>void}){
+function CoordinatorSettings({locked,onPending,expanded=false}:{locked:boolean,onPending:(saving:boolean)=>void,expanded?:boolean}){
+  const prefix=expanded?'map-coordinator-':'coordinator-'
   const {db,online,send}=useOrbit()
   const request=useRef(0)
   const [pending,setPending]=useState<Routing|null>(null)
@@ -88,7 +89,8 @@ function CoordinatorSettings({locked,onPending}:{locked:boolean,onPending:(savin
   }
   return <div className="coord-settings" role="group" aria-label="Coordinator settings for all projects" aria-busy={!!pending}>
     <div className="row">
-      <select className="space" id="coordinator-model" aria-label="Coordinator model" title="Coordinator model for all projects" disabled={disabled}
+      {expanded&&<label htmlFor={prefix+'model'}>AI model</label>}
+      <select className="space" id={prefix+'model'} aria-label="Coordinator model" title="Coordinator model for all projects" disabled={disabled}
         value={model} onChange={e=>{
           const name=e.target.value
           const choices=models.find(m=>m.name===name)!.levels
@@ -97,14 +99,15 @@ function CoordinatorSettings({locked,onPending}:{locked:boolean,onPending:(savin
         {!levels.length&&<option value={model} disabled>Unavailable</option>}
         {models.map(m=><option key={m.name} value={m.name}>{modelName(m.name)}</option>)}
       </select>
-      <select id="coordinator-effort" aria-label="Coordinator effort" title="Coordinator reasoning effort"
+      {expanded&&<label htmlFor={prefix+'effort'}>Reasoning effort</label>}
+      <select id={prefix+'effort'} aria-label="Coordinator effort" title="Coordinator reasoning effort"
         disabled={disabled||!levels.length} value={effort} onChange={e=>save({model,effort:e.target.value,mixed})}>
         {!levels.includes(effort)&&<option value={effort} disabled>—</option>}
         {levels.map(level=><option key={level} value={level}>{effortName(model,level)}</option>)}
       </select>
       <label className="row" title={routingHelp}>
-        <input type="checkbox" id="coordinator-mixed" aria-label="Mixed worker models" checked={mixed}
-          disabled={disabled||!levels.includes(effort)} onChange={e=>save({model,effort,mixed:e.target.checked})}/>Mixed
+        <input type="checkbox" id={prefix+'mixed'} aria-label="Mixed worker models" checked={mixed}
+          disabled={disabled||!levels.includes(effort)} onChange={e=>save({model,effort,mixed:e.target.checked})}/>{expanded?'Let the coordinator mix worker models':'Mixed'}
       </label>
     </div>
     {error?<small className="red" role="alert">{error}</small>:pending?<small role="status">Saving settings…</small>:
@@ -112,6 +115,21 @@ function CoordinatorSettings({locked,onPending}:{locked:boolean,onPending:(savin
       mixed?<small>New tasks can use the default, Astra or Claude. Pinned profiles take priority.</small>:
       claude(model)?<small>Coordinator requests go to Anthropic.</small>:null}
   </div>
+}
+
+function CoordinatorDialog({close}:{close:()=>void}){
+  const {b,db}=useOrbit()
+  const [saving,setSaving]=useState(false)
+  const running=db.boards.some(project=>project.runs.some(run=>run.live&&run.role==='Coordinator'))
+  return <Modal id="coordinator-options" title="Coordinator model and effort" close={close}>
+    <div className="stack">
+      <p className="muted">Changes save automatically for all projects. Choose the default worker model separately in the top bar.</p>
+      <CoordinatorSettings expanded locked={running||planningOnly(b)} onPending={setSaving}/>
+      {running?<small role="status">Wait for the coordinator to finish before changing settings.</small>:
+        planningOnly(b)?<small role="status">{verificationHint(b)}</small>:null}
+      <div className="row end"><button className="primary" disabled={saving} onClick={close}>Done</button></div>
+    </div>
+  </Modal>
 }
 
 function Brand(){
@@ -674,7 +692,7 @@ function Shell(){
         else showHistory('changes','',t?.title?.slice(0,200))
         return
       }
-      case 'manage':case 'templates':case 'templateSave':case 'palette':open({...info,action});return
+      case 'coordinatorSettings':case 'manage':case 'templates':case 'templateSave':case 'palette':open({...info,action});return
       case 'progress':setView('timeline');return
       case 'suggest':case 'roadmap':
         if(planningOnly(b)){notify(verificationHint(b));return}
@@ -702,7 +720,7 @@ function Shell(){
     <main key={b.name} className={view==='map'?'workspace':'extras'}>
       {view==='map'?<Workspace edit={edit} deploy={deploy} act={act} suggestion={suggestion} suggest={suggest}/>:<Extras/>}
     </main>
-    {dialog&&<Modal id="workspace-tools" title={{palette:'Search and bookmarks',templateSave:'Save workflow',templates:'Workflow templates',manage:'Manage nodes'}[dialog.action]} close={()=>open(null)}>
+    {dialog?.action==='coordinatorSettings'?<CoordinatorDialog close={()=>open(null)}/>:dialog&&<Modal id="workspace-tools" title={{palette:'Search and bookmarks',templateSave:'Save workflow',templates:'Workflow templates',manage:'Manage nodes'}[dialog.action]} close={()=>open(null)}>
       <Tools dialog={dialog} act={act} close={()=>open(null)}/>
     </Modal>}
     {draft && <Editor draft={draft} close={()=>edit(null)}/>}

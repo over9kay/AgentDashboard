@@ -28,7 +28,7 @@ const identifier=value=>typeof value==='string'&&/^[\w.-]{1,80}$/.test(value)?va
 const clean=(value,n=100)=>typeof value==='string'?value.slice(0,n)
  .replace(/(?:file:\/\/\/|\b[a-z]:[\\/]|\\\\|(?<![\w/:])(?:~|\.\.?)?\/)[^\r\n"<>]*/gi,'[path]')
  .replace(/(?<![\w./\\-])(?:\.\.?\\|[\w.-]+[\\/])[\w.\\/-]+/g,'[path]'):''
-const phases=new Set(['Starting','Creating worktree','Installing npm dependencies','Resolving public npm dependencies','Downloading missing npm packages','Preparing Python dependencies','Preparing worktree','Implementing','Planning','Inspecting',
+const phases=new Set(['Starting','Creating worktree','Installing npm dependencies','Waiting for npm installer','Retrying npm after a Windows file lock','Resolving public npm dependencies','Downloading missing npm packages','Preparing Python dependencies','Preparing worktree','Implementing','Planning','Inspecting',
  'Waiting for integration','Preparing combined revision','Preparing test environment','Testing combined revision',
  'Independent review','Configured check passed','Awaiting approval'])
 const eventLabels=new Map(Object.entries({

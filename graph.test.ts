@@ -29,6 +29,18 @@ function fixture(){
   return {b,db,store,request,act,add,node,reject}
 }
 
+test('idle shortcuts and coordinator keep their positions locally and over Studio',()=>{
+  const {act,b}=fixture()
+  const positions={coordinator:{x:-35,y:24},chat:{x:1,y:21},agents:{x:520,y:202},create:{x:0,y:-35}}
+  for(const remote of [true,false]){
+    act('layout',{layout:{...positions,unknown:{x:10,y:15}}},remote)
+    assert.deepEqual(b.layout,positions)
+    assert.deepEqual(activeBoard(b).layout,positions)
+    act('layout',{layout:{}},remote)
+    assert.deepEqual(activeBoard(b).layout,{})
+  }
+})
+
 test('dependency and parent links can coexist, split and disconnect independently',()=>{
   const {act,add,node,reject}=fixture()
   const a=add('Scope'),z=add('Ship'),edge={source:a,target:z,relation:'depends'}

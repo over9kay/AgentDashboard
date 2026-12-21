@@ -4,6 +4,7 @@ export type Layout = Record<string,XYPosition>
 export type Relation = 'depends'|'parent'
 export type Link = {source:string,target:string,relation:Relation}
 export const hub='coordinator'
+export const shortcuts=['chat','create','agents']
 export const sizes={
   hub:{width:248,height:300},
   step:{width:258,height:124},
@@ -50,10 +51,11 @@ export function descendants(ids:string[],tasks:any[]){
 export function offset(p:XYPosition,x:number,y:number){return {x:p.x+x,y:p.y+y}}
 
 // Preserve intentional placements. Fit new cards around existing cards and the larger orb.
-export function freePosition(at:XYPosition,positions:Layout,movingHub=false){
-  const card=movingHub?sizes.hub:sizes.step
+const sizeOf=(id:string)=>id===hub?sizes.hub:shortcuts.includes(id)?sizes.action:sizes.step
+export function freePosition(at:XYPosition,positions:Layout,moving=''){
+  const card=sizeOf(moving)
   const nearby=Object.entries(positions).flatMap(([id,p])=>{
-    const box=id===hub?sizes.hub:sizes.step
+    const box=sizeOf(id)
     if(p.x+box.width+22<=at.x||at.x+card.width+22<=p.x)return []
     return [{min:p.y-card.height-24,max:p.y+box.height+24}]
   }).sort((a,b)=>a.min-b.min)
@@ -68,7 +70,7 @@ export function placeNodes(nodes:{id:string,position:XYPosition}[],saved:Layout,
   for(const node of nodes)if(saved[node.id])placed[node.id]=saved[node.id]
   for(const node of nodes){
     const id=node.id, base=automatic[id]||node.position
-    if(!placed[id])placed[id]=Object.keys(saved).length?freePosition(base,placed,id===hub):base
+    if(!placed[id])placed[id]=Object.keys(saved).length?freePosition(base,placed,id):base
   }
   return placed
 }

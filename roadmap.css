@@ -1,9 +1,27 @@
 .road{gap:14px;min-width:0;margin:6px 0 24px;overflow:hidden}
 .road-tools{flex-wrap:wrap;gap:8px}.road-tools select{max-width:min(100%,224px);font-size:13px}.road-tools input{flex:1;min-width:170px}.road-tools button,.road-next button{font-size:13px}
 .road-range{gap:1px;padding:3px;border-radius:8px;background:#0a1016}.road-range button{padding:5px 11px;background:none;border:0;color:var(--dim)}.road-range button[aria-pressed=true]{background:#1b3d39;color:var(--mint)}
-.road-scroll{max-height:430px;overflow:auto;min-width:0;background:radial-gradient(#25313d .65px,transparent 1px) #0b1117;background-size:18px 18px;border:1px solid var(--line);border-radius:11px}
-.road-graph{max-width:none;display:block;flex:none}.road-graph text{font:11px ui-monospace,Consolas,monospace}.road-graph text:not([fill]){fill:var(--dim)}.road-graph text.road-now{fill:var(--mint);letter-spacing:1px;font-weight:bold}
-.road-dot{cursor:pointer;outline:none}.road-dot:is(:hover,:focus-visible) circle:first-of-type{stroke:var(--mint);opacity:.5}.road-dot text{paint-order:stroke;stroke:#0b1117;stroke-width:3}
+.road-zoom{gap:0;padding:2px;border:1px solid var(--line);border-radius:8px;background:#0a1016}
+.road-zoom button{height:30px;min-width:32px;border:0;padding:5px 8px;background:none;color:var(--dim)}
+.road-zoom button:hover:not(:disabled){color:var(--mint)}
+.road-zoom .mono{min-width:56px;color:var(--text);font-size:12px}
+.road-zoom button:last-child{border-left:1px solid var(--line);border-radius:0 6px 6px 0}
+.road-scroll{position:relative;max-height:48dvh;overflow:auto;overflow-anchor:none;min-width:0;background:radial-gradient(#25313d .65px,transparent 1px) #0b1117;background-size:18px 18px;background-attachment:local;border:1px solid var(--line);border-radius:11px;cursor:grab;touch-action:none;user-select:none}
+.road-scroll>p{position:absolute;inset:0;display:grid;place-items:center;pointer-events:none}
+.road-canvas{width:max-content;box-sizing:content-box}
+.road-graph{max-width:none;display:block;flex:none;overflow:visible}
+.road-graph text{font:12px var(--mono);stroke:none!important;stroke-width:0;paint-order:normal;text-shadow:none!important;filter:none}
+.road-graph text:not([fill]){fill:#b5c5d4}
+.road-graph text.road-now{fill:var(--mint);letter-spacing:1px;font-weight:bold}
+.road-dot{cursor:pointer;outline:none}
+.road-dot:is(:hover,:focus-visible) circle:first-of-type{stroke:var(--mint);opacity:.5}
+.road-backplate{fill:#0b1117}
+.road-scroll.panning,.road-scroll.panning .road-dot{cursor:grabbing}
+@media (forced-colors:active){
+ .road-graph text,.road-graph text:not([fill]),.road-graph text.road-now{fill:CanvasText!important}
+ .road-backplate{fill:Canvas!important}
+ .road-graph :is(circle,line,path){stroke:CanvasText}
+}
 .road-legend span{display:inline-flex;align-items:center;gap:6px;font-size:12px;color:var(--mint);margin-right:10px}.road-legend span:nth-child(2){color:var(--gold)}.road-legend span:nth-child(3){color:var(--blue)}
 .road-next,.road-details{border-top:1px solid var(--line);padding-top:12px}.road-next{display:flex;align-items:center;flex-wrap:wrap;gap:8px;max-height:160px;overflow:auto}.road-next b{font-size:13px;margin-right:6px}.road-next button{border:1px dashed #41627a;color:#a8cdf5;white-space:normal;text-align:left}.road-details{overflow-wrap:anywhere}
 .road-files{max-height:215px;overflow:auto;padding-right:10px}.road-files>div{padding-block:6px;border-bottom:1px solid var(--line);font-size:13px}

@@ -2,6 +2,8 @@ import {randomUUID} from 'node:crypto'
 import {editTask,makeTask,requireThat as check,validateGraph,blockedBy} from './core.ts'
 import {validWorkspaceAction} from './orbit-actions.js'
 
+const mapControls=new Set(['coordinator','chat','create','agents'])
+
 // Payloads contain only active work. Archive queries page through the full
 // local records, including completed prerequisites and coordinator sessions.
 export function activeBoard(board:any){
@@ -11,7 +13,7 @@ export function activeBoard(board:any){
  b.tasks=b.tasks.filter(t=>live.has(t.id)).map(t=>({...t,
   depends:t.depends.filter(id=>!hidden.has(id)),parent:hidden.has(t.parent)?'':t.parent}))
  b.runs=b.runs.filter(r=>r.live||!hidden.has(r.task)&&!(r.role==='Coordinator'&&sessions?.length&&r.sessionId!==b.sessionId))
- b.layout=Object.fromEntries(Object.entries(b.layout||{}).filter(([id])=>id==='coordinator'||live.has(id)))
+ b.layout=Object.fromEntries(Object.entries(b.layout||{}).filter(([id])=>mapControls.has(id)||live.has(id)))
  b.pins=(b.pins||[]).filter(p=>p.kind!=='task'||live.has(p.id))
  b.archiveCount=hidden.size
  b.conversationCount=sessions?.length||0
@@ -79,7 +81,7 @@ export function graphAction(db:any,b:any,d:any,store:any,remote=false){
  }
  switch(a){
   case 'layout':{
-   b.layout=Object.fromEntries(Object.entries(d.layout).filter(([id])=>id==='coordinator'||map.has(id)))
+   b.layout=Object.fromEntries(Object.entries(d.layout).filter(([id])=>mapControls.has(id)||map.has(id)))
    store.flush();return {}
   }
   case 'connect': case 'disconnect':changeLink(d,a==='connect');break

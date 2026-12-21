@@ -1,6 +1,8 @@
 /* Mission Map additions are scoped so the inspector and other workspaces keep their controls. */
 .orbit-map:focus-visible {outline-offset:-3px}
 .orbit-map .map-coordinator {position:relative}
+.orbit-map :is(.graph-action,.hub,.step-body) {cursor:grab;user-select:none;touch-action:none}
+.orbit-map .react-flow__node.dragging :is(.graph-action,.hub,.step-body) {cursor:grabbing}
 .orbit-map .step-body .label {padding-right:29px}
 .orbit-map .map-node-menu {
   position:absolute;right:6px;top:5px;width:29px;height:29px;padding:0;

@@ -1,5 +1,6 @@
 import * as fs from 'node:fs/promises'
 import path from 'node:path'
+import {setTimeout as delay} from 'node:timers/promises'
 import {ci,projectFacts} from './verification-detect.ts'
 import * as npm from './dependencies-npm.ts'
 import {preparePython} from './dependencies-python.ts'
@@ -8,6 +9,71 @@ import {runCheck} from './git2.ts'
 export type Environment={prefix:string,cleanup:()=>Promise<void>,output:string}
 const empty:Environment={prefix:'',cleanup:async()=>{},output:''}
 type Progress=(label:string)=>void
+
+// Concurrent npm starts on Windows can leave one of the sandboxed children
+// temporarily unable to create node_modules. Only built-in installs share this
+// queue. Worktrees, builders, tests and reviewers remain independent.
+const installers=new Set<()=>void>()
+async function reserveInstaller(signal:AbortSignal,progress:Progress){
+ signal.throwIfAborted()
+ if(installers.size)progress('Waiting for npm installer')
+ signal.throwIfAborted()
+ const {promise,resolve,reject}=Promise.withResolvers<void>()
+ const release=()=>{
+  const front=installers.values().next().value
+  if(installers.delete(resolve)&&front===resolve)installers.values().next().value?.()
+ }
+ const cancel=()=>{release();reject(signal.reason)}
+ installers.add(resolve)
+ if(installers.size===1)resolve()
+ signal.addEventListener('abort',cancel,{once:true})
+ try{
+  await promise
+  signal.throwIfAborted()
+  return release
+ }finally{signal.removeEventListener('abort',cancel)}
+}
+
+function temporaryInstallError(error:any,modules:string){
+ const output=String(error.output||error.message||'')
+ if(!/^npm (?:error|ERR!) code (?:EPERM|EBUSY|EACCES)\s*$/im.test(output))return false
+ const reported=output.match(/^npm (?:error|ERR!) path (.+)$/im)?.[1]?.trim()
+ if(!reported||!path.isAbsolute(reported))return false
+ const rel=path.relative(modules,reported)
+ return !path.isAbsolute(rel)&&rel!=='..'&&!rel.startsWith('..'+path.sep)
+}
+
+async function ensureModulesPath(modules:string){
+ const dir=await fs.lstat(modules).catch(e=>{if(e.code!=='ENOENT')throw e})
+ if(dir&&(!dir.isDirectory()||dir.isSymbolicLink()))throw Error('Unsafe dependency directory.')
+ return dir
+}
+
+async function install(cwd:string,modules:string,locked:boolean,runner:typeof runCheck,signal:AbortSignal,progress:Progress){
+ const windows=process.platform==='win32'
+ const release=windows?await reserveInstaller(signal,progress):undefined
+ try{
+  let warmed=false,retries=0
+  for(;;){
+   signal.throwIfAborted()
+   await ensureModulesPath(modules)
+   progress('Installing npm dependencies')
+   signal.throwIfAborted()
+   try{return await runner(cwd,ci,signal)}
+   catch(e){
+    signal.throwIfAborted()
+    if(windows&&retries<2&&temporaryInstallError(e,modules)){
+     progress('Retrying npm after a Windows file lock')
+     await delay([600,1800][retries++],undefined,{signal})
+    }else if(!warmed&&locked&&/ENOTCACHED|only-if-cached|cache (?:miss|is empty)|EINTEGRITY/i.test(e.output||e.message)){
+     warmed=true
+     progress('Downloading missing npm packages')
+     await npm.warmNpm(cwd,signal)
+    }else throw e
+   }
+  }
+ }finally{release?.()}
+}
 
 // Called only for isolated builder, detached test and combined candidate trees.
 // A custom command keeps its original behavior. The built-in offline npm
@@ -26,8 +92,7 @@ export async function prepareDependencies(b:any,cwd:string,signal:AbortSignal,pr
  if(!b.setup&&(!signals.npm||(!dependencies&&!locked)))return empty
  if([...files].some(k=>/^node_modules(?:\/|$)/i.test(k)))throw Error('Remove tracked node_modules before automatic setup.')
  const modules=path.join(cwd,'node_modules')
- const previous=await fs.lstat(modules).catch(e=>{if(e.code!=='ENOENT')throw e})
- if(previous&&(!previous.isDirectory()||previous.isSymbolicLink()))throw Error('Unsafe dependency directory.')
+ await ensureModulesPath(modules)
  let removeLock=empty.cleanup
  try{
   if(!locked&&!b.setup){
@@ -37,22 +102,12 @@ export async function prepareDependencies(b:any,cwd:string,signal:AbortSignal,pr
    progress('Resolving public npm dependencies')
    removeLock=await npm.prepareUnlocked(cwd,signal)
   }
-  progress('Installing npm dependencies')
-  let output:string
-  try{output=await runner(cwd,ci,signal)}
-  catch(e){
-   signal.throwIfAborted()
-   if(!locked||!/ENOTCACHED|only-if-cached|cache (?:miss|is empty)|EINTEGRITY/i.test(e.output||e.message))throw e
-   progress('Downloading missing npm packages')
-   await npm.warmNpm(cwd,signal)
-   signal.throwIfAborted()
-   progress('Installing npm dependencies')
-   output=await runner(cwd,ci,signal)
-  }
+  const output=await install(cwd,modules,locked,runner,signal,progress)
+  signal.throwIfAborted()
   // Keep generated packages out of status and the builder's Git diff even
   // if the project does not ship a .gitignore. Never edit a tracked file.
-  const dir=await fs.lstat(modules).catch(e=>{if(e.code!=='ENOENT')throw e})
-  if(dir&&dir.isDirectory()&&!dir.isSymbolicLink()){
+  const dir=await ensureModulesPath(modules)
+  if(dir){
    await fs.writeFile(path.join(modules,'.gitignore'),'*\n',{flag:'wx'}).catch(e=>{if(e.code!=='EEXIST')throw e})
   }
   return {...empty,output}

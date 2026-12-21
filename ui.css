@@ -97,8 +97,7 @@ dialog::backdrop {background:#03060aaa;backdrop-filter:blur(4px)}
 .hub .label {color:var(--dim);display:flex;align-items:center;gap:8px;line-height:18px}
 .orb {width:248px;height:248px;transition:filter .25s}
 .hub:hover .orb {filter:brightness(1.3)}
-.orbit-tracks {animation:spin 56s linear infinite}
-.satellite,.traveler {filter:drop-shadow(0 0 4px #f7ffde)}
+.traveler {filter:drop-shadow(0 0 4px #f7ffde)}
 .spinning {animation:spin 2.5s linear infinite}
 @keyframes spin {to{transform:rotate(360deg)}}
 .step,.graph-action {position:relative;border:1px solid color-mix(in srgb,var(--tone) 28%,#202c38);border-radius:13px;background:linear-gradient(112deg,color-mix(in srgb,var(--tone) 7%,#101820),#10171e 70%);box-shadow:0 9px 24px #0004,inset 0 1px #ffffff08}
@@ -256,7 +255,7 @@ dialog::backdrop {background:#03060aaa;backdrop-filter:blur(4px)}
   .rail {overflow:auto}
 }
 @media (prefers-reduced-motion:reduce) {
-  .orbit-tracks,.spinning {animation:none}
+  .spinning {animation:none}
   .traveler {display:none}
   .workspace {scroll-behavior:auto}
 }
@@ -323,6 +322,13 @@ dialog::backdrop {background:#03060aaa;backdrop-filter:blur(4px)}
 .coord-settings select {height:32px;padding:4px 5px;font-size:12px}
 .coord-settings label {font-size:12px;cursor:pointer}
 .coord-settings small {display:block;margin-top:6px}
+#coordinator-options {width:min(440px,94vw)}
+#coordinator-options p {margin:0;line-height:1.55}
+#coordinator-options .coord-settings {padding:0}
+#coordinator-options .coord-settings>.row {display:grid;grid-template-columns:1fr;gap:7px}
+#coordinator-options .coord-settings select {height:40px;width:100%;margin-bottom:9px;padding-inline:12px;font-size:14px}
+#coordinator-options .coord-settings label {font-size:14px;font-weight:550}
+#coordinator-options .coord-settings small {line-height:1.55}
 @media(max-width:360px){.coord-settings {padding-inline:10px}}
 .import-button {border-color:#2c6259;color:var(--mint);background:#112a27;padding:11px}
 .import-note,.planning-notice {display:flex;align-items:flex-start;gap:8px;font-size:12px;line-height:1.55}
