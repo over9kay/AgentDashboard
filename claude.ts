@@ -4,11 +4,29 @@ import {join} from 'node:path'
 import {createInterface} from 'node:readline'
 import type {AgentRun,RuntimeOptions,RuntimeResult} from './runtime.ts'
 
+const efforts=['low','medium','high','xhigh','max']
+// Each family maps to one fixed CLI alias. A run never retries with or accepts another family.
+const families=new Map([
+ ['claude-sonnet',{alias:'sonnet',label:'Claude Sonnet'}],
+ ['claude-opus',{alias:'opus',label:'Claude Opus'}],
+ ['claude-fable',{alias:'fable',label:'Claude Fable'}]
+])
 export function claudeModels(){
- return [
-  {name:'claude-sonnet',levels:['low','medium','high','xhigh','max']},
-  {name:'claude-opus',levels:['low','medium','high','xhigh','max']}
- ]
+ return [...families.keys()].map(name=>({name,levels:[...efforts]}))
+}
+// Accept only the exact family followed by numeric version segments, such as claude-fable-5-2
+// or a dated snapshot. Bare aliases, other families and look-alike prefixes or suffixes fail.
+const reportedModel=(family:string,id:unknown)=>families.has(family)&&typeof id==='string'&&id.length<=128&&
+ new RegExp('^'+family+'-[0-9]+(?:-[0-9]+)*$').test(id)
+const accessDenied=/permission_error|authentication_(?:error|failed)|billing_error|forbidden|access denied|\b40[13]\b|invalid api key|\/login\b|(?:do|does|did) not have access|don'?t have access|not (?:available|included) (?:on|in|with) your/i
+const unavailableModel=/not_found_error|\b404\b|issue with the selected model|(?:invalid|unknown|unsupported) model|model[^.\n]{0,80}\b(?:not found|does not exist|not exist|unavailable|not available|not supported)/i
+// Classify CLI diagnostics without ever repeating them, because they can echo private prompt or account details.
+function explain(label:string,text:string){
+ if(accessDenied.test(text))return 'Claude Code was denied access to '+label+'. Confirm your Claude plan or organization allows '+
+  label+', sign in again with the native Claude Code CLI, then retry. ORBIT never falls back to another model.'
+ if(unavailableModel.test(text))return label+' is unavailable to this Claude Code installation or account. Update the native '+
+  'Claude Code CLI, confirm model access or choose another model in ORBIT. ORBIT never falls back to another model.'
+ return ''
 }
 
 type Launch=(cwd:string,args:string[])=>ChildProcessWithoutNullStreams
@@ -63,8 +81,8 @@ export function runClaude(opts:RuntimeOptions,launch:Launch=launchCli):AgentRun{
   })
  }
  async function run():Promise<RuntimeResult>{
-  const model=claudeModels().find(m=>m.name===opts.model)
-  if(!model?.levels.includes(opts.effort))throw Error('Unsupported Claude model or effort')
+  const model=claudeModels().find(m=>m.name===opts.model),family=families.get(opts.model)
+  if(!model||!family||!model.levels.includes(opts.effort))throw Error('Unsupported Claude model or effort')
   const tools=['Read','Glob','Grep']
   if(opts.write===true&&!opts.coordinator)tools.push('Edit','Write')
   const mode=tools.includes('Edit')?'acceptEdits':'dontAsk'
@@ -78,10 +96,17 @@ export function runClaude(opts:RuntimeOptions,launch:Launch=launchCli):AgentRun{
   const args=['--print','--verbose','--output-format','stream-json','--input-format','text',
    '--restricted','--safe-mode','--strict-mcp-config','--disable-slash-commands','--no-session-persistence',
    '--permission-prompts','none','--permission-mode',mode,'--tools',tools.join(','),
-   '--model',model.name.slice('claude-'.length),'--effort',opts.effort]
-  let initialized=false,answer:RuntimeResult|undefined,problem=''
+   '--model',family.alias,'--effort',opts.effort]
+  let initialized=false,answer:RuntimeResult|undefined,problem='',diagnostics='',synthetic=false
   const rejectRun=(reason:string)=>{
    if(!problem){problem=reason;current?.kill()}
+  }
+  const restricted='Claude Code did not confirm the requested tool and permission restrictions'
+  const mismatch='Claude Code reported a model outside the requested '+family.label+' family. ORBIT never falls back to another model.'
+  // Optional identifiers are validated whenever the CLI reports them.
+  const matches=(id:unknown)=>id===undefined||reportedModel(model.name,id)
+  const note=(value:unknown)=>{
+   if(typeof value==='string'&&diagnostics.length<8192)diagnostics+='\n'+value.slice(0,4096)
   }
   opts.onEvent({type:'backend',text:'claude'})
   if(stopped)throw Error(cancelled)
@@ -90,24 +115,51 @@ export function runClaude(opts:RuntimeOptions,launch:Launch=launchCli):AgentRun{
     const packet=JSON.parse(line)
     if(problem)return
     if(packet.type==='system'&&packet.subtype==='init'){
-     if(initialized||packet.permissionMode!==mode||!Array.isArray(packet.tools)||
-      !new RegExp('^'+model.name+'-[0-9]+(?:-[0-9]+)*$').test(packet.model)||
+     if(initialized)return rejectRun(restricted)
+     // The initialized model is mandatory and must belong to the requested family.
+     if(!reportedModel(model.name,packet.model))return rejectRun(mismatch)
+     if(packet.permissionMode!==mode||!Array.isArray(packet.tools)||
       packet.tools.some((name:string)=>!tools.includes(name))||!empty(packet.mcp_servers)||
       !empty(packet.skills)||!empty(packet.slash_commands)||!Array.isArray(packet.plugins)||
       packet.plugins.some(p=>!builtins.has(p.name)||p.source!==p.name+'@builtin')){
-      return rejectRun('Claude Code did not confirm the requested tool and permission restrictions')
+      return rejectRun(restricted)
      }
      initialized=true
     }else if(packet.type==='assistant'){
      if(!initialized)return rejectRun('Claude Code did not confirm restricted initialization')
+     // Claude Code marks locally generated error notices as <synthetic>. They may explain
+     // access failures but can never carry tool calls or count as model output.
+     const local=packet.message.model==='<synthetic>'
+     if(!(local||matches(packet.message.model))||!matches(packet.model))return rejectRun(mismatch)
+     if(local){
+      synthetic=true
+      note(packet.error)
+     }
      for(const part of packet.message.content){
+      if(local){
+       if(part.type==='tool_use')return rejectRun(mismatch)
+       if(part.type==='text')note(part.text)
+       continue
+      }
       if(part.type!=='tool_use')continue
       if(!tools.includes(part.name))return rejectRun('Claude Code requested a disabled tool')
       opts.onEvent({type:'info',text:'Claude Code · '+part.name})
      }
     }else if(packet.type==='result'){
+     const used=packet.modelUsage
+     if(!matches(packet.model)||used!==undefined&&(!used||typeof used!=='object'||Array.isArray(used)||
+      Object.keys(used).some(id=>!reportedModel(model.name,id)))){
+      return rejectRun(mismatch)
+     }
      if(packet.permission_denials?.length)return rejectRun('Claude Code was denied a required permission. Review the assignment locally.')
-     if(packet.is_error||packet.subtype!=='success')return rejectRun('Claude Code reported a failed turn. Check sign-in, plan limits and permissions.')
+     if(packet.is_error||packet.subtype!=='success'){
+      note(packet.result)
+      if(Array.isArray(packet.errors))packet.errors.forEach(note)
+      return rejectRun(explain(family.label,diagnostics)||'Claude Code reported a failed turn. Check sign-in, plan limits and permissions.')
+     }
+     // Never return a local access or availability notice as the model's answer.
+     const notice=synthetic?explain(family.label,diagnostics):''
+     if(notice)return rejectRun(notice)
      if(!initialized||answer||typeof packet.result!=='string'||!packet.result.trim())return rejectRun('Invalid or unconfirmed Claude Code result')
      const usage=packet.usage||{}
      const tokens=['input_tokens','output_tokens','cache_creation_input_tokens','cache_read_input_tokens']
@@ -115,7 +167,13 @@ export function runClaude(opts:RuntimeOptions,launch:Launch=launchCli):AgentRun{
      answer={text:packet.result,backend:'claude',tokens}
     }
    })
-  }catch(error){throw problem&&!stopped?Error(problem):error}
+  }catch(error){
+   if(stopped)throw error
+   if(problem)throw Error(problem)
+   // A local notice followed by an unsuccessful exit still gets an actionable explanation.
+   const notice=explain(family.label,diagnostics)
+   throw notice?Error(notice):error
+  }
   if(stopped)throw Error(cancelled)
   if(!answer)throw Error('Claude Code closed without a final result')
   opts.onEvent({type:'usage',text:'Claude Code usage',data:{tokens:answer.tokens}})
