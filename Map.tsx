@@ -18,7 +18,7 @@ import {
   ShieldCheck, SlidersHorizontal, SquareCheck, StickyNote, Trash2, Undo2, Unlink, UserRound, X,
   type LucideIcon,
 } from 'lucide-react'
-import { useOrbit } from './client'
+import { useOrbit, modelName, effortName } from './client'
 import { MapMenu, menuPoint, type Choice, type MenuPoint } from './MapMenu'
 import {
   descendants, descriptive, executable, freePosition, hub, linkProblem, offset, placeNodes, shortcuts, sizes,
@@ -309,7 +309,7 @@ type Menu = {
 }
 
 function Canvas({onChat,onNew,onDeploy,onSettings,onAction}:Controller) {
-  const {b,db,selected,select,notify,send,mission}=useOrbit()
+  const {b,team,selected,select,notify,send,mission}=useOrbit()
   const {gridGap,reducedMotion}=useAppearanceSettings()
   const saved=mission.current
   const [filter,setFilter]=useState(saved.filter||'All')
@@ -368,7 +368,7 @@ function Canvas({onChat,onNew,onDeploy,onSettings,onAction}:Controller) {
       b.canRun===false?{id:'chat',title:'Test settings',description:'Set up verified merges',tone:'var(--mint)',open:onChat}:
       {id:'chat',title:'Plan with coordinator',description:'Describe a goal and get a plan',tone:'var(--mint)',open:onChat},
       {id:'create',title:'Create a task',description:'Define your own step',tone:'var(--blue)',open:()=>onNew()},
-      {id:'agents',title:b.canRun===false?'View agents':'Configure agents',description:db.profiles.length+' profiles available',tone:'var(--gold)',open:onSettings},
+      {id:'agents',title:b.canRun===false?'View agents':'Configure agents',description:team.name+' · '+team.profiles.length+' profiles',tone:'var(--gold)',open:onSettings},
     ]
     choices.forEach(({id,...data},i)=>{
       const item={id,type:'action',position:{x:400,y:-29+i*116},draggable:true,selectable:false,data}
@@ -780,8 +780,11 @@ function Canvas({onChat,onNew,onDeploy,onSettings,onAction}:Controller) {
   </div>
 }
 
+const routeLabel=(model:string,effort:string)=>model?modelName(model)+' · '+effortName(model,effort):'Not set'
+
 export default function MissionMap(props:Controller){
-  const {selected,db,b}=useOrbit()
+  const {selected,team,b}=useOrbit()
+  const workers=team.profiles.filter((p:any)=>p.role!=='Coordinator')
   const shelf=useRef<HTMLDivElement>(null)
   const [offset,setOffset]=useState(0)
   function scrollProfiles(){
@@ -795,15 +798,15 @@ export default function MissionMap(props:Controller){
     const observer=new ResizeObserver(scrollProfiles)
     observer.observe(el)
     return ()=>observer.disconnect()
-  },[db.profiles.length])
+  },[workers.length])
   return <>
     <ReactFlowProvider key={b.name}><Canvas {...props}/></ReactFlowProvider>
-    <div className="profile-strip row">
-      <span className="row label" title="Drag an agent onto a task to assign"><UserRound/>Agents</span>
+    <div className="profile-strip row" role="group" aria-label={'Agents in the '+team.name+' team'}>
+      <span className="row label" title={'Drag an agent onto a task to assign. Team · '+team.name}><UserRound/>Agents</span>
       <div className="row profile-list" ref={shelf} onScroll={scrollProfiles}>
-        {db.profiles.filter((p:any)=>p.role!=='Coordinator').map((profile:any)=><button key={profile.name} draggable
+        {workers.map((profile:any)=><button key={profile.name} draggable
           className="row"
-          title={profile.role+' · Drag onto a task to assign'}
+          title={profile.role+' · '+(profile.model?routeLabel(profile.model,profile.effort)+' override':routeLabel(team.model,team.effort)+(team.coordinator.mixed?' team default or Mixed':' team default'))+' · Drag onto a task to assign'}
           onDragStart={e=>{
             e.dataTransfer.effectAllowed='copy'
             e.dataTransfer.setData(profileType,profile.name)

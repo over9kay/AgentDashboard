@@ -1,56 +1,121 @@
-import {useEffect,useState} from 'react'
-import {Bot,Plus,FolderGit2,ShieldCheck,ArrowUpRight,Save} from 'lucide-react'
-import {Heading,useOrbit,modelName,effortName,confirmWorker,AddProjectButton} from './client'
+import {useEffect,useId,useState,type FormEvent} from 'react'
+import {Bot,Plus,FolderGit2,ShieldCheck,ArrowUpRight,Save,Layers,SlidersHorizontal} from 'lucide-react'
+import {Heading,useOrbit,modelName,effortName,confirmWorker,claude,AddProjectButton} from './client'
 import {GitHub} from './GitHub.tsx'
+import TeamPresets from './TeamPresets'
+export {TeamPresets}
 
 function field(label:string,name:string,value:any,min=0,max=1440){
  return <label>{label}<input type="number" required name={name} defaultValue={value} min={min} max={max}/></label>
 }
-function profileLabel(db:any,p:any){
- const choice=p.role==='Coordinator'?db.coordinator:p
- const model=choice?.model||db.model
- return modelName(model)+' / '+effortName(model,choice?.effort||db.effort)
+const route=(model:string,effort:string)=>model?modelName(model)+' · '+effortName(model,effort):'Not set'
+// Where a profile's model comes from in the selected project's effective team.
+function profileLabel(team:any,p:any){
+ if(p.role==='Coordinator')return route(team.coordinator.model,team.coordinator.effort)+' · coordinator'
+ if(p.model)return route(p.model,p.effort)+' · override'
+ return route(team.model,team.effort)+(team.coordinator.mixed?' · team default or Mixed':' · team default')
 }
-export function Profiles(){
- const {db,b,send,notify}=useOrbit()
- const [selected,choose]=useState('Developer')
- const p=db.profiles.find(a=>a.name===selected)||{name:'',model:'',role:'Builder'}
- const [model,override]=useState(p.model||'')
+function openCoordinator(){
+ window.dispatchEvent(new CustomEvent('orbit-action',{detail:{action:'coordinatorSettings'}}))
+}
+const blank={name:'',role:'Builder',prompt:'',model:'',effort:'',scope:'',minutes:0,enforce:false}
+
+// The selected project's working team at a glance. Remote dashboards hold only sanitized routing.
+export function TeamSummary(){
+ const {b,team,setView}=useOrbit()
+ const headingId=useId()
+ const workers=team.profiles.filter((p:any)=>p.role!=='Coordinator')
+ const reviewers=workers.filter((p:any)=>p.role==='Reviewer')
+ const overrides=workers.filter((p:any)=>p.model)
+ const status=team.remote?'':!team.linked?'Unsaved':team.modified?'Modified':'Saved'
+ const anthropic=claude(team.model)||claude(team.coordinator.model)||team.coordinator.mixed||workers.some((p:any)=>claude(p.model))
+ const facts:[string,string][]=[
+  ['Coordinator',route(team.coordinator.model,team.coordinator.effort)],
+  ['Worker default',route(team.model,team.effort)],
+  ['Mixed routing',team.coordinator.mixed?'On · the coordinator can choose worker models, including Claude':'Off'],
+  ['Reviewers',reviewers.map((p:any)=>p.name+' · '+(p.model?route(p.model,p.effort):'team default')).join(', ')||'None'],
+  ['Overrides',overrides.map((p:any)=>p.name+' · '+route(p.model,p.effort)).join(', ')||'None'],
+ ]
+ return <section className="panel stack team-summary" aria-labelledby={headingId}>
+  <div className="row spread team-summary-head">
+   <h2 id={headingId} className="row"><Layers/>Effective team</h2>
+   {status&&<span className="team-state" data-state={status.toLowerCase()}>{status}</span>}
+  </div>
+  <b className="team-summary-name">{team.name} · {b.name}</b>
+  <dl className="team-facts">{facts.map(([term,value])=><div key={term}><dt>{term}</dt><dd>{value}</dd></div>)}</dl>
+  {anthropic&&<small className="gold">Claude routes in this team send prompts and project data to Anthropic.</small>}
+  <button type="button" onClick={()=>setView('agents')}>{team.remote?'View team':'Manage team and presets'} <ArrowUpRight/></button>
+ </section>
+}
+
+function ProfileForm({profile:p,saved}:{profile:any,saved:(name:string)=>void}){
+ const {db,b,team,send,notify,online}=useOrbit()
+ const [model,override]=useState<string>(p.model||'')
+ const [busy,setBusy]=useState(false)
+ const [error,setError]=useState('')
  const coordinator=p.role==='Coordinator'
- const models=(db.models||[]).filter(m=>m.levels?.length)
- const levels=models.find(m=>m.name===model)?.levels||[]
- const switchTo=(name:string)=>{choose(name);override(db.profiles.find(p=>p.name===name)?.model||'')}
- async function save(e:any){
+ const models=(db.models||[]).filter((m:any)=>m.levels?.length)
+ const levels:string[]=models.find((m:any)=>m.name===model)?.levels||[]
+ const project=b.name
+ async function save(e:FormEvent<HTMLFormElement>){
   e.preventDefault()
-  const data=Object.fromEntries(new FormData(e.target))
-  if(!coordinator&&model&&!levels.includes(data.effort))return notify('Choose a supported model and effort.')
+  if(busy)return
+  const data:any=Object.fromEntries(new FormData(e.currentTarget))
+  if(!coordinator&&model&&!levels.includes(data.effort))return setError('Choose a supported model and effort.')
+  const name=p.name||String(data.name||'').trim()
   const choice=coordinator?{}:{model,effort:model?data.effort:''}
-  if(await send('profile',{...data,name:p.name||data.name,minutes:Number(data.minutes),enforce:!!data.enforce,...choice})){
-   notify('Profile saved');choose(p.name||data.name)
-  }
+  setBusy(true);setError('')
+  const result=await send('profile',{...data,name,minutes:Number(data.minutes),enforce:!!data.enforce,...choice})
+  setBusy(false)
+  if(!result){setError('Could not save '+(name||'the profile')+' to '+project+'. Check the notification, then try again.');return}
+  notify(name+' saved to the working team of '+project)
+  saved(name)
  }
- return <><Heading caption="Profiles apply across projects. Drag a worker from the mission map onto a task to deploy it.">Agent profiles</Heading>
+ return <form className="panel stack" onSubmit={save} aria-busy={busy}>
+  <h2>{p.name||'New profile'}</h2>
+  <small>Working team · {team.name}{team.modified?' (modified)':''} · {project}</small>
+  {!p.name&&<><label>Name<input name="name" required maxLength={60}/></label><label>Role<select name="role"><option>Builder</option><option>Reviewer</option><option>Researcher</option></select></label></>}
+  <p>{p.role==='Builder'?'Workspace writes within an isolated Git worktree.':'Read-only access. Reviewers inspect the assigned worktree.'}</p>
+  {coordinator?<div className="stack">
+   <p>{profileLabel(team,p)}{team.coordinator.mixed?' · Mixed routing on':''}</p>
+   <button type="button" onClick={openCoordinator}><SlidersHorizontal/>Change coordinator model, effort and Mixed</button>
+  </div>:
+  <div className="pair"><label>Model<select value={model} onChange={e=>{
+   if(confirmWorker(model||team.model,e.target.value||team.model,project))override(e.target.value)
+  }}><option value="">Team default · {route(team.model,team.effort)}{team.coordinator.mixed?' or Mixed':''}</option>
+   {model&&!levels.length&&<option value={model} disabled>{modelName(model)} · unavailable</option>}
+   {models.map((m:any)=><option key={m.name} value={m.name}>{modelName(m.name)}</option>)}</select></label>
+   <label>Effort<select key={model} name="effort" disabled={!model||!levels.length} defaultValue={levels.includes(p.effort)?p.effort:levels[0]}>
+    {model?levels.map(l=><option key={l} value={l}>{effortName(model,l)}</option>):<option>{effortName(team.model,team.effort)}</option>}
+   </select></label></div>}
+  {!coordinator&&!model&&team.coordinator.mixed&&<small>Mixed routing is on. The coordinator may choose another model, including Claude, for new tasks assigned to this profile. Pin a model to override it.</small>}
+  {!coordinator&&claude(model)&&<small className="gold">{modelName(model)} runs through Claude Code. Prompts and project data go to Anthropic.</small>}
+  <label>Instructions<textarea name="prompt" defaultValue={p.prompt} rows={6} required maxLength={10000}/></label>
+  <label>Default file scope<input name="scope" defaultValue={p.scope} placeholder="src/ui, tests/ui"/></label>
+  <small>Relative file or folder paths for scheduling. This does not restrict filesystem access.</small>
+  {(!p.name||p.role==='Builder')&&<label className="row"><input type="checkbox" name="enforce" defaultChecked={p.enforce}/>Block merges outside the profile scope</label>}
+  {field('Runtime in minutes · 0 inherits project','minutes',p.minutes||0)}
+  {error&&<small className="red" role="alert">{error}</small>}
+  <button className="primary" disabled={busy||!online}><Save/>{busy?'Saving…':'Save to working team'}</button>
+ </form>
+}
+
+export function Profiles(){
+ const {b,team}=useOrbit()
+ const [selected,choose]=useState('Developer')
+ const list:any[]=team.profiles
+ // A profile removed by applying or resetting a preset falls back to the required Developer profile.
+ const current=selected===''?null:list.find(a=>a.name===selected)||list.find(a=>a.name==='Developer')||list.find(a=>a.role!=='Coordinator')||null
+ const shown=current?current.name:''
+ const p=current||blank
+ // Drafts reinitialize when the project, the active preset or this profile's saved values change.
+ const version=JSON.stringify([b.name,team.id,p.name,p.role,p.model,p.effort,p.prompt,p.scope,p.minutes,p.enforce])
+ return <><Heading caption={'Profiles belong to the working team of '+b.name+'. Other projects keep their own teams. Drag a worker from the mission map onto a task to deploy it.'}>Agent profiles</Heading>
+ <TeamPresets/>
  <div className="settings-grid">
-  <div className="stack">{db.profiles.map(a=><button className="role-line" aria-pressed={a.name===selected} key={a.name} onClick={()=>switchTo(a.name)}><Bot/><span>{a.name}<small>{a.role} · {profileLabel(db,a)}</small></span><i>{b.runs.filter(r=>r.live&&r.profile===a.name).length||''}</i></button>)}
-   <button onClick={()=>switchTo('')}><Plus/>New profile</button></div>
-  <form className="panel stack" key={selected} onSubmit={save}>
-   <h2>{p.name||'New profile'}</h2>
-   {!p.name&&<><label>Name<input name="name" required maxLength={60}/></label><label>Role<select name="role"><option>Builder</option><option>Reviewer</option><option>Researcher</option></select></label></>}
-   <p>{p.role==='Builder'?'Workspace writes within an isolated Git worktree.':'Read-only access. Reviewers inspect the assigned worktree.'}</p>
-   {coordinator?<p>{profileLabel(db,p)} · Change the model and effort in the Coordinator pane on the mission map.</p>:
-   <div className="pair"><label>Model<select value={model} onChange={e=>{
-    if(confirmWorker(model||db.model,e.target.value||db.model))override(e.target.value)
-   }}><option value="">Use header defaults</option>{models.map(m=><option key={m.name} value={m.name}>{modelName(m.name)}</option>)}</select></label>
-    <label>Effort<select key={model} name="effort" disabled={!model} defaultValue={levels.includes(p.effort)?p.effort:levels[0]}>
-     {model?levels.map(l=><option key={l} value={l}>{effortName(model,l)}</option>):<option>{effortName(db.model,db.effort)}</option>}
-    </select></label></div>}
-   <label>Instructions<textarea name="prompt" defaultValue={p.prompt} rows={6} required maxLength={10000}/></label>
-   <label>Default file scope<input name="scope" defaultValue={p.scope} placeholder="src/ui, tests/ui"/></label>
-   <small>Relative file or folder paths for scheduling. This does not restrict filesystem access.</small>
-   {(!p.name||p.role==='Builder')&&<label className="row"><input type="checkbox" name="enforce" defaultChecked={p.enforce}/>Block merges outside the profile scope</label>}
-   {field('Runtime in minutes · 0 inherits project','minutes',p.minutes||0)}
-   <button className="primary"><Save/>Save profile</button>
-  </form>
+  <div className="stack" role="group" aria-label={'Profiles in the working team of '+b.name}>{list.map(a=><button className="role-line" aria-pressed={a.name===shown} key={a.name} onClick={()=>choose(a.name)}><Bot/><span>{a.name}<small>{a.role} · {profileLabel(team,a)}</small></span><i>{b.runs.filter(r=>r.live&&r.profile===a.name).length||''}</i></button>)}
+   <button aria-pressed={shown===''} onClick={()=>choose('')}><Plus/>New profile</button></div>
+  <ProfileForm key={version} profile={p} saved={choose}/>
  </div></>
 }
 function LocalSync(){
@@ -189,7 +254,9 @@ export function Publishing(){
 export function Settings(){
  const {db,b,send,notify}=useOrbit()
  const [mode,choose]=useState(b.mode)
- useEffect(()=>choose(b.mode),[b.mode])
+ useEffect(()=>choose(b.mode),[b.mode,b.name])
+ // Uncontrolled fields reinitialize when this project's saved execution settings change.
+ const version=JSON.stringify([b.name,b.mode,b.slots,db.slots,b.minutes,b.stall,b.retries,b.budget,b.autoRepair,db.backend,b.setup,b.check])
  async function save(e:any){
   e.preventDefault()
   const d:any=Object.fromEntries(new FormData(e.target))
@@ -203,7 +270,7 @@ export function Settings(){
  <Publishing key={b.name}/>
  {b.localSync&&<LocalSync key={b.name}/>}
  <div className="settings-grid flip">
- <form className="panel stack" id="execution" onSubmit={save}>
+ <form className="panel stack" id="execution" key={version} onSubmit={save}>
   <h2><ShieldCheck/> Integration policy</h2>
   <label>Merge mode<select name="mode" value={mode} onChange={e=>choose(e.target.value)}>
    <option value="manual">Manual approval</option><option value="verified">Verified automatic</option><option value="direct">Direct automatic</option></select></label>
@@ -226,6 +293,7 @@ export function Settings(){
  <div className="stack">
   <div className="panel stack"><h2><FolderGit2/> {b.name}</h2><code>{b.root}</code>
   </div>
+  <TeamSummary/>
   <AddProjectButton/>
   <GitHub/>
   <div className="panel stack"><h2>Coordinator session</h2><p>Starting fresh saves this conversation to History and keeps your tasks and run reports.</p>

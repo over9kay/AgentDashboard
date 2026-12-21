@@ -88,6 +88,23 @@ dialog::backdrop {background:#03060aaa;backdrop-filter:blur(4px)}
 .map-bar h1 {margin-right:6px}
 .map-bar button {font-size:12px;padding:7px 10px}
 #stats {font-size:12px}
+.map-bar .team-chip {gap:6px;max-width:min(300px,34vw);padding:5px 9px;color:var(--text);
+  border-color:color-mix(in srgb,var(--mint) 40%,var(--line));background:color-mix(in srgb,var(--mint) 9%,var(--panel))}
+.map-bar .team-chip:not(:disabled):hover {background:color-mix(in srgb,var(--mint) 16%,var(--panel));border-color:var(--mint)}
+.team-chip>svg {color:var(--mint)}
+.team-chip b {font-weight:650;min-width:0}
+.team-chip-label {font:600 10px/1.2 var(--mono);letter-spacing:.08em;text-transform:uppercase;color:var(--mint)}
+.team-chip-state,.team-state {flex:none;font:600 10px/1.2 var(--mono);letter-spacing:.04em;text-transform:uppercase;padding:2px 6px;border-radius:999px;
+  border:1px solid color-mix(in srgb,var(--gold) 45%,var(--line));color:var(--gold);background:color-mix(in srgb,var(--gold) 10%,var(--panel))}
+.team-chip-state[data-state=mixed] {border-color:color-mix(in srgb,var(--blue) 45%,var(--line));color:var(--blue);background:color-mix(in srgb,var(--blue) 10%,var(--panel))}
+.team-state[data-state=saved] {border-color:color-mix(in srgb,var(--mint) 45%,var(--line));color:var(--mint);background:color-mix(in srgb,var(--mint) 10%,var(--panel))}
+.team-summary-head {flex-wrap:wrap}
+.team-summary-name {overflow-wrap:anywhere}
+.team-facts {display:grid;gap:8px;margin:0}
+.team-facts div {display:grid;grid-template-columns:minmax(96px,32%) minmax(0,1fr);gap:10px}
+.team-facts dt {font-size:12px;color:var(--dim)}
+.team-facts dd {margin:0;font-size:13px;color:#c6d3dd;overflow-wrap:anywhere}
+.team-summary>button {align-self:flex-start}
 .run-parallel {background:#193631;color:var(--mint);border-color:#2a5d50}
 .run-parallel:not(:disabled):hover {background:#245348;border-color:var(--mint)}
 
@@ -246,6 +263,7 @@ dialog::backdrop {background:#03060aaa;backdrop-filter:blur(4px)}
   .map-bar button {font-size:12px}
   .map-bar .space {display:none}
   .map-bar .mobile-only {margin-left:auto}
+  .map-bar .team-chip {flex:1 1 100%;max-width:100%;justify-content:flex-start;min-height:36px}
   .profile-strip {padding:0 10px;gap:10px}
   .feed {display:flex;flex-direction:column;height:242px}
   .feed section {flex:1}
@@ -258,6 +276,12 @@ dialog::backdrop {background:#03060aaa;backdrop-filter:blur(4px)}
 }
 @media (max-height:560px) and (min-width:771px) {
   .rail {overflow:auto}
+}
+@media (max-width:420px) {
+  .team-facts div {grid-template-columns:1fr;gap:2px}
+}
+@media (forced-colors:active) {
+  .map-bar .team-chip,.team-chip-state,.team-state {border:1px solid CanvasText;forced-color-adjust:auto}
 }
 @media (prefers-reduced-motion:reduce) {
   .spinning {animation:none}

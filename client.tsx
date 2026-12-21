@@ -6,7 +6,7 @@ import './extras.css'
 import Tutorial from './Tutorial'
 import Appearance from './Appearance'
 import ActiveRuns from './ActiveRuns'
-import {Profiles,Settings,Verification,Publishing} from './Settings'
+import {Profiles,Settings,Verification,Publishing,TeamPresets,TeamSummary} from './Settings'
 import {studio,hosted,watchStudio,studioAction,toggleStudio} from './studio'
 import {monitorRequest,tellStudio} from './desktop'
 // Third-party storage can be disabled when the local app runs in Studio.
@@ -18,6 +18,48 @@ import CloudHealth from './CloudHealth'
 
 const Orbit=createContext<any>(null)
 export const useOrbit=()=>useContext(Orbit)
+
+// The effective team of the selected project. This PC reads the project's working copy and the
+// preset library. Remote dashboards only carry the selected project's sanitized label and routing.
+export type EffectiveTeam={id:string,name:string,builtin:boolean,model:string,effort:string,
+ coordinator:{model:string,effort:string,mixed:boolean},profiles:any[],linked:boolean,modified:boolean,remote:boolean}
+const str=(value:any)=>typeof value==='string'?value:''
+const scopeKey=(scope:any)=>Array.from(new Set(str(scope).split(/[,;\r\n]+/).map(s=>s.trim().replace(/\\/g,'/').replace(/^(?:\.\/)+/,'').replace(/\/+$/,'').toLowerCase()).filter(Boolean))).sort().join('\n')
+// Mirrors the preset comparison in Agent profiles: labels and the coordinator profile's mirrored routing are ignored.
+function teamSignature(t:any){
+ const c=t?.coordinator||{}
+ const profiles=(Array.isArray(t?.profiles)?t.profiles:[]).filter(p=>p&&typeof p==='object').map(p=>{
+  const lead=p.role==='Coordinator',model=lead?'':str(p.model)
+  return [str(p.name).trim().toLowerCase(),str(p.role),str(p.prompt).trim(),model,model?str(p.effort):'',scopeKey(p.scope),Number(p.minutes)||0,p.enforce===true]
+ }).sort((a,b)=>String(a[0]).localeCompare(String(b[0])))
+ return JSON.stringify([str(t?.model),str(t?.effort),str(c.model),str(c.effort),c.mixed===true,profiles])
+}
+export function effectiveTeam(db:any,b:any):EffectiveTeam|null{
+ if(!db||!b)return null
+ if(studio){
+  const c=db.coordinator||{}
+  return {id:'',name:str(db.team).trim()||'Custom team',builtin:false,model:str(db.model),effort:str(db.effort),
+   coordinator:{model:str(c.model)||str(db.model),effort:str(c.effort)||str(db.effort),mixed:c.mixed===true},
+   profiles:Array.isArray(db.profiles)?db.profiles.filter(p=>p&&typeof p==='object'):[],linked:false,modified:false,remote:true}
+ }
+ const working=b.team&&typeof b.team==='object'&&Array.isArray(b.team.profiles)&&b.team.coordinator&&typeof b.team.coordinator==='object'?b.team:null
+ // Older engines without per-project teams still expose the global team.
+ const source=working||{model:db.model,effort:db.effort,coordinator:db.coordinator||{model:db.model,effort:db.effort,mixed:false},profiles:db.profiles}
+ const c=source.coordinator||{}
+ const id=working?str(working.id):''
+ const preset=id&&Array.isArray(db.presets)?db.presets.find(p=>p?.id===id):null
+ return {id,name:str(preset?.name).trim()||str(working?.name).trim()||(working?'Custom team':'Global settings'),
+  builtin:preset?.builtin===true||id==='default',model:str(source.model),effort:str(source.effort),
+  coordinator:{model:str(c.model)||str(source.model),effort:str(c.effort)||str(source.effort),mixed:c.mixed===true},
+  profiles:Array.isArray(source.profiles)?source.profiles.filter(p=>p&&typeof p==='object'):[],
+  linked:!!preset,modified:!!working&&(!preset||teamSignature(preset)!==teamSignature(working)),remote:false}
+}
+// Remote dashboards label only the selected project. Expose that label where the presets view reads it.
+function labelRemote(value:any){
+ if(!value||!Array.isArray(value.boards))return value
+ const label=str(value.team).trim()
+ return {...value,boards:value.boards.map(board=>board?.name===value.board?{...board,preset:label}:board)}
+}
 const HistoryView=lazy(()=>import('./History'))
 const FilesView=lazy(()=>import('./Files'))
 const Roadmap=lazy(()=>import('./ProjectRoadmap'))
@@ -84,7 +126,7 @@ export function Provider({children}){
  },[online])
  useEffect(()=>{
   if(!studio)return
-  const channel=watchStudio(project,update,connect,notice)
+  const channel=watchStudio(project,value=>update(labelRemote(value)),connect,notice)
   relay.current=channel
   return ()=>channel.close()
  },[project])
@@ -113,6 +155,7 @@ export function Provider({children}){
   return ()=>{closed=true;clearTimeout(reconnect);source.close();socket.current?.close()}
  },[])
  const b=db?.boards.find(b=>b.name===(studio?db.board:project))||db?.boards[0]
+ const team=React.useMemo(()=>effectiveTeam(db,b),[db,b])
  async function send(op:string,data:any={}):Promise<any>{
   try{
    if(op==='switch'){
@@ -121,7 +164,12 @@ export function Provider({children}){
     setHistoryTarget({tab:'tasks'});setFileFocus('');setProject(data.name);select(null);openRun('');setView('map')
     return {}
    }
+   // Every request names the project it was prepared for, so a write never lands on another project.
    const request={...data,board:b.name,op}
+   if(op==='preset'){
+    if(studio)throw Error('Team presets are managed in ORBIT on This PC.')
+    if(!['apply','reset','save','rename','delete','import'].includes(data.action))throw Error('Unsupported team preset action.')
+   }
    if(studio){
     if(op==='history')return {events:data.before?[]:b.events}
     if(!online)throw Error('Waiting for ORBIT to reconnect.')
@@ -141,7 +189,8 @@ export function Provider({children}){
    if(!res.ok)throw Error(answer.error||'Request failed')
    return answer
   }catch(e){
-   if(['importGitHub','project','connectGitHub'].includes(op))return {error:e.message}
+   // These callers show the reason next to the control that failed.
+   if(['importGitHub','project','connectGitHub','preset'].includes(op))return {error:e.message}
    notify(e.message)
    return null
   }
@@ -177,8 +226,8 @@ export function Provider({children}){
    <button onClick={()=>relay.current?.refresh()}>Reconnect</button>
    <CloudHealth standalone/>
  </div>
- if(!b)return <div style={{margin:60,color:'#9fe9d9'}}>Connecting to ORBIT…</div>
- return <Orbit.Provider value={{db,b,send,view,setView,selected,select,online,notify,openRun,pending,importOpen,setImportOpen,historyTarget,setHistoryTarget,showHistory,fileFocus,setFileFocus,showFile,inspectRun,mission}}>
+ if(!b||!team)return <div style={{margin:60,color:'#9fe9d9'}}>Connecting to ORBIT…</div>
+ return <Orbit.Provider value={{db,b,team,send,view,setView,selected,select,online,notify,openRun,pending,importOpen,setImportOpen,historyTarget,setHistoryTarget,showHistory,fileFocus,setFileFocus,showFile,inspectRun,mission}}>
   {children}
   {run&&(studio?<StudioRun key={run} id={run} close={()=>openRun('')}/>:<RunModal key={run} id={run} close={()=>openRun('')}/>)}
   {toast&&createPortal(<button role="alert" className="toast2" onClick={()=>setToast('')}>{toast}</button>,document.querySelector('dialog[open]')||document.body)}
@@ -192,7 +241,7 @@ function StudioRun({id,close}){
  return <dialog ref={ref} id="run-detail" className="orbit-modal" onCancel={close}>
   <div className="row spread modal-bar"><h2>{r?.profile||'Run'} · {r?.status||'Archived'}</h2><button onClick={close}>Close</button></div>
   <div className="stack">
-   {r&&<><h3>{titleOf(b,r)}</h3><p>{r.model} · {r.phase}</p></>}
+   {r&&<><h3>{titleOf(b,r)}</h3><p>{r.model?modelName(r.model)+' · '+effortName(r.model,r.effort)+' · ':''}{r.phase}</p></>}
    {r?.merge&&<p>Merge {r.merge} · Checks {r.checkStatus} · Review {r.reviewStatus}</p>}
    {r?.live&&<button className="danger" onClick={()=>{if(confirm('Stop this run?'))send('stop',{id})}}>Stop agent</button>}
    {b.events.filter(e=>e.run===id).slice(0,20).map(e=><p key={e.seq}>{stamp(e.time)} · {e.title} · {e.msg}</p>)}
@@ -200,24 +249,32 @@ function StudioRun({id,close}){
   </div>
  </dialog>
 }
-export const claude=(model:string)=>model?.startsWith('claude-')
-export const effortName=(model:string,level:string)=>!level?'—':level==='low'&&!claude(model)?'Lite':level.charAt(0).toUpperCase()+level.slice(1)
-export const modelName=(model:string)=>model==='claude-sonnet'?'Claude Sonnet':model==='claude-opus'?'Claude Opus':model
+export const claude=(model:string)=>typeof model==='string'&&model.startsWith('claude-')
+const effortLabels:Record<string,string>={low:'Low',medium:'Medium',high:'High',xhigh:'Extra high',max:'Max',ultra:'Ultra'}
+export const effortName=(model:string,level:string)=>!level?'—':level==='low'&&!claude(model)?'Lite':effortLabels[level]||level.charAt(0).toUpperCase()+level.slice(1)
+// Claude families, including versioned run models such as claude-fable-5-2.
+const claudeFamilies:Record<string,string>={sonnet:'Claude Sonnet',opus:'Claude Opus',fable:'Claude Fable'}
+export const modelName=(model:string)=>{
+ const family=typeof model==='string'?/^claude-(sonnet|opus|fable)(?:-\d+)*$/.exec(model)?.[1]:''
+ return family?claudeFamilies[family]:model
+}
 export const disclosure='Claude sends prompts and project data, which may include source code, to Anthropic.'
 
-export function confirmWorker(previous:string,next:string){
- return !claude(next)||claude(previous)||confirm(disclosure+'\n\nUse Claude for this worker setting across all projects?')
+export function confirmWorker(previous:string,next:string,project='this project'){
+ return !claude(next)||claude(previous)||confirm(disclosure+'\n\nUse '+modelName(next)+' for this worker setting in '+project+'? Other projects keep their own teams.')
 }
 
 export function useWorkerModel(profile?:any){
- const {db,b,online,send,notify}=useOrbit()
+ const {db,b,team,online,send,notify}=useOrbit()
  const [pending,setPending]=useState<{model:string,effort:string}|null>(null)
- const current=profile||db
+ const current=profile||team
  const model=pending?.model??current.model??''
  const effort=pending?.effort??current.effort??''
  const models=(db.models||[]).filter(m=>m.levels?.length)
  const levels=models.find(m=>m.name===model)?.levels||[]
  const confirmed=pending&&pending.model===(current.model||'')&&pending.effort===(current.effort||'')
+ // A pending choice belongs to the project and team it was made for.
+ useEffect(()=>{setPending(null)},[b.name,team.id])
  useEffect(()=>{
   if(!pending)return
   if(confirmed){setPending(null);return}
@@ -230,7 +287,7 @@ export function useWorkerModel(profile?:any){
  async function change(name:string,level=effort){
   const choices=models.find(m=>m.name===name)?.levels
   if(pending||(!name&&!profile)||(name&&!choices))return
-  if(!confirmWorker(model||db.model,name||db.model))return
+  if(!confirmWorker(model||team.model,name||team.model,b.name))return
   const next={model:name,effort:name?(choices.includes(level)?level:choices[0]):''}
   setPending(next)
   const result=studio?await send('workerModel',{profile:profile?.name||'',...next}):await send('settings',next)
@@ -240,17 +297,18 @@ export function useWorkerModel(profile?:any){
 }
 
 function StudioWorker({profile}){
- const {db}=useOrbit()
+ const {team}=useOrbit()
  const {models,model,effort,levels,change,disabled}=useWorkerModel(profile)
  return <div className="panel stack">
   <b>{profile.name} · {profile.role}</b>
   <div className="pair">
    <label>Model<select aria-label={profile.name+' model'} disabled={disabled} value={model} onChange={e=>change(e.target.value)}>
-    <option value="">Default ({modelName(db.model)})</option>
+    <option value="">Team default ({modelName(team.model)}{team.coordinator.mixed?' or Mixed':''})</option>
+    {model&&!levels.length&&<option value={model} disabled>{modelName(model)} · unavailable</option>}
     {models.map(m=><option key={m.name} value={m.name}>{modelName(m.name)}</option>)}
    </select></label>
    <label>Effort<select aria-label={profile.name+' effort'} disabled={disabled||!levels.length} value={model?effort:''} onChange={e=>change(model,e.target.value)}>
-    {model?levels.map(l=><option key={l} value={l}>{effortName(model,l)}</option>):<option value="">{effortName(db.model,db.effort)}</option>}
+    {model?levels.map(l=><option key={l} value={l}>{effortName(model,l)}</option>):<option value="">{effortName(team.model,team.effort)}</option>}
    </select></label>
   </div>
  </div>
@@ -272,18 +330,18 @@ export function AddProjectButton(){
 }
 
 function StudioInfo({view}){
- const {db,b}=useOrbit()
+ const {b,team}=useOrbit()
  const captions={
   settings:['Settings','Choose tests for this project and review its merge policy.'],
-  agents:['Agent profiles','Worker models apply across all projects. Change the coordinator model on the mission map.'],
+  agents:['Agent profiles','Worker models belong to the working team of '+b.name+'. Change the coordinator on the mission map. Presets and prompts stay on This PC.'],
   memory:['Shared memory','Project notes and saved versions stay on the PC.'],
  }
  const [heading,caption]=captions[view]
  return <><Heading caption={caption}>{heading}</Heading>
-  {view==='settings'&&<><Verification/><Publishing key={b.name}/><div className="panel stack"><b>{b.name} · {b.mode} merge</b><p>{modelName(db.model)} · {effortName(db.model,db.effort)} · {b.slots} project slots</p>
+  {view==='settings'&&<><Verification/><Publishing key={b.name}/><TeamSummary/><div className="panel stack"><b>{b.name} · {b.mode} merge</b><p>{modelName(team.model)} · {effortName(team.model,team.effort)} · {b.slots} project slots</p>
    {b.localSync&&<p>Git {b.localSync.state} · {b.localSync.message}</p>}
    <AddProjectButton/></div></>}
-  {view==='agents'&&<div className="stack">{db.profiles.filter(a=>a.role!=='Coordinator').map(a=><StudioWorker key={a.name} profile={a}/>)}</div>}
+  {view==='agents'&&<div className="stack"><TeamPresets/>{team.profiles.filter(a=>a.role!=='Coordinator').map(a=><StudioWorker key={a.name} profile={a}/>)}</div>}
  </>
 }
 export function Extras(){
@@ -298,7 +356,7 @@ export function Extras(){
 }
 export function Heading({children,caption}:{children:any,caption:string}){
  const {b}=useOrbit()
- return <div className="heading"><span className="eyebrow">{b.name} / ORBIT 3.4</span><h1>{children}</h1><p>{caption}</p></div>
+ return <div className="heading"><span className="eyebrow">{b.name} / ORBIT 3.5</span><h1>{children}</h1><p>{caption}</p></div>
 }
 const hue=(status:string)=>status==='Succeeded'?'green':status==='Planned'?'blue':status==='Running'||status==='Retrying'?'gold':'red'
 function Tasks(){

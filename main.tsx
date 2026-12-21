@@ -4,7 +4,7 @@ import { MotionConfig, motion } from 'motion/react'
 import {
   Activity, ArrowDown, ArrowLeft, ArrowRight, ArrowUp, Bot, Boxes, BrainCircuit,
   ChevronDown, ChevronRight, CircleCheck, CirclePlus, CircuitBoard, Clock3, FileText, FolderGit2, GitMerge,
-  ListChecks, ListOrdered, MessageSquare, Network, PanelRight, Pause, PencilLine, Play, Plus, Rocket,
+  Layers, ListChecks, ListOrdered, MessageSquare, Network, PanelRight, Pause, PencilLine, Play, Plus, Rocket,
   ShieldCheck, Square, Terminal, Trash2, Users, X, History, Archive, Pin, MessageSquarePlus,
 } from 'lucide-react'
 import { Extras, Provider, useOrbit, claude, disclosure, modelName, effortName, useWorkerModel, planningHelp, verificationHint } from './client'
@@ -30,29 +30,39 @@ function policy(b:any) {
     b.mode==='verified' ? 'Successful builder changes merge automatically after checks and review.' :
     'Successful builder changes merge automatically into '+b.name+' after Git checks.'
 }
-const workerProfiles=(db:any)=>db.profiles.filter((p:any)=>p.role!=='Coordinator')
+// Worker profiles of the selected project's effective team.
+const workerProfiles=(team:any)=>team.profiles.filter((p:any)=>p.role!=='Coordinator')
 
-function workerLabel(db:any,task:any,profile:any){
-  const route=profile?.model?profile:task?.model&&task.profile===profile?.name?task:db
-  const {model,effort}=route
-  return modelName(model)+' · '+effortName(model,effort)
+function workerLabel(team:any,task:any,profile:any){
+  const pinned=!!profile?.model
+  const chosen=!pinned&&!!task?.model&&task.profile===profile?.name
+  const {model,effort}=pinned?profile:chosen?task:team
+  const source=pinned?'profile override':chosen?'chosen for this task':team.coordinator?.mixed?'team default · Mixed may choose':'team default'
+  return modelName(model)+' · '+effortName(model,effort)+' · '+source
 }
 
 type Routing={model:string,effort:string,mixed:boolean}
-const routingHelp='For each new task, the coordinator can choose the default worker model, Astra, Claude Sonnet or Claude Opus. A model pinned in the worker profile takes priority. Turning Mixed off keeps choices already saved on planned tasks.'
+const routingHelp='For each new task, the coordinator can choose the team’s default worker model, Astra, Claude Sonnet, Claude Opus or Claude Fable. A model pinned in the worker profile takes priority. Turning Mixed off keeps choices already saved on planned tasks.'
 
 function CoordinatorSettings({locked,onPending,expanded=false}:{locked:boolean,onPending:(saving:boolean)=>void,expanded?:boolean}){
   const prefix=expanded?'map-coordinator-':'coordinator-'
-  const {db,online,send}=useOrbit()
+  const {db,b,team,online,send}=useOrbit()
   const request=useRef(0)
   const [pending,setPending]=useState<Routing|null>(null)
   const [error,setError]=useState('')
-  const saved:Routing=db.coordinator||{model:db.model,effort:db.effort,mixed:false}
+  const saved:Routing=team.coordinator
   const {model,effort,mixed}=pending||saved
   const models:{name:string,levels:string[]}[]=(db.models||[]).filter(m=>m.levels?.length)
   const levels=models.find(m=>m.name===model)?.levels||[]
   const disabled=locked||!online||!!pending||!models.length
   const confirmed=pending&&saved.model===pending.model&&saved.effort===pending.effort&&!!saved.mixed===pending.mixed
+  // Applying a preset or switching projects replaces the team, so an unconfirmed choice is dropped.
+  useEffect(()=>{
+    request.current++
+    setPending(null)
+    setError('')
+    onPending(false)
+  },[b.name,team.id])
   useEffect(()=>{
     if(!pending)return
     if(confirmed){
@@ -72,7 +82,7 @@ function CoordinatorSettings({locked,onPending,expanded=false}:{locked:boolean,o
   async function save(next:Routing){
     const enableMixed=next.mixed&&!mixed
     if((enableMixed||claude(next.model)&&!claude(model))&&!confirm(
-      (enableMixed?routingHelp+'\n\n':'')+disclosure+'\n\nApply this setting across all projects?'
+      (enableMixed?routingHelp+'\n\n':'')+disclosure+'\n\nApply this setting to the working team of '+b.name+'? Other projects keep their own teams.'
     ))return
     setError('')
     setPending(next)
@@ -80,21 +90,21 @@ function CoordinatorSettings({locked,onPending,expanded=false}:{locked:boolean,o
     const ticket=++request.current
     const result=await send('coordinator',next)
     if(!result&&ticket===request.current){
-      setError('Could not save coordinator settings. Please try again.')
+      setError('Could not save coordinator settings for '+b.name+'. Check the notification, then try again.')
       setPending(null)
       onPending(false)
     }
   }
-  return <div className="coord-settings" role="group" aria-label="Coordinator settings for all projects" aria-busy={!!pending}>
+  return <div className="coord-settings" role="group" aria-label={'Coordinator settings for '+b.name} aria-busy={!!pending}>
     <div className="row">
       {expanded&&<label htmlFor={prefix+'model'}>AI model</label>}
-      <select className="space" id={prefix+'model'} aria-label="Coordinator model" title="Coordinator model for all projects" disabled={disabled}
+      <select className="space" id={prefix+'model'} aria-label="Coordinator model" title={'Coordinator model for '+b.name} disabled={disabled}
         value={model} onChange={e=>{
           const name=e.target.value
           const choices=models.find(m=>m.name===name)!.levels
           save({model:name,effort:choices.includes(effort)?effort:choices[0],mixed})
         }}>
-        {!levels.length&&<option value={model} disabled>Unavailable</option>}
+        {!levels.length&&<option value={model} disabled>{model?modelName(model)+' · unavailable':'Unavailable'}</option>}
         {models.map(m=><option key={m.name} value={m.name}>{modelName(m.name)}</option>)}
       </select>
       {expanded&&<label htmlFor={prefix+'effort'}>Reasoning effort</label>}
@@ -110,18 +120,18 @@ function CoordinatorSettings({locked,onPending,expanded=false}:{locked:boolean,o
     </div>
     {error?<small className="red" role="alert">{error}</small>:pending?<small role="status">Saving settings…</small>:
       !levels.length?<small role="status">Coordinator model unavailable</small>:
-      mixed?<small>New tasks can use the default, Astra or Claude. Pinned profiles take priority.</small>:
+      mixed?<small>New tasks can use the team default, Astra, Claude Sonnet, Claude Opus or Claude Fable. Pinned profiles take priority.</small>:
       claude(model)?<small>Coordinator requests go to Anthropic.</small>:null}
   </div>
 }
 
 function CoordinatorDialog({close}:{close:()=>void}){
-  const {b,db}=useOrbit()
+  const {b,team}=useOrbit()
   const [saving,setSaving]=useState(false)
-  const running=db.boards.some(project=>project.runs.some(run=>run.live&&run.role==='Coordinator'))
+  const running=b.runs.some(run=>run.live&&run.role==='Coordinator')
   return <Modal id="coordinator-options" title="Coordinator model and effort" close={close}>
     <div className="stack">
-      <p className="muted">Changes save automatically for all projects. Choose the default worker model separately in the top bar.</p>
+      <p className="muted">Changes save automatically to the working team of {b.name} ({team.name}{team.modified?', modified':''}). Other projects keep their own teams. Choose the default worker model separately in the top bar.</p>
       <CoordinatorSettings expanded locked={running||planningOnly(b)} onPending={setSaving}/>
       {running?<small role="status">Wait for the coordinator to finish before changing settings.</small>:
         planningOnly(b)?<small role="status">{verificationHint(b)}</small>:null}
@@ -188,16 +198,18 @@ function Topbar({onNew}:{onNew:()=>void}){
     <div className="row defaults">
       <label className="row top-select">
         <CircuitBoard/>
-        <select id="model" disabled={disabled} title="Default worker model across all projects" aria-label="Default agent model" value={model}
+        <select id="model" disabled={disabled} title={'Default worker model for '+b.name} aria-label="Default agent model" value={model}
           onChange={e=>change(e.target.value)}>
+          {!levels.length&&<option value={model} disabled>{model?modelName(model)+' · unavailable':'Unavailable'}</option>}
           {models.map((m:any)=><option key={m.name} value={m.name}>{modelName(m.name)}</option>)}
         </select>
         <ChevronDown/>
       </label>
       <label className="row top-select">
         <BrainCircuit/>
-        <select id="effort" disabled={disabled||!levels.length} title="Default worker effort across all projects" aria-label="Default reasoning effort" value={effort}
+        <select id="effort" disabled={disabled||!levels.length} title={'Default worker effort for '+b.name} aria-label="Default reasoning effort" value={effort}
           onChange={e=>change(model,e.target.value)}>
+          {!levels.includes(effort)&&<option value={effort} disabled>{effortName(model,effort)}</option>}
           {levels.map((level:string)=><option key={level} value={level}>{effortName(model,level)}</option>)}
         </select>
         <ChevronDown/>
@@ -208,6 +220,23 @@ function Topbar({onNew}:{onNew:()=>void}){
 }
 
 const planningOnly=(b:any)=>studio&&b.canRun===false
+
+// The selected project's active team preset, kept visible on the mission map at every width.
+function TeamChip(){
+  const {b,team,setView}=useOrbit()
+  const state=team.remote?'':!team.linked?'Unsaved':team.modified?'Modified':''
+  const details='Active team for '+b.name+' · Coordinator '+modelName(team.coordinator.model)+' · '+effortName(team.coordinator.model,team.coordinator.effort)+
+    ' · Workers '+modelName(team.model)+' · '+effortName(team.model,team.effort)+(team.coordinator.mixed?' · Mixed routing on':'')+
+    (team.remote?' · Presets are managed on This PC':' · Open agent profiles to manage presets')
+  return <button type="button" className="team-chip" title={details} aria-describedby="team-chip-details" onClick={()=>setView('agents')}>
+    <Layers aria-hidden="true"/>
+    <span className="team-chip-label">Team</span>
+    <b className="truncate">{team.name}</b>
+    {state&&<span className="team-chip-state" data-state={state.toLowerCase()}>{state}</span>}
+    {team.coordinator.mixed&&<span className="team-chip-state" data-state="mixed">Mixed</span>}
+    <span id="team-chip-details" hidden>{details}</span>
+  </button>
+}
 
 function MapBar(){
   const {b,send,setView,select}=useOrbit()
@@ -222,6 +251,7 @@ function MapBar(){
   <div className="map-bar row">
     <SectionTabs/>
     <span className="muted" id="stats">{complete} / {work.length} completed</span>
+    <TeamChip/>
     <div className="space"/>
     {b.localSync&&<button className="ghost local-sync" data-state={b.localSync.state}
       title={b.localSync.message} onClick={()=>setView('settings')}><FolderGit2/>Git {b.localSync.state}</button>}
@@ -365,7 +395,7 @@ function AddProject(){
 
 type EditState={id?:string,parent?:string,profile?:string,kind?:string,position?:any,before?:string,insert?:any,depends?:string[]}
 function Editor({draft,close}:{draft:EditState,close:()=>void}){
-  const {b,db,send,select,setView}=useOrbit()
+  const {b,team,send,select,setView}=useOrbit()
   const task=b.tasks.find((t:any)=>t.id===draft.id)||draft
   const options=b.tasks.filter((t:any)=>t.id!==draft.id)
   const [kind,change]=useState(task.kind||'task')
@@ -408,7 +438,8 @@ function Editor({draft,close}:{draft:EditState,close:()=>void}){
       <label>Instructions<textarea id="detail" name="detail" defaultValue={task.detail} maxLength={12000} rows={4} placeholder="Describe the goal and constraints"/></label>
       {!special&&<><div className="row">
         <label className="space">Agent profile<select name="profile" defaultValue={task.profile||'Developer'}>
-          {workerProfiles(db).map((p:any)=><option key={p.name} value={p.name}>{p.name} · {p.role}</option>)}
+          {task.profile&&!workerProfiles(team).some((p:any)=>p.name===task.profile)&&<option value={task.profile}>{task.profile} · not in {team.name}, choose another</option>}
+          {workerProfiles(team).map((p:any)=><option key={p.name} value={p.name}>{p.name} · {p.role}</option>)}
         </select></label>
         <label>Priority<input type="number" min={-10} max={100} name="priority" defaultValue={task.priority??0} required title="Higher numbers run first"/></label>
       </div>
@@ -432,12 +463,12 @@ function Editor({draft,close}:{draft:EditState,close:()=>void}){
 
 type DeployState={id:string,profile:string}
 function Deployment({draft,close}:{draft:DeployState,close:()=>void}){
-  const {b,db,send}=useOrbit()
+  const {b,team,send}=useOrbit()
   const [name,setName]=useState(draft.profile)
   const [busy,setBusy]=useState(false)
   const [id,setId]=useState(draft.id)
   const task=b.tasks.find((t:any)=>t.id===id)
-  const profile=workerProfiles(db).find((p:any)=>p.name===name)
+  const profile=workerProfiles(team).find((p:any)=>p.name===name)
   const [text,setText]=useState('')
   async function run(op:string){
     if(planningOnly(b))return
@@ -453,10 +484,12 @@ function Deployment({draft,close}:{draft:DeployState,close:()=>void}){
         {b.tasks.filter(executable).map((t:any)=><option key={t.id} value={t.id}>{t.title}</option>)}
       </select></label>
       <label>Profile<select value={name} onChange={e=>setName(e.target.value)}>
-        {workerProfiles(db).map((p:any)=><option key={p.name} value={p.name}>{p.name} · {p.role}</option>)}
+        {!profile&&<option value={name} disabled>{name?name+' · not in '+team.name:'Choose a profile'}</option>}
+        {workerProfiles(team).map((p:any)=><option key={p.name} value={p.name}>{p.name} · {p.role}</option>)}
       </select></label>
+      {!profile&&<small className="gold" role="status">Choose a profile from the {team.name} team of {b.name}.</small>}
       {profile && <>
-        <p>{workerLabel(db,task,profile)}<br/>
+        <p>{workerLabel(team,task,profile)}<br/>
         {profile.role==='Builder'?'This agent can edit files in an isolated worktree. '+policy(b):'This agent has read-only access.'}</p>
         <label>Focus for immediate deployment<textarea rows={3} value={text} onChange={e=>setText(e.target.value)} placeholder="Optional instructions for this run"/></label>
       </>}
@@ -595,7 +628,7 @@ function LiveFeed(){
 }
 
 function Details({task:t,edit,deploy}:{task:any,edit:(draft:EditState)=>void,deploy:(d:DeployState)=>void}){
-  const {b,db,select,send,showFile}=useOrbit()
+  const {b,team,select,send,showFile}=useOrbit()
   const tasks=b.tasks
   const index=tasks.indexOf(t)
   const runs=b.runs.filter((r:any)=>r.task===t.id)
@@ -628,7 +661,8 @@ function Details({task:t,edit,deploy}:{task:any,edit:(draft:EditState)=>void,dep
     {t.kind==='verification'&&<button disabled={running||planningOnly(b)} onClick={()=>action('run',{id:t.id})}>Run verification</button>}
     {executable(t)&&<div className="assignment stack">
       <div className="row"><Bot/><b>{t.profile}</b><span className="space"/><small>Priority {t.priority}</small></div>
-      <small>{workerLabel(db,t,workerProfiles(db).find((p:any)=>p.name===t.profile))}</small>
+      <small>{!t.profile||workerProfiles(team).some((p:any)=>p.name===t.profile)?workerLabel(team,t,workerProfiles(team).find((p:any)=>p.name===t.profile)):
+        t.profile+' is not in the '+team.name+' team. Reassign this task.'}</small>
       <button className="primary" disabled={planningOnly(b)} onClick={()=>deploy({id:t.id,profile:t.profile})}><Rocket/>Assign or deploy agent</button>
     </div>}
     {t.scope && <div><h3>File scope</h3><p>{t.scope}</p></div>}
@@ -760,7 +794,7 @@ function Shell(){
         {view==='map'?<Workspace edit={edit} deploy={deploy} act={act} suggestion={suggestion} suggest={suggest}/>:<Extras/>}
       </main>
     </div>
-    {dialog?.action==='coordinatorSettings'?<CoordinatorDialog close={()=>open(null)}/>:dialog&&<Modal id="workspace-tools" title={{palette:'Search and bookmarks',templateSave:'Save workflow',templates:'Workflow templates',manage:'Manage nodes'}[dialog.action]} close={()=>open(null)}>
+    {dialog?.action==='coordinatorSettings'?<CoordinatorDialog key={b.name} close={()=>open(null)}/>:dialog&&<Modal id="workspace-tools" title={{palette:'Search and bookmarks',templateSave:'Save workflow',templates:'Workflow templates',manage:'Manage nodes'}[dialog.action]} close={()=>open(null)}>
       <Tools dialog={dialog} act={act} close={()=>open(null)}/>
     </Modal>}
     {draft && <Editor draft={draft} close={()=>edit(null)}/>}
