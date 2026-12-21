@@ -110,6 +110,30 @@ test('dashboard hydrates only the selected paired project, even in manual mode',
  assert.deepEqual(calls,[])
 })
 
+test('dashboard shows a live builder and child reviewer sharing one worker slot',async()=>{
+ const {b,send}=fixture()
+ const t=makeTask('Fixture')
+ b.tasks.push(t)
+ const active={task:t.id,live:true,status:'Running'}
+ b.runs.push(
+  {...active,id:'build',role:'Builder',profile:'Developer',model:'fixture-builder',effort:'medium'},
+  {...active,id:'review',role:'Reviewer',profile:'Reviewer',parentRun:'build',model:'fixture-reviewer',effort:'high',
+   approvals:[{id:'private-token',text:'private-review-request'}]})
+ const {dashboard}=await send({op:'dashboard'})
+ const live=dashboard.boards[0].runs.filter(r=>r.live)
+ assert.equal(live.length,2)
+ const builder=live.find(r=>r.id==='build')
+ const reviewer=live.find(r=>r.id==='review')
+ assert.ok(builder && reviewer)
+ assert.deepEqual(live.filter(r=>!r.parentRun).map(r=>r.id),['build'])
+ assert.equal(reviewer.parentRun,builder.id)
+ assert.deepEqual([builder.model,builder.effort],['fixture-builder','medium'])
+ assert.deepEqual([reviewer.model,reviewer.effort],['fixture-reviewer','high'])
+ assert.equal(reviewer.approvalCount,1)
+ assert.deepEqual(reviewer.approvals,[])
+ assert.doesNotMatch(JSON.stringify(dashboard),/private-token|private-review-request/)
+})
+
 test('dashboard summarizes trace and sync without exposing local data or approvals',async()=>{
  const {b,send}=fixture()
  const t={...makeTask('Fixture'),detail:'Check C:\\private-data\\file.txt',criteria:'Read /home/private-user/file',scope:'private-scope'}
