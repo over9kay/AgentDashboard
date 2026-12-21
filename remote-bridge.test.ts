@@ -260,6 +260,43 @@ test('trace retains safe Git and coordinator updates without trailing file lists
  ])
 })
 
+test('file statistics, working files and worktree paths never reach Remote payloads',async()=>{
+ const {b,store}=fixture()
+ const engine=controller({...store,choices:[{name:'fixture',levels:['low']}]})
+ const send=(msg:any)=>remoteRequest({...store,choices:[{name:'fixture',levels:['low']}]},engine,{board,...msg})
+ try{
+  const t=makeTask('Fixture')
+  b.tasks.push(t)
+  const dir='C:\\Users\\fixture-host\\AppData\\Local\\Orbit\\worktrees\\12345678-1234-1234-1234-123456789abc'
+  const fileStats=[{path:'private-stat/secret.ts',added:12,removed:3},{path:'private-stat/logo.png',added:null,removed:null}]
+  const shared={task:t.id,role:'Builder',profile:'Developer',dir,branch:'orbit/private-branch',fileStats,
+   workingFiles:['private-stat/secret.ts'],files:'private-stat/secret.ts',diffText:'private-diff'}
+  b.runs.push({...shared,id:'live-run',live:true,status:'Running',phase:'Implementing'},
+   {...shared,id:'done-run',live:false,status:'Succeeded',phase:'Succeeded',merge:'f'.repeat(40),cleaned:true})
+  b.events.push({run:'live-run',type:'file',title:'Developer',msg:'Working tree · private-stat/secret.ts'})
+  const {dashboard}=await send({op:'dashboard'})
+  const runs=dashboard.boards[0].runs
+  assert.deepEqual(runs.map(r=>r.id),['live-run','done-run'])
+  for(const r of runs)for(const key of ['fileStats','workingFiles','files','dir','branch','diffText'])assert.equal(key in r,false,key)
+  assert.deepEqual(dashboard.boards[0].events.map(e=>e.msg),['Working files updated · Fixture'])
+  const {state}=await send({op:'state'})
+  const history=[]
+  for(const tab of ['runs','changes']){
+   const list=await send({op:'archive',action:'list',tab})
+   assert.equal(list.ok,true)
+   assert.ok(list.data.items.length>0)
+   history.push(list,await send({op:'archive',action:'list',tab,q:'secret'}))
+   for(const id of ['live-run','done-run'])history.push(await send({op:'archive',action:'detail',tab,id}))
+  }
+  assert.ok(history.every(h=>h.ok===true))
+  assert.ok(history.every(h=>!h.data.total||h.data.items.every(i=>!i.snippet)))
+  for(const payload of [dashboard,state,history]){
+   const text=JSON.stringify(payload)
+   assert.doesNotMatch(text,/private-|secret|fixture-host|worktrees|"(?:fileStats|workingFiles|added|removed|files|dir)"/)
+  }
+ }finally{engine.shutdown()}
+})
+
 test('dashboard bounds chat history and retains recent messages',async()=>{
  const {b,send}=fixture()
  b.chat=Array.from({length:100},(_,i)=>({who:'You',text:String(i)+'x'.repeat(16000)}))
