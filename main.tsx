@@ -260,12 +260,17 @@ function Chat(){
 
 function RunRow({run:r}:{run:any}){
   const {b,openRun,send}=useOrbit()
+  const verified=!r.live && r.status==='Succeeded' && r.role==='Builder' && typeof r.merge==='string' && r.merge.trim() &&
+    r.mode==='verified' && r.checkStatus==='passed' && r.reviewStatus==='passed'
   return <div className="row run-wrap">
     <button className="run" onClick={()=>openRun(r.id)} title={r.action||'Open report'}>
       <span className="row">
         <Bot size={16}/>
         <b className="truncate">{r.profile||r.role}</b><span className="space"/>
-        <span className="truncate" style={{color:tone(r.status)}}>{r.live && r.phase || r.status}</span>
+        <span className="truncate" style={{color:tone(r.status)}}
+          title={verified?'Tests and independent review passed for merge '+r.merge.trim().slice(0,10):undefined}>
+          {verified?'Verified':r.live && r.phase || r.status}
+        </span>
       </span>
       <span className="truncate muted">{b.tasks.find((t:any)=>t.id===r.task)?.title||r.model}</span>
     </button>
