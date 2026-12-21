@@ -1,0 +1,92 @@
+import { useLayoutEffect, useRef, useState, type KeyboardEvent } from 'react'
+import { createPortal } from 'react-dom'
+import { Search, X, type LucideIcon } from 'lucide-react'
+
+export type Choice = {
+  label:string
+  icon:LucideIcon
+  run:()=>void
+  group?:string
+  hint?:string
+  danger?:boolean
+  disabled?:boolean
+}
+export type MenuPoint = {x:number,y:number}
+
+export function menuPoint(el:Element) {
+  const box=el.getBoundingClientRect()
+  return {x:box.left+box.width/2,y:box.top+box.height/2}
+}
+
+// A portal keeps the menu at a readable scale and inside the screen at any zoom.
+export function MapMenu({point,title,choices,close,searchable=false}:{
+  point:MenuPoint,title:string,choices:Choice[],close:()=>void,searchable?:boolean
+}) {
+  const [query,setQuery]=useState('')
+  const root=useRef<HTMLDivElement>(null)
+  const matching=choices.filter(c=>(c.label+' '+(c.group||'')).toLowerCase().includes(query.trim().toLowerCase()))
+  useLayoutEffect(()=>{
+    const el=root.current, previous=document.activeElement
+    const reposition=()=>{
+      const viewport=window.visualViewport
+      const {width,height,offsetLeft:left,offsetTop:top}=viewport||
+        {width:window.innerWidth,height:window.innerHeight,offsetLeft:0,offsetTop:0}
+      el.style.maxHeight=Math.max(100,height-16)+'px'
+      el.style.left=Math.max(left+8,Math.min(point.x,width+left-el.offsetWidth-8))+'px'
+      el.style.top=Math.max(top+8,Math.min(point.y,height+top-el.offsetHeight-8))+'px'
+    }
+    const outside=(e:Event)=>{if(!el.contains(e.target as Node))close()}
+    const escape=(e:globalThis.KeyboardEvent)=>{
+      if(e.key!=='Escape')return
+      e.preventDefault()
+      e.stopPropagation()
+      close()
+      if(previous instanceof HTMLElement || previous instanceof SVGElement)previous.focus({preventScroll:true})
+    }
+    reposition()
+    el.querySelector<HTMLElement>('input,[role=menuitem]:enabled')?.focus({preventScroll:true})
+    document.addEventListener('pointerdown',outside,true)
+    document.addEventListener('focusin',outside,true)
+    document.addEventListener('keydown',escape,true)
+    window.addEventListener('resize',reposition)
+    window.visualViewport?.addEventListener('resize',reposition)
+    return ()=>{
+      document.removeEventListener('pointerdown',outside,true)
+      document.removeEventListener('focusin',outside,true)
+      document.removeEventListener('keydown',escape,true)
+      window.removeEventListener('resize',reposition)
+      window.visualViewport?.removeEventListener('resize',reposition)
+    }
+  },[point])
+  function key(e:KeyboardEvent<HTMLDivElement>){
+    e.stopPropagation()
+    const items=Array.from(root.current.querySelectorAll<HTMLButtonElement>('[role=menuitem]:enabled'))
+    if(!items.length)return
+    const index=items.indexOf(e.target as HTMLButtonElement)
+    if(index<0&&e.key==='Enter'){e.preventDefault();items[0].click();return}
+    if(e.key==='ArrowDown'||e.key==='ArrowUp'){
+      e.preventDefault()
+      if(index===0&&e.key==='ArrowUp'&&searchable)root.current.querySelector('input').focus()
+      else items[(index+(e.key==='ArrowDown'?1:-1)+items.length)%items.length].focus()
+    }
+  }
+  return createPortal(<div ref={root} className="orbit-map-menu" onKeyDown={key}
+    onContextMenu={e=>e.preventDefault()} onPointerDown={e=>e.stopPropagation()}>
+    <header className="row">
+      <strong className="truncate space" title={title}>{title}</strong>
+      <button className="icon" aria-label="Close menu" onClick={close}><X/></button>
+    </header>
+    {searchable&&<label className="row"><Search/><input placeholder="Search nodes and actions" aria-label="Search nodes and actions"
+      value={query} onChange={e=>setQuery(e.target.value)}/></label>}
+    <div role="menu" aria-label={title}>
+      {matching.map(({icon:Icon,label,group,run,hint,danger,disabled},i)=>
+        <div key={i} className={i>0&&group!==matching[i-1].group?'map-divider':''}>
+          <button role="menuitem" className={danger?'danger':''} disabled={disabled} title={label}
+            aria-label={label} onClick={()=>{close();run()}}>
+            <Icon/><span className="space truncate">{label}</span>{hint&&<kbd>{hint}</kbd>}
+          </button>
+        </div>)}
+      {!matching.length&&<p>No matching actions</p>}
+    </div>
+  </div>,document.body)
+}
