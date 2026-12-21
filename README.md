@@ -32,11 +32,40 @@ The scheduler observes per-project and global slot limits. A verification review
 - SQLite data stays beside the server in `.state-orbit.sqlite`. The first run imports the previous `.state.json` without modifying it. One writer owns this state at a time. Stop the service before copying the database and associated WAL files for backup. Activity, command output and agent conversations can contain project details. Keep this folder private.
 - The standalone npm Codex child omits the desktop app's MSIX registration flags `CODEX_WINDOWS_REGISTERED_CORE` and `CODEX_WINDOWS_SANDBOX_PACKAGE_FAMILY` for Windows sandbox compatibility. No parent settings change. The App Server uses persistent threads. If a coordinator thread is busy when ORBIT tries to resume it, ORBIT starts a new read-only session with the saved board and recent chat before submitting the turn. Worker sessions and submitted turns are never replayed by this recovery path. CLI fallback is limited to startup failures before a turn starts. Live steering and interactive approvals require App Server.
 
+## Two-way local Git sync
+
+The game uses two local checkouts. On the configured machine, ORBIT's game branch and the original game's main branch advance to the same commit. The Git indicator on the mission map opens **Settings → Local Git sync**, where you can compare the branch tips or retry. This is separate from sharing the dashboard code on GitHub.
+
+- A local post-commit or post-merge hook fast-forwards the other checkout even when ORBIT is closed. Linked agent worktrees are excluded. Agent changes reach the original checkout after ORBIT integrates them into its target branch.
+- ORBIT also reconciles on startup, every 15 seconds, before building or merging, and after integration. The project keeps its configured merge checks. Ordinary commits made in the original repository do not go through ORBIT's reviewer.
+- Only committed changes propagate. Tracked edits, an unfinished Git operation, a different branch, incompatible history, or a file collision pause sync. Keep both checkouts on their assigned branches, save your work and reconcile divergent history manually. Use **Sync now** when ready. Untracked files stay local. The sync service never fetches from or pushes to GitHub.
+
+### Pairing a fresh installation
+
+Stop ORBIT first. Use two trusted, clean local checkouts with a shared history and the intended branches already selected. Start from the same commit if possible. Installing the pair can fast-forward the older checkout. Run this once in the dashboard folder and then restart ORBIT.
+
+```powershell
+node sync.ts install C:/AIProjects/Kugelbrause orbit/kugelbrause C:/AIProjects/SuperFunkyBall main
+node sync.ts check
+```
+
+This installation supports one local pair. Its machine-specific configuration lives in the ignored `.state-sync.json`. Each repository holds a pinned sync script and configuration in its own Git directory. Installation refuses to overwrite existing hooks. To disconnect, stop ORBIT, move the local configuration aside and remove only the two hooks marked `Managed by ORBIT local sync` from each checkout. The files `.git/orbit-local-sync.mts`, `.git/orbit-local-sync.json` and the local sync lock database `.git/orbit-sync.sqlite` can then be removed. No branch or game files need to be removed.
+
 ## Optional integrations
 
 **GitHub** detects a GitHub origin locally. With a signed-in GitHub CLI, **Sync pull requests** reads open PRs, CI checks and review status on request. ORBIT never pushes to a remote.
 
-**Remote control** uses an existing authenticated SSH connection. ORBIT listens on 127.0.0.1 and trusts local users. Never publish its port directly. From a trusted second computer with Node, OpenSSH and a copy of `remote.mjs`, run `node remote.mjs user@your-orbit-host` and open [the forwarded dashboard](http://127.0.0.1:4782/). Use the same port locally. Confirm host identity with your SSH configuration. Close the tunnel with Ctrl+C. This does not enable an SSH server or change firewall settings.
+## Performance and remote access
+
+The top strip plots the past minute in two-second samples. CPU is the share of non-idle time across cores. RAM shows physical memory in use. On Windows, ORBIT sums process activity on each GPU engine and shows the busiest engine. A gap means that no fresh reading was available. The GPU counter stops shortly after the last viewer leaves.
+
+**Liquid Brain owner tab**. Sign in at [Liquid Brain Studio](https://stats.liquidbrain.games/) with the owner account and select **ORBIT**. With the PC awake, online and running this server, the tab can show performance, task details, recent conversation and agent progress. It can start a coordinator chat, add a task, deploy a selected worker, queue planned work, pause or resume scheduling and stop live agents. Queueing may edit files and merge verified changes. Pausing only prevents new dispatches. Review outstanding approvals, change model and project policy, or inspect patches locally.
+
+Only this installation at `C:\AIProjects\AgentDashboard` on port 4782 connects. The project allowlist in `remote-bridge.mjs` requires both name and path. State and controls travel over TLS through the site's dedicated Worker and Durable Object. Free-form text may contain private information. Keep secrets out of conversations and tasks. A signed-in owner session can cause code to run on this PC. Protect the owner email and sign out on shared devices. The PC initiates the connection. There is no inbound listener beyond loopback.
+
+For initial pairing run `.\pair-stats.ps1` under the Windows account that runs ORBIT. Set only the printed SHA-256 fingerprint as `ORBIT_DEVICE_SHA256` in the stats Worker configuration and deploy that Worker. The credential stays in `%LOCALAPPDATA%\ORBIT\stats-device.dpapi`, encrypted for that user. Restart ORBIT and check the local `/health` response for `remote: true`, which requires a successful relay round trip. To disconnect, stop the server, move the pairing file out of that location and restart. For permanent revocation remove the fingerprint from the Worker and redeploy. Use a new credential to pair again. Disconnected commands are never replayed.
+
+**Full dashboard over SSH** uses an existing authenticated SSH connection. ORBIT listens on 127.0.0.1 and trusts local users. Never publish its port directly. From a trusted second computer with Node, OpenSSH and a copy of `remote.mjs`, run `node remote.mjs user@your-orbit-host` and open [the forwarded dashboard](http://127.0.0.1:4782/). Use the same port locally. Confirm host identity with your SSH configuration. Close the tunnel with Ctrl+C. This does not enable an SSH server or change firewall settings.
 
 ## Verification
 

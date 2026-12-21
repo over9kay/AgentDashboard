@@ -1,7 +1,7 @@
 import {DatabaseSync} from 'node:sqlite'
 import fs from 'node:fs'
 import {migrate,models} from './core.ts'
-import os from 'node:os'
+import {performanceSampler} from './performance.ts'
 
 export function openStore(base:string){
  // Hold the lock on a separate DB so the WAL remains readable for local diagnostics.
@@ -19,8 +19,8 @@ export function openStore(base:string){
  const save=sql.prepare('INSERT OR REPLACE INTO workspace VALUES(1,?)')
  const listeners=new Set<()=>void>()
  const choices=models()
- const cpus=()=>os.cpus().reduce((a,c)=>({idle:a.idle+c.times.idle,total:a.total+Object.values(c.times).reduce((n,t)=>n+t,0)}),{idle:0,total:0})
- let prior=cpus(),cpu=0,timer:any=null
+ const performance=performanceSampler()
+ let timer:any=null
  function flush(){
   if(timer)clearTimeout(timer)
   timer=null
@@ -47,14 +47,12 @@ export function openStore(base:string){
  function payload(){
   // Long evidence is fetched per run. Keep broadcasts bounded as histories grow.
   const boards=db.boards.map(b=>({...b,events:b.events.slice(0,100),runs:b.runs.map(({checkOutput,result,action,diffText,report,message,setupLog,...r})=>({...r,action:action?.slice(-500),result:result?.slice(0,600)}))}))
-  return JSON.stringify({...db,boards,models:choices,resources:{cpu,ram:os.totalmem()-os.freemem(),total:os.totalmem(),rss:process.memoryUsage().rss,at:Date.now()}})
+  return JSON.stringify({...db,boards,models:choices,resources:performance.snapshot()})
  }
  const tick=setInterval(()=>{
-  const now=cpus()
-  cpu=Math.max(0,Math.round(100*(1-(now.idle-prior.idle)/Math.max(1,now.total-prior.total))))
-  prior=now
+  performance.sample(listeners.size>0)
   if(listeners.size)for(const fn of listeners)fn()
- },4000)
+ },2000)
  tick.unref()
- return {db,choices,log,listeners,flush,history,payload,close(){clearInterval(tick);flush();sql.close();owner.close()}}
+ return {db,choices,log,listeners,flush,history,payload,close(){clearInterval(tick);performance.close();flush();sql.close();owner.close()}}
 }

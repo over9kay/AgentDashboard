@@ -38,6 +38,29 @@ export function Profiles(){
   </form>
  </div></>
 }
+function LocalSync(){
+ const {b,send}=useOrbit()
+ const sync=b.localSync
+ const [busy,setBusy]=useState(false)
+ async function syncNow(){
+  setBusy(true)
+  try{await send('syncNow')}finally{setBusy(false)}
+ }
+ return <section className="panel stack local-pair">
+  <div className="row">
+   <h2><FolderGit2/>Local Git sync</h2>
+   <strong className="local-sync" data-state={sync.state}>{sync.state}</strong>
+   <div className="space"/>
+   <button onClick={syncNow} disabled={busy||sync.state==='checking'}>{busy?'Syncing…':'Sync now'}</button>
+  </div>
+  <div className="pair">
+   <div>Current project · <code>{sync.branch} {sync.head?.slice(0,8)}</code></div>
+   <div>Paired project · <code>{sync.peerBranch} {sync.peerHead?.slice(0,8)}</code><small>{sync.peer}</small></div>
+  </div>
+  <p role="status">{sync.message}</p>
+  <small>Only commits sync between these branches. Commit your local edits to share them.{sync.checked>0&&' Last checked '+new Date(sync.checked).toLocaleString()}</small>
+ </section>
+}
 export function Settings(){
  const {db,b,send,notify}=useOrbit()
  const [mode,choose]=useState(b.mode)
@@ -57,6 +80,7 @@ export function Settings(){
   if(result)send('switch',{name:result.name})
  }
  return <><Heading caption="Configure execution rules for this workspace. Changes apply to new work.">Project settings</Heading>
+ {b.localSync&&<LocalSync key={b.name}/>}
  <div className="settings-grid flip">
  <form className="panel stack" id="execution" onSubmit={save}>
   <h2><ShieldCheck/> Integration policy</h2>

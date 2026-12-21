@@ -12,6 +12,7 @@ export type IntegrationOptions = {
   approve?: boolean
   review?: (cwd: string) => Promise<void>
   onCandidate?: (cwd: string) => void | Promise<void>
+  beforeAdvance?: () => Promise<void>
   log: (text: string) => void
   signal?: AbortSignal
 }
@@ -304,6 +305,7 @@ export async function integrate(root: string, r: any, opts: IntegrationOptions):
   if (opts.mode !== 'direct' && opts.check.trim()) await validateCandidate(root,r,opts)
   await builder(root,r)
   if (await dirty(r.dir)) throw Error('Builder changed during verification. Review the new changes.')
+  await opts.beforeAdvance?.()
   const current = await target(root)
   if (current.branch !== branch || current.head !== head || expected !== r.candidate) {
     throw Error('Target moved during verification. Retry with a fresh candidate.')

@@ -8,6 +8,7 @@ import {
   Settings2, ShieldCheck, Square, Terminal, Trash2, Users, X,
 } from 'lucide-react'
 import { Extras, Provider, useOrbit } from './client'
+import MonitorStrip from './MonitorStrip'
 import MissionMap, { tone } from './Map'
 import '@xyflow/react/dist/style.css'
 import './ui.css'
@@ -48,8 +49,8 @@ function Topbar({onNew}:{onNew:()=>void}){
       </select>
       <ChevronDown/>
     </label>
-    <div className="space"/>
-    <span role="status" className={'row online '+(online?'green':'gold')}><i className="signal"/>{online?'Live':'Reconnecting'}</span>
+    <MonitorStrip/>
+    <span role="status" title={online?'Live':'Reconnecting'} className={'row online '+(online?'green':'gold')}><i className="signal"/>{online?'Live':'Reconnecting'}</span>
     <div className="row defaults">
       <label className="row top-select">
         <CircuitBoard/>
@@ -98,6 +99,8 @@ function MapBar(){
     <h1>Mission map</h1>
     <span className="muted" id="stats">{complete} / {b.tasks.length} completed</span>
     <div className="space"/>
+    {b.localSync&&<button className="ghost local-sync" data-state={b.localSync.state}
+      title={b.localSync.message} onClick={()=>setView('settings')}><FolderGit2/>Git {b.localSync.state}</button>}
     <button className="ghost mode" title={policy(b)} onClick={()=>setView('settings')}><ShieldCheck/>{labels[b.mode]}</button>
     {b.auto.length ?
       <button onClick={()=>send(b.paused?'resumeQueue':'pause')}>

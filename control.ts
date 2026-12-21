@@ -140,6 +140,11 @@ export function controller(store:any,launch:any=runAgent){
    finish(b,r,'Succeeded',result)
   }catch(e){finish(b,r,'Blocked',e.message);throw e}
  }
+ async function requireSynced(b:any,r:any){
+  const result=await store.syncLocal(b)
+  assertLive(r)
+  if(result)check(result.state==='synced','Local Git sync paused. '+result.message)
+ }
  async function merge(b:any,r:any,approve=false){
   phase(b,r,'Waiting for integration')
   const previous=locks.get(b.root)||Promise.resolve()
@@ -151,7 +156,9 @@ export function controller(store:any,launch:any=runAgent){
    while(b.runs.some(o=>o.live&&o.reading===r.id)){assertLive(r);r.last=Date.now();await delay(400)}
    assertLive(r);phase(b,r,'Preparing combined revision')
    const signal=active.get(r.id).control.signal
+   if(b.localSync)await requireSynced(b,r)
    const status=await git.integrate(b.root,r,{
+    beforeAdvance:b.localSync?()=>requireSynced(b,r):undefined,
     mode:r.mode,approve,check:b.check,signal,
     log:text=>phase(b,r,text),
     onCandidate:async cwd=>{
@@ -160,6 +167,10 @@ export function controller(store:any,launch:any=runAgent){
     },
     review:cwd=>review(b,r,cwd)
    })
+   if(status==='merged'&&b.localSync){
+    const sync=await store.syncLocal(b)
+    if(sync?.state==='blocked')r.warning=[r.warning,'Local sync paused. '+sync.message].filter(Boolean).join('\n')
+   }
    const note=status==='pending'?'Awaiting approval':status==='merged'?'Merged '+r.merge?.slice(0,10):'No changes'
    log(b,'Git',note+' · '+(r.files||r.branch),r,'merge')
    finish(b,r,status==='pending'?'Awaiting approval':'Succeeded',(r.report||'')+'\n'+note)
@@ -172,6 +183,7 @@ export function controller(store:any,launch:any=runAgent){
   try{
    let cwd=b.root
    if(r.role==='Builder'){
+    if(b.localSync)await requireSynced(b,r)
     if(!r.dir){
      phase(b,r,'Creating worktree')
      cwd=await git.prepare(b.root,r)
@@ -327,6 +339,12 @@ export function controller(store:any,launch:any=runAgent){
    check(!b.runs.some(a=>a.task===t.id&&(a.live||a.status==='Awaiting approval')),'Finish assigned runs or decline the pending merge first')
   }
   switch(d.op){
+   case 'syncNow':{
+    check(b.localSync&&store.syncLocal,'This project has no paired local repository')
+    const result=await store.syncLocal(b)
+    flush()
+    return result
+   }
    case 'project':return addProject(d)
    case 'config':{
     check(!b.runs.some(r=>r.live),'Finish active work before updating project execution rules')

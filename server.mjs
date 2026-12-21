@@ -4,13 +4,15 @@ import path from 'node:path'
 import {WebSocketServer} from 'ws'
 import {openStore} from './store.ts'
 import {controller} from './control.ts'
+import {startRemote} from './remote-bridge.mjs'
+import {startLocalSync} from './sync.ts'
 
 process.chdir(import.meta.dirname)
 const port=Number(process.env.ORBIT_PORT||4782)
 const host='127.0.0.1:'+port
 const same=req=>req.headers.host===host&&req.headers.origin==='http://'+host
 const sockets=new WebSocketServer({noServer:true,maxPayload:128000})
-let store,engine
+let store,engine,stopSync,remote
 const server=http.createServer(async(req,res)=>{
  res.setHeader('X-Content-Type-Options','nosniff')
  res.setHeader('Cache-Control','no-store')
@@ -19,7 +21,7 @@ const server=http.createServer(async(req,res)=>{
   if(req.headers.host!==host||!engine)throw Error('Use http://'+host)
   if(req.method==='GET'&&req.url==='/health'){
    res.setHeader('Content-Type','application/json')
-   return res.end(JSON.stringify({version:2,active:engine.active.size,pid:process.pid}))
+   return res.end(JSON.stringify({version:2,active:engine.active.size,pid:process.pid,remote:remote?.online()??false}))
   }
   if(req.method==='GET'&&req.url==='/events'){
    res.writeHead(200,{'Content-Type':'text/event-stream','Cross-Origin-Resource-Policy':'same-origin'})
@@ -59,11 +61,15 @@ server.on('upgrade',(req,socket,head)=>{
 })
 server.listen(port,'127.0.0.1',()=>{
  store=openStore(import.meta.dirname)
+ stopSync=startLocalSync(store)
  engine=controller(store)
+ if(port===4782&&process.cwd().toLowerCase()==='c:\\aiprojects\\agentdashboard')remote=startRemote(store,engine)
  console.log('http://'+host)
 })
 async function shutdown(){
  server.close()
+ remote?.stop()
+ stopSync?.()
  engine?.shutdown()
  for(const ws of sockets.clients)ws.close()
  const deadline=Date.now()+12000

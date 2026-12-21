@@ -16,7 +16,7 @@ const repo = path.join(tmp, 'Kugelbrause')
 const extra = path.join(tmp, 'Extra project')
 console.log('Fixture:', tmp)
 for (const dir of [app, repo, extra]) fs.mkdirSync(dir)
-for (const file of ['server.mjs','git2.ts','github.ts','core.ts','store.ts','control.ts','runtime.ts','codex.mjs']) {
+for (const file of ['server.mjs','performance.ts','remote-bridge.mjs','sync.ts','git2.ts','github.ts','core.ts','store.ts','control.ts','runtime.ts','codex.mjs']) {
   fs.copyFileSync(path.join(import.meta.dirname, file), path.join(app, file))
 }
 for (const dir of ['dist','node_modules/ws']) {
@@ -95,7 +95,8 @@ async function taskChecks() {
   assert.equal(await page.inputValue('#effort'),'low')
   await act('settings',()=>page.selectOption('#effort','medium'))
   await page.locator('.graph-action').first().click()
-  assert(await page.locator('#message').evaluate(el=>el===document.activeElement))
+  // The graph opens the coordinator and focuses it on the next animation frame.
+  await page.waitForFunction(()=>document.activeElement?.id==='message',null,{timeout:3000})
   await click('Plan a new feature')
   assert.match(await page.inputValue('#message'),/Plan/)
   await page.fill('#message','')
@@ -190,7 +191,22 @@ async function projectChecks() {
   await page.getByText('No outstanding run decisions.').waitFor()
   await view('resources')
   await page.locator('.metrics .panel').first().waitFor()
-  assert.equal(await page.locator('.metrics .panel').count(),5)
+  assert.equal(await page.locator('.metrics .panel').count(),6)
+  const strip=page.locator('.performance-strip')
+  assert.equal(await strip.locator('svg').count(),3)
+  assert.deepEqual(await strip.locator('b').allTextContents(),['CPU','GPU','RAM'])
+  await strip.locator('svg[aria-label^="CPU"][aria-label*="%"] g').first().waitFor({state:'attached'})
+  const readings=await strip.locator('svg').evaluateAll(nodes=>nodes.map(node=>node.getAttribute('aria-label')))
+  assert.match(readings[0],/^CPU, \d+%/)
+  assert.match(readings[1],/^GPU, (\d+%|unavailable)/)
+  assert.match(readings[2],/^RAM, \d+%, \d+\.\d GB/)
+  for(const width of [360,390,512,768,775,930,1024,1135,1440]){
+    await page.setViewportSize({width,height:940})
+    assert(await strip.evaluate(el=>[el,...el.children].every(box=>box.scrollWidth<=box.clientWidth)
+      && el.closest('.topbar') && el.getBoundingClientRect().right<=innerWidth
+      && el.previousElementSibling.matches('.project') && el.nextElementSibling.matches('.online')
+      && el.clientHeight<=44), 'Compact header at '+width)
+  }
   await act('resetBudget',()=>confirmAction(/Reset the local/,()=>click('Reset project counter')))
   await click('Configure limits')
   await page.selectOption('[name=mode]','verified')
