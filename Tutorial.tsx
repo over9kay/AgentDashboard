@@ -438,7 +438,7 @@ function ThreadFlow(){
     {from:58,to:196,tone:ROLE.mint,dash:'.5 3.5',round:true},
     {from:323,to:14,tone:ROLE.gold,dash:'7 4'},
   ]
-  const groups=[{at:71,text:'BUILDERS 2',tone:ROLE.mint,anchor:'start'},{at:179,text:'RESEARCHERS 1',tone:ROLE.blue,anchor:'middle'},
+  const groups:{at:number,text:string,tone:string,anchor:'start'|'middle'|'end'}[]=[{at:71,text:'BUILDERS 2',tone:ROLE.mint,anchor:'start'},{at:179,text:'RESEARCHERS 1',tone:ROLE.blue,anchor:'middle'},
     {at:251,text:'REVIEWERS 1',tone:ROLE.violet,anchor:'end'},{at:323,text:'COORDINATION 1',tone:ROLE.gold,anchor:'end'}]
   const live=polar(107,FLOW.r+FLOW.w+6)
   return <div className="lesson-road">
