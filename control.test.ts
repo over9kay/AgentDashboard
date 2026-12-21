@@ -201,6 +201,33 @@ test('coordinator creates a supervised dependency graph and resumes its own thre
   assert.equal(b.coordinatorThread,null)
 })
 
+test('supervision reports completion once in the archived task session', async t => {
+  const {b, c, add} = fixture(t)
+  b.sessionId = 'saved'
+  const id = await add('inspect')
+  b.supervised = [id]
+  const original = {who:'User', text:'inspect', time:1}
+  b.sessions = [{id:b.sessionId, chat:[original]}]
+  b.sessionId = 'current'
+  b.chat = [{who:'User', text:'new request', time:2}]
+  const current = structuredClone(b.chat)
+  b.tasks[0].status = 'Succeeded'
+
+  c.monitor()
+  const archived = structuredClone(b.sessions[0].chat)
+  assert.equal(archived.length,2)
+  assert.deepEqual(archived[0],original)
+  assert.equal(archived[1].who,'Coordinator')
+  assert.equal(archived[1].text,'All 1 assigned steps completed.')
+  assert.deepEqual(b.chat,current)
+  assert.deepEqual(b.supervised,[])
+
+  c.monitor()
+  assert.deepEqual(b.sessions[0].chat,archived)
+  assert.deepEqual(b.chat,current)
+  assert.deepEqual(b.supervised,[])
+})
+
 test('completed coordinator batches persist an empty supervision list', t => {
   const b:any=project('idle',process.cwd())
   const db=migrate({boards:[b]},process.cwd())
