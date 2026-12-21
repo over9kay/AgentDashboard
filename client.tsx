@@ -24,16 +24,23 @@ export const useOrbit=()=>useContext(Orbit)
 export type EffectiveTeam={id:string,name:string,builtin:boolean,model:string,effort:string,
  coordinator:{model:string,effort:string,mixed:boolean},profiles:any[],linked:boolean,modified:boolean,remote:boolean}
 const str=(value:any)=>typeof value==='string'?value:''
-const scopeKey=(scope:any)=>Array.from(new Set(str(scope).split(/[,;\r\n]+/).map(s=>s.trim().replace(/\\/g,'/').replace(/^(?:\.\/)+/,'').replace(/\/+$/,'').toLowerCase()).filter(Boolean))).sort().join('\n')
-// Mirrors the preset comparison in Agent profiles: labels and the coordinator profile's mirrored routing are ignored.
-function teamSignature(t:any){
- const c=t?.coordinator||{}
+// Shared with Agent profiles (TeamPresets.tsx) so the map, team summary and preset panel always agree.
+// Same normalization as the engine's scopePaths(). Paths stay case sensitive, like the engine's check.
+export const scopeList=(scope:any)=>str(scope).split(/[,;\n]/).map(s=>s.trim().replace(/\\/g,'/').replace(/^\.\//,'').replace(/\/+$/,'')).filter(Boolean)
+export const scopeKey=(scope:any)=>Array.from(new Set(scopeList(scope))).sort().join('\n')
+// The canonical preset comparison. Labels are ignored, and the coordinator profile mirrors the
+// coordinator routing, so only the routing is compared. Raw engine data is read leniently.
+export function teamSignature(t:any){
+ const c=t?.coordinator&&typeof t.coordinator==='object'?t.coordinator:{}
  const profiles=(Array.isArray(t?.profiles)?t.profiles:[]).filter(p=>p&&typeof p==='object').map(p=>{
-  const lead=p.role==='Coordinator',model=lead?'':str(p.model)
-  return [str(p.name).trim().toLowerCase(),str(p.role),str(p.prompt).trim(),model,model?str(p.effort):'',scopeKey(p.scope),Number(p.minutes)||0,p.enforce===true]
+  const lead=p.role==='Coordinator',model=lead?'':str(p.model),minutes=Number(p.minutes)
+  return [str(p.name).trim().toLowerCase(),str(p.role),str(p.prompt).trim(),model,model?str(p.effort):'',scopeKey(p.scope),
+   Number.isFinite(minutes)?minutes:0,p.enforce===true]
  }).sort((a,b)=>String(a[0]).localeCompare(String(b[0])))
  return JSON.stringify([str(t?.model),str(t?.effort),str(c.model),str(c.effort),c.mixed===true,profiles])
 }
+// The preset a working team came from. Older engines name it presetId instead of id.
+export const teamPresetId=(team:any)=>team&&typeof team==='object'?str(team.id)||str(team.presetId):''
 export function effectiveTeam(db:any,b:any):EffectiveTeam|null{
  if(!db||!b)return null
  if(studio){
@@ -42,12 +49,13 @@ export function effectiveTeam(db:any,b:any):EffectiveTeam|null{
    coordinator:{model:str(c.model)||str(db.model),effort:str(c.effort)||str(db.effort),mixed:c.mixed===true},
    profiles:Array.isArray(db.profiles)?db.profiles.filter(p=>p&&typeof p==='object'):[],linked:false,modified:false,remote:true}
  }
- const working=b.team&&typeof b.team==='object'&&Array.isArray(b.team.profiles)&&b.team.coordinator&&typeof b.team.coordinator==='object'?b.team:null
+ // Same working-team detection and preset lookup as Agent profiles.
+ const working=b.team&&typeof b.team==='object'?b.team:null
  // Older engines without per-project teams still expose the global team.
  const source=working||{model:db.model,effort:db.effort,coordinator:db.coordinator||{model:db.model,effort:db.effort,mixed:false},profiles:db.profiles}
- const c=source.coordinator||{}
- const id=working?str(working.id):''
- const preset=id&&Array.isArray(db.presets)?db.presets.find(p=>p?.id===id):null
+ const c=source.coordinator&&typeof source.coordinator==='object'?source.coordinator:{}
+ const id=working?teamPresetId(working):''
+ const preset=id&&Array.isArray(db.presets)?db.presets.find(p=>p&&typeof p==='object'&&p.id===id):null
  return {id,name:str(preset?.name).trim()||str(working?.name).trim()||(working?'Custom team':'Global settings'),
   builtin:preset?.builtin===true||id==='default',model:str(source.model),effort:str(source.effort),
   coordinator:{model:str(c.model)||str(source.model),effort:str(c.effort)||str(source.effort),mixed:c.mixed===true},

@@ -95,6 +95,7 @@ function ProfileForm({profile:p,saved}:{profile:any,saved:(name:string)=>void}){
   <small>Relative file or folder paths for scheduling. This does not restrict filesystem access.</small>
   {(!p.name||p.role==='Builder')&&<label className="row"><input type="checkbox" name="enforce" defaultChecked={p.enforce}/>Block merges outside the profile scope</label>}
   {field('Runtime in minutes · 0 inherits project','minutes',p.minutes||0)}
+  <small>Presets include only saved profile settings. Save these edits to the working team before saving or updating a preset.</small>
   {error&&<small className="red" role="alert">{error}</small>}
   <button className="primary" disabled={busy||!online}><Save/>{busy?'Saving…':'Save to working team'}</button>
  </form>
@@ -108,8 +109,9 @@ export function Profiles(){
  const current=selected===''?null:list.find(a=>a.name===selected)||list.find(a=>a.name==='Developer')||list.find(a=>a.role!=='Coordinator')||null
  const shown=current?current.name:''
  const p=current||blank
- // Drafts reinitialize when the project, the active preset or this profile's saved values change.
- const version=JSON.stringify([b.name,team.id,p.name,p.role,p.model,p.effort,p.prompt,p.scope,p.minutes,p.enforce])
+ // Drafts reinitialize when the project, the selected profile or role, or this profile's saved values
+ // change. The preset id is not part of the key, so Save as new preset keeps an in-progress draft.
+ const version=JSON.stringify([b.name,shown,p.name,p.role,p.model,p.effort,p.prompt,p.scope,p.minutes,p.enforce])
  return <><Heading caption={'Profiles belong to the working team of '+b.name+'. Other projects keep their own teams. Drag a worker from the mission map onto a task to deploy it.'}>Agent profiles</Heading>
  <TeamPresets/>
  <div className="settings-grid">
