@@ -21,6 +21,7 @@ import {graphAction,runnable} from './graph.ts'
 import {validWorkspaceAction} from './orbit-actions.js'
 import {roadmap} from './roadmap.ts'
 import {projectFiles} from './project-files.ts'
+import {fileStatsTracker} from './file-stats.ts'
 
 export function controller(store:any,launch:any=runAgent,clone?:typeof import('./import-github.ts').cloneGitHub){
  const {db,choices,log,flush}=store
@@ -62,6 +63,13 @@ export function controller(store:any,launch:any=runAgent,clone?:typeof import('.
   }catch{if(r.live)finish(b,r,'Failed','Could not prepare deployment advice.');return {error:'Coordinator advice unavailable.'}}
   finally{try{fs.rmdirSync(cwd)}catch{}}
  })
+ // Private per-file line statistics of builder worktrees. Best effort and never part of execution decisions.
+ let statsSave:NodeJS.Timeout|null=null
+ const stats=fileStatsTracker({onChange:()=>{
+  if(statsSave||closing)return
+  statsSave=setTimeout(()=>{statsSave=null;if(!closing)flush()},1000)
+  statsSave.unref()
+ }})
  const refreshCloud=()=>void cloud.monitor().catch(()=>{})
  const cloudTimer=setInterval(refreshCloud,90000)
  cloudTimer.unref()
@@ -120,6 +128,8 @@ export function controller(store:any,launch:any=runAgent,clone?:typeof import('.
   const t=subject(b,r)
   r.finished=Date.now();r.live=false;r.approvals=[];r.status=status;r.result=text;r.phase=status
   active.delete(r.id)
+  // Refresh the retained worktree statistics without delaying completion.
+  if(r.role==='Builder'&&r.dir&&!r.cleaned&&!closing)stats.sample(b.root,r,true)
   if(r.main&&t){t.status=status;if(status==='Succeeded')t.completedAt=r.finished}
   if(r.main&&t&&['Failed','Blocked','Needs review'].includes(status)){
    const retryable=(status==='Failed'&&/network|timeout|temporar|rate limit|server error|connection/i.test(text))||
@@ -260,6 +270,8 @@ export function controller(store:any,launch:any=runAgent,clone?:typeof import('.
  }
  async function merge(b:any,r:any,approve=false){
   phase(b,r,'Waiting for integration')
+  // Capture final statistics while the worktree still exists. Bounded, never rejects.
+  const finalStats=stats.finalize(b.root,r)
   const previous=locks.get(b.root)||Promise.resolve()
   let release:any
   const lock=new Promise(resolve=>{release=resolve})
@@ -272,6 +284,8 @@ export function controller(store:any,launch:any=runAgent,clone?:typeof import('.
    const signal=active.get(r.id).control.signal
    if(b.localSync)await requireSynced(b,r)
    if(r.mode==='direct'&&b.mode==='verified')r.mode='verified'
+   // Integration may remove the worktree. No statistics process may still be reading it.
+   await finalStats
    const status=await git.integrate(b.root,r,{
     beforeAdvance:b.localSync?()=>requireSynced(b,r):undefined,
     mode:r.mode,approve,check:b.check,signal,
@@ -439,6 +453,8 @@ export function controller(store:any,launch:any=runAgent,clone?:typeof import('.
      }
     })
    }
+   // Counts can change while the file list stays the same, so statistics refresh on their own schedule.
+   if(r.phase==='Implementing'&&r.role==='Builder'&&r.dir&&now-(slot.statsAt||0)>6000&&stats.sample(b.root,r))slot.statsAt=now
    if(!r.stop&&now-r.time>60000*(member(pinned(b,r),r.profile)?.minutes||b.minutes))stop(r,'Runtime limit reached')
    else if(!r.stop&&slot.agent&&now-r.last>b.stall*60000)stop(r,'No agent activity within stall limit')
   }
@@ -704,6 +720,7 @@ export function controller(store:any,launch:any=runAgent,clone?:typeof import('.
  }
  return {handle,monitor,active,imports:imports.active,verifications:verification.active,shutdown(){
   closing=true;clearInterval(timer);clearInterval(cloudTimer);cloud.stop();imports.stop();local.stop();verification.stop()
+  stats.stop();if(statsSave)clearTimeout(statsSave)
   for(const b of db.boards)if(b.auto.length||b.runs.some(r=>r.live))b.paused=true
   flush()
   for(const slot of active.values())stop(slot.r,'Server shutting down')
