@@ -41,6 +41,21 @@ test('idle shortcuts and coordinator keep their positions locally and over Studi
   }
 })
 
+test('Studio preserves idle map positions and task placement across creation, editing and reload',()=>{
+  const {act,b,node}=fixture()
+  const idle={coordinator:{x:-70,y:12},chat:{x:40,y:95},agents:{x:320,y:-25},create:{x:150,y:210}}
+  act('layout',{layout:structuredClone(idle)},true)
+  assert.deepEqual(b.layout,idle)
+  const position={x:480,y:135}
+  const {id}=act('save',{kind:'task',title:'Draft',position:{...position}},true)
+  const expected={...idle,[id]:position}
+  assert.deepEqual(b.layout,expected)
+  act('save',{id,kind:'task',title:'Revised draft'},true)
+  assert.equal(node(id).title,'Revised draft')
+  assert.deepEqual(b.layout,expected)
+  assert.deepEqual(activeBoard(b).layout,expected)
+})
+
 test('dependency and parent links can coexist, split and disconnect independently',()=>{
   const {act,add,node,reject}=fixture()
   const a=add('Scope'),z=add('Ship'),edge={source:a,target:z,relation:'depends'}
