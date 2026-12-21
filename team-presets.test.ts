@@ -577,7 +577,7 @@ test('requests and stored presets fit the wrapped 128000-character server limit'
   const stored=db.presets.find(p=>p.id===preset.id)
   assert.equal(presetSize(body(stored)),MAX_REQUEST)
   // Export round trip: the worst-case name in the longest project name fits exactly.
-  const far=project('P'.repeat(80),'in-memory');db.boards.push(far)
+  const far:any=project('P'.repeat(80),'in-memory');db.boards.push(far)
   const reimport={action:'import',team:{name:'"'.repeat(60),...body(stored)}}
   assert.equal(wrapped(reimport,far),MAX_REQUEST)
   const again=act(db,far,reimport).preset
