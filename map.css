@@ -1,0 +1,102 @@
+/* Mission Map additions are scoped so the inspector and other workspaces keep their controls. */
+.orbit-map:focus-visible {outline-offset:-3px}
+.orbit-map .map-coordinator {position:relative}
+.orbit-map .step-body .label {padding-right:29px}
+.orbit-map .map-node-menu {
+  position:absolute;right:6px;top:5px;width:29px;height:29px;padding:0;
+  color:#b3c5cd;background:transparent;border-color:transparent;border-radius:7px;
+}
+.orbit-map .map-node-menu svg {width:19px;height:19px}
+.orbit-map .map-coordinator .map-node-menu {
+  top:23px;right:5px;background:#101d23;border-color:#264244;color:var(--mint);
+}
+.orbit-map .map-node-menu:not(:disabled):hover {color:var(--mint);background:#193433;border-color:#30534e}
+.orbit-map .step.picked {outline:1.5px solid var(--mint);outline-offset:3px}
+.orbit-map .step[data-kind=note] {
+  border-radius:5px 13px 13px 5px;
+  background:linear-gradient(112deg,#302823,#1e1e1d);
+  border-left:3px solid var(--gold);
+}
+.orbit-map .step[data-kind=group] {border-style:dashed;border-color:#569889}
+.orbit-map .step[data-kind=note] .step-who {color:#dcceab}
+.orbit-map .react-flow__handle.connectable {
+  width:12px;height:12px;background:var(--tone,var(--mint));
+  border:2px solid #0e171e;box-shadow:0 0 0 1px var(--tone,var(--mint));z-index:2;
+}
+.orbit-map .react-flow__handle.connectable::after {content:"";position:absolute;inset:-7px}
+.orbit-map .react-flow__handle.connectable.target {background:#0d1921;border-color:var(--tone)}
+.orbit-map .react-flow__handle.connectable.map-child-port {
+  border-radius:3px;background:#1a3e39;border-color:var(--mint);box-shadow:none;
+}
+.orbit-map .react-flow__handle.connectable:is(:hover,.valid,.clickconnecting,.connectingfrom) {
+  background:white;box-shadow:0 0 0 3px #68dfbf,0 0 20px #6afff8;
+}
+.orbit-map .react-flow__handle.connectingto:not(.valid) {background:var(--red);box-shadow:0 0 0 3px #ff8c9a70}
+.orbit-map .react-flow__edge {cursor:pointer}
+.orbit-map .react-flow__edge:is(:hover,:focus-visible) .react-flow__edge-path {
+  stroke-width:2.6px!important;stroke-opacity:1!important;filter:drop-shadow(0 0 5px #83eedf77);
+}
+.orbit-map .react-flow__edge .traveler {pointer-events:none}
+.orbit-map .react-flow__nodesselection-rect,.orbit-map .react-flow__selection {
+  border-radius:12px;border:1px dashed #6ae9c8;background:#6ae9c809;
+}
+.orbit-map .map-tools button {min-width:32px;height:32px}
+.orbit-map .map-tools button.map-add {
+  color:var(--mint);background:#173431;border-color:#26514b;font-size:12px;gap:4px;padding-inline:9px;
+}
+.orbit-map .map-tools button.map-add:hover {background:#21524a}
+.orbit-map .map-tools .map-reset {margin-right:3px}
+.orbit-map .map-selection {bottom:19px}
+.orbit-map .map-selection button,.orbit-map .map-focus {color:var(--mint);background:#14312ef5;border-color:#315f56;font-size:12px}
+.orbit-map .map-focus {max-width:170px}
+.orbit-map .relationships span+span {border-color:var(--mint)}
+.orbit-map .filters {max-width:calc(100% - 28px)}
+.orbit-map-menu {
+  z-index:30;position:fixed;display:flex;flex-direction:column;width:min(270px,calc(100vw - 16px));
+  border-radius:13px;border:1px solid #354550;background:#101820;
+  box-shadow:0 18px 56px #000b,0 2px 6px #0007,inset 0 1px #ffffff08;
+  overflow:hidden;color:var(--text);isolation:isolate;
+}
+.orbit-map-menu header {padding:5px 6px 5px 15px;border-bottom:1px solid var(--line);flex:none}
+.orbit-map-menu header strong {font-weight:600;color:var(--mint);font-size:13px}
+.orbit-map-menu label.row {gap:6px;padding:5px 11px;margin:9px 8px 3px;border:1px solid #344850;background:#0b1218;border-radius:7px}
+.orbit-map-menu label:focus-within {border-color:#5ac8b5}
+.orbit-map-menu input {flex:1;background:none;border:none;padding:3px;outline:none}
+.orbit-map-menu [role=menu] {overflow:auto;padding:5px;overscroll-behavior:contain}
+.orbit-map-menu .map-divider {margin-top:5px;padding-top:5px;border-top:1px solid var(--line)}
+.orbit-map-menu [role=menuitem] {
+  width:100%;padding:6px 9px;justify-content:flex-start;gap:10px;text-align:left;
+  font-size:13px;font-weight:450;background:transparent;border-color:transparent;border-radius:7px;
+}
+.orbit-map-menu [role=menuitem] svg {color:#9cb7bf}
+.orbit-map-menu [role=menuitem].danger svg {color:inherit}
+.orbit-map-menu [role=menuitem]:enabled:is(:hover,:focus-visible) {
+  outline:0;background:#1a3335;color:#e3fff8;border-color:#2a4947;
+}
+.orbit-map-menu [role=menuitem]:enabled:is(:hover,:focus-visible) svg {color:var(--mint)}
+.orbit-map-menu [role=menuitem].danger:enabled:is(:hover,:focus-visible) {color:var(--red);background:#361e29;border-color:#662e41}
+.orbit-map-menu kbd {font:11px var(--mono);color:var(--dim)}
+.orbit-map-menu p {font-size:13px;text-align:center;padding:11px 8px}
+@media (max-width:1070px){
+  .orbit-map .map-selection {bottom:48px}
+}
+@media (max-width:540px){
+  .orbit-map .map-tools .map-reset,.orbit-map .map-tools .map-add span {display:none}
+  .orbit-map .map-tools button.map-add {padding:6px}
+  .orbit-map .map-tools,.orbit-map .filters {margin:9px}
+  .orbit-map .map-tools {bottom:15px}
+  .orbit-map .map-selection {bottom:58px}
+  .orbit-map .filters {gap:5px}
+  .orbit-map .filters input {width:125px}
+}
+@media (max-width:370px){
+  .orbit-map .map-tools .mono {display:none}
+  .orbit-map .filters input {width:110px}
+}
+@media (pointer:coarse){
+  .orbit-map .react-flow__viewport {-webkit-touch-callout:none;user-select:none}
+  .orbit-map-menu [role=menuitem] {min-height:41px}
+}
+@media (prefers-reduced-motion:reduce){
+  .orbit-map .traveler {display:none}
+}
