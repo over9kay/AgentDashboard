@@ -1,6 +1,7 @@
 import {useEffect,useRef,useState,type ReactNode} from 'react'
 import {createPortal} from 'react-dom'
 import {
+  Archive,Flag,Focus,HardDrive,Layers,MessageSquare,Pin,Search,
   Activity,ArrowRight,Bell,Bot,Check,ChevronDown,ChevronLeft,ChevronRight,
   CircleHelp,FileCode2,FolderGit2,GitBranch,GitMerge,History,Import,
   ListChecks,Network,Pause,Play,Settings2,ShieldCheck,Square,Terminal,Users,X,
@@ -49,9 +50,197 @@ function BudgetChart(){
 }
 
 type Lesson={name:string,title:string,picture:ReactNode,caption:string,steps:ReactNode[]}
-const lessons:Lesson[]=[
+
+type Chapter=Lesson&{label?:string,more?:Lesson[]}
+
+const search:Lesson={
+  name:'Search & bookmarks',title:'Find a task, file or command',
+  picture:<Example label="Search and bookmarks">
+    <Line><Search/><b>filter</b><Chip>Ctrl K</Chip></Line>
+    <Line><Pin/><b>Test vegetarian filter</b><small>Pinned task</small></Line>
+    <Line><History/><b>Plan a recipe filter</b><small>Chat</small></Line>
+    <Line><FileCode2/><b>src/filter.ts</b><small>File</small></Line>
+  </Example>,
+  caption:'Pinned items appear first. Search works within the selected project.',
+  steps:[
+    <>Close the tutorial. Press <b>Ctrl K</b> or choose the magnifying glass in the navigation bar. On a phone, scroll along the bar to find it.</>,
+    <>Type a task title, part of a prompt or a filename. You can also type a command like <b>Manage nodes</b>. Select a result, or use the arrow keys and press <b>Enter</b>.</>,
+    <>To save a shortcut, open a node’s menu and choose <b>Pin node</b>, or open a file and choose <b>Bookmark file</b>. Open search with an empty box to see bookmarks or remove one.</>,
+  ]
+}
+
+const conversations:Lesson={
+  name:'Conversations',title:'Pick up an earlier conversation',
+  picture:<Example label="History · Conversations">
+    <Line><MessageSquare/><b>Plan the recipe filter</b><small>Saved</small></Line>
+    <div className="lesson-input">Which recipes should we show by default?</div>
+    <Line><Chip tone="active"><History/>Continue conversation</Chip></Line>
+  </Example>,
+  caption:'Starting or continuing a conversation saves the current chat first. Tasks stay on the board.',
+  steps:[
+    <>In <b>Coordinator</b>, choose <b>New conversation</b>. You can also choose <b>Start fresh</b> in the coordinator’s map menu. Let the coordinator finish its reply before switching.</>,
+    <>Choose <b>History → Conversations</b>. Search for a phrase from a prompt or reply. Open a match to read the exchange. Use <b>Agent run</b> to see linked work when available.</>,
+    <>Choose <b>Continue conversation</b> to return to the saved chat. Review the latest reply before sending a follow-up.</>,
+  ]
+}
+
+const files:Lesson={
+  name:'Files',title:'See what takes up space',
+  picture:<Example label="Files · Project">
+    <div className="lesson-tiles">
+      <div>Photos<small>24 MiB</small></div>
+      <div>Code<small>10 MiB</small></div>
+      <div>Data<small>6 MiB</small></div>
+    </div>
+    <Line><Chip tone="active">Largest</Chip><Chip>Recent</Chip><Chip>Folder</Chip></Line>
+  </Example>,
+  caption:'Larger rectangles mean more bytes. The photos here account for 60% of the visible files.',
+  steps:[
+    <>Open <b>Files</b>. Choose a folder to zoom in or use the path above the rectangles to go back. Search by name or select a file type below the map.</>,
+    <>Choose <b>Largest</b> to find large files, <b>Recent</b> for recent edits or <b>Folder</b> for the current directory. Toggle <b>Dependencies</b>, <b>Build output</b> and <b>Git storage</b> to include them.</>,
+    <>Select a file for its size and modification time. Choose <b>Show in folder</b> to find its neighbors, <b>Bookmark file</b> to return later or <b>Create optimization task</b> to add work for a developer. Review it before starting.</>,
+  ]
+}
+
+const storage:Lesson={
+  name:'Storage change',title:'Compare two scans',
+  picture:<Example label="Storage change">
+    <Line><Chip>Before · 40 MiB</Chip><ArrowRight/><Chip tone="active">Now · 32 MiB</Chip></Line>
+    <Line><HardDrive/><b>Project size</b><small>−8 MiB</small></Line>
+    <Line><GitBranch/><b>Agent worktrees</b><small>12 MiB</small></Line>
+  </Example>,
+  caption:'The project is 8 MiB smaller. Separate worktrees still use 12 MiB.',
+  steps:[
+    <>Open <b>Files</b> before a change. After it lands, choose <b>Rescan</b>. Under <b>Storage change</b>, choose the earlier scan to compare totals.</>,
+    <>Check <b>Agent worktrees</b> for storage used by separate working copies. Expand the list to see their sizes and open a linked run when available.</>,
+    <>The project total includes groups hidden from the map. Git storage appears as one total. Scans skip links, private filenames and most hidden files. Check for a partial scan warning before comparing.</>,
+  ]
+}
+
+const nodes:Lesson={
+  name:'Node types',title:'Decide what each step should do',
+  picture:<Example label="Map menu">
+    <Line><FileCode2/><b>Task</b><small>Build the filter</small></Line>
+    <Line><ShieldCheck/><b>Verification</b><small>Run saved tests</small></Line>
+    <Line><GitBranch/><b>Decision</b><small>Approve release</small></Line>
+    <Line><Flag/><b>Milestone</b><small>Filter ready</small></Line>
+  </Example>,
+  caption:'Only tasks need an agent. The other node types organize, check or mark the work.',
+  steps:[
+    <>Open <b>Node</b>, right-click empty space or press and hold on the map. Pick a type. Use <b>Task</b> for an agent assignment, <b>Note</b> for context or <b>Group</b> to fold related nodes together.</>,
+    <>Use <b>Verification</b> to run the project’s saved tests. Add a <b>Decision</b> when later work should wait for you. Make it a prerequisite, then choose <b>Approve decision</b> only when ready.</>,
+    <>Use a <b>Milestone</b> to mark a goal. Add a target date to place it on the roadmap. Once its prerequisites succeed, choose <b>Complete milestone</b>.</>,
+    <>Open the coordinator’s menu for <b>Manage nodes</b>. Search the list to open or archive a node, or use <b>Restore from History</b> to find archived work.</>,
+  ]
+}
+
+const layout:Lesson={
+  name:'Layout',title:'Organize a busy mission map',
+  picture:<Example label="Map controls">
+    <Line><Chip><Network/>Auto-arrange</Chip><Chip><Focus/>Fit map</Chip></Line>
+    <Line><Pin/><b>Filter controls</b><small>2 subtasks</small></Line>
+    <Line><Chip tone="active">Focus on node</Chip><ArrowRight/><Chip>Exit focus</Chip></Line>
+  </Example>,
+  caption:'Moving a card changes its position. The connectors still determine what must run first.',
+  steps:[
+    <>Drag cards to move them. Choose <b>Auto-arrange</b> to tidy the layout and <b>Fit map</b> to see it all. On the map, use <b>Ctrl Z</b> to undo a layout change or <b>Ctrl Shift Z</b> to redo it.</>,
+    <>Filter by status, agent, step or path. Open a node menu with the three dots, right-click, a long press or <b>Shift F10</b> on a focused card. Try <b>Focus on node</b> or <b>Collapse subtasks</b>.</>,
+    <>Shift-click several cards or choose <b>Add to selection</b> on each. Open the selection menu to group, copy or duplicate them. <b>Ctrl G</b> groups the selection. <b>Ctrl C</b> and <b>Ctrl V</b> copy and paste on the map.</>,
+    <>To find a hidden card, exit focus, clear the filters and choose <b>Expand all</b>.</>,
+  ]
+}
+
+const templates:Lesson={
+  name:'Templates',title:'Reuse a workflow',
+  picture:<Example label="Workflow templates">
+    <Line><Layers/><b>Bug fix</b><Chip tone="active">Use template</Chip></Line>
+    <Line><Chip>Reproduce</Chip><ArrowRight/><Chip>Fix</Chip><ArrowRight/><Chip>Verify</Chip></Line>
+    <Line><Check/><b>3 planned steps</b><small>Waiting for you</small></Line>
+  </Example>,
+  caption:'The template adds a plan to the current project. Workers wait for you to start them.',
+  steps:[
+    <>Open the map’s <b>Node</b> menu or the coordinator’s menu and choose <b>Use template</b>. Preview a workflow such as <b>Bug fix</b>, then select <b>Use template</b> beside its name.</>,
+    <>Review the new nodes. Add project-specific instructions, file scopes, acceptance criteria and dates before running them.</>,
+    <>To save a workflow, Shift-click the nodes you want or use <b>Add to selection</b>. Right-click a selected node or open the selection menu. Choose <b>Save as template</b>, name it and choose <b>Save template</b>.</>,
+    <>Your template keeps instructions, worker profiles and links between selected nodes. Prior runs and target dates stay with the originals.</>,
+  ]
+}
+
+const roadmap:Lesson={
+  name:'Roadmap',title:'Trace a change through Git',
+  picture:<div className="lesson-road">
+    <Line><GitBranch/><strong>Project roadmap</strong><small>Week</small></Line>
+    <svg viewBox="0 0 400 112" aria-hidden="true">
+      <path d="M15 42H214" stroke="#6ae9c8" strokeWidth="2"/>
+      <path d="M42 42C78 42 65 85 104 85H143C181 85 174 42 207 42" stroke="#9dbbff" strokeWidth="2" fill="none"/>
+      <path d="M245 24V104" stroke="#6ae9c8" strokeDasharray="4 4"/>
+      <path d="M209 42C270 42 268 85 330 85" fill="none" stroke="#ffcb83" strokeDasharray="4 4"/>
+      <circle cx="42" cy="42" r="6" fill="#6ae9c8"/>
+      <circle cx="125" cy="85" r="6" fill="#9dbbff"/>
+      <circle cx="207" cy="42" r="6" fill="#6ae9c8"/>
+      <path d="M330 76l9 9-9 9-9-9z" fill="#111b24" stroke="#ffcb83" strokeWidth="2"/>
+      <text x="15" y="24">main</text><text x="106" y="68">Filter</text>
+      <text x="162" y="24">Merge</text><text x="225" y="15" fill="#6ae9c8">Today</text>
+      <text x="298" y="68" fill="#ffcb83">Release</text>
+    </svg>
+  </div>,
+  caption:'Follow a branch into a merge on the left. A dated release milestone sits to the right of Today.',
+  steps:[
+    <>Open <b>Timeline</b>. On the project roadmap choose <b>Day</b>, <b>Week</b>, <b>Month</b> or <b>All</b>. Scroll sideways or choose <b>Today</b> to return. Long gaps are compressed.</>,
+    <>Search for a feature, task or commit. Filter by activity, agent, branch or tag. Choose <b>Older commits</b> to extend the history when available.</>,
+    <>Select a commit to inspect changed files and line counts. Follow <b>Task history</b> or an agent’s result to see linked work. Below the roadmap, replay saved events on the PC without changing files.</>,
+  ]
+}
+
+const milestones:Lesson={
+  name:'Milestones',title:'Plan the next release',
+  picture:<Example label="Project roadmap">
+    <Line><Chip><Bot/>Suggest milestones</Chip><Chip tone="active"><Flag/>Milestone</Chip></Line>
+    <Line><b>Filter ready</b><small>Target · 14 May</small></Line>
+    <Line><b>Publish recipe book</b><small>Upcoming · No date</small></Line>
+  </Example>,
+  caption:'A target date places a goal on the roadmap. It does not schedule an automatic start.',
+  steps:[
+    <>Choose <b>Timeline → Milestone</b> to add a goal. Set a <b>Target date</b> and select prerequisites under <b>Run after</b>. Undated plans appear under <b>Upcoming · No date</b>.</>,
+    <>For help planning, choose <b>Suggest milestones</b> or open the coordinator’s map menu and choose <b>Create roadmap</b>. Review the draft, add dates and send it to the coordinator.</>,
+    <>Filter the roadmap to <b>Upcoming</b>. Open a task to adjust its date or complete a milestone once the work is ready.</>,
+  ]
+}
+
+const archive:Lesson={
+  name:'Archive tasks',title:'Clear completed work from the map',
+  picture:<Example label="History · Tasks">
+    <Line><Archive/><b>Recipe filter</b><small>Archived</small></Line>
+    <Line><Chip tone="active">Restore task</Chip><Chip>Duplicate as new task</Chip></Line>
+    <Line><b>Auto-archive</b><Chip>After 7 days<ChevronDown/></Chip></Line>
+  </Example>,
+  caption:'Archiving keeps the original task and its evidence. Duplicating creates a new planned assignment.',
+  steps:[
+    <>Choose <b>Archive</b> in task details or <b>Archive completed</b> on the task board. Finish active work, resolve approvals and clear any unmet prerequisites first.</>,
+    <>Open <b>History → Tasks</b>. Leave <b>Auto-archive</b> off or set it to 1, 7 or 30 days after completion. Bulk and automatic archiving skip pinned tasks.</>,
+    <>Search for the original task. Choose <b>Restore task</b> to return it and any archived parents to the board. Choose <b>Duplicate as new task</b> for a fresh assignment and set its prerequisites.</>,
+    <>On the PC, <b>Delete permanently</b> asks you to type DELETE for an eligible archived task or saved chat. This cannot be undone. Run evidence and timeline entries stay in the project.</>,
+  ]
+}
+
+const evidence:Lesson={
+  name:'Run history',title:'Find the evidence behind a change',
+  picture:<Example label="History · Changes">
+    <Line><GitMerge/><b>Recipe filter</b><small>Merged</small></Line>
+    <Line><Chip tone="active"><Check/>Checks</Chip><Chip tone="active"><Check/>Review</Chip></Line>
+    <Line><FileCode2/><b>src/filter.ts</b><small>Developer</small></Line>
+  </Example>,
+  caption:'History connects a task to its agent runs, reported results and changes.',
+  steps:[
+    <>Open <b>History → Agent runs</b> to search by task, worker or model. Open a run and follow <b>View task</b> or <b>View conversation</b> when linked.</>,
+    <>Choose <b>Changes</b> to look up a commit. On the PC, search for a filename or report text. Check the merge ID, tests and review status.</>,
+    <>Choose <b>Inspect run evidence</b> on the PC to examine logs and diffs. From a map card, <b>View history</b> and <b>View changes</b> take you straight to the relevant records.</>,
+  ]
+}
+
+const lessons:Chapter[]=[
   {
-    name:'Start here',title:'Plan your first change',
+    name:'Start here',label:'First plan',more:[search,conversations],title:'Plan your first change',
     picture:<Example label="Mission map">
       <Line><Chip><FolderGit2/>Recipe book<ChevronDown/></Chip><Chip tone="active">New task</Chip></Line>
       <Line><Bot/><b>Coordinator</b><small>Review before running</small></Line>
@@ -65,7 +254,7 @@ const lessons:Lesson[]=[
     ],
   },
   {
-    name:'Add a project',title:'Bring a repository into ORBIT',
+    name:'Add a project',label:'Import',more:[files,storage],title:'Bring a repository into ORBIT',
     picture:<Example label="Import from GitHub">
       <div className="lesson-input">https://github.com/example/recipe-book</div>
       <Line><Chip tone="active"><Import/>Import repository</Chip><ArrowRight/><Chip><Check/>Ready</Chip></Line>
@@ -78,13 +267,14 @@ const lessons:Lesson[]=[
     ],
   },
   {
-    name:'Map & dependencies',title:'Show what has to happen first',
+    name:'Map & dependencies',label:'Links',more:[nodes,layout,templates],title:'Show what has to happen first',
     picture:<TaskGraph/>,
     caption:'Both tasks on the right depend on the filter definition. They can start together once it succeeds.',
     steps:[
-      <>Choose <b>New task</b>. Give it a short title, instructions and acceptance criteria. For example, “Hide recipes containing meat when the filter is on.”</>,
-      <>Use <b>Parent task</b> to group related work. Use <b>Run after</b> for a real prerequisite. Select every task that must succeed first, then save.</>,
-      <>Select a card to read its details. Pan or zoom the map, use <b>Fit map</b> to recover the view, or clear filters and expand folded tasks to find missing steps.</>,
+      <>Choose <b>New task</b>. Give it a title, instructions and acceptance criteria. Use <b>Parent task</b> to group work. Under <b>Run after</b>, select every prerequisite that must succeed first.</>,
+      <>Drag the middle connector on a task’s right edge to another card’s left edge to add a dependency. The lower connector makes a child instead. To create a follow-up, drop the middle connector on empty space.</>,
+      <>For a menu instead of dragging, open the three dots on a card and choose <b>Link existing node</b>, <b>Add prerequisite</b> or <b>Add follow-up</b>.</>,
+      <>Select a dependency line to insert a task, verification or decision between two steps. Choose <b>Disconnect</b> to remove the link while keeping both cards.</>,
     ],
   },
   {
@@ -97,7 +287,7 @@ const lessons:Lesson[]=[
     caption:'A builder edits a separate working copy. A reviewer can inspect those changes.',
     steps:[
       <>Use a researcher to investigate, a builder to edit files and a reviewer to check the result. Add conventions in <b>Memory</b> on the PC so agents share context.</>,
-      <>Select a task and choose <b>Assign or deploy agent</b>. Check the profile and model. <b>Deploy now</b> starts work immediately. On the PC, <b>Assign only</b> saves a choice for later.</>,
+      <>Drag an agent onto a task, or select a task and choose <b>Assign or deploy agent</b>. Check the profile and model. <b>Deploy now</b> starts work immediately. On the PC, <b>Assign only</b> saves a choice for later.</>,
       <>Give simultaneous builders separate tasks and file scopes. One builder works on a task at a time. Review scope and acceptance criteria before starting.</>,
     ],
   },
@@ -153,7 +343,7 @@ const lessons:Lesson[]=[
     caption:'Parallel workers still wait for prerequisites, available slots and compatible file scopes.',
     steps:[
       <>Check the active project, planned tasks and merge mode. Choose <b>Run in order</b> for one worker at a time or <b>Run parallel</b> for independent work.</>,
-      <>Higher priority numbers go first among ready tasks. On the PC, drag cards in <b>Tasks</b> to order tasks with equal priority.</>,
+      <>Higher priority numbers go first among ready tasks. On the PC, drag cards in <b>Tasks</b> to order equal priorities. If a decision blocks work, inspect it before choosing <b>Approve decision</b>.</>,
       <>Use <b>Pause queue</b> to prevent new starts while current workers finish. Resume when ready. To interrupt an active worker, open its run and choose Stop.</>,
     ],
   },
@@ -172,7 +362,7 @@ const lessons:Lesson[]=[
     ],
   },
   {
-    name:'Trace & recovery',title:'Follow a run and recover safely',
+    name:'Trace & recovery',label:'Live runs',more:[evidence],title:'Follow a run and recover safely',
     picture:<Example label="Execution trace">
       <Line><Terminal/><small>09:42</small><b>Developer</b><span>Implementing</span></Line>
       <Line><Activity/><small>09:45</small><b>Check</b><span className="gold">Failed</span></Line>
@@ -186,7 +376,7 @@ const lessons:Lesson[]=[
     ],
   },
   {
-    name:'Git & sync',title:'Know where changes are saved',
+    name:'Git & sync',label:'Sync',more:[roadmap,milestones],title:'Know where changes are saved',
     picture:<Example label="Local Git sync">
       <Line><GitBranch/><b>Current branch</b><small>a1c923fe</small></Line>
       <Line><Chip><GitMerge/>Sync now</Chip><ArrowRight/><Chip tone="active">Synced</Chip></Line>
@@ -200,13 +390,13 @@ const lessons:Lesson[]=[
     ],
   },
   {
-    name:'Budget & history',title:'Keep track of usage and progress',
+    name:'Budget & history',label:'Budget',more:[archive,conversations,evidence],title:'Keep track of usage and progress',
     picture:<BudgetChart/>,
     caption:'This sample project has used 18,000 of its 30,000 reported tokens. Active runs may still consume more.',
     steps:[
       <>Open <b>Resources</b> to inspect usage, available slots and PC load. A slot allows a worker to run. Check project and global slot limits if work is queued.</>,
       <>On the PC, set a project token limit in <b>Settings → Scheduling</b>. Zero means unlimited. Reaching the limit blocks new starts. Active runs can exceed the limit.</>,
-      <>Open <b>Timeline</b> to revisit recorded events. On the PC, replay task snapshots without changing files. To undo a merge, <b>Prepare rollback</b> creates a separate change for review.</>,
+      <>Choose <b>History</b> to review archived work or <b>Timeline</b> to revisit commits and replay task snapshots. To undo a merge on the PC, <b>Prepare rollback</b> creates a separate change for review.</>,
     ],
   },
   {
@@ -240,10 +430,17 @@ const lessons:Lesson[]=[
 ]
 
 function Guide({close}:{close:()=>void}){
-  const [index,go]=useState(0)
+  const [{index,section},setPage]=useState({index:0,section:0})
+  const go=(index:number,section=0)=>setPage({index,section})
+  function jump(lesson:Lesson){
+    const index=lessons.findIndex(page=>page.more?.includes(lesson))
+    go(index,lessons[index].more.indexOf(lesson)+1)
+  }
   const ref=useRef<HTMLDialogElement>(null)
   const body=useRef<HTMLElement>(null)
-  const topic=lessons[index]
+  const chapter=lessons[index]
+  const pages=[chapter,...chapter.more||[]]
+  const topic=pages[section]
   useEffect(()=>{
     const dialog=ref.current!
     dialog.showModal()
@@ -252,10 +449,10 @@ function Guide({close}:{close:()=>void}){
   useEffect(()=>{
     body.current!.scrollTop=0
     ref.current!.querySelector('nav [aria-current]')?.scrollIntoView({block:'nearest'})
-  },[index])
+  },[index,section])
   return <dialog id="orbit-tutorial" aria-labelledby="guide-label" ref={ref} onCancel={close}>
     <header>
-      <CircleHelp/><h2 id="guide-label">Help &amp; tutorial</h2>
+      <CircleHelp/><h2 id="guide-label">Help &amp; tutorial <span className="guide-version">3.0</span></h2>
       <small>{studio?'Studio':'Local dashboard'}</small>
       <button id="tutorial-close" aria-label="Close tutorial" onClick={close}><X/></button>
     </header>
@@ -269,12 +466,23 @@ function Guide({close}:{close:()=>void}){
         {lessons.map(({name},i)=><option key={name} value={i}>{i+1}. {name}</option>)}
       </select>
       <article ref={body} tabIndex={0} aria-labelledby="tutorial-title">
+        {chapter.more&&<div className="guide-pages" role="group" aria-label={chapter.name+' topics'}>
+          {pages.map((page,i)=><button key={page.name} aria-pressed={i===section} onClick={()=>go(index,i)}>
+            {i===0?chapter.label:page.name}
+          </button>)}
+        </div>}
         <h2 id="tutorial-title" aria-live="polite">{topic.title}</h2>
         <figure>
           <div className="lesson-scene" aria-hidden="true">{topic.picture}</div>
           <figcaption>{topic.caption}</figcaption>
         </figure>
         <ol>{topic.steps.map((step,i)=><li key={i}>{step}</li>)}</ol>
+        {index===0&&section===0&&<div className="guide-jump">
+          <h3>Explore ORBIT 3.0</h3>
+          <div className="guide-pages">{[nodes,layout,templates,archive,roadmap,files].map(page=>
+            <button key={page.name} onClick={()=>jump(page)}>{page.name}<ChevronRight/></button>)}
+          </div>
+        </div>}
       </article>
     </div>
     <footer>
