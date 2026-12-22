@@ -740,7 +740,9 @@ async function verify(browser, remote) {
     assert.equal(await planning.count(), 1)
     const box = await planning.boundingBox()
     const controls = await page
-     .locator('.map-tools,.map-tools button,.map-bar .view-switcher,.map-bar button,.map-column>.activity-drawer .nx-activity-bar,.flow-area .react-flow__panel')
+     .locator(
+      '.map-tools,.map-tools button,.map-bar .view-switcher,.map-bar button,.map-column>.activity-drawer .nx-activity-bar,.flow-area .react-flow__panel'
+     )
      .evaluateAll(list =>
       list
        .map(el => {
