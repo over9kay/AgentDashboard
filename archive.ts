@@ -215,6 +215,38 @@ export function archiveAction(db:any,b:any,d:any,store:any,remote=false):any{
  if(d.action==='list'||d.action==='detail')return readHistory(b,d,remote)
  let result:any={}
  let taskId:string
+ // Task actions, shared by task deletion and the default branch.
+ function taskAction(){
+  const {taskById,reason,needed}=taskIndex(b)
+  const task=taskById.get(d.id)
+  check(task,'Unknown task')
+  taskId=task.id
+  if(d.action==='duplicateTask'){
+   const {title,detail,criteria,scope,priority,profile}=task
+   const copy=editTask(db,b,{title,detail,criteria,scope,priority,profile})
+   taskId=copy.id
+   result.id=copy.id
+  }else if(d.action==='restoreTask'){
+   check(task.archivedAt,'Task already on board')
+   const now=Date.now()
+   for(const t of [task,...archivedParents(task,taskById)]){
+    delete t.archivedAt
+    t.restoredAt=now
+   }
+  }else{
+   const blocked=reason(task)
+   check(!blocked,blocked)
+   if(d.action==='delete'){
+    check(task.archivedAt,'Archive this task before deleting it')
+    check(!needed.has(task.id)&&!b.supervised?.includes(task.id)&&b.verification?.taskId!==task.id,'Remove task references first')
+    b.tasks=b.tasks.filter(t=>t!==task)
+   }else{
+    check(!task.archivedAt,'Task already archived')
+    task.archivedAt=Date.now()
+    if(b.pins)b.pins=b.pins.filter(p=>p.kind!=='task'||p.id!==task.id)
+   }
+  }
+ }
  switch(d.action){
   case 'fresh':case 'continue':
    switchConversation(db,b,d.action==='continue'?d.id:undefined)
@@ -229,38 +261,9 @@ export function archiveAction(db:any,b:any,d:any,store:any,remote=false):any{
     break
    }
    // Task deletion also requires the same idle checks as archiving.
-   // fall through
-  default:{
-   const {taskById,reason,needed}=taskIndex(b)
-   const task=taskById.get(d.id)
-   check(task,'Unknown task')
-   taskId=task.id
-   if(d.action==='duplicateTask'){
-    const {title,detail,criteria,scope,priority,profile}=task
-    const copy=editTask(db,b,{title,detail,criteria,scope,priority,profile})
-    taskId=copy.id
-    result.id=copy.id
-   }else if(d.action==='restoreTask'){
-    check(task.archivedAt,'Task already on board')
-    const now=Date.now()
-    for(const t of [task,...archivedParents(task,taskById)]){
-     delete t.archivedAt
-     t.restoredAt=now
-    }
-   }else{
-    const blocked=reason(task)
-    check(!blocked,blocked)
-    if(d.action==='delete'){
-     check(task.archivedAt,'Archive this task before deleting it')
-     check(!needed.has(task.id)&&!b.supervised?.includes(task.id)&&b.verification?.taskId!==task.id,'Remove task references first')
-     b.tasks=b.tasks.filter(t=>t!==task)
-    }else{
-     check(!task.archivedAt,'Task already archived')
-     task.archivedAt=Date.now()
-     if(b.pins)b.pins=b.pins.filter(p=>p.kind!=='task'||p.id!==task.id)
-    }
-   }
-  }
+   taskAction()
+   break
+  default:taskAction()
  }
  store.log(b,'History',d.action,undefined,'task',taskId)
  return result

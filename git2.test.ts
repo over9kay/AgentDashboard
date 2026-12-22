@@ -5,7 +5,7 @@ import fs from 'node:fs'
 import {tmpdir} from 'node:os'
 import path from 'node:path'
 import {after,test} from 'node:test'
-import {diff, reviewPatch, github, integrate, prepare, rollback, runCheck, type IntegrationOptions} from './git2.ts'
+import {diff, reviewPatch, github, integrate, prepare, rollback, runCheck, testSnapshot, type IntegrationOptions} from './git2.ts'
 
 // One disposable parent includes all worktrees, outside TEMP on Windows so that
 // the sandbox check can also exercise denial of writes to sibling directories.
@@ -268,6 +268,32 @@ test('guardrails reject dirty roots, wrong branches, whitespace errors and cance
   await assert.rejects(integrate(root,r,{...approve,signal:AbortSignal.abort()}),/abort/i)
   assert.equal(head(),r.base)
   assert.equal(read(root,'alpha'),'initial')
+})
+
+test('snapshot tests report the original failure and never hide a retained worktree',async()=>{
+  const {root,head} = fixture()
+  const signal = new AbortController().signal
+  let cwd = ''
+  // A locked worktree stays clean on the same commit, but Git refuses to remove it.
+  const lock = (dir: string)=>{ cwd = dir; git(root,'worktree','lock',dir) }
+  const unlock = ()=>{
+    assert.equal(fs.existsSync(cwd),true)
+    git(root,'worktree','unlock',cwd)
+    git(root,'worktree','remove',cwd)
+  }
+  assert.equal(await testSnapshot(root,signal,async dir=>{ cwd = dir }),head())
+  assert.equal(fs.existsSync(cwd),false)
+  await assert.rejects(testSnapshot(root,signal,async dir=>{ cwd = dir; throw Error('suite failed') }),/^Error: suite failed$/)
+  assert.equal(fs.existsSync(cwd),false)
+  await assert.rejects(testSnapshot(root,signal,async dir=>{ lock(dir) }),/Inspect retained verification worktree/)
+  unlock()
+  await assert.rejects(testSnapshot(root,signal,async dir=>{ lock(dir); throw Error('suite failed') }),(e: any)=>{
+    assert.equal(e.message,'suite failed')
+    assert.match(e.cause?.message,/Inspect retained verification worktree/)
+    return true
+  })
+  unlock()
+  assert.equal(git(root,'status','--porcelain'),'')
 })
 
 test('GitHub links come solely from recognized origins, without credentials or network requests',async()=>{

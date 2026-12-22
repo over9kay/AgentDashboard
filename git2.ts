@@ -236,6 +236,13 @@ export async function testSnapshot(root:string,signal:AbortSignal,runTest:(cwd:s
   signal.throwIfAborted()
   const cwd=worktree(randomUUID())
   await git(root,'worktree','add','--detach',cwd,before.head)
+  const release=async()=>{
+    try{
+      const current=await inspect(cwd)
+      if(current.branch==='HEAD'&&current.head===before.head)await git(root,'worktree','remove',cwd)
+      else throw Error('Changed test worktree')
+    }catch{throw Error('Inspect retained verification worktree on the PC at '+cwd)}
+  }
   try {
     signal.throwIfAborted()
     await runTest(cwd)
@@ -243,14 +250,21 @@ export async function testSnapshot(root:string,signal:AbortSignal,runTest:(cwd:s
     if(result.branch!=='HEAD'||result.head!==before.head||await dirty(cwd))throw Error('Test changed checkout')
     const after=await target(root)
     if(after.head!==before.head||after.branch!==before.branch)throw Error('Project changed')
-    return before.head
-  }finally{
-    try{
-      const current=await inspect(cwd)
-      if(current.branch==='HEAD'&&current.head===before.head)await git(root,'worktree','remove',cwd)
-      else throw Error('Changed test worktree')
-    }catch{throw Error('Inspect retained verification worktree on the PC at '+cwd)}
+  }catch(error){
+    // The test failure stays the reported error. A cleanup failure is attached to it.
+    await release().catch(failure=>{attachCleanupFailure(error,failure)})
+    throw error
   }
+  await release()
+  return before.head
+}
+
+// Records a cleanup failure on the original error without replacing it.
+function attachCleanupFailure(error: unknown, failure: unknown) {
+  if (!(error instanceof Error) || !Object.isExtensible(error)) return
+  if (Object.getOwnPropertyDescriptor(error,'cause')?.configurable === false) return
+  const cause = error.cause === undefined ? failure : new AggregateError([error.cause, failure], 'Cleanup also failed')
+  Object.defineProperty(error,'cause',{value:cause,configurable:true,writable:true,enumerable:false})
 }
 
 async function validateCandidate(root: string, r: any, opts: IntegrationOptions) {
@@ -262,6 +276,17 @@ async function validateCandidate(root: string, r: any, opts: IntegrationOptions)
     const info = await inspect(cwd)
     if (info.branch !== 'HEAD' || info.head !== expected || await dirty(cwd)) {
       throw Error('The candidate worktree changed during verification. Inspect '+cwd)
+    }
+  }
+  // Cleanup failures are recorded as a run warning and never replace the result.
+  const release = async () => {
+    try {
+      // Never force-remove a test or review worktree with unexpected edits.
+      const info = await inspect(cwd)
+      if (info.branch !== 'HEAD' || info.head !== expected) throw Error('Candidate HEAD changed')
+      await git(root,'worktree','remove',cwd)
+    } catch (e: any) {
+      warning(r,'Candidate retained at '+cwd+'. '+e.message)
     }
   }
   try {
@@ -281,16 +306,11 @@ async function validateCandidate(root: string, r: any, opts: IntegrationOptions)
         throw e
       }
     }
-  } finally {
-    try {
-      // Never force-remove a test or review worktree with unexpected edits.
-      const info = await inspect(cwd)
-      if (info.branch !== 'HEAD' || info.head !== expected) throw Error('Candidate HEAD changed')
-      await git(root,'worktree','remove',cwd)
-    } catch (e: any) {
-      warning(r,'Candidate retained at '+cwd+'. '+e.message)
-    }
+  } catch (e) {
+    await release()
+    throw e
   }
+  await release()
 }
 
 export async function integrate(root: string, r: any, opts: IntegrationOptions): Promise<'merged'|'pending'|'unchanged'> {
