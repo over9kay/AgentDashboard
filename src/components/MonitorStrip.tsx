@@ -10,7 +10,7 @@ function Chart({metric, resources, online}: {metric: Metric; resources: Resource
  const fill = 'usage-' + metric
  const percent = (sample: Omit<Sample, 'at'>) => {
   const value = sample[metric]
-  if (!Number.isFinite(value) || value < 0) return null
+  if (value === null || !Number.isFinite(value) || value < 0) return null
   if (metric === 'ram') return total > 0 ? (100 * value) / total : null
   return value
  }
@@ -18,7 +18,8 @@ function Chart({metric, resources, online}: {metric: Metric; resources: Resource
  const value = current === null ? '—' : Math.round(current) + '%'
  const memory = metric === 'ram' && current !== null ? (resources.ram / 1e9).toFixed(1) + ' GB' : ''
  const start = Date.now() - 60000
- const segments: {x: number; y: number}[][] = []
+ // Each segment is identified by the time of its first sample. The engine's sample times only increase.
+ const segments: {at: number; points: {x: number; y: number}[]}[] = []
  let previous = -Infinity
  for (const sample of history) {
   if (sample.at < start) continue
@@ -27,9 +28,12 @@ function Chart({metric, resources, online}: {metric: Metric; resources: Resource
    previous = -Infinity
    continue
   }
-  if (sample.at - previous > 6000) segments.push([])
+  if (sample.at - previous > 6000) segments.push({at: sample.at, points: []})
+  // A sample without a usable time cannot start a segment, so it is skipped, not drawn.
+  const segment = segments.at(-1)
+  if (!segment) continue
   const x = Math.min(300, (sample.at - start) / 200)
-  segments.at(-1).push({x, y: 100 - Math.min(100, usage)})
+  segment.points.push({x, y: 100 - Math.min(100, usage)})
   previous = sample.at
  }
  const description = [label, current === null ? 'unavailable' : value, memory, 'last 60 seconds'].filter(Boolean).join(', ')
@@ -52,10 +56,10 @@ function Chart({metric, resources, online}: {metric: Metric; resources: Resource
      fill="none"
      vectorEffect="non-scaling-stroke"
     />
-    {segments.map((points, i) => {
+    {segments.map(({at, points}) => {
      const line = 'M' + points.map(p => p.x + ',' + p.y).join(' L')
      return (
-      <g key={i}>
+      <g key={at}>
        <path d={line + ' V100 H' + points[0].x + ' Z'} fill={'url(#' + fill + ')'} />
        <path
         d={points.length === 1 ? line + ' h0' : line}

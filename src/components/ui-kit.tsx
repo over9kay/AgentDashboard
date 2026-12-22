@@ -192,6 +192,10 @@ export function Tooltip({content, children, side = 'top', align = 'center', dela
 
 export const errorTextLimit = 2000
 
+// ANSI control sequences from terminal output: ESC (U+001B), '[', parameter and intermediate bytes, a final byte.
+const ESC = '\u001b'
+const ansiSequence = new RegExp(ESC + '\\[[0-9;?]*[ -/]*[@-~]', 'g')
+
 /** A bounded, plain-text description of any thrown value. Never throws. */
 export function errorText(error: unknown, limit = errorTextLimit): string {
  let text = ''
@@ -205,10 +209,13 @@ export function errorText(error: unknown, limit = errorTextLimit): string {
  } catch {
   text = 'Unknown error'
  }
+ // Removes ANSI sequences and normalizes line endings, then removes control characters other than tab and
+ // line feed (Cc: U+0000–U+001F, U+007F–U+009F) and the invisible zero-width and bidi formatting
+ // characters U+200B–U+200F, U+202A–U+202E and U+2066–U+2069.
  text = text
-  .replace(/\u001b\[[0-9;?]*[ -/]*[@-~]/g, '')
+  .replace(ansiSequence, '')
   .replace(/\r\n?/g, '\n')
-  .replace(/[\u0000-\u0008\u000b-\u001f\u007f-\u009f​-‏‪-‮⁦-⁩]/g, '')
+  .replace(/(?![\t\n])\p{Cc}|[​-‏‪-‮⁦-⁩]/gu, '')
   .trim()
  const max = Math.max(1, Math.floor(limit))
  if (text.length > max) {
@@ -237,7 +244,11 @@ export function StateBlock({kind, title, detail, error, action, className}: Stat
  const message = kind === 'error' ? errorText(error) : ''
  const errorBox = useRef<HTMLPreElement>(null)
  const [copy, setCopy] = useState<'idle' | 'copied' | 'failed'>('idle')
+ // A copy result belongs to the message it was made for, so a different message starts idle.
+ const copyFor = useRef(message)
  useEffect(() => {
+  if (copyFor.current === message) return
+  copyFor.current = message
   setCopy('idle')
  }, [message])
  useEffect(() => {
@@ -400,8 +411,8 @@ function ConfirmDialogPanel({title, body, confirmLabel, cancelLabel = 'Cancel', 
      /* The opener may be gone. */
     }
   }
-  // The dialog is mounted once per opening.
- }, [])
+  // The dialog is mounted once per opening, and cancel keeps one identity for that lifetime.
+ }, [cancel])
 
  function onKeyDown(event: ReactKeyboardEvent<HTMLDialogElement>) {
   if (event.key === 'Escape') {
@@ -481,7 +492,7 @@ function ConfirmDialogPanel({title, body, confirmLabel, cancelLabel = 'Cancel', 
 export type UndoToastOptions = {
  message: string
  /** Restores the change. Failures are reported in a follow-up toast. */
- undo?: () => void | Promise<unknown>
+ undo?: (() => void) | (() => Promise<unknown>)
  /** Auto-dismiss delay. Defaults to 6s (8s with undo); clamped to 2-60s, at least 5s with undo. */
  timeoutMs?: number
  undoLabel?: string
