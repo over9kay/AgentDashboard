@@ -17,11 +17,11 @@
 .orbit-map .step[data-activity] .label .muted {font-weight:500;letter-spacing:0}
 .orbit-map .step[data-activity][data-attention] .label {color:var(--red)}
 .orbit-map .step[data-activity] .step-body b {
-  align-self:end;font-weight:600;letter-spacing:-.03em;font-size:18px;line-height:20px;
+  align-self:end;font-weight:var(--ds-weight-strong,600);letter-spacing:-.03em;font-size:var(--ds-text-heading,18px);line-height:20px;
   color:color-mix(in srgb,var(--text) 50%,white);
 }
 .orbit-map .step[data-activity] .step-who {
-  margin:0;gap:7px;font-size:13px;line-height:18px;font-weight:400;
+  margin:0;gap:7px;font-size:var(--ds-text-body,13px);line-height:18px;font-weight:var(--ds-weight-regular,400);
   color:color-mix(in srgb,var(--text) 75%,var(--dim));
 }
 .orbit-map .step[data-activity] .step-body svg.lucide {width:15px;height:15px}
@@ -44,3 +44,46 @@
 }
 .orbit-map .react-flow__edge .traveler {filter:none;pointer-events:none}
 :root[data-orbit-theme=contrast] .orbit-map .step[data-activity] {border-color:var(--tone)}
+
+/* Low zoom level of detail. Map.tsx sets data-detail=low and --map-detail
+   (1.2 to 2.3) below 50% zoom. Cards keep their 258 × 154 footprint, ports,
+   menu button and fold control, but show only status and title, larger, in
+   design-system status colors. No activity strip, byline or secondary chips. */
+.orbit-map[data-detail=low] .step {
+  --status-ink:var(--ds-status-planned,#a9b6c4);
+  border-color:var(--status-ink);
+  box-shadow:inset calc(4px * var(--map-detail,1)) 0 0 var(--status-ink);
+}
+.orbit-map[data-detail=low] .step[data-status=running] {--status-ink:var(--ds-status-running,#9dbbff)}
+.orbit-map[data-detail=low] .step[data-status=waiting] {--status-ink:var(--ds-status-waiting,#8fd8e8)}
+.orbit-map[data-detail=low] .step[data-status=reviewing] {--status-ink:var(--ds-status-reviewing,#c7b2ff)}
+.orbit-map[data-detail=low] .step[data-status=succeeded] {--status-ink:var(--ds-status-succeeded,#6ae9c8)}
+.orbit-map[data-detail=low] .step[data-status=attention] {--status-ink:var(--ds-status-failed,#ff8c9a)}
+.orbit-map[data-detail=low] .step .step-body {
+  display:flex;flex-direction:column;justify-content:center;gap:calc(5px * var(--map-detail,1));
+  padding:12px 14px 12px calc(10px + 4px * var(--map-detail,1));
+}
+.orbit-map[data-detail=low] .step :is(.step-who,.step-activity) {display:none}
+.orbit-map[data-detail=low] .step .step-body .label :is(.muted,.gold,.space) {display:none}
+.orbit-map[data-detail=low] .step .step-body .label {
+  color:var(--status-ink);font:600 calc(12px * var(--map-detail,1))/1.2 var(--mono);letter-spacing:.04em;gap:6px;
+  padding-right:calc(29px * min(var(--map-detail,1),1.6));
+}
+.orbit-map[data-detail=low] .step .step-body .label svg {
+  flex:none;width:calc(14px * var(--map-detail,1));height:calc(14px * var(--map-detail,1));
+}
+.orbit-map[data-detail=low] .step .step-body b {
+  align-self:stretch;margin:0;font-size:calc(16px * var(--map-detail,1));line-height:1.12;letter-spacing:-.02em;
+  color:color-mix(in srgb,var(--text) 40%,white);-webkit-line-clamp:2;
+}
+.orbit-map[data-detail=low] .step .map-node-menu {
+  width:calc(29px * min(var(--map-detail,1),1.6));height:calc(29px * min(var(--map-detail,1),1.6));
+}
+.orbit-map[data-detail=low] .step .map-node-menu svg {
+  width:calc(19px * min(var(--map-detail,1),1.6));height:calc(19px * min(var(--map-detail,1),1.6));
+}
+.orbit-map[data-detail=low] .step .fold {bottom:9px}
+@media (forced-colors:active){
+  .orbit-map[data-detail=low] .step {border-color:CanvasText;box-shadow:none}
+  .orbit-map[data-detail=low] .step .step-body .label {color:CanvasText}
+}

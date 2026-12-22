@@ -10,6 +10,8 @@ export type Choice = {
   hint?:string
   danger?:boolean
   disabled?:boolean
+  // Highlights the main visualizer entry. 'Add visualizer' is always primary.
+  primary?:boolean
 }
 export type MenuPoint = {x:number,y:number}
 
@@ -79,11 +81,11 @@ export function MapMenu({point,title,choices,close,searchable=false}:{
     {searchable&&<label className="row"><Search/><input placeholder="Search nodes and actions" aria-label="Search nodes and actions"
       value={query} onChange={e=>setQuery(e.target.value)}/></label>}
     <div role="menu" aria-label={title}>
-      {matching.map(({icon:Icon,label,group,run,hint,danger,disabled},i)=>
+      {matching.map(({icon:Icon,label,group,run,hint,danger,disabled,primary},i)=>
         <div key={i} className={i>0&&group!==matching[i-1].group?'map-divider':''}>
           {group==='charts'&&matching[i-1]?.group!=='charts'&&<div className="map-menu-label">Open in a new window</div>}
-          <button role="menuitem" className={danger?'danger':label==='Add visualizer'?'map-viz-primary':''} disabled={disabled} title={label}
-            aria-label={label} onClick={()=>{close();run()}}>
+          <button role="menuitem" className={danger?'danger':primary||label==='Add visualizer'?'map-viz-primary':''} disabled={disabled} title={label}
+            aria-label={label} aria-description={hint||undefined} onClick={()=>{close();run()}}>
             <Icon/><span className="space truncate">{label}</span>{hint&&<kbd>{hint}</kbd>}
           </button>
         </div>)}

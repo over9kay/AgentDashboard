@@ -42,30 +42,34 @@
 .orbit-map .react-flow__nodesselection-rect,.orbit-map .react-flow__selection {
   border-radius:12px;border:1px dashed #6ae9c8;background:#6ae9c809;
 }
-.orbit-map .map-tools button {min-width:32px;height:32px}
+/* Map chrome follows the design-system density variables. The fallbacks equal
+   the Comfortable values, so the default look is unchanged. */
+.orbit-map .map-tools button {min-width:var(--ds-icon-button,32px);height:var(--ds-icon-button,32px)}
 .orbit-map .map-tools button.map-add {
-  color:var(--mint);background:#173431;border-color:#26514b;font-size:12px;gap:4px;padding-inline:9px;
+  color:var(--mint);background:#173431;border-color:#26514b;font-size:var(--ds-text-label,12px);gap:4px;padding-inline:9px;
 }
 .orbit-map .map-tools button.map-add:hover {background:#21524a}
 .orbit-map .map-tools .map-reset {margin-right:3px}
 .orbit-map .map-selection {bottom:19px}
-.orbit-map .map-selection button,.orbit-map .map-focus {color:var(--mint);background:#14312ef5;border-color:#315f56;font-size:12px}
+.orbit-map .map-selection button,.orbit-map .map-focus,.orbit-map .map-reveal {
+  color:var(--mint);background:#14312ef5;border-color:#315f56;font-size:var(--ds-text-label,12px);
+}
 .orbit-map .map-focus {max-width:170px}
+.orbit-map .map-reveal {gap:6px;white-space:nowrap}
+.orbit-map .map-reveal span {color:var(--text)}
+.orbit-map .map-reveal b {font-weight:var(--ds-weight-strong,600)}
+.orbit-map .map-reveal:hover {background:#1b3d39}
 .orbit-map .relationships span+span {border-color:var(--mint)}
 .orbit-map {container:map-pane / inline-size}
 .orbit-map .filters {max-width:calc(100% - 184px)}
-.orbit-map .map-viz-add {
-  gap:6px;font-size:12px;font-weight:600;color:#062823;background:var(--mint);padding:8px 13px;border:0;
-}
-.orbit-map .map-viz-add:enabled:hover {color:#05221e;background:#88f5dc}
 @container map-pane (max-width:830px) {
   .orbit-map .map-viz-actions .relationships {display:none}
+  .orbit-map .filters {max-width:calc(100% - 30px)}
 }
 @container map-pane (max-width:520px) {
   .orbit-map .map-viz-actions {margin:9px}
-  .orbit-map .map-viz-add {width:35px;height:35px;padding:0}
-  .orbit-map .map-viz-add span {display:none}
-  .orbit-map .filters {max-width:calc(100% - 62px)}
+  .orbit-map .filters {max-width:calc(100% - 18px)}
+  .orbit-map .map-reveal span {display:none}
 }
 .orbit-map-menu .map-menu-label {
   font:500 10.5px var(--mono);text-transform:uppercase;letter-spacing:.08em;padding:8px 11px;color:#a6bed1;
@@ -81,15 +85,15 @@
   overflow:hidden;color:var(--text);isolation:isolate;
 }
 .orbit-map-menu header {padding:5px 6px 5px 15px;border-bottom:1px solid var(--line);flex:none}
-.orbit-map-menu header strong {font-weight:600;color:var(--mint);font-size:13px}
+.orbit-map-menu header strong {font-weight:var(--ds-weight-strong,600);color:var(--mint);font-size:var(--ds-text-body,13px)}
 .orbit-map-menu label.row {gap:6px;padding:5px 11px;margin:9px 8px 3px;border:1px solid #344850;background:#0b1218;border-radius:7px}
 .orbit-map-menu label:focus-within {border-color:#5ac8b5}
 .orbit-map-menu input {flex:1;background:none;border:none;padding:3px;outline:none}
 .orbit-map-menu [role=menu] {overflow:auto;padding:5px;overscroll-behavior:contain}
 .orbit-map-menu .map-divider {margin-top:5px;padding-top:5px;border-top:1px solid var(--line)}
 .orbit-map-menu [role=menuitem] {
-  width:100%;padding:6px 9px;justify-content:flex-start;gap:10px;text-align:left;
-  font-size:13px;font-weight:450;background:transparent;border-color:transparent;border-radius:7px;
+  width:100%;padding:calc(6px * var(--ds-density-scale,1)) 9px;justify-content:flex-start;gap:10px;text-align:left;
+  font-size:var(--ds-text-body,13px);font-weight:450;background:transparent;border-color:transparent;border-radius:7px;
 }
 .orbit-map-menu [role=menuitem] svg {color:#9cb7bf}
 .orbit-map-menu [role=menuitem].danger svg {color:inherit}
@@ -98,9 +102,22 @@
 }
 .orbit-map-menu [role=menuitem]:enabled:is(:hover,:focus-visible) svg {color:var(--mint)}
 .orbit-map-menu [role=menuitem].danger:enabled:is(:hover,:focus-visible) {color:var(--red);background:#361e29;border-color:#662e41}
-.orbit-map-menu kbd {font:11px var(--mono);color:var(--dim)}
-.orbit-map-menu p {font-size:13px;text-align:center;padding:11px 8px}
-@media (max-width:1070px){
+.orbit-map-menu kbd {font:var(--ds-text-caption,11px) var(--mono);color:var(--dim)}
+.orbit-map-menu p {font-size:var(--ds-text-body,13px);text-align:center;padding:11px 8px}
+
+/* Low zoom: edges and their dash patterns grow with --map-detail (set by Map.tsx)
+   so links, subtask dashes and status colors read at the minimum zoom. The
+   inline stroke styles need !important. */
+.orbit-map[data-detail=low] .react-flow__edge .react-flow__edge-path,
+.orbit-map[data-detail=low] .react-flow__edge:is(:hover,:focus-visible) .react-flow__edge-path {
+  stroke-width:calc(1.6px * var(--map-detail,1))!important;stroke-opacity:.95!important;
+}
+.orbit-map[data-detail=low] .react-flow__edge.map-edge-parent .react-flow__edge-path {
+  stroke-dasharray:calc(6px * var(--map-detail,1)) calc(5px * var(--map-detail,1))!important;
+}
+.orbit-map[data-detail=low] .react-flow__edge-observe .react-flow__edge-path {
+  stroke-dasharray:calc(1px * var(--map-detail,1)) calc(6px * var(--map-detail,1))!important;
+}@media (max-width:1070px){
   .orbit-map .map-selection {bottom:48px}
 }
 @media (max-width:540px){

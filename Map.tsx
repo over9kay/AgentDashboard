@@ -15,19 +15,22 @@ import {ACTIVE_MS,activityIndex,liveClock,scrub,summarizeActivity} from './node-
 
 import {
   Activity as ActivityIcon, Archive, ArrowLeft, ArrowRight, ArrowUpRight, Bot, Boxes, ChartGantt, FileStack, Workflow, ChartNoAxesColumn, CheckCheck, ChevronDown,
-  ChevronLeft, ChevronRight, CircleCheck, CircleDashed, CircleAlert, ClipboardPaste, Copy, CopyPlus,
-  CornerDownRight, Ellipsis, FileText, Flag, Focus, GitFork, GitPullRequest, Group, History,
+  ChevronRight, CircleCheck, CircleDashed, CircleAlert, ClipboardPaste, Copy, CopyPlus,
+  CornerDownRight, Ellipsis, Eye, FileText, Flag, Focus, GitFork, GitPullRequest, Group, History,
   Layers, LayoutGrid, Link2, ListFilter, ListTree, LoaderCircle, MessageSquare, Minus, MousePointer2,
   Network, PanelsTopLeft, PencilLine, Pin, PinOff, Play, Plus, Redo2, Rocket, Route, Save, Scan,
   ShieldCheck, SlidersHorizontal, SquareCheck, StickyNote, Trash2, Undo2, Unlink, UserRound, X,
   type LucideIcon,
 } from 'lucide-react'
-import { useOrbit, modelName, effortName } from './client'
+import { useOrbit } from './client'
 import { MapMenu, menuPoint, type Choice, type MenuPoint } from './MapMenu'
 import {
   descendants, descriptive, executable, freePosition, hub, linkProblem, offset, placeNodes, shortcuts, sizes,
   type Layout, type Link, type Relation,
 } from './mapGraph'
+import {resolveScope} from './visualizer-scope'
+// Tokens and density variables only. It styles ds- classes, never map elements.
+import './design-system.css'
 import './map.css'
 import './task-card.css'
 import {taskInk} from './task-ink'
@@ -140,7 +143,7 @@ function Step({data:d,selected}:NodeProps<Item>) {
     t.kind==='group'?(d.count||0)+' direct members':d.description
   const detail=files?files+(files===1?' file':' files'):phase!==label?phase:''
   return <div style={style(activity?taskInk(profile):d.tone)} data-kind={t.kind||'task'} data-activity={!!d.board||undefined}
-    data-attention={attention||undefined}
+    data-attention={attention||undefined} data-status={category(status).toLowerCase()}
     className={'step nokey'+(over?' dropping':'')+(d.chosen?' chosen':'')+(selected?' picked':'')}
     onDragOver={e=>{if(executable(t)&&e.dataTransfer.types.includes(profileType)){ e.preventDefault(); setOver(true) }}}
     onDragLeave={e=>{if(!e.currentTarget.contains(e.relatedTarget as HTMLElement))setOver(false)}}
@@ -220,6 +223,28 @@ function Controls({reset,arrange,undo,redo,menu,canUndo,canRedo,hasNodes}:{
     <button title="Redo layout (Ctrl+Shift+Z)" disabled={!canRedo} onClick={redo}><Redo2/></button>
   </Panel>
 }
+
+// Below this zoom, cards show only their title and status, drawn larger so
+// they stay legible down to the minimum zoom. Card footprints never change.
+const DETAIL_ZOOM=.5
+// Writes the level of detail onto the map element in buckets, so panning and
+// small zoom steps never re-render the cards.
+function ZoomDetail({panel}:{panel:{current:HTMLDivElement|null}}){
+  const {zoom}=useViewport()
+  const low=Number.isFinite(zoom)&&zoom>0&&zoom<DETAIL_ZOOM
+  const scale=low?Math.min(2.3,Math.max(1.2,Math.round(.62/zoom*10)/10)):1
+  useEffect(()=>{
+    const el=panel.current
+    if(!el)return
+    el.dataset.detail=low?'low':'full'
+    el.style.setProperty('--map-detail',String(scale))
+  },[low,scale])
+  return null
+}
+
+// The follow-all visualizer's footprint, matching new nodes in VisualizerDock.
+const ALL_THREADS={width:680,height:598}
+const allEdgePrefix='coordinator-all-'
 
 let engine:InstanceType<typeof ELK>|undefined
 async function arrange(ids:string[],edges:Edge[]) {
@@ -423,6 +448,7 @@ function Canvas({onChat,onNew,onDeploy,onSettings,onAction}:Controller) {
     const live=!!target.data.live?.length
     edges.push({id:[source,target.id,relation||'root'].join('-'),source,target:target.id,
       type:'thread',selectable:false,focusable:target.type==='step',sourceHandle:relation,
+      className:hierarchy?'map-edge-parent':undefined,
       ariaLabel:(hierarchy?'Parent link':relation?'Dependency':'Link')+' from '+(lookup.get(source)?.title || 'Coordinator')+' to '+target.data.title,
       data:{relation,hierarchy,reducedMotion,tone:hierarchy?'var(--mint)':target.data.task&&runnable(target.data.task)?taskInk(target.data.task.kind==='verification'?'Verification':target.data.task.profile):target.data.tone,live,
         moving:live&&!quiet.has(target.id)}})
@@ -484,6 +510,18 @@ function Canvas({onChat,onNew,onDeploy,onSettings,onAction}:Controller) {
   const {positions,drag,move,all,actions,viewport}=useMapLayout(nodes,edges,tasks)
   const viz=useVisualizers({board:b,panel,tasks:visible,positions:{...positions,...drag},
     moving:new Set(edges.filter(e=>e.data?.moving).map(e=>e.target)),reduced:reducedMotion,renderChart,notify})
+  // Follow-all visualizers are local to this project's map. The coordinator
+  // links to each one; the edges never enter the task layout or the board.
+  const following=viz.nodes.filter(n=>n.data.win.mode==='all')
+  const allThreadsNode=following.find(n=>!n.data.win.status)||following[0]
+  const coordinatorEdges:Edge[]=following.map(n=>({
+    id:allEdgePrefix+n.id,source:hub,target:n.id,targetHandle:'watch',type:'thread',
+    selectable:false,deletable:false,focusable:true,className:'map-edge-all',
+    ariaLabel:'Coordinator link to '+n.data.label+' visualizer',
+    data:{tone:'var(--mint)',live:plan||workers>0,moving:false,reducedMotion},
+  }))
+  // Threads the map's own filters, focus or folding hide from All threads.
+  const mapHidden=allThreadsNode?resolveScope(b,{mode:'all'},shown).hidden:0
   // A single timer while some live edge still moves. Board updates recompute
   // the deadline and replace it; unmounting or reduced motion cancels it.
   useEffect(()=>{
@@ -519,6 +557,51 @@ function Canvas({onChat,onNew,onDeploy,onSettings,onAction}:Controller) {
   function adjacent(id:string,before=false){
     const at=offset(positions[id],before?-355:355,id===hub?62:0)
     return tasks.length?freePosition(at,all):at
+  }
+  // Below, left of or above the coordinator, whichever is clear of every card
+  // and visualizer. Otherwise step further away until it fits.
+  function besideHub():XYPosition{
+    const h=positions[hub]||{x:0,y:0}
+    const {width,height}=ALL_THREADS
+    const taken=[
+      ...Object.entries({...positions,...drag}).map(([id,p])=>{
+        const size=id===hub?sizes.hub:lookup.has(id)?sizes.step:sizes.action
+        return {x:p.x,y:p.y,w:size.width,h:size.height}
+      }),
+      ...viz.nodes.map(n=>n.data.win.rect),
+    ]
+    const gap=40
+    const free=(p:XYPosition)=>!taken.some(r=>
+      p.x<r.x+r.w+gap&&p.x+width+gap>r.x&&p.y<r.y+r.h+gap&&p.y+height+gap>r.y)
+    const below={x:h.x,y:h.y+sizes.hub.height+56}
+    const left={x:h.x-width-96,y:Math.round(h.y+(sizes.hub.height-height)/2)}
+    const above={x:h.x,y:h.y-height-56}
+    for(const p of [below,left,above])if(free(p))return p
+    for(let i=1;i<=250;i++){
+      const lower=offset(below,0,i*80),further=offset(left,-i*80,0)
+      if(free(lower))return lower
+      if(free(further))return further
+    }
+    return offset(left,-20000,0)
+  }
+  // Brings a visualizer into view beside the coordinator and moves focus to it.
+  function revealVisualizer(id:string){
+    requestAnimationFrame(()=>requestAnimationFrame(()=>{
+      void fitView({nodes:[{id:hub},{id}],padding:{x:'4%',y:55},maxZoom:1.08,minZoom:.12})
+      panel.current?.querySelector<HTMLElement>('.react-flow [data-vdock-window="'+CSS.escape(id)+'"]')?.focus({preventScroll:true})
+    }))
+  }
+  // One follow-all node per project. Asking again reveals the existing one.
+  function allThreads(view?:View){
+    const current=allThreadsNode
+    if(current){
+      current.data.activate()
+      if(view&&current.data.win.view!==view)current.data.patch({view})
+      revealVisualizer(current.id)
+      return
+    }
+    const id=viz.openAll(besideHub(),view)
+    if(id)revealVisualizer(id)
   }
   function create(kind:Kind,info:any={}){
     if(info.parent)setFolded(ids=>ids.filter(id=>id!==info.parent))
@@ -632,6 +715,13 @@ function Canvas({onChat,onNew,onDeploy,onSettings,onAction}:Controller) {
         }
       }
     }else if(page==='edge'){
+      const linked=id?.startsWith(allEdgePrefix)&&following.find(n=>allEdgePrefix+n.id===id)
+      if(linked){
+        title='Coordinator · '+linked.data.label
+        add(Focus,'Show visualizer',()=>{linked.data.activate();revealVisualizer(linked.id)})
+        add(MessageSquare,'Plan with coordinator',onChat,{group:'work'})
+        return <MapMenu key={id} point={point} title={title} choices={choices} close={()=>setMenu(null)}/>
+      }
       const observation=viz.edges.find(e=>e.id===id)
       if(observation){
         const {source,target}=observation
@@ -666,7 +756,12 @@ function Canvas({onChat,onNew,onDeploy,onSettings,onAction}:Controller) {
       add(Focus,'Focus on destination',()=>showFocus(target),{group:'view'})
     }else if(id===hub){
       title='Coordinator'
-      addVisualizers([])
+      // Creates the project's follow-all visualizer at once, linked to every
+      // shown thread and following new ones, or reveals the existing one.
+      add(ActivityIcon,'Add visualizer',()=>allThreads(),{group:'visualizer',primary:true,hint:'All threads'})
+      add(Workflow,'Thread flow',()=>allThreads('flow'),{group:'visualizer'})
+      add(ChartGantt,'Run timeline',()=>allThreads('timeline'),{group:'visualizer'})
+      add(FileStack,'File activity',()=>allThreads('files'),{group:'visualizer'})
       add(Plus,'Add task',()=>create('task',{position:adjacent(hub)}))
       add(Flag,'Add milestone',()=>create('milestone',{position:adjacent(hub)}))
       add(ListTree,'Manage nodes',()=>onAction('manage'),{hint:'Add / remove'})
@@ -814,7 +909,7 @@ function Canvas({onChat,onNew,onDeploy,onSettings,onAction}:Controller) {
       ...n,position:drag[n.id]||positions[n.id],
       measured:sizes[n.type],style:{pointerEvents:'all' as const},
     })),...viz.nodes]}
-      edges={[...edges,...viz.edges]} nodeTypes={nodeTypes} edgeTypes={edgeTypes}
+      edges={[...edges,...coordinatorEdges,...viz.edges]} nodeTypes={nodeTypes} edgeTypes={edgeTypes}
       // Anchor at pointer-down. With a positive threshold XYDrag takes the first
       // movement as its origin, losing the entire drag on coalesced input.
       nodesDraggable nodeDragThreshold={0}
@@ -889,11 +984,15 @@ function Canvas({onChat,onNew,onDeploy,onSettings,onAction}:Controller) {
         {center&&<button className="map-focus" onClick={()=>setFocus('')} title="Exit focus"><Scan/><span className="truncate">{center.title}</span><X/></button>}
         {!!folded.length && <button onClick={()=>setFolded([])}>Expand all</button>}
         {!visible.length && <button onClick={clear}>Clear filters</button>}
+        {!!visible.length&&mapHidden>0&&<button className="map-reveal" onClick={clear}
+          title="Clear the map filter, search, focus and folding so All threads shows every thread"
+          aria-label={'Reveal '+mapHidden+(mapHidden===1?' thread':' threads')+' hidden from All threads by map filters'}>
+          <Eye/><span>{mapHidden} hidden</span><b>Reveal</b></button>}
       </Panel>}
-      <Panel position="top-right" className="map-viz-actions row">
-        {!!tasks.length&&!center&&!folded.length&&<div className="relationships row"><span/> Dependency <span/> Subtask</div>}
-        <button className="map-viz-add" title="Add visualizer" aria-label="Add visualizer" onClick={()=>viz.open([])}><Plus/><span>Add visualizer</span></button>
-      </Panel>
+      {!!tasks.length&&!center&&!folded.length&&<Panel position="top-right" className="map-viz-actions row">
+        <div className="relationships row"><span/> Dependency <span/> Subtask</div>
+      </Panel>}
+      <ZoomDetail panel={panel}/>
       {selection.length>1&&<Panel position="bottom-right" className="map-selection row">
         <button onClick={e=>setMenu({page:'selection',point:menuPoint(e.currentTarget)})}><MousePointer2/>{selection.length} selected<Ellipsis/></button>
       </Panel>}
@@ -903,49 +1002,9 @@ function Canvas({onChat,onNew,onDeploy,onSettings,onAction}:Controller) {
   </div>
 }
 
-const routeLabel=(model:string,effort:string)=>model?modelName(model)+' · '+effortName(model,effort):'Not set'
-
+// Agents are dragged onto task cards from the Activity drawer's Agents tab,
+// which sets the same profileType data the cards accept above.
 export default function MissionMap(props:Controller){
-  const {selected,team,b}=useOrbit()
-  const workers=team.profiles.filter((p:any)=>p.role!=='Coordinator')
-  const shelf=useRef<HTMLDivElement>(null)
-  const [offset,setOffset]=useState(0)
-  function scrollProfiles(){
-    const el=shelf.current
-    if(!el)return
-    setOffset(el.scrollWidth<=el.clientWidth+1 ? 0 : el.scrollWidth-el.scrollLeft<=el.clientWidth+1 ? -1 : 1)
-  }
-  useEffect(()=>{
-    const el=shelf.current
-    if(!el)return
-    const observer=new ResizeObserver(scrollProfiles)
-    observer.observe(el)
-    return ()=>observer.disconnect()
-  },[workers.length])
-  return <>
-    <ReactFlowProvider key={b.name}><Canvas {...props}/></ReactFlowProvider>
-    <div className="profile-strip row" role="group" aria-label={'Agents in the '+team.name+' team'}>
-      <span className="row label" title={'Drag an agent onto a task to assign. Team · '+team.name}><UserRound/>Agents</span>
-      <div className="row profile-list" ref={shelf} onScroll={scrollProfiles}>
-        {workers.map((profile:any)=><button key={profile.name} draggable
-          className="row"
-          title={profile.role+' · '+(profile.model?routeLabel(profile.model,profile.effort)+' override':routeLabel(team.model,team.effort)+(team.coordinator.mixed?' team default or Mixed':' team default'))+' · Drag onto a task to assign'}
-          onDragStart={e=>{
-            e.dataTransfer.effectAllowed='copy'
-            e.dataTransfer.setData(profileType,profile.name)
-          }}
-          onClick={()=>{
-            if(!b.tasks.some(executable))props.onNew(profile.name)
-            else props.onDeploy(b.tasks.find(t=>t.id===selected&&executable(t))?.id||'',profile.name)
-          }}>
-          <GitFork size={14} color={profile.role==='Builder'?'var(--mint)':profile.role==='Reviewer'?'var(--gold)':'var(--blue)'}/>
-          {profile.name}
-        </button>)}
-      </div>
-      {offset!==0 && <button className="icon" title={offset<0?'First agent':'More agents'} onClick={()=>{
-        const el=shelf.current!
-        el.scrollLeft=offset<0?0:el.scrollLeft+el.clientWidth*.8
-      }}>{offset<0?<ChevronLeft/>:<ChevronRight/>}</button>}
-    </div>
-  </>
+  const {b}=useOrbit()
+  return <ReactFlowProvider key={b.name}><Canvas {...props}/></ReactFlowProvider>
 }

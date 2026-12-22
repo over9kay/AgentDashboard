@@ -157,6 +157,37 @@ async function drag(page,x,y,dx,dy){
   await page.mouse.move(x+dx,y+dy,{steps:10})
   await page.mouse.up()
 }
+// Touch emulation: a primary touch pointer held still opens the context menu.
+async function longPress(page,{x,y}){
+  const fire=type=>page.evaluate(({type,x,y})=>{
+    if(type==='pointerdown')window.__orbitPress=document.elementFromPoint(x,y)
+    window.__orbitPress?.dispatchEvent(new PointerEvent(type,{bubbles:true,cancelable:true,composed:true,
+      pointerType:'touch',isPrimary:true,pointerId:41,clientX:x,clientY:y}))
+    if(type==='pointerup')window.__orbitPress=null
+  },{type,x,y})
+  await fire('pointerdown')
+  await page.getByRole('menuitem').first().waitFor()
+  await fire('pointerup')
+}
+async function centre(locator){
+  const box=await locator.boundingBox()
+  return {x:box.x+box.width/2,y:box.y+box.height/2}
+}
+function panePoint(area){
+  return area.evaluate(el=>{
+    const r=el.getBoundingClientRect()
+    for(let x=r.right-24;x>r.left;x-=25)for(let y=r.top+60;y<r.bottom;y+=30){
+      if(document.elementFromPoint(x,y)?.matches('.react-flow__pane'))return {x,y}
+    }
+  })
+}
+// World-space boxes of every rendered map node.
+function worldBoxes(area){
+  return area.evaluate(el=>[...el.querySelectorAll('.react-flow__viewport .react-flow__node')].map(n=>{
+    const m=new DOMMatrixReadOnly(getComputedStyle(n).transform)
+    return {id:n.dataset.id,x:m.e,y:m.f,w:n.offsetWidth,h:n.offsetHeight}
+  }))
+}
 
 async function verify(browser,remote){
  const {page,context,store,errors,load,push}=await setup(browser,remote)
@@ -195,6 +226,11 @@ async function verify(browser,remote){
   await page.waitForTimeout(500)
   assert.equal(await area.locator('.node-activity').count(),5)
   assert.equal(await nodes.count(),0,'workload is visible without adding a chart')
+  // Visualizers are added from context menus only. No persistent map button.
+  assert.equal(await area.locator('.map-viz-add').count(),0,'no persistent Add visualizer button')
+  assert.equal(await area.getByRole('button',{name:/add visualizer/i}).count(),0,'no persistent Add visualizer button')
+  // The old agent shelf below the map is gone; the Activity drawer replaces it.
+  assert.equal(await page.locator('.profile-strip,.profile-list').count(),0,'no agent shelf under the map')
   assert.equal(await area.locator('.node-activity-spark').count(),5)
   assert.equal(await area.locator('.map-coordinator').getAttribute('data-load'),'busy')
   assert.match(await task('Track geometry').innerText(),/events\/min/i)
@@ -212,7 +248,8 @@ async function verify(browser,remote){
     assert.equal(await trace('Route layout'),fixed)
     assert(await area.locator('.traveler').count()>0)
   }else assert.equal(await area.locator('.traveler').count(),0)
-  for(const [key,expected] of [['task','Track'],['hub','*'],['edge','~'],['keyboard','Lights']]){
+  // On the coordinator, Add visualizer opens All threads; it is covered further below.
+  for(const [key,expected] of [['task','Track'],['edge','~'],['keyboard','Lights']]){
     await add(key)
     assert.equal(await scope.inputValue(),expected,key+' scope')
     if(key==='task'){
@@ -373,6 +410,154 @@ async function verify(browser,remote){
   }
   await close()
   assert.equal(await area.locator('.node-activity').count(),5)
+
+  await page.setViewportSize({width:1540,height:960})
+  await fit()
+  assert.equal(await nodes.count(),0)
+  const viewOf=async view=>{
+    await win.locator('.vc-view-'+view).waitFor()
+    await fit()
+  }
+  // Touch long-press still adds single-thread and blank-canvas visualizers.
+  await longPress(page,await centre(area.locator('.step-body[title="Track geometry"]')))
+  await choice('Add visualizer')
+  await viewOf('flow')
+  assert.equal(await scope.inputValue(),'Track')
+  await close()
+  const blank=await panePoint(area)
+  assert(blank,'No visible pane for a long press')
+  await longPress(page,blank)
+  await choice('File activity')
+  await viewOf('files')
+  assert.equal(await scope.inputValue(),'*')
+  await close()
+  // A multi-selection menu adds one visualizer for the selected threads.
+  await area.locator('.step-body[title="Track geometry"]').click({modifiers:['Shift']})
+  await area.locator('.step-body[title="Lighting and effects"]').click({modifiers:['Shift']})
+  await area.locator('.map-selection button').click()
+  await choice('Add visualizer')
+  await viewOf('flow')
+  assert.equal(await scope.inputValue(),'~')
+  assert.equal(await observing.count(),2)
+  await close()
+  await area.press('Escape')
+  await area.locator('.map-selection').waitFor({state:'detached'})
+
+  // The coordinator's Add visualizer (hint: All threads) creates exactly one
+  // follow-all node beside it with no intermediate choice, linked from the
+  // coordinator and to every shown thread. Asking again reveals the same node.
+  const fromHub=area.locator('.react-flow__edge[data-id^="coordinator-all-"]')
+  const scopeLabel=()=>scope.evaluate(el=>el.selectedOptions[0]?.textContent||'')
+  const focusedNode=()=>page.waitForFunction(()=>!!document.activeElement?.closest('.react-flow [data-vdock-window]'))
+  await menu(page,'hub')
+  const hubAdd=page.getByRole('menuitem',{name:'Add visualizer',exact:true})
+  assert.equal(await hubAdd.getAttribute('class'),'map-viz-primary')
+  assert.equal(await hubAdd.getAttribute('aria-description'),'All threads')
+  assert.equal((await hubAdd.locator('kbd').innerText()).trim(),'All threads')
+  assert.equal(await page.getByRole('menuitem',{name:'All threads',exact:true}).count(),0,'no separate All threads choice')
+  await choice('Add visualizer')
+  await node.waitFor()
+  assert.equal(await page.locator('.orbit-map-menu').count(),0,'no intermediate menu')
+  await fromHub.waitFor({state:'attached'})
+  await observing.first().waitFor({state:'attached'})
+  await viewOf('flow')
+  assert.equal(await nodes.count(),1)
+  const allId=await node.getAttribute('data-id')
+  assert.equal(await fromHub.count(),1)
+  assert.equal(await fromHub.getAttribute('data-id'),'coordinator-all-'+allId)
+  assert.equal(await scope.getAttribute('data-follow'),'all')
+  assert.equal(await scope.inputValue(),'*')
+  assert.equal(await scopeLabel(),'All threads · 5')
+  assert.equal(await observing.count(),5)
+  const boxes=await worldBoxes(area)
+  const own=boxes.find(b=>b.id===allId),hubBox=boxes.find(b=>b.id==='coordinator')
+  for(const other of boxes)if(other!==own){
+    assert(own.x>=other.x+other.w||own.x+own.w<=other.x||own.y>=other.y+other.h||own.y+own.h<=other.y,
+      'All threads overlaps '+other.id+': '+JSON.stringify({own,other}))
+  }
+  const gap=Math.max(hubBox.x-own.x-own.w,own.x-hubBox.x-hubBox.w,hubBox.y-own.y-own.h,own.y-hubBox.y-hubBox.h)
+  assert(gap>=0&&gap<=160,'All threads sits next to the coordinator: '+gap)
+  await page.locator('.react-flow__node-hub .hub').press('Shift+F10')
+  await page.getByRole('menuitem').first().waitFor()
+  await choice('Run timeline')
+  await focusedNode()
+  await viewOf('timeline')
+  assert.equal(await nodes.count(),1)
+  assert.equal(await node.getAttribute('data-id'),allId)
+  await longPress(page,await centre(page.locator('.react-flow__node-hub .hub')))
+  await choice('Add visualizer')
+  await focusedNode()
+  await settle()
+  assert.equal(await nodes.count(),1)
+  assert.equal(await fromHub.count(),1)
+  assert.deepEqual(errors,[],'All threads never writes to the board')
+
+  // Draggable, with its position saved and restored like other visualizers.
+  await fit()
+  const placed=await geometry(node)
+  await moveTitle()
+  const dragged=await geometry(node)
+  near((dragged.x-placed.x)*placed.zoom,-38,'All threads drags',3)
+  await load()
+  await node.waitFor()
+  await fromHub.waitFor({state:'attached'})
+  await fit()
+  assert.equal(await nodes.count(),1)
+  assert.equal(await scope.getAttribute('data-follow'),'all')
+  sameLayout(await geometry(node),dragged)
+  await tab('Thread flow').click()
+  await viewOf('flow')
+
+  // Hidden counts. The node's own status filter has Reveal on the node; map
+  // filters have Reveal on the map. Neither changes the board.
+  await scope.selectOption('@Running')
+  assert.equal(await scopeLabel(),'Running threads · 3')
+  assert.equal(await win.locator('.vdock-chip').innerText(),'2 hidden')
+  await win.locator('.vdock-reveal').click()
+  await win.locator('.vdock-chip').waitFor({state:'detached'})
+  assert.equal(await scopeLabel(),'All threads · 5')
+  await area.getByLabel('Filter map by status').selectOption('Running')
+  const mapReveal=area.locator('.map-reveal')
+  await mapReveal.waitFor()
+  const hiddenText=await win.locator('.vdock-chip').innerText()
+  assert.match(hiddenText,/^[1-4] hidden$/)
+  assert.equal((await mapReveal.locator('span').innerText()).trim(),hiddenText)
+  assert.equal(await win.locator('.vdock-reveal').count(),0)
+  await mapReveal.click()
+  await win.locator('.vdock-chip').waitFor({state:'detached'})
+  assert.equal(await mapReveal.count(),0)
+  assert.equal(await area.getByLabel('Filter map by status').inputValue(),'All')
+  assert.equal(await scopeLabel(),'All threads · 5')
+
+  if(!remote){
+    // A new project task joins without interaction. Archived tasks never do.
+    const board=store.db.boards[0]
+    board.tasks.push(
+      {...makeTask('Telemetry overlay'),id:'Telemetry',created:Date.now(),profile:'Frontend',status:'Planned',depends:[]},
+      {...makeTask('Retired route'),id:'Retired',created:Date.now(),profile:'Developer',status:'Succeeded',depends:[],archivedAt:Date.now()})
+    await push()
+    const allNow=await node.getAttribute('data-id')
+    await area.locator('.react-flow__edge-observe[data-id="watch-'+allNow+'-Telemetry"]').waitFor({state:'attached'})
+    assert.equal(await scopeLabel(),'All threads · 6')
+    assert.equal(await area.locator('.react-flow__edge-observe[data-id$="-Retired"]').count(),0,'archives are never followed')
+    assert.equal(await nodes.count(),1)
+    board.tasks=board.tasks.filter(t=>!['Telemetry','Retired'].includes(t.id))
+    await push()
+    await area.locator('.react-flow__edge-observe[data-id$="-Telemetry"]').waitFor({state:'detached'})
+    assert.equal(await scopeLabel(),'All threads · 5')
+  }
+  await close()
+  assert.equal(await fromHub.count(),0)
+  assert.equal(await nodes.count(),0)
+  // Low zoom keeps title and status only, drawn larger.
+  for(let i=0;i<14;i++)await area.locator('.map-tools [title="Zoom out"]').click()
+  await settle()
+  assert.equal(await area.getAttribute('data-detail'),'low')
+  assert.equal(await area.locator('.node-activity-spark').first().isVisible(),false)
+  const title=area.locator('.step-body[title="Track geometry"] b')
+  assert(await title.isVisible())
+  assert(await title.evaluate(el=>parseFloat(getComputedStyle(el).fontSize))>=19,'larger titles at low zoom')
+  await fit()
   if(!remote){
     const b=store.db.boards[0]
     b.tasks.push(...['group','milestone','decision','note','verification'].map(kind=>({
@@ -381,7 +566,8 @@ async function verify(browser,remote){
     })))
     for(const t of b.tasks)if(['Track','Layout'].includes(t.id))t.parent='Context-group'
     await push()
-    await area.locator('.context-activity').nth(3).waitFor()
+    // Attached rather than visible: below 50% zoom cards hide their strips.
+    await area.locator('.context-activity').nth(3).waitFor({state:'attached'})
     assert.equal(await area.locator('.node-activity-spark').count(),6)
     for(const kind of ['group','milestone','decision','note']){
       const label=await task(kind).locator('.context-activity').getAttribute('aria-label')
