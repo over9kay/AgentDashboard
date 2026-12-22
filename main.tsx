@@ -663,7 +663,7 @@ function teamProfileName(team:any,name:string){
 }
 
 function Workspace({edit,deploy,act,reduced}:any){
-  const {b,team,select,setView,mission}=useOrbit()
+  const {b,team,select,setView,mission,notify}=useOrbit()
   // The drawer's Agents tab lists the same effective team as the map's role shelf, including
   // older and Studio boards that only report the global team. Remote boards stay redacted upstream.
   const board=useMemo(()=>b.team===team?b:{...b,team},[b,team])
@@ -675,8 +675,12 @@ function Workspace({edit,deploy,act,reduced}:any){
   // The map's role shelf keeps its own quick actions (Map.tsx): a click with no assignable task
   // starts a new task through onNew, otherwise it and a role dropped on a task open the Assign
   // agent dialog. The Activity drawer is an additional entry point: its Assign button and role drags
-  // open the same dialog. Nothing is sent until the person confirms there.
-  const assign=(id:string,profile:string):void=>deploy({id,profile:teamProfileName(team,profile)})
+  // open the same dialog. Nothing is sent until the person confirms there. Planning-only projects
+  // keep the original verification hint instead of an Assign dialog that cannot deploy.
+  const assign=(id:string,profile:string):void=>{
+    if(planningOnly(b)){notify(verificationHint(b));return}
+    deploy({id,profile:teamProfileName(team,profile)})
+  }
   return <div className="map-column">
     <MapBar/>
     <MissionMap onAction={act} onChat={openChat} onSettings={()=>setView('agents')}

@@ -237,6 +237,38 @@ async function check(browser,studio){
   await page.locator('.mc-shell[data-panel="false"]').waitFor()
   assert.ok(await input.isVisible())
   await layout()
+  if(studio){
+   // Planning-only Studio project: every role entry point on the Map (a real drop on a task, a
+   // shelf click and the drawer's Assign) shows the verification hint, opens no Assign agent
+   // dialog and sends nothing.
+   store.db.boards[0].check=''
+   await page.setViewportSize({width:1440,height:1040})
+   await page.reload()
+   await page.locator('#tab-map').click()
+   const hint=(await page.locator('.planning-notice .space').innerText()).trim()
+   assert.ok(hint)
+   const notice=async()=>{
+    const toast=page.locator('.toast2').filter({hasText:hint})
+    await toast.waitFor()
+    assert.equal(await page.locator('dialog#deploy').count(),0)
+    await toast.click()
+    await toast.waitFor({state:'detached'})
+   }
+   const target=page.locator('.step-body').filter({hasText:'Check keyboard navigation'})
+   const role=page.locator('.profile-list button').filter({hasText:/^Developer$/})
+   await role.dragTo(target)
+   await notice()
+   await role.click()
+   await notice()
+   const drawer=page.locator('.map-column>.activity-drawer')
+   await drawer.locator('.ad-bar').click()
+   await drawer.getByRole('tab',{name:'Agents',exact:true}).click()
+   const developer=drawer.locator('.ad-agent').filter({has:page.locator('.ad-drag b',{hasText:/^Developer$/})})
+   await developer.locator('select').selectOption({label:'Check keyboard navigation'})
+   await developer.getByRole('button',{name:'Assign',exact:true}).click()
+   await notice()
+   await drawer.locator('.ad-bar').click()
+  }
   assert.equal(sent.length,actions.length)
   assert.equal(launches.length,1)
   assert.deepEqual(errors,[])
