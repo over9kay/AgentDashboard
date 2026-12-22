@@ -52,6 +52,25 @@ test('provider failures use distinct wording and never echo raw diagnostics',()=
  assert.ok(summaries.every(f=>!/kay|example|claude-x|529|401/.test(f.summary)))
 })
 
+test('status codes count only in an HTTP or provider context',()=>{
+ const cases:{error:string,kind:string,summary?:RegExp}[]=[
+  {error:'Request failed with status code 429',kind:'provider',summary:/rate limit/},
+  {error:'HTTP 503 from upstream',kind:'provider',summary:/overloaded/},
+  {error:'HTTP/1.1 529',kind:'provider',summary:/overloaded/},
+  {error:'API Error: 401',kind:'provider',summary:/authentication/},
+  {error:'response {"status":403}',kind:'provider',summary:/authentication/},
+  {error:'Build failed: 429 tests passed',kind:'unknown'},
+  {error:'Processed 503 files, 401 skipped and 529 cached',kind:'unknown'},
+  {error:'Exited after 403 seconds',kind:'unknown'}
+ ]
+ for(const c of cases){
+  const f=classifyFailure({...base,status:'Failed',error:c.error,attempts:1})!
+  assert.equal(f.kind,c.kind,c.error)
+  if(c.summary)assert.match(f.summary,c.summary,c.error)
+  if(c.kind==='unknown')assert.equal(nextRecovery(f,{maxAutomatic:5})?.automatic,false,c.error)
+ }
+})
+
 test('fixed precedence resolves combined signals deterministically',()=>{
  assert.equal(classifyFailure({...base,interrupted:true,approvalDenied:true,verification:{passed:false}})?.kind,'interrupted')
  assert.equal(classifyFailure({...base,approvalDenied:true,verification:{passed:false}})?.kind,'permission')
@@ -185,8 +204,30 @@ test('redacts paths, home directories, tokens, keys and e-mail addresses',()=>{
   for(const h of c.hidden)assert.ok(!out.includes(h),c.text+' -> '+out)
   assert.match(out,/\[(?:path|token|key|redacted|email)\]/,c.text)
  }
- for(const plain of ['Checks failed and/or timed out after 5/10 runs.','See https://example.com/docs for help.'])
+ // Exact outputs: paths cannot hide behind backticks, angle brackets, file:// URLs, spaces or JSON quoting.
+ const exact:[string,string][]=[
+  ['Cannot read `/home/kay/repo/x` now','Cannot read `[path]` now'],
+  ['Open file:///home/kay/repo/a.ts now','Open [path] now'],
+  ['See <file:///C:/Users/Kay%20Smith/x> for details','See <[path]> for details'],
+  ['Link </Users/kay/x> broken','Link <[path]> broken'],
+  ['Open C:\\Users\\Kay Smith\\repo\\x.ts failed','Open [path] failed'],
+  ['Open `C:\\Users\\Kay Smith\\My Documents\\x.ts` failed','Open `[path]` failed'],
+  ['Share \\\\fs\\home\\Kay Smith\\x is offline','Share [path] is offline'],
+  ['{"cwd":"/home/kay/repo","file":"C:\\\\Users\\\\Kay Smith\\\\x.ts"}','{"cwd":"[path]","file":"[path]"}'],
+  ['{"cwd":"\\/home\\/kay\\/repo"}','{"cwd":"[path]"}'],
+  ['cwd=/home/kay/x and path:/Users/kay/y','cwd=[path] and path:[path]'],
+  ['Cache `~/secret-dir/x` missing','Cache `[path]` missing']
+ ]
+ for(const [text,expected] of exact){
+  const out=redactSummary(text)
+  assert.equal(out,expected,text)
+  assert.doesNotMatch(out,/kay|Kay|Smith|Users|home|repo|secret-dir/,text)
+ }
+ for(const plain of ['Checks failed and/or timed out after 5/10 runs.','See https://example.com/docs for help.',
+  'Docs at http://localhost:3000/api/v1 are fine.','Edit src/app/main.ts and ./lib/x.ts then ../y.ts.'])
   assert.equal(redactSummary(plain),plain)
+ const leaked=classifyFailure({...base,verification:{passed:false,reason:'Cannot read `/home/kay/repo/x` or file:///Users/kay/y'}})!
+ assert.doesNotMatch(leaked.summary,/kay|home|Users|repo/,leaked.summary)
  const f=classifyFailure({...base,verification:{passed:false,reason:'Check failed in C:\\Users\\Kay\\repo for kay@example.com'}})!
  assert.ok(!/Kay|kay@|Users/.test(f.summary),f.summary)
 })

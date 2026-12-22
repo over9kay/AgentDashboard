@@ -27,15 +27,17 @@ const AUTOMATIC_SAFE=new Set<Recovery['id']>(['retry','resume'])
 const NEVER_AUTOMATIC=new Set<FailureKind>(['verification','permission'])
 
 // Provider wording mirrors the diagnostics the runtimes surface. Order is fixed so results are deterministic.
-const PROVIDER:{pattern:RegExp,summary:string,transient:boolean}[]=[
- {pattern:/authentication_(?:error|failed)|permission_error|billing_error|unauthori[sz]ed|invalid api key|\b40[13]\b|forbidden|access denied|denied access|\/login\b|sign in again|not signed in|(?:do|does|did) not have access|don'?t have access/i,
-  summary:'The provider rejected authentication or account access for this run.',transient:false},
- {pattern:/rate[ _-]?limit|too many requests|\b429\b|usage limit|quota exceeded/i,
-  summary:'The provider rate limit was reached before the run could finish.',transient:true},
- {pattern:/overload|\b529\b|\b503\b|service unavailable|temporarily unavailable|over capacity|internal server error/i,
-  summary:'The provider was overloaded or temporarily unavailable during the run.',transient:true},
+// Bare numbers are never trusted: a status code only counts in an HTTP or provider context.
+const STATUS_CODE=/(?:\bstatus(?:[ _-]?code)?|\bhttp(?:\/[\d.]+)?|\bapi error)["']?\s*[:=]?\s*(\d{3})\b/i
+const PROVIDER:{pattern:RegExp,codes:number[],summary:string,transient:boolean}[]=[
+ {pattern:/authentication_(?:error|failed)|permission_error|billing_error|unauthori[sz]ed|invalid api key|forbidden|access denied|denied access|\/login\b|sign in again|not signed in|(?:do|does|did) not have access|don'?t have access/i,
+  codes:[401,403],summary:'The provider rejected authentication or account access for this run.',transient:false},
+ {pattern:/rate[ _-]?limit|too many requests|usage limit|quota exceeded/i,
+  codes:[429],summary:'The provider rate limit was reached before the run could finish.',transient:true},
+ {pattern:/overload|service unavailable|temporarily unavailable|over capacity|internal server error/i,
+  codes:[503,529],summary:'The provider was overloaded or temporarily unavailable during the run.',transient:true},
  {pattern:/not_found_error|model_not_found|issue with the selected model|(?:invalid|unknown|unsupported) model|model\b[^.\n]{0,80}\b(?:not found|does not exist|unavailable|not available|not supported)|is unavailable to this/i,
-  summary:'The selected model is unavailable to this provider account or installation.',transient:false}
+  codes:[],summary:'The selected model is unavailable to this provider account or installation.',transient:false}
 ]
 const PERMISSION=/denied a required permission|permission denied|permission_denials|approval (?:expired|was declined|was denied|denied)|declined the (?:request|approval)|sandbox (?:exception|denied|blocked|violation)|blocked by (?:the )?sandbox|operation not permitted|\bEACCES\b|\bEPERM\b/i
 const STALL=/no agent activity|stall limit/i
@@ -69,12 +71,17 @@ export function redactSummary(text:string):string{
  s=s.replace(/\b(?:sk|pk|rk)-[A-Za-z0-9_-]{8,}/g,'[key]')
  s=s.replace(/\bgh[pousr]_[A-Za-z0-9]{20,}|\bgithub_pat_[A-Za-z0-9_]{20,}|\bxox[abprs]-[A-Za-z0-9-]{10,}|\bAKIA[0-9A-Z]{16}\b|\bAIza[0-9A-Za-z_-]{30,}/g,'[key]')
  s=s.replace(/\beyJ[A-Za-z0-9_-]{5,}\.[A-Za-z0-9_-]{5,}(?:\.[A-Za-z0-9_-]+)?/g,'[token]')
- // Windows drive and UNC paths, then home-directory variables and tilde paths, then POSIX absolute paths.
- s=s.replace(/(?<![A-Za-z0-9])[A-Za-z]:[\\\/][^\s"'<>|]*/g,'[path]')
- s=s.replace(/\\\\[^\s"'<>|]+/g,'[path]')
- s=s.replace(/(?:\$HOME\b|\$\{HOME\}|\$env:USERPROFILE\b|%USERPROFILE%|%HOMEPATH%|%HOMEDRIVE%)[^\s"'<>|]*/gi,'[path]')
- s=s.replace(/(^|[\s"'(=,;:\[])~[\w.-]*[\\\/][^\s"'<>|]*/g,'$1[path]')
- s=s.replace(/(^|[\s"'(=,;:\[])\/[^\s"'<>|\/]+(?:\/[^\s"'<>|]*)?/g,'$1[path]')
+ // file:// URLs, Windows drive and UNC paths, home-directory variables, tilde paths, then POSIX absolute paths.
+ // Windows directory segments may contain spaces (C:\Users\Kay Smith\...) when another separator follows;
+ // they never contain the characters Windows forbids in names, which keeps a match from running into prose.
+ s=s.replace(/\bfile:\/\/[^\s"'<>|`]*/gi,'[path]')
+ s=s.replace(/(?<![A-Za-z0-9])[A-Za-z]:[\\\/](?:[^\\\/"'<>|\r\n`:*?]{0,64}?[\\\/])*[^\s"'<>|`]*/g,'[path]')
+ s=s.replace(/\\\\(?:[^\\\/"'<>|\r\n`:*?]{1,64}?[\\\/])+[^\s"'<>|`]*|\\\\[^\s"'<>|`]+/g,'[path]')
+ s=s.replace(/(?:\$HOME\b|\$\{HOME\}|\$env:USERPROFILE\b|%USERPROFILE%|%HOMEPATH%|%HOMEDRIVE%)[^\s"'<>|`]*/gi,'[path]')
+ // A path starts at any '/' or '~' not preceded by a word, dot, tilde, slash or dash, so backticks, brackets and
+ // JSON quotes cannot shield it, while relative paths, ratios such as 5/10 and http(s) URLs stay intact.
+ s=s.replace(/(?<![\w.~\/-])~[\w.-]*[\\\/][^\s"'<>|`]*/g,'[path]')
+ s=s.replace(/(?<![\w.~\/-])\\?\/(?:(?:Users|home)\/[^\/"'<>|\r\n`]{1,64}?(?=\/)|[^\s"'<>|`\/]+)(?:\/[^\s"'<>|`]*)?/g,'[path]')
  // Long opaque strings that mix letters and digits are treated as keys.
  s=s.replace(/(?<![A-Za-z0-9_-])(?=[A-Za-z0-9_-]*\d)(?=[A-Za-z0-9_-]*[A-Za-z])[A-Za-z0-9_-]{32,}(?![A-Za-z0-9_-])/g,'[key]')
  s=s.replace(/\s+/g,' ').trim()
@@ -104,7 +111,8 @@ export function classifyFailure(input:FailureInput):Failure|null{
    [option('rerun-checks'),option('inspect')])
  }
  if(error){
-  for(const p of PROVIDER)if(p.pattern.test(error))
+  const code=Number(STATUS_CODE.exec(error)?.[1])
+  for(const p of PROVIDER)if(p.pattern.test(error)||p.codes.includes(code))
    return make('provider',p.summary,p.transient?[option('retry',true),option('inspect')]:[option('inspect'),option('retry')])
   if(PERMISSION.test(error))
    return make('permission','A sandbox or permission check blocked a required action',
