@@ -24,7 +24,7 @@ import {projectFiles} from './project-files.ts'
 import {fileStatsTracker} from './file-stats.ts'
 import {guidanceSnapshot,guidancePrompt,deliverGuidance,type GuidanceReceipt} from './guidance.ts'
 import {parseChat,requestsGuidance,requestsStart} from './chat-request.ts'
-import {classifyFailure,nextRecovery,type Failure} from './failure-class.ts'
+import {classifyFailure,nextRecovery,redactSummary,type Failure} from './failure-class.ts'
 
 // Automatic recovery is the existing retry/resume path only and never runs more often than this,
 // whatever the project's retry setting allows.
@@ -109,7 +109,13 @@ export function controller(store:any,launch:any=runAgent,clone?:typeof import('.
    const passed=b.verification?.status==='passed'&&!r.stop
    Object.assign(r,{checkStatus:passed?'passed':'failed'})
    finish(b,r,r.stop?'Stopped':passed?'Succeeded':'Failed',r.stop||b.verification?.message||'Checks stopped')
-  }).catch(e=>finish(b,r,'Failed',e.message))
+  }).catch(e=>{
+   // A check that throws is a failed check, never a transient error: it is recorded like a failing check,
+   // so it is classified as verification, is never recovered automatically and cannot pass the gate.
+   r.checkStatus='failed'
+   if(b.verification?.status==='checking')Object.assign(b.verification,{status:'failed',message:'Verification could not finish. Check the project and try again.'})
+   finish(b,r,'Failed',redactSummary('Checks could not finish: '+String(e?.message||e||'unknown error')))
+  })
   return {id:r.id}
  }
  function dispatch(){
@@ -168,8 +174,9 @@ export function controller(store:any,launch:any=runAgent,clone?:typeof import('.
  function automaticRecovery(b:any,r:any,status:string,text:string,failure:Failure|null){
   if(!failure||closing||!(status==='Failed'||status==='Stopped'&&failure.kind==='stall'))return null
   if(status==='Stopped'&&r.stop!=='No agent activity within stall limit')return null
-  // Transient wording that predates classification keeps its bounded retry.
-  if(status==='Failed'&&failure.kind==='unknown'&&/network|timeout|temporar|rate limit|server error|connection/i.test(text)){
+  // Transient wording that predates classification keeps its bounded retry, unless the same text carries a denial.
+  if(status==='Failed'&&failure.kind==='unknown'&&/network|timeout|temporar|rate limit|server error|connection/i.test(text)&&
+   classifyFailure({now:0,stallMs:0,error:text})?.kind!=='permission'){
    const retry=failure.recovery.find(x=>x.id==='retry')
    if(retry)failure.recovery=[{...retry,automatic:true},...failure.recovery.filter(x=>x!==retry)]
   }
