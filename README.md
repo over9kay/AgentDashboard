@@ -1,6 +1,17 @@
-# Nexus 3.6
+# Nexus 3.7 Professional Edition
 
-Returning to this project after a break or starting a new chat? Read the [project handoff](HANDOFF.md) for the current state, recovery steps and code map.
+Returning to this project after a break or starting a new chat? Read the [project handoff](HANDOFF.md) for the current state, recovery steps and code map. Build, test, CI and supported-runtime details are in [docs/FOUNDATIONS.md](docs/FOUNDATIONS.md).
+
+## What's new in 3.7
+
+- **Header switcher** — Mission Control no longer has a separate tab row. **Map**, **Task Board** and **Chat** share a compact switcher inside each page's own header.
+- **Activity drawer** — A bar below the mission map summarizes active runs, runs that need attention and worker slots. Open it for the **Agent runs**, **Execution trace** and **Agents** tabs with search, status filters, quick assignment and role drag. It replaces the former role shelf on the map.
+- **All threads from the coordinator** — The coordinator's **Add visualizer** item creates one node per project that follows every shown thread, including new ones. Hidden threads are counted, and **Reveal** shows them again.
+- **Density** — **Settings → Appearance → Density** offers **Compact**, **Comfortable** (the default and the original spacing) and **Spacious**.
+- **Failure kinds and bounded recovery** — Stopped runs are classified as **Stalled**, **Provider**, **Permission**, **Verification**, **Interrupted** or **Unclassified**, with recovery options and a redacted summary.
+- **Model and effort used** — Active Runs and the Activity drawer show the model and effort a run actually used and where that information came from. Nexus never falls back to another model.
+- **Guidance delivery states** — Receipts show **Sent**, **Queued**, **Unsupported** or **Failed** with a reason.
+- **Version and compatibility** — This PC and Remote compare the browser dashboard with the engine. Only an incompatible engine shows a notice, and the notice can be hidden.
 
 Use [Studio → Nexus](https://stats.liquidbrain.games/nexus) as your everyday dashboard. Windows starts the engine in the background when you sign in. The supervisor restarts a crashed engine. The computer must be awake for local work. Cloudflare checks and rollback continue independently.
 
@@ -18,15 +29,17 @@ Studio frames only `/desktop` on 127.0.0.1 port 4782. Every 30 seconds the frame
 
 Hover over the sidebar for labels and use the pin to keep it open. On smaller screens the seven destinations appear in a row. The sidebar remembers the last tab for each project in this browser. Use Left and Right on a focused tab to switch, or Home and End to jump to the first and last tab.
 
+Mission Control has no separate tab row. Its three views carry a compact **Map / Task Board / Chat** switcher inside their own page headers: the map toolbar, the Task Board heading and the Chat header. Other sections keep their tab row above the page.
+
 | Section | Tabs and shortcuts |
 | --- | --- |
-| Mission Control | Map shows the full graph. Task Board organizes work by status. Chat brings together the coordinator, plan progress, worker messages and task details. |
+| Mission Control | Use the header switcher. Map shows the full graph with the Activity drawer below it. Task Board organizes work by status. Chat brings together the coordinator, plan progress, worker messages and task details. |
 | Agents | Profiles configures workers. Active Runs shows elapsed time, models, effort, queue and slot use. |
 | Review | Attention lists decisions, blocked runs and paused queues. The badge takes priority over the last tab. Changes lists unmerged builders. Merged includes completed integrations for archived tasks and opens historical records in Timeline → History. |
 | Timeline | Roadmap shows Git and planned work. Execution shows live events and replay. History stores conversations, tasks, runs and changes. |
 | Project | Files, Resources and Memory. Select the CPU, GPU or RAM strip to open Resources. Select a changed file to locate it in the current project. |
 | Search | Ctrl+K or Cmd+K finds tabs, actions, tasks, files and conversations. |
-| Settings | General contains project controls. Deployments manages releases and health checks. [Backups](backup/README.md) shows restore points and alerts across all projects. Connections manages assistant access on This PC. Appearance adjusts theme, accent, spacing, text size, graph density and motion. Help & Tutorial includes illustrated, searchable lessons. |
+| Settings | General contains project controls. Deployments manages releases and health checks. [Backups](backup/README.md) shows restore points and alerts across all projects. Connections manages assistant access on This PC. Appearance adjusts theme, accent, density, interface scale, text size, graph density and motion. Help & Tutorial includes illustrated, searchable lessons. |
 
 Appearance and sidebar preferences apply to this browser and site. Reset appearance returns to the defaults. Studio uses the same navigation with a restricted project summary. Open the local dashboard for private details, permission grants, editing shared memory, reviewing patches and manual merges.
 
@@ -34,9 +47,9 @@ Appearance and sidebar preferences apply to this browser and site. Reset appeara
 
 1. Choose **+ Add project** in the top project list or **Settings → General**. Open an existing folder, import from GitHub or create a new project. Review and commit the files you want to share with agents before starting. Nexus requires a clean branch. Untracked files, ignored dependencies and uncommitted changes do not appear in a new worktree.
 2. **Project → Memory** stores project conventions, design decisions and known issues. Every agent receives those notes. Keep private credentials out of instructions and project files. Use **Agents** to add profiles and configure roles, instructions, effort overrides, maximum runtime and file scope.
-3. Open **Mission Control → Chat**. Choose the coordinator model and effort there, and set worker defaults in the header. Both default to GPT-6.3 Astra Lite on new installations. The selected project keeps its own choices. Existing runs retain the settings they started with.
+3. Choose **Chat** in the header switcher. Choose the coordinator model and effort there, and set worker defaults in the header. Both default to GPT-6.3 Astra Lite on new installations. The selected project keeps its own choices. Existing runs retain the settings they started with.
 4. Ask a question or describe a change. Leave **Start proposed tasks automatically** off to review up to 24 proposed steps first. Select a step in the chat to see task details. Review all planned work, then open **Map** and choose **Run parallel** or **Run in order**.
-5. Pan, zoom, filter and fold the **Mission map**. Select a step to edit prerequisites, inspect its criteria or create a subtask. Parent links group steps. A dependency controls when a step can run. Drag a worker profile from the map onto a step to assign or deploy it. A task allows one builder at a time and additional read-only agents. Use child tasks for separate writing assignments.
+5. Pan, zoom, filter and fold the **Mission map**. Select a step to edit prerequisites, inspect its criteria or create a subtask. Parent links group steps. A dependency controls when a step can run. Drag a role from the **Agents** tab of the Activity drawer onto a step, or use that tab's task picker and **Assign**. Both open **Assign agent**, and nothing starts until you confirm there. A task allows one builder at a time and additional read-only agents. Use child tasks for separate writing assignments.
 6. Select a live run to see its plan, diff and activity, steer the agent or stop the run. Open **Review → Attention** for decisions, blocked work and time-limited permission requests. Approval can allow a one-time exception to the worker sandbox. Review the command first. Background alerts are opt-in and require browser permission and an open page.
 7. **Review** shows patches, changed lines, test results, reviewer reports and rollback controls. Click a diff line to attach a comment to guidance for an active or resumable worker. A rollback creates a new, unmerged revert for inspection. It never resets the target branch. **Timeline → Execution** replays recorded task snapshots without modifying files. **Project → Resources** shows reported tokens, rate limits when available, slots, host CPU, GPU and RAM. Token limits stop new work when reported usage reaches the threshold. In-flight work may exceed it.
 
@@ -49,9 +62,9 @@ Appearance and sidebar preferences apply to this browser and site. Reset appeara
 | Start a new proposal automatically | Before sending a request, check **Start proposed tasks automatically**. Review the project and publishing settings in the confirmation prompt. Confirm only if you want Nexus to queue the newly proposed steps. |
 | Guide work in progress | Ask “Tell the frontend agent to keep the search field visible while scrolling.” Or choose one worker or **All active agents** in the recipient selector and send your instruction directly. |
 
-You can keep talking to the coordinator even when all worker slots are occupied. Check each worker’s delivery receipt. **Sent** means the worker accepted the message. **Queued** means Nexus will pass it to the same assignment on its next turn before integration. Codex App Server supports live delivery. Claude and Codex CLI use the next turn. For a failed or unsupported delivery, check **Agents → Active Runs** before resending.
+You can keep talking to the coordinator even when all worker slots are occupied. Check each worker’s delivery receipt under **Guidance**, which also counts how many were sent. **Sent** means the active worker accepted the message. **Queued** means Nexus will pass it to the same assignment on its next turn before integration. It becomes **Sent** only when that turn starts, or **Failed** if the run ends first. Codex App Server supports live delivery. Claude and Codex CLI use the next turn. **Unsupported** and **Failed** show a reason, for example a pending permission request or an unconfirmed delivery. Nexus never resends guidance by itself. Check **Agents → Active Runs** before resending.
 
-Chat text alone never starts a plan. On **Map**, **Run parallel** queues all eligible planned and retrying work for this project, including earlier tasks. **Run in order** queues the same work one worker at a time. Both respect prerequisites. Check the project’s merge, GitHub push and deployment settings before starting work.
+Chat text alone never starts a plan, and a message never starts tasks that are already planned. On **Map**, **Run parallel** queues all eligible planned and retrying work for this project, including earlier tasks. **Run in order** queues the same work one worker at a time. Both respect prerequisites. Check the project’s merge, GitHub push and deployment settings before starting work.
 
 ## Working visually
 
@@ -68,9 +81,11 @@ Chat text alone never starts a plan. On **Map**, **Run parallel** queues all eli
 
 - **Task activity graph** — Task and verification cards on the Mission map show the last 60 seconds in twenty 3-second steps. Each point counts recorded task events such as state and phase changes, commands, file updates, messages and approvals. Token usage and other bookkeeping are excluded. The number shows events per minute, or the successful run’s duration in minutes and seconds when available. Colors identify agent roles. A pulsing dot means **Active**, with an event in about the last 15 seconds. A running task without one is **Quiet**, and its connector light stops. A dashed baseline with `—` means history is unavailable. `≥` means the start of the window has left the event feed, so the count is a minimum. Completed, failed, stopped and blocked tasks freeze on the 60 seconds before their recorded end, marked by a solid line at the right edge. `#2` and dotted lines mark retries. The graph ignores the pointer and has a screen reader summary.
 - **Other nodes** — Group bars count completed steps, including folded children. Milestones and decisions show prerequisite progress. Notes show their parent’s status when linked. The coordinator globe reflects planning and the number of active workers.
-- **Add a visualizer** — Right-click a task, a thread between two tasks, the coordinator or empty map space. Choose **Add visualizer** to create a node on the Mission map showing Thread flow. Pick **Thread flow**, **Run timeline** or **File activity** to open a new node directly on that chart. Choose **Focus in visualizer** to reuse the most recently used node. You can also use the three dots, long-press a card or press Shift+F10 or the Menu key on a focused card or the map. Press Enter, Space or Shift+F10 on a focused thread.
-- **Choose tasks** — Open the visualizer from a task to follow it. Thread flow also shows its parent, prerequisites and dependents for context. Open from a thread to follow both ends, or from the coordinator or empty map to follow **All threads**. To select a group, Shift-click or Ctrl-click cards, choose **Add to selection** or press Ctrl+A, then open the selection menu. The selector in the visualizer switches between a single task and All threads.
-- **Follow a task** — Drag the task’s output dot to the visualizer. The first drop on **All threads** narrows the chart to one task. Drop more task outputs to compare them. Dotted links show which visible tasks the node follows. Right-click a link to focus on that task or stop following it. These links never create dependencies or start work.
+- **Activity drawer** — Docked below the mission map, outside the pan and zoom area. The collapsed bar shows active runs, runs that need attention (approvals, failed and blocked) and worker slots in use. Zero counts are left out and `—` means slots were not reported. Open it for three tabs: **Agent runs** (status, phase, model, effort, elapsed time and failure kind), **Execution trace** (recorded commands and results) and **Agents** (the team's worker roles with live load and assigned tasks). **Search** and the status filter apply to the current tab, a note counts rows hidden by the filter and **Clear** resets both. Select a row to open its task. In **Agents**, selecting a role assigns it to the selected task, asks for a task or starts **New task for** that role when no task can take an agent. You can also choose a task and **Assign**, or drag the role onto a task card. Every path opens **Assign agent** for confirmation. Resize with the top handle or its arrow keys. On phones the drawer opens as a sheet. This browser remembers its state per project.
+- **Add a visualizer** — Visualizers open from menus. There is no separate Add visualizer button on the map. Right-click a task, a thread between two tasks, the coordinator or empty map space. Choose **Add visualizer** to create a node on the Mission map showing Thread flow. Pick **Thread flow**, **Run timeline** or **File activity** to open a new node directly on that chart. Choose **Focus in visualizer** to reuse the most recently used node. You can also use the three dots, long-press a card or press Shift+F10 or the Menu key on a focused card or the map. Press Enter, Space or Shift+F10 on a focused thread.
+- **Choose tasks** — Open the visualizer from a task to follow it. Thread flow also shows its parent, prerequisites and dependents for context. Open from a thread to follow both ends, or from empty map space to show **All threads**. To select a group, Shift-click or Ctrl-click cards, choose **Add to selection** or press Ctrl+A, then open the selection menu. The selector in the visualizer switches between a single task and All threads.
+- **All threads from the coordinator** — On the coordinator, **Add visualizer** is marked **All threads**. It creates one node per project beside the coordinator, linked to it, that follows every thread the map shows and picks up new ones automatically. Asking again brings the existing node into view. Its scope selector can limit it to **Running**, **Planned**, **Succeeded** or **Attention** threads. When filters hide threads, the node shows the hidden count and why. With a status filter, **Reveal** in the node shows all threads and leaves the map filters alone. When the map filter, search, focus or folding hide threads it would show, the map's filter bar shows the count and **Reveal**, which clears those map filters but not the node's own filter. Dropping a task output on it changes nothing. **Stop following** on one thread turns it into a fixed selection.
+- **Follow a task** — Drag the task’s output dot to the visualizer. The first drop on an **All threads** node opened from empty map space narrows the chart to one task. The coordinator's node keeps following all threads. Drop more task outputs to compare them. Dotted links show which visible tasks the node follows. Right-click a link to focus on that task or stop following it. These links never create dependencies or start work.
 - **Arrange nodes** — Visualizers move with the map when you pan or zoom. **Fit map** includes them. Drag the header to move a node or its corner to resize it. On the focused grip or handle, arrow keys move or resize and Shift takes larger steps. Pinning locks position and size on the map. Expand or double-click an unpinned header to fill the map temporarily. Restore or press Escape to return. Close a visualizer with **×**. Opening a fifth visualizer replaces the least recently used unpinned one. If all four are pinned, unpin or close one first. This browser remembers the layout per project under a key derived from the project name.
 - **Inspect activity** — Switch charts using the tabs, or press Left, Right, Home or End on a focused tab. Select an item or press Enter on it to see what happened, who was involved and when. Use **Previous item** and **Next item**, or the arrow keys, Home and End on a focused item.
 - **Thread flow** — Arc segments are threads grouped and colored by role: mint Builders, blue Researchers, violet Reviewers, gold Coordination and grey Other. Curved strands show recorded relationships: dependency (solid), parent (long dash), reviewer handoff (short dash), read-only worktree inspection (dotted) and shared files (dash-dot), meaning the same relative path changed in separate worktrees. Strands are observed relationships, not communication. Nexus does not record agents messaging each other.
@@ -84,7 +99,7 @@ Chat text alone never starts a plan. On **Map**, **Run parallel** queues all eli
 |---|---|
 | Open local folder | Paste the absolute path of your existing Git root. Nexus reuses it and detects a GitHub origin. In an unversioned folder, choose **Initialize Git if needed** to create an empty initial commit. |
 | Import from GitHub | Download the repository into a separate checkout on the PC. This also works from Remote mode. |
-| Create new project | Enter an unused full path such as `C:\AIProjects\MyGame` under an existing directory. Nexus creates that folder and starts an empty Git repository on `main`. |
+| Create new project | Enter an unused full path such as `D:\Projects\MyGame` under an existing directory. Nexus creates that folder and starts an empty Git repository on `main`. |
 
 Use **This PC** for both folder choices. Under **GitHub connection** you can supply an existing repository URL or create an empty private repository using your GitHub sign-in on this PC. Nexus preserves an existing origin. Linking a URL neither checks access nor transfers files. If GitHub setup fails, the local project stays registered. Retry under **Settings → General → GitHub**.
 
@@ -94,7 +109,7 @@ Commit the files you want agents to use. For an empty GitHub repository, make an
 
 1. On the local dashboard or in owner-only Studio, choose **+ Add project → Import from GitHub**. Paste the repository root URL, for example `https://github.com/octocat/Hello-World`. The `.git` suffix is optional. Give it a display name if desired. URLs for files, branches, other hosts or embedded credentials are rejected.
 2. Nexus uses the PC's Git for Windows and Git Credential Manager. For a private repository the active account needs read access. Complete any sign-in or organization access approval on the PC before importing. Keep tokens out of URLs and display names.
-3. Nexus clones the default branch into `C:\AIProjects\GitHub\<owner>\<repo>` on this installation. It uses a numbered folder if needed. The clone runs in the background. Recent imports show progress and failures. Repeating an in-progress request tracks the same job. Repositories already linked to a board are rejected. An empty repository needs an initial commit before worktrees can start.
+3. Nexus clones the default branch into `GitHub\<owner>\<repo>` in the folder that contains the installation. It uses a numbered folder if needed. The clone runs in the background. Recent imports show progress and failures. Repeating an in-progress request tracks the same job. Repositories already linked to a board are rejected. An empty repository needs an initial commit before worktrees can start.
 4. New projects, including locally added folders, appear automatically in the owner's Studio selector. GitHub imports open once the checkout is ready. An import can use a coordinator turn to plan missing tests. It starts no builders, installs no packages, initializes no submodules and makes no push. Review the project before running checks or tasks. A clone is a local checkout. It does not configure continuous GitHub sync.
 5. Nexus inspects the committed files in a newly added project. If it finds a supported suite, it sets **Verified automatic**. No repository code runs during discovery. You can plan tasks immediately and manage the test suite from Studio.
 
@@ -116,6 +131,7 @@ Commit the files you want agents to use. For an empty GitHub repository, make an
 - Claude uses the signed-in native Claude Code installation at `%USERPROFILE%\.local\bin\claude.exe`. Run `claude auth status` locally to check it. Selecting Claude or enabling Mixed can send instructions, recent conversations, project notes, reports, files or patches to Anthropic. Keep secrets out of the workspace and instructions. Claude uses its own account limits. Nexus does not switch providers after an error.
 - Claude receives file search and read tools. Only builders get Edit and Write. The adapter disables shell tools, slash commands, external MCP servers and session persistence. The CLI enforces these permissions without Windows process isolation. Use Codex for tasks requiring commands or live steering. Nexus runs configured verification separately. Claude review requires a complete text patch up to 180,000 bytes. Use a Codex reviewer for binary or larger changes.
 - **Claude Fable** runs through the same signed-in Claude Code installation. The account must have access to Claude Fable. Choose an effort of `low`, `medium`, `high`, `xhigh` or `max`. Higher effort takes longer and uses more quota. Selecting Fable asks for consent to send instructions, conversations and project files to Anthropic. If access is missing or a request fails, the run stops with an explicit error. Nexus never falls back to another model. Fix access or choose a different model, then retry.
+- **Model and effort used** — **Agents → Active Runs** shows the model and effort a run actually used, with its source: **Reported by provider**, **Model reported · effort as requested** or **As requested**. The Activity drawer's **Agent runs** tab shows the same model and effort, **Model unavailable** when none was recorded and **Configured check** for verification runs. If a provider reports a model other than the requested one, the run fails as a **Provider** failure. There is no model fallback. If it reports a different effort, the run keeps the requested effort and Nexus logs a notice. Codex requires the reported model ID to match the requested ID exactly.
 
 ## Team presets
 
@@ -158,10 +174,32 @@ The scheduler observes per-project and global slot limits. A verification review
 Windows queues built-in npm installs across project worktrees. Builders can work in parallel as soon as their own dependencies are ready. When npm reports EPERM, EACCES or EBUSY inside the worktree’s node_modules, Nexus retries the same offline install in a fresh sandbox up to twice. The run status shows waits and retries. A stop request cancels waiting and backoff. Persistent failures remain visible for investigation. Checks, custom setup commands and errors outside that folder do not use this retry policy.
 
 - **Pause queue** keeps waiting assignments. Active runs continue and can still merge. **Stop run** interrupts one active run. A restart marks interrupted runs for inspection and pauses their queues. Check retained worktrees and any surviving processes before resuming.
+- **Failure kinds** — Every stopped run gets one kind and a summary with paths, keys, tokens and email addresses removed. **Agents → Active Runs** lists them under **Needs attention**, and the Activity drawer's **Agent runs** tab marks them too.
+
+  | Kind | Recovery options |
+  | --- | --- |
+  | Stalled | Resume the preserved attempt, Retry the attempt, Inspect the run output |
+  | Provider | Rate limits and overloads: Retry the attempt, Inspect the run output. Authentication and unavailable models: Inspect the run output, Retry the attempt |
+  | Permission | Request operator approval, Inspect the run output |
+  | Verification | Rerun the configured checks, Inspect the run output |
+  | Interrupted | Resume the preserved attempt, Retry the attempt, Inspect the run output |
+  | Unclassified | Inspect the run output, Retry the attempt |
+
+  **Inspect the run output** opens the run. **Resume the preserved attempt** opens the run's existing Resume form on This PC when one is available. Other options are listed as text, with **· automatic** on an option Nexus may take by itself.
+- **What is never automatic** — Only a retry or resume can run without you, only after a failed or stalled main run, and only within the project's **Maximum retries**, with no more than three automatic attempts. Verification and permission failures, approval requests and reruns of checks always wait for an operator. Nexus never grants an approval, bypasses a merge gate or switches models. The one opt-in exception is **Return failed checks to the builder for repair**, limited by **Maximum retries**. After a restart, interrupted runs wait for inspection and their queues are paused.
 - Retryable connection failures and verified test or review failures use bounded retries. The builder receives the diagnostics. Disable automatic repair or set retries to zero for manual intervention. Git conflicts stay on their branches. Open the run for its path, inspect the files and provide guidance or resolve manually. Do not delete unreviewed worktrees.
 - Worktrees are normally under `%LOCALAPPDATA%\Orbit\worktrees`. Use `git worktree list` in the project for inspection. A successful integration removes the worker tree and local worker branch. Unusual cleanup failures appear in the report.
 - SQLite data stays beside the server in `.state-orbit.sqlite`. The first run imports the previous `.state.json` without modifying it. One writer owns this state at a time. Stop the service before copying the database and associated WAL files for backup. Activity, command output and agent conversations can contain project details. Keep this folder private.
 - The standalone npm Codex child omits the desktop app's MSIX registration flags `CODEX_WINDOWS_REGISTERED_CORE` and `CODEX_WINDOWS_SANDBOX_PACKAGE_FAMILY` for Windows sandbox compatibility. No parent settings change. The App Server uses persistent threads. If a coordinator thread is busy when Nexus tries to resume it, Nexus starts a new read-only session with the saved board and recent chat before submitting the turn. Worker sessions and submitted turns are never replayed by this recovery path. CLI fallback is limited to startup failures before a turn starts. Live steering and interactive approvals require App Server.
+
+## Remote and local compatibility
+
+The engine reports a small capability descriptor: a contract version, the model and effort IDs it offers and its feature names. It never includes paths, project names, account data or secrets. This PC and Remote evaluate it with the same rules in `contract.ts`.
+
+- **Settings → General → Version and compatibility** shows the dashboard (browser bundle) contract, the engine contract, the status and any missing features or unrecognized models and efforts.
+- **Dashboard and engine are compatible** means both use the same contract. **Some features are not available** names what is missing when the engine is one contract version behind or lacks a feature. **Engine version not reported** means an older engine, and everything works as before.
+- Only an incompatible engine shows a **Version mismatch** notice outside Settings, with advice such as **Reload this page to get the current dashboard.** or **Update the engine on This PC.** The notice can be hidden and blocks nothing.
+- Unknown models and efforts are reported by name and never replaced by another model or effort. Local Git sync peers and the Remote relay use the same descriptor checks.
 
 ## Two-way local Git sync
 
@@ -176,7 +214,7 @@ The game uses two local checkouts. On the configured machine, Nexus's game branc
 Stop Nexus first. Use two trusted, clean local checkouts with a shared history and the intended branches already selected. Start from the same commit if possible. Installing the pair can fast-forward the older checkout. Run this once in the dashboard folder and then restart Nexus.
 
 ```powershell
-node sync.ts install C:/AIProjects/Kugelbrause orbit/kugelbrause C:/AIProjects/SuperFunkyBall main
+node sync.ts install <nexus-checkout> <nexus-branch> <original-checkout> main
 node sync.ts check
 ```
 
@@ -205,7 +243,7 @@ The top strip plots the past minute in two-second samples. CPU is the share of n
 
 **Liquid Brain owner tab**. The tab uses the same full-screen mission map as the local app. Click the Nexus logo to reveal Studio’s navigation and press Escape or click outside to dismiss it. Sign in at [Liquid Brain Studio](https://stats.liquidbrain.games/) with the owner account and select **Nexus**. With the PC awake, online and running this server, the tab can show performance, task details, recent conversation and agent progress. It can start a coordinator chat, add a task, deploy a selected worker, queue planned work, pause or resume scheduling and stop live agents. Queueing may edit files and merge verified changes. Pausing only prevents new dispatches. The owner can also set coordinator and worker models, effort, Mixed and existing worker overrides. Select supported suites and run checks in Studio. Review approvals, edit custom shell commands, register local folders and inspect patches on the PC.
 
-Only this installation at `C:\AIProjects\AgentDashboard` on port 4782 connects. New registrations save a local binding to the project's name and folder. The two original boards retain their existing name and path checks. Only the PC chooses clone destinations. State and controls travel over TLS through the site's dedicated Worker and Durable Object. Free-form text may contain private information. Keep secrets out of conversations and tasks. A signed-in owner session can cause code to run on this PC. Protect the owner email and sign out on shared devices. The PC initiates the connection. There is no inbound listener beyond loopback.
+Only the paired installation folder on port 4782 connects. New registrations save a local binding to the project's name and folder. The two original boards retain their existing name and path checks. Only the PC chooses clone destinations. State and controls travel over TLS through the site's dedicated Worker and Durable Object. Free-form text may contain private information. Keep secrets out of conversations and tasks. A signed-in owner session can cause code to run on this PC. Protect the owner email and sign out on shared devices. The PC initiates the connection. There is no inbound listener beyond loopback.
 
 For initial pairing run `.\pair-stats.ps1` under the Windows account that runs Nexus. Set only the printed SHA-256 fingerprint as `ORBIT_DEVICE_SHA256` in the stats Worker configuration and deploy that Worker. The credential stays in `%LOCALAPPDATA%\ORBIT\stats-device.dpapi`, encrypted for that user. Restart Nexus and check the local `/health` response for `remote: true`, which requires a successful relay round trip. To disconnect, stop the server, move the pairing file out of that location and restart. For permanent revocation remove the fingerprint from the Worker and redeploy. Use a new credential to pair again. Disconnected commands are never replayed.
 
@@ -219,15 +257,23 @@ The relay never delivers executable code from this PC. Use the site’s `tools/c
 
 ## Verification
 
+[docs/FOUNDATIONS.md](docs/FOUNDATIONS.md) is the reference for supported runtimes, scripts, test discovery, the strict type-check subset, lint and CI. In short:
+
+- **Supported runtime** — Windows x64 with Node matching `engines.node` in `package.json` (`^26.13.1`), npm with the committed `package-lock.json`, and Git for Windows. Other platforms are not supported targets.
+- **Unit tests** — `npm test` runs `scripts/checks.mjs`, which discovers `*.test.ts` and `*.test.mjs` files at the root and in the project folders. `npm run test:list` lists them without running them. Some suites run only on Windows.
+- **CI** — `.github/workflows/ci.yml` runs on Windows for pushes and pull requests with read-only permissions and no secrets: `npm ci`, `npm run check`, the strict subset in `tsconfig.strict.json`, `npm test` and `npm run build`. It runs no live, integration or browser smoke tests. Its first hosted runs still need to be confirmed by the operator.
+- **Lint and format** — `package.json` defines `lint`, `format` and `format:check` for Biome with the settings in `biome.json`, but Biome is not yet in the dependencies, so those scripts need it installed first. They are not part of CI.
+
 Run the build first. Tests use disposable repositories and do not require your project files.
 
 | Command | Coverage |
 |---|---|
 | `npm run check` | TypeScript |
-| `npm test` | Git, scheduling, recovery, scope limits, runtime protocol, GitHub fixtures, SQLite, remote command construction |
+| `npm test` | Unit tests, including Git, scheduling, recovery, failure classification, the capability contract, scope limits, runtime protocol, GitHub fixtures, SQLite and remote command construction |
 | `node sandbox-test.mjs` | Windows workspace and read-only isolation |
 | `node studio-build.mjs --worker` then `npm run test:visualizers` | Charts, node activity, visualizer controls and Remote privacy at desktop and mobile widths |
 | `npm run test:ui` | Headless Edge against a temporary Nexus server, no agent turns |
+| `npm run test:chat` | Builds the Studio bundle, then checks chat, the header switcher and the Activity drawer in a browser |
 | `node ui-smoke.mjs --github` | Includes a live public GitHub import in a temporary folder, then checks owner visibility after restart |
 | `node integration.mjs --git-only` | Two Git integrations and conflict isolation |
 | `npm run test:live` | Two live Astra Lite builders from the dashboard, simultaneous edits, automatic merges and conflict handling |
