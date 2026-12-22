@@ -14,6 +14,17 @@
    Its collapsed bar (36px) gets its own row; when opened it overlays the map. The column is its
    own stacking context so the drawer stays beneath the expanded sidebar and dialogs. */
 .workspace .map-column{position:relative;isolation:isolate;padding-bottom:36px}
+/* Coordinator planning status: its own row between the map header and the graph, never over map
+   controls, the header switcher or the drawer bar. Collapses when PlanningStatus renders nothing. */
+.workspace .map-planning{flex:none;display:flex;justify-content:center;min-width:0;padding:6px 12px;border-bottom:1px solid var(--line);background:var(--panel)}
+.workspace .map-planning:empty{display:none}
+/* Phones and tablets: ui.css's 580px grid row and 590/695px column minimums pushed the collapsed
+   Activity bar below the fold (e.g. 390x820). Here the map column fits the workspace, so the bar
+   and its summary stay on screen; only very short screens (phones in landscape) keep a minimum map
+   height and scroll the workspace. Desktop sizes keep ui.css's values. */
+@media(max-width:1366px){.workspace{grid-template-rows:minmax(440px,1fr)}}
+@media(max-width:930px){.workspace .map-column{height:max(360px,100%)}}
+@media(max-width:930px) and (orientation:landscape){.workspace .map-column{height:max(440px,100%)}}
 .import-state{margin-top:6px}
 .import-state.ds-state{justify-items:start;text-align:left}
 @media(min-width:771px){.rail{padding-block:10px;gap:clamp(2px,calc((100dvh - 606px)/12),8px);overflow-y:auto;scrollbar-width:thin}.rail button{height:clamp(31px,calc((100dvh - 118px)/13),40px);flex-shrink:0}}

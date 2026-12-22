@@ -2,8 +2,9 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import {
   ALL,BAR_HEIGHT,DEFAULT_HEIGHT,PROFILE_DRAG_TYPE,ROW_CAP,
+  attentionDetail,barLabel,barSegments,
   buildAgentRows,buildRunRows,buildTraceRows,clampHeight,defaultState,eligibleTasks,elapsedLabel,
-  filterRows,formatCount,hasPathLike,keyHeight,loadState,maxHeight,pathLike,saveState,slotsLabel,
+  filterRows,formatCount,hasPathLike,keyHeight,loadState,maxHeight,pathLike,quickAction,saveState,slotsLabel,
   statusOptions,summarize,windowRows,
 } from './activity-drawer.ts'
 
@@ -80,6 +81,83 @@ test('unknown slots and an unknown board render as em dashes, never invented num
   assert.equal(formatCount(loading.attention),'—')
   assert.equal(slotsLabel(loading),'—')
   assert.equal(summarize({}).known,false)
+})
+
+test('the collapsed bar leaves out zero counts and keeps the em dash only for unknown slots',()=>{
+  const idle=summarize({slots:4,tasks:[],runs:[]})
+  assert.equal(idle.known,true)
+  assert.equal(idle.active,0)
+  assert.equal(idle.attention,0)
+  assert.equal(idle.slotsUsed,0)
+  assert.deepEqual(barSegments(idle),[])
+  assert.equal(attentionDetail(idle),'')
+  assert.equal(barLabel(idle,false),'Activity · no active runs')
+  // Every reason with a count is shown; zero reasons are not.
+  const busy=summarize(fixture())
+  assert.deepEqual(barSegments(busy).map(s=>[s.key,s.value,s.label]),
+    [['active','4','active'],['attention','3','need attention'],['slots','2 / 4','slots']])
+  assert.equal(barSegments(busy)[1].detail,'1 approval · 1 failed · 1 blocked')
+  assert.equal(barLabel(busy,false),
+    'Activity · 4 active runs · 3 need attention (1 approval · 1 failed · 1 blocked) · 2 / 4 worker slots used')
+  const failedOnly=summarize({slots:2,tasks:[{id:'a',title:'A',status:'Failed'}],
+    runs:[{id:'x',task:'a',role:'Builder',status:'Failed'}]})
+  assert.deepEqual(barSegments(failedOnly).map(s=>s.key),['attention'])
+  assert.equal(barSegments(failedOnly)[0].label,'needs attention')
+  assert.equal(barSegments(failedOnly)[0].detail,'1 failed')
+  assert.equal(barLabel(failedOnly,false),'Activity · 1 needs attention (1 failed)')
+  assert.ok(!barSegments(failedOnly).some(s=>s.value==='0'||/\b0\b/.test(s.detail)))
+  // Unknown slot total with workers in use keeps its em dash; unknown with nothing in use is zero.
+  const noTotal=fixture() as any
+  delete noTotal.slots
+  assert.equal(barSegments(summarize(noTotal)).find(s=>s.key==='slots').value,'2 / —')
+  assert.deepEqual(barSegments(summarize({slots:'four',tasks:[],runs:[]})),[])
+  // A board without a run list does not report slots at all: an em dash, never an invented number.
+  assert.deepEqual(barSegments(summarize({slots:4})).map(s=>[s.key,s.value]),[['slots','—']])
+  assert.equal(barLabel(summarize({slots:4}),false),'Activity · worker slots not reported')
+  assert.equal(barLabel(summarize(undefined),true),'Activity · loading')
+})
+
+test('worker slots count each run once and never add reviewer children to their builder',()=>{
+  const board={slots:3,tasks:[{id:'a',title:'A',status:'Running'},{id:'b',title:'B',status:'Reviewing'}],runs:[
+    {id:'build-a',task:'a',role:'Builder',profile:'Frontend',live:true,status:'Running'},
+    {id:'review-a',task:'a',role:'Reviewer',profile:'Reviewer',live:true,status:'Running',parentRun:'build-a'},
+    {id:'qa-a',task:'a',role:'Reviewer',profile:'QA Engineer',live:true,status:'Running',parentRun:'build-a'},
+    {id:'review-b',task:'b',role:'Reviewer',profile:'Reviewer',live:true,status:'Running'},
+    {id:'plan',role:'Coordinator',live:true,status:'Running',conversationTurn:true},
+    {id:'old-review',task:'b',role:'Reviewer',profile:'Reviewer',status:'Succeeded',parentRun:'build-b'},
+  ]}
+  const s=summarize(board)
+  assert.equal(s.active,5)       // every live run is active
+  assert.equal(s.slotsUsed,2)    // build-a once (its two reviews share it) and the standalone review-b once
+  assert.equal(slotsLabel(s),'2 / 3')
+  assert.equal(barSegments(s).find(x=>x.key==='slots').value,'2 / 3')
+  assert.match(barLabel(s,false),/2 \/ 3 worker slots used$/)
+})
+
+test('quick-action row data follows the former role shelf: new task without executable tasks, else assign',()=>{
+  const board=fixture()
+  assert.deepEqual(quickAction(board,'t3','Frontend'),
+    {mode:'assign',taskId:'t3',taskTitle:'Fix login',label:'Assign Frontend to Fix login'})
+  assert.deepEqual(quickAction(board,null,'Frontend'),
+    {mode:'assign',taskId:'',taskTitle:'',label:'Assign Frontend to a task'})
+  // A selected note or an unknown id is not an executable task: the Assign dialog asks for one.
+  assert.equal(quickAction(board,'n1','Frontend').taskId,'')
+  assert.equal(quickAction(board,'missing','Frontend').taskId,'')
+  const notesOnly={tasks:[{id:'n',kind:'note',title:'Idea'},{id:'m',kind:'milestone',title:'Ship'}],runs:[]}
+  assert.deepEqual(quickAction(notesOnly,'n','Reviewer'),{mode:'new',taskId:'',taskTitle:'',label:'New task for Reviewer'})
+  assert.equal(quickAction({},null,'Reviewer').mode,'new')
+  assert.equal(quickAction(undefined,null,'Reviewer').mode,'new')
+  // The role tooltip shows the same routing as the shelf: profile override, else team default (or Mixed).
+  assert.deepEqual(buildAgentRows(board).map(r=>r.route.source),['team','team','team'])
+  const routed={...board,team:{model:'gpt-6.3-astra',effort:'low',coordinator:{model:'gpt-6.3-astra',effort:'low',mixed:true},
+    profiles:[{name:'Coordinator',role:'Coordinator'},{name:'Frontend',role:'Builder'},
+      {name:'Reviewer',role:'Reviewer',model:'claude-opus',effort:'high'}]}}
+  assert.deepEqual(buildAgentRows(routed).map(r=>[r.name,r.route]),[
+    ['Frontend',{model:'gpt-6.3-astra',effort:'low',source:'mixed'}],
+    ['Reviewer',{model:'claude-opus',effort:'high',source:'override'}],
+  ])
+  const plain={...routed,team:{...routed.team,coordinator:{mixed:false}}}
+  assert.equal(buildAgentRows(plain)[0].route.source,'team')
 })
 
 test('run rows show live runs first with recorded model, effort, phase and failure chip text',()=>{

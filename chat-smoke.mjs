@@ -238,9 +238,10 @@ async function check(browser,studio){
   assert.ok(await input.isVisible())
   await layout()
   if(studio){
-   // Planning-only Studio project: every role entry point on the Map (a real drop on a task, a
-   // shelf click and the drawer's Assign) shows the verification hint, opens no Assign agent
-   // dialog and sends nothing.
+   // Planning-only Studio project: every role entry point of the Activity drawer's Agents tab (the
+   // role button by click, Enter and Space, the task picker's Assign and a real pointer drag of the
+   // role onto a map task) shows the verification hint, opens no Assign agent dialog and sends
+   // nothing. The former map role shelf is gone.
    store.db.boards[0].check=''
    await page.setViewportSize({width:1440,height:1040})
    await page.reload()
@@ -254,20 +255,48 @@ async function check(browser,studio){
     await toast.click()
     await toast.waitFor({state:'detached'})
    }
+   assert.equal(await page.locator('.profile-strip,.profile-list').count(),0,'No role shelf on the map')
    const target=page.locator('.step-body').filter({hasText:'Check keyboard navigation'})
-   const role=page.locator('.profile-list button').filter({hasText:/^Developer$/})
-   await role.dragTo(target)
-   await notice()
+   const drawer=page.locator('.map-column>.activity-drawer')
+   assert.equal(await drawer.count(),1)
+   const planningBar=drawer.locator('.ad-bar')
+   assert.equal(await planningBar.getAttribute('aria-expanded'),'false')
+   await planningBar.click()
+   await drawer.getByRole('tab',{name:'Agents',exact:true}).click()
+   await drawer.locator('.ad-search input').fill('Developer')
+   const developer=drawer.locator('.ad-agent').filter({has:page.locator('.ad-drag b',{hasText:/^Developer$/})})
+   await developer.waitFor()
+   const role=developer.locator('button.ad-drag')
+   assert.equal(await role.getAttribute('draggable'),'true')
+   assert.match(await role.getAttribute('aria-label'),/^Assign Developer to /)
+   // Click, Enter and Space on the role button.
    await role.click()
    await notice()
-   const drawer=page.locator('.map-column>.activity-drawer')
-   await drawer.locator('.ad-bar').click()
-   await drawer.getByRole('tab',{name:'Agents',exact:true}).click()
-   const developer=drawer.locator('.ad-agent').filter({has:page.locator('.ad-drag b',{hasText:/^Developer$/})})
+   for(const key of ['Enter','Space']){
+    await role.focus()
+    await role.press(key)
+    await notice()
+   }
+   // The non-drag alternative: the role's task picker with Assign.
    await developer.locator('select').selectOption({label:'Check keyboard navigation'})
    await developer.getByRole('button',{name:'Assign',exact:true}).click()
    await notice()
-   await drawer.locator('.ad-bar').click()
+   // A genuine page-local pointer drag (Playwright dragTo, no synthetic dispatch) of the drawer role
+   // onto the task. The drawer is lowered with its keyboard resize handle so the task stays uncovered.
+   const handle=drawer.getByRole('separator',{name:'Resize activity drawer'})
+   await handle.press('PageDown')
+   await handle.press('PageDown')
+   await role.scrollIntoViewIfNeeded()
+   assert.ok(await target.evaluate(el=>{
+    const box=el.getBoundingClientRect()
+    const hit=document.elementFromPoint(box.left+box.width/2,box.top+box.height/2)
+    return !!hit&&el.contains(hit)
+   }),'Check keyboard navigation is not covered by the open drawer')
+   await role.dragTo(target)
+   await notice()
+   await drawer.locator('.ad-search input').fill('')
+   await planningBar.click()
+   assert.equal(await planningBar.getAttribute('aria-expanded'),'false')
   }
   assert.equal(sent.length,actions.length)
   assert.equal(launches.length,1)

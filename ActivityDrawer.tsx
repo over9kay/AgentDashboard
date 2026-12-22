@@ -4,10 +4,10 @@ import {Activity,Bot,ChevronDown,CircleAlert,Clock3,Search,Terminal,Users,X} fro
 import {effortName,modelName} from './client'
 import {
   ALL,BAR_HEIGHT,MOBILE_BREAKPOINT,PROFILE_DRAG_TYPE,ROW_CAP,TAB_LABELS,TABS,
-  buildAgentRows,buildRunRows,buildTraceRows,boardProfiles,clampHeight,eligibleTasks,elapsedLabel,
-  filterRows,formatCount,keyHeight,loadState,maxHeight,safeStorage,saveState,slotsLabel,statusOptions,
+  barLabel,barSegments,buildAgentRows,buildRunRows,buildTraceRows,boardProfiles,clampHeight,eligibleTasks,elapsedLabel,
+  filterRows,keyHeight,loadState,maxHeight,quickAction,safeStorage,saveState,statusOptions,
   statusTone,summarize,windowRows,
-  type AgentRow,type DrawerState,type RunRow,type Tab,type TaskChoice,type TraceRow,
+  type AgentRow,type DrawerState,type QuickAction,type RunRow,type Tab,type TaskChoice,type TraceRow,
 } from './activity-drawer.ts'
 import './activity-drawer.css'
 
@@ -17,7 +17,16 @@ type Props={
   onOpenTask:(taskId:string)=>void,
   onAssign:(taskId:string,profile:string)=>void|Promise<void>,
   reduced:boolean,
+  /** The selected task, used by a role's quick action exactly like the former map role shelf. */
+  selected?:string|null,
+  /** Quick action for a role (click, Enter or Space). Without it a role is only a drag source. */
+  onRole?:(profile:string)=>void,
 }
+
+// Same wording as the former map role shelf tooltip.
+const routeLabel=(model:string,effort:string)=>model?modelName(model)+' · '+effortName(model,effort):'Not set'
+const routeText=(row:AgentRow)=>(row.role||'Worker')+' · '+routeLabel(row.route.model,row.route.effort)+
+  (row.route.source==='override'?' override':row.route.source==='mixed'?' team default or Mixed':' team default')
 
 const TAB_ICONS={runs:Bot,trace:Terminal,agents:Users}
 const EMPTY:Record<Tab,string>={
@@ -91,13 +100,14 @@ function TraceItem({row,onOpenTask}:{row:TraceRow,onOpenTask:(id:string)=>void})
   </Row>
 }
 
-function AgentItem({row,tasks,onOpenTask,onAssign}:{row:AgentRow,tasks:TaskChoice[],
-  onOpenTask:(id:string)=>void,onAssign:Props['onAssign']}){
+function AgentItem({row,tasks,quick,onOpenTask,onAssign,onRole}:{row:AgentRow,tasks:TaskChoice[],quick:QuickAction,
+  onOpenTask:(id:string)=>void,onAssign:Props['onAssign'],onRole?:Props['onRole']}){
   const [choice,setChoice]=useState('')
   const [busy,setBusy]=useState(false)
   const [problem,setProblem]=useState('')
   const valid=tasks.some(t=>t.id===choice)
   const select=useId()
+  const described=useId()
   async function assign(){
     if(!valid||busy)return
     setBusy(true);setProblem('')
@@ -105,19 +115,27 @@ function AgentItem({row,tasks,onOpenTask,onAssign}:{row:AgentRow,tasks:TaskChoic
     catch{setProblem('Assignment did not complete.')}
     finally{setBusy(false)}
   }
+  // Drag source for the map: same MIME type and payload as the former role shelf, accepted by the
+  // task card's drop handler in Map.tsx. Not dragging: the role itself is a button (Enter or Space),
+  // and the task picker with Assign is the explicit alternative.
+  const start=(e:DragEvent<HTMLElement>)=>{
+    e.dataTransfer.effectAllowed='copy'
+    e.dataTransfer.setData(PROFILE_DRAG_TYPE,row.name)
+  }
+  const route=routeText(row)
+  const content=<><Bot/>
+    <span className="ad-main">
+      <b className="truncate">{row.name}</b>
+      <small className="truncate">{row.role||'Worker'}</small>
+    </span></>
   return <li className="ad-item ad-agent">
-    {/* Drag source for the map: same MIME type and payload as the shelf at Map.tsx:933-936. */}
-    <div className="ad-drag row" draggable title={'Drag '+row.name+' onto a task on the map to assign'}
-      onDragStart={(e:DragEvent<HTMLDivElement>)=>{
-        e.dataTransfer.effectAllowed='copy'
-        e.dataTransfer.setData(PROFILE_DRAG_TYPE,row.name)
-      }}>
-      <Bot/>
-      <span className="ad-main">
-        <b className="truncate">{row.name}</b>
-        <small className="truncate">{row.role||'Worker'}</small>
-      </span>
-    </div>
+    {onRole?<button type="button" className="ad-drag row" draggable onDragStart={start}
+      title={route+' · '+quick.label+' · Drag onto a task to assign'}
+      aria-label={quick.label} aria-describedby={described} onClick={()=>onRole(row.name)}>
+      {content}
+      <span id={described} className="ad-sr">{route}. Drag onto a task on the map to assign, or choose a task below.</span>
+    </button>:
+    <div className="ad-drag row" draggable onDragStart={start} title={route+' · Drag onto a task to assign'}>{content}</div>}
     <span className={'ad-load row '+(row.load?'green':'muted')}>
       <i className="signal"/>{row.load?row.load+(row.load===1?' live run':' live runs'):'Idle'}
       <small>{row.assigned} open {row.assigned===1?'task':'tasks'} assigned</small>
@@ -136,7 +154,7 @@ function AgentItem({row,tasks,onOpenTask,onAssign}:{row:AgentRow,tasks:TaskChoic
   </li>
 }
 
-export default function ActivityDrawer({board,storageKey,onOpenTask,onAssign,reduced}:Props){
+export default function ActivityDrawer({board,storageKey,onOpenTask,onAssign,reduced,selected,onRole}:Props){
   const storage=useMemo(safeStorage,[])
   const [stored,setStored]=useState(()=>({key:storageKey,state:loadState(storage,storageKey)}))
   // A different storage key is a different workspace: read its own saved state.
@@ -260,13 +278,9 @@ export default function ActivityDrawer({board,storageKey,onOpenTask,onAssign,red
     update({height:value})
   }
 
-  const attentionDetail=summary.known?
-    formatCount(summary.approvals)+(summary.approvals===1?' approval':' approvals')+' · '+
-    formatCount(summary.failures)+' failed · '+formatCount(summary.blocked)+' blocked':
-    'Not reported yet'
-  const slots=slotsLabel(summary)
-  const barLabel=loading?'Activity · loading':
-    'Activity · '+formatCount(summary.active)+' active runs · '+formatCount(summary.attention)+' need attention ('+attentionDetail+') · '+slots+' worker slots used'
+  // One line: zero counts are left out; only genuinely unknown worker slots show an em dash.
+  const segments=loading?[]:barSegments(summary)
+  const label=barLabel(summary,loading)
 
   const classes=['activity-drawer','nowheel','nopan','nodrag',open?'is-open':'',sheet?'is-sheet':'',
     reduced?'is-reduced':'',dragHeight!=null?'is-resizing':''].filter(Boolean).join(' ')
@@ -284,16 +298,15 @@ export default function ActivityDrawer({board,storageKey,onOpenTask,onAssign,red
       title="Drag or use the arrow keys to resize"
       onPointerDown={resizeStart} onPointerMove={resizeMove} onPointerUp={resizeEnd} onPointerCancel={resizeEnd}
       onKeyDown={resizeKey}><span/></div>}
-    <button type="button" className="ad-bar row" aria-expanded={open} aria-controls={bodyId} aria-label={barLabel}
+    <button type="button" className="ad-bar row" aria-expanded={open} aria-controls={bodyId} aria-label={label}
       onClick={()=>update({open:!open})}>
       <Activity className="ad-mark"/>
       <span className="ad-title">Activity</span>
-      <span className="ad-stat" title="Active runs"><b>{formatCount(summary.active)}</b> active</span>
-      <span className={'ad-stat'+(summary.attention?' gold':'')} title={attentionDetail}>
-        <b>{formatCount(summary.attention)}</b> need attention
-        <small className="ad-detail">{summary.known?attentionDetail:''}</small>
-      </span>
-      <span className="ad-stat" title="Worker slots used / total"><b>{slots}</b> slots</span>
+      {segments.map(s=><span key={s.key} data-stat={s.key} className={'ad-stat'+(s.key==='attention'?' gold':'')} title={s.title}>
+        <b>{s.value}</b> {s.label}
+        {s.detail&&<small className="ad-detail">{s.detail}</small>}
+      </span>)}
+      {!loading&&!segments.length&&<small className="ad-idle">No active runs</small>}
       <span className="space"/>
       {loading&&<small className="ad-detail">Loading…</small>}
       <ChevronDown className="ad-chevron"/>
@@ -337,7 +350,8 @@ export default function ActivityDrawer({board,storageKey,onOpenTask,onAssign,red
             <ul className="ad-list" aria-label={TAB_LABELS[tab]}>
               {page.rows.map((row:any)=>row.kind==='run'?<RunItem key={row.key} row={row} now={now} onOpenTask={onOpenTask}/>:
                 row.kind==='trace'?<TraceItem key={row.key} row={row} onOpenTask={onOpenTask}/>:
-                <AgentItem key={row.key} row={row} tasks={tasks} onOpenTask={onOpenTask} onAssign={onAssign}/>)}
+                <AgentItem key={row.key} row={row} tasks={tasks} quick={quickAction(board,selected,row.name)}
+                  onOpenTask={onOpenTask} onAssign={onAssign} onRole={onRole}/>)}
             </ul>
             {page.older>0&&<button type="button" className="ad-more ghost" onClick={()=>setOffset(page.start+ROW_CAP)}>
               Show older · {page.older} more</button>}
