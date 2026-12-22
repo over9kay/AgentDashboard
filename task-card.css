@@ -58,6 +58,9 @@
 .orbit-map[data-detail=low] .step[data-status=waiting] {--status-ink:var(--ds-status-waiting,#8fd8e8)}
 .orbit-map[data-detail=low] .step[data-status=reviewing] {--status-ink:var(--ds-status-reviewing,#c7b2ff)}
 .orbit-map[data-detail=low] .step[data-status=succeeded] {--status-ink:var(--ds-status-succeeded,#6ae9c8)}
+/* The map's Attention filter groups Failed, Blocked, Stopped and similar
+   states, which full-detail cards draw in red. The failed token keeps that
+   meaning; --ds-status-attention is amber and would read like Running. */
 .orbit-map[data-detail=low] .step[data-status=attention] {--status-ink:var(--ds-status-failed,#ff8c9a)}
 .orbit-map[data-detail=low] .step .step-body {
   display:flex;flex-direction:column;justify-content:center;gap:calc(5px * var(--map-detail,1));

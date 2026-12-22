@@ -90,6 +90,7 @@ function MenuButton({data}: {data:NodeData}){
     }}><Ellipsis/></button>
 }
 
+const hubPorts=[['all-bottom',Position.Bottom],['all-left',Position.Left],['all-top',Position.Top]] as const
 function Hub({data}:NodeProps<Item>) {
   // Workload comes only from observed live runs: planning or active workers.
   const planning=data.description==='Planning'
@@ -102,6 +103,10 @@ function Hub({data}:NodeProps<Item>) {
     </button>
     <MenuButton data={data}/>
     <Handle type="source" position={Position.Right} style={{top:124}} title="Drag to empty space to add a node"/>
+    {/* Anchors for the coordinator's All threads link, after the default port
+        so task edges without a handle id keep using the right-hand port. */}
+    {hubPorts.map(([id,position])=><Handle key={id} type="source" id={id} position={position}
+      className="map-hub-anchor" isConnectable={false} isConnectableStart={false} aria-hidden="true"/>)}
   </div>
 }
 
@@ -514,14 +519,23 @@ function Canvas({onChat,onNew,onDeploy,onSettings,onAction}:Controller) {
   // links to each one; the edges never enter the task layout or the board.
   const following=viz.nodes.filter(n=>n.data.win.mode==='all')
   const allThreadsNode=following.find(n=>!n.data.win.status)||following[0]
+  const hubAt=drag[hub]||positions[hub]||{x:0,y:0}
+  // Leaves the coordinator on the side facing the node, so the link never doubles back.
+  const hubPort=({x,y,w,h}:{x:number,y:number,w:number,h:number})=>
+    x>=hubAt.x+sizes.hub.width?undefined:y>=hubAt.y+sizes.hub.height?'all-bottom':
+    x+w<=hubAt.x?'all-left':y+h<=hubAt.y?'all-top':'all-bottom'
   const coordinatorEdges:Edge[]=following.map(n=>({
-    id:allEdgePrefix+n.id,source:hub,target:n.id,targetHandle:'watch',type:'thread',
+    id:allEdgePrefix+n.id,source:hub,target:n.id,sourceHandle:hubPort(n.data.win.rect),targetHandle:'watch',type:'thread',
     selectable:false,deletable:false,focusable:true,className:'map-edge-all',
     ariaLabel:'Coordinator link to '+n.data.label+' visualizer',
     data:{tone:'var(--mint)',live:plan||workers>0,moving:false,reducedMotion},
   }))
-  // Threads the map's own filters, focus or folding hide from All threads.
-  const mapHidden=allThreadsNode?resolveScope(b,{mode:'all'},shown).hidden:0
+  // The count matches the node's own hidden chip, including its status
+  // filter. The map's Reveal appears only when map filters, focus or folding
+  // hide threads the node would otherwise show.
+  const allWin=allThreadsNode?.data.win
+  const mapHidden=allWin&&resolveScope(b,allWin,shown).hidden>resolveScope(b,allWin).hidden?
+    allThreadsNode.data.coverage.hidden:0
   // A single timer while some live edge still moves. Board updates recompute
   // the deadline and replace it; unmounting or reduced motion cancels it.
   useEffect(()=>{
@@ -756,9 +770,11 @@ function Canvas({onChat,onNew,onDeploy,onSettings,onAction}:Controller) {
       add(Focus,'Focus on destination',()=>showFocus(target),{group:'view'})
     }else if(id===hub){
       title='Coordinator'
-      // Creates the project's follow-all visualizer at once, linked to every
-      // shown thread and following new ones, or reveals the existing one.
-      add(ActivityIcon,'Add visualizer',()=>allThreads(),{group:'visualizer',primary:true,hint:'All threads'})
+      // One action, no submenu: creates the project's follow-all visualizer at
+      // once, linked to every shown thread and following new ones, or reveals
+      // the existing one. Its visible hint and accessible name say All threads.
+      add(ActivityIcon,'Add visualizer',()=>allThreads(),{group:'visualizer',primary:true,hint:'All threads',
+        name:'Add visualizer: All threads'})
       add(Workflow,'Thread flow',()=>allThreads('flow'),{group:'visualizer'})
       add(ChartGantt,'Run timeline',()=>allThreads('timeline'),{group:'visualizer'})
       add(FileStack,'File activity',()=>allThreads('files'),{group:'visualizer'})
@@ -985,8 +1001,8 @@ function Canvas({onChat,onNew,onDeploy,onSettings,onAction}:Controller) {
         {!!folded.length && <button onClick={()=>setFolded([])}>Expand all</button>}
         {!visible.length && <button onClick={clear}>Clear filters</button>}
         {!!visible.length&&mapHidden>0&&<button className="map-reveal" onClick={clear}
-          title="Clear the map filter, search, focus and folding so All threads shows every thread"
-          aria-label={'Reveal '+mapHidden+(mapHidden===1?' thread':' threads')+' hidden from All threads by map filters'}>
+          title="Clear the map filter, search, focus and folding. The visualizer's own filter stays."
+          aria-label={mapHidden+(mapHidden===1?' thread':' threads')+' hidden from All threads. Reveal by clearing map filters'}>
           <Eye/><span>{mapHidden} hidden</span><b>Reveal</b></button>}
       </Panel>}
       {!!tasks.length&&!center&&!folded.length&&<Panel position="top-right" className="map-viz-actions row">
@@ -1002,9 +1018,30 @@ function Canvas({onChat,onNew,onDeploy,onSettings,onAction}:Controller) {
   </div>
 }
 
-// Agents are dragged onto task cards from the Activity drawer's Agents tab,
-// which sets the same profileType data the cards accept above.
+// The agent shelf under the map: drag a worker onto a task card to assign or
+// deploy it (the cards accept profileType above), or click it to create a task
+// for that worker. It stays until the Activity drawer's Agents tab is mounted.
+function AgentShelf({onNew}:{onNew:Controller['onNew']}){
+  const {team}=useOrbit()
+  const workers=(team?.profiles||[]).filter((p:any)=>p.role!=='Coordinator')
+  return <div className="profile-strip row" role="group" aria-label="Agents">
+    <span className="label row"><Bot size={16}/>Agents</span>
+    <div className="profile-list row">
+      {workers.map((p:any)=><button key={p.name} draggable title={'Drag '+p.name+' onto a task to assign it, or click to create a task for '+p.name}
+        aria-description="Drag onto a task to assign, or press to create a task for this agent"
+        onDragStart={e=>{
+          e.dataTransfer.effectAllowed='copy'
+          e.dataTransfer.setData(profileType,p.name)
+        }}
+        onClick={()=>onNew(p.name)}><ProfileIcon name={p.name}/>{p.name}</button>)}
+    </div>
+  </div>
+}
+
 export default function MissionMap(props:Controller){
   const {b}=useOrbit()
-  return <ReactFlowProvider key={b.name}><Canvas {...props}/></ReactFlowProvider>
+  return <>
+    <ReactFlowProvider key={b.name}><Canvas {...props}/></ReactFlowProvider>
+    <AgentShelf onNew={props.onNew}/>
+  </>
 }

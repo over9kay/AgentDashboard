@@ -229,8 +229,6 @@ async function verify(browser,remote){
   // Visualizers are added from context menus only. No persistent map button.
   assert.equal(await area.locator('.map-viz-add').count(),0,'no persistent Add visualizer button')
   assert.equal(await area.getByRole('button',{name:/add visualizer/i}).count(),0,'no persistent Add visualizer button')
-  // The old agent shelf below the map is gone; the Activity drawer replaces it.
-  assert.equal(await page.locator('.profile-strip,.profile-list').count(),0,'no agent shelf under the map')
   assert.equal(await area.locator('.node-activity-spark').count(),5)
   assert.equal(await area.locator('.map-coordinator').getAttribute('data-load'),'busy')
   assert.match(await task('Track geometry').innerText(),/events\/min/i)
@@ -443,19 +441,22 @@ async function verify(browser,remote){
   await area.press('Escape')
   await area.locator('.map-selection').waitFor({state:'detached'})
 
-  // The coordinator's Add visualizer (hint: All threads) creates exactly one
-  // follow-all node beside it with no intermediate choice, linked from the
-  // coordinator and to every shown thread. Asking again reveals the same node.
+  // The coordinator's single action reads "Add visualizer" with a visible
+  // "All threads" hint, and its accessible name carries both. It creates
+  // exactly one follow-all node beside the coordinator with no submenu,
+  // linked from the coordinator and to every shown thread. Asking again
+  // reveals the same node.
+  const allThreadsItem='Add visualizer: All threads'
   const fromHub=area.locator('.react-flow__edge[data-id^="coordinator-all-"]')
   const scopeLabel=()=>scope.evaluate(el=>el.selectedOptions[0]?.textContent||'')
   const focusedNode=()=>page.waitForFunction(()=>!!document.activeElement?.closest('.react-flow [data-vdock-window]'))
   await menu(page,'hub')
-  const hubAdd=page.getByRole('menuitem',{name:'Add visualizer',exact:true})
+  const hubAdd=page.getByRole('menuitem',{name:allThreadsItem,exact:true})
   assert.equal(await hubAdd.getAttribute('class'),'map-viz-primary')
-  assert.equal(await hubAdd.getAttribute('aria-description'),'All threads')
+  assert.equal((await hubAdd.locator('span').innerText()).trim(),'Add visualizer')
   assert.equal((await hubAdd.locator('kbd').innerText()).trim(),'All threads')
-  assert.equal(await page.getByRole('menuitem',{name:'All threads',exact:true}).count(),0,'no separate All threads choice')
-  await choice('Add visualizer')
+  assert.equal(await page.getByRole('menuitem',{name:/All threads/}).count(),1,'one All threads action, no submenu')
+  await choice(allThreadsItem)
   await node.waitFor()
   assert.equal(await page.locator('.orbit-map-menu').count(),0,'no intermediate menu')
   await fromHub.waitFor({state:'attached'})
@@ -485,7 +486,7 @@ async function verify(browser,remote){
   assert.equal(await nodes.count(),1)
   assert.equal(await node.getAttribute('data-id'),allId)
   await longPress(page,await centre(page.locator('.react-flow__node-hub .hub')))
-  await choice('Add visualizer')
+  await choice(allThreadsItem)
   await focusedNode()
   await settle()
   assert.equal(await nodes.count(),1)
@@ -527,6 +528,22 @@ async function verify(browser,remote){
   await win.locator('.vdock-chip').waitFor({state:'detached'})
   assert.equal(await mapReveal.count(),0)
   assert.equal(await area.getByLabel('Filter map by status').inputValue(),'All')
+  assert.equal(await scopeLabel(),'All threads · 5')
+  // With the node's own filter and a map search both on, the map's count
+  // equals the node's chip. The map's Reveal clears only the map filters.
+  await scope.selectOption('@Running')
+  await area.getByLabel('Filter by agent, step or path').fill('Track')
+  await mapReveal.waitFor()
+  const combined=await win.locator('.vdock-chip').innerText()
+  assert.match(combined,/^[3-4] hidden$/)
+  assert.equal((await mapReveal.locator('span').innerText()).trim(),combined)
+  await mapReveal.click()
+  await mapReveal.waitFor({state:'detached'})
+  assert.equal(await area.getByLabel('Filter by agent, step or path').inputValue(),'')
+  assert.equal(await win.locator('.vdock-chip').innerText(),'2 hidden')
+  assert.equal(await scopeLabel(),'Running threads · 3')
+  await win.locator('.vdock-reveal').click()
+  await win.locator('.vdock-chip').waitFor({state:'detached'})
   assert.equal(await scopeLabel(),'All threads · 5')
 
   if(!remote){
