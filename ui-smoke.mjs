@@ -205,14 +205,14 @@ async function switcherChecks() {
  // Activity drawer: Map only, docked outside the graph and collapsed by default.
  const drawer = page.locator('.map-column>.activity-drawer')
  await drawer.waitFor()
- assert.equal(await drawer.locator('.ad-bar').getAttribute('aria-expanded'), 'false')
- assert.equal(await drawer.locator('.ad-body').count(), 0)
+ assert.equal(await drawer.locator('.nx-activity-bar').getAttribute('aria-expanded'), 'false')
+ assert.equal(await drawer.locator('.nx-activity-body').count(), 0)
  assert.equal(await page.locator('.react-flow .activity-drawer').count(), 0)
  // The bottom area is one collapsed Activity line: no role shelf, a single drawer bar.
  assert.equal(await page.locator('.profile-strip,.profile-list').count(), 0, 'No role shelf on the map')
  assert.equal(await page.locator('.activity-drawer').count(), 1)
- assert.equal(await page.locator('.activity-drawer .ad-bar').count(), 1)
- await oneLine(drawer.locator('.ad-bar'))
+ assert.equal(await page.locator('.activity-drawer .nx-activity-bar').count(), 1)
+ await oneLine(drawer.locator('.nx-activity-bar'))
  // Other sections keep their own tab row.
  await rail('timeline').click()
  await page.locator('.section-shell>.section-switcher .section-tabs[role=tablist]').waitFor()
@@ -231,14 +231,14 @@ async function switcherChecks() {
  await tab('map').click()
  await page.locator('#tab-map[aria-selected="true"]').waitFor()
  assert.equal(await page.locator('.profile-strip,.profile-list').count(), 0, 'No role shelf at 360px')
- await oneLine(page.locator('.map-column>.activity-drawer .ad-bar'))
+ await oneLine(page.locator('.map-column>.activity-drawer .nx-activity-bar'))
  // Phones in portrait: the whole collapsed bar is on screen without scrolling the workspace.
  for (const size of [
   {width: 360, height: 740},
   {width: 390, height: 820}
  ]) {
   await page.setViewportSize(size)
-  const bar = page.locator('.map-column>.activity-drawer .ad-bar')
+  const bar = page.locator('.map-column>.activity-drawer .nx-activity-bar')
   const fit = await bar.evaluate(el => {
    const box = el.getBoundingClientRect(),
     work = el.closest('.workspace')
@@ -554,20 +554,20 @@ async function agentChecks() {
  // alternative. Every path opens the Assign agent dialog; nothing is sent until it is confirmed.
  assert.equal(await page.locator('.profile-strip,.profile-list').count(), 0, 'No role shelf on the map')
  const drawer = page.locator('.map-column>.activity-drawer')
- const bar = drawer.locator('.ad-bar')
+ const bar = drawer.locator('.nx-activity-bar')
  assert.equal(await bar.getAttribute('aria-expanded'), 'false')
  await bar.click()
  await drawer.getByRole('tab', {name: 'Agents', exact: true}).click()
- const inspector = drawer.locator('.ad-agent').filter({hasText: 'Inspector'})
+ const inspector = drawer.locator('.nx-activity-agent').filter({hasText: 'Inspector'})
  await inspector.waitFor()
  assert.equal(
   await drawer
-   .locator('.ad-agent')
+   .locator('.nx-activity-agent')
    .filter({hasText: /^Coordinator/})
    .count(),
   0
  )
- const inspectorRole = inspector.locator('button.ad-drag')
+ const inspectorRole = inspector.locator('button.nx-activity-drag')
  assert.equal(await inspectorRole.getAttribute('draggable'), 'true')
  assert.match(await inspectorRole.getAttribute('aria-label'), /^Assign Inspector to /)
  // The same model and effort the shelf showed, as tooltip and as accessible description.
@@ -596,7 +596,7 @@ async function agentChecks() {
  const handle = drawer.getByRole('separator', {name: 'Resize activity drawer'})
  await handle.press('PageDown')
  await handle.press('PageDown')
- await drawer.locator('.ad-search input').fill('Inspector')
+ await drawer.locator('.nx-activity-search input').fill('Inspector')
  await inspectorRole.scrollIntoViewIfNeeded()
  assert(await uncovered(task('Build interface')), 'Build interface is not covered by the open drawer')
  await inspectorRole.dragTo(task('Build interface'))
@@ -611,7 +611,7 @@ async function agentChecks() {
  await deployDialog.waitFor()
  assert.equal(await deployDialog.locator('select').last().inputValue(), 'Inspector')
  await closeDeploy()
- await drawer.locator('.ad-search input').fill('')
+ await drawer.locator('.nx-activity-search input').fill('')
  await bar.click()
  assert.equal(await bar.getAttribute('aria-expanded'), 'false')
  await view('memory')
@@ -952,19 +952,19 @@ async function api(body) {
 async function drawerRoles(expected, routes = {}) {
  assert.equal(await page.locator('.profile-strip,.profile-list').count(), 0, 'No role shelf on the map')
  const drawer = page.locator('.map-column>.activity-drawer')
- const bar = drawer.locator('.ad-bar')
+ const bar = drawer.locator('.nx-activity-bar')
  if ((await bar.getAttribute('aria-expanded')) === 'false') await bar.click()
  await drawer.getByRole('tab', {name: 'Agents', exact: true}).click()
- const names = () => drawer.locator('.ad-agent .ad-drag b').allTextContents()
+ const names = () => drawer.locator('.nx-activity-agent .nx-activity-drag b').allTextContents()
  await until(names, expected, 'Agents tab roles')
- assert.equal(await drawer.locator('.ad-agent .ad-drag[draggable=true]').count(), expected.length)
- assert.equal(await drawer.locator('.ad-agent button.ad-drag').count(), expected.length)
- assert.equal(await drawer.locator('.ad-agent button:text-is("Assign")').count(), expected.length)
+ assert.equal(await drawer.locator('.nx-activity-agent .nx-activity-drag[draggable=true]').count(), expected.length)
+ assert.equal(await drawer.locator('.nx-activity-agent button.nx-activity-drag').count(), expected.length)
+ assert.equal(await drawer.locator('.nx-activity-agent button:text-is("Assign")').count(), expected.length)
  const role = name =>
   drawer
-   .locator('.ad-agent')
-   .filter({has: page.locator('.ad-drag b', {hasText: new RegExp('^' + name + '$')})})
-   .locator('button.ad-drag')
+   .locator('.nx-activity-agent')
+   .filter({has: page.locator('.nx-activity-drag b', {hasText: new RegExp('^' + name + '$')})})
+   .locator('button.nx-activity-drag')
  for (const [name, pattern] of Object.entries(routes)) assert.match(await role(name).getAttribute('title'), pattern, name + ' routing')
  const editor = page.locator('dialog#modal')
  for (const [index, how] of [

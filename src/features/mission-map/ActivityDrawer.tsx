@@ -107,14 +107,14 @@ function Row({
  children: any
 }) {
  return (
-  <li className={'ad-item ' + className}>
+  <li className={'nx-activity-item ' + className}>
    {taskId ? (
-    <button type="button" className="ad-row" title={label} onClick={() => onOpenTask(taskId)}>
-     <span className="ad-sr">Open task · </span>
+    <button type="button" className="nx-activity-row" title={label} onClick={() => onOpenTask(taskId)}>
+     <span className="nx-activity-sr">Open task · </span>
      {children}
     </button>
    ) : (
-    <div className="ad-row ad-static">{children}</div>
+    <div className="nx-activity-row nx-activity-static">{children}</div>
    )}
   </li>
  )
@@ -126,30 +126,30 @@ function RunItem({row, now, onOpenTask}: {row: RunRow; now: number; onOpenTask: 
  const effort = row.effort ? effortName(row.model, row.effort) + ' effort' : ''
  const time = elapsedLabel(row.start, row.end, now)
  return (
-  <Row taskId={row.taskId} className="ad-run" onOpenTask={onOpenTask} label={'Open task ' + row.title + ' · ' + row.profile + ' · ' + row.status}>
-   <span className="ad-main">
+  <Row taskId={row.taskId} className="nx-activity-run" onOpenTask={onOpenTask} label={'Open task ' + row.title + ' · ' + row.profile + ' · ' + row.status}>
+   <span className="nx-activity-main">
     <b className="truncate">{row.title}</b>
     <small className="truncate">
      {row.profile}
      {row.role && row.role !== row.profile ? ' · ' + row.role : ''}
     </small>
    </span>
-   <span className={'ad-status row ' + tone}>
+   <span className={'nx-activity-status row ' + tone}>
     <i className="signal" />
     <span className="truncate">{row.status}</span>
     {row.phase && <small className="truncate">{row.phase}</small>}
    </span>
-   <span className="ad-model">
+   <span className="nx-activity-model">
     <span className="truncate">{model}</span>
     {effort && <small className="truncate">{effort}</small>}
    </span>
-   <span className="ad-time row mono" title={row.live ? 'Elapsed' : 'Duration'}>
+   <span className="nx-activity-time row mono" title={row.live ? 'Elapsed' : 'Duration'}>
     <Clock3 />
     {time}
    </span>
    {row.failure && (
-    <span className="ad-failure row">
-     <span className="ad-chip red">
+    <span className="nx-activity-failure row">
+     <span className="nx-activity-chip red">
       <CircleAlert />
       {row.failure.kind}
      </span>
@@ -167,7 +167,7 @@ function RunItem({row, now, onOpenTask}: {row: RunRow; now: number; onOpenTask: 
 function TraceItem({row, onOpenTask}: {row: TraceRow; onOpenTask: (id: string) => void}) {
  const time = row.time ? new Date(row.time).toTimeString().slice(0, 8) : '—'
  return (
-  <Row taskId={row.taskId} className="ad-trace" onOpenTask={onOpenTask} label={'Open task for event ' + row.title + ' at ' + time}>
+  <Row taskId={row.taskId} className="nx-activity-trace" onOpenTask={onOpenTask} label={'Open task for event ' + row.title + ' at ' + time}>
    <time>{time}</time>
    <b className="truncate">{row.title || row.group}</b>
    <span className="truncate muted" title={row.msg}>
@@ -222,18 +222,18 @@ function AgentItem({
  const content = (
   <>
    <Bot />
-   <span className="ad-main">
+   <span className="nx-activity-main">
     <b className="truncate">{row.name}</b>
     <small className="truncate">{row.role || 'Worker'}</small>
    </span>
   </>
  )
  return (
-  <li className="ad-item ad-agent">
+  <li className="nx-activity-item nx-activity-agent">
    {onRole ? (
     <button
      type="button"
-     className="ad-drag row"
+     className="nx-activity-drag row"
      draggable
      onDragStart={start}
      title={route + ' · ' + quick.label + ' · Drag onto a task to assign'}
@@ -241,16 +241,16 @@ function AgentItem({
      aria-describedby={described}
      onClick={() => onRole(row.name)}>
      {content}
-     <span id={described} className="ad-sr">
+     <span id={described} className="nx-activity-sr">
       {route}. Drag onto a task on the map to assign, or choose a task below.
      </span>
     </button>
    ) : (
-    <div className="ad-drag row" draggable onDragStart={start} title={route + ' · Drag onto a task to assign'}>
+    <div className="nx-activity-drag row" draggable onDragStart={start} title={route + ' · Drag onto a task to assign'}>
      {content}
     </div>
    )}
-   <span className={'ad-load row ' + (row.load ? 'green' : 'muted')}>
+   <span className={'nx-activity-load row ' + (row.load ? 'green' : 'muted')}>
     <i className="signal" />
     {row.load ? row.load + (row.load === 1 ? ' live run' : ' live runs') : 'Idle'}
     <small>
@@ -258,14 +258,14 @@ function AgentItem({
     </small>
    </span>
    {row.currentTaskId ? (
-    <button type="button" className="ad-current truncate" title={'Open ' + row.currentTitle} onClick={() => onOpenTask(row.currentTaskId)}>
+    <button type="button" className="nx-activity-current truncate" title={'Open ' + row.currentTitle} onClick={() => onOpenTask(row.currentTaskId)}>
      {row.currentTitle || 'Current task'}
     </button>
    ) : (
     <span />
    )}
-   <span className="ad-assign row">
-    <label className="ad-sr" htmlFor={select}>
+   <span className="nx-activity-assign row">
+    <label className="nx-activity-sr" htmlFor={select}>
      Task to assign to {row.name}
     </label>
     <select id={select} value={choice} disabled={busy || !tasks.length} onChange={e => setChoice(e.target.value)}>
@@ -281,7 +281,7 @@ function AgentItem({
     </button>
    </span>
    {problem && (
-    <small className="ad-problem red" role="status">
+    <small className="nx-activity-problem red" role="status">
      {problem}
     </small>
    )}
@@ -457,7 +457,7 @@ export default function ActivityDrawer({board, storageKey, onOpenTask, onAssign,
    onDoubleClick={stop}>
    {open && !sheet && (
     <div
-     className="ad-handle"
+     className="nx-activity-handle"
      role="separator"
      tabIndex={0}
      aria-orientation="horizontal"
@@ -475,24 +475,24 @@ export default function ActivityDrawer({board, storageKey, onOpenTask, onAssign,
      <span />
     </div>
    )}
-   <button type="button" className="ad-bar row" aria-expanded={open} aria-controls={bodyId} aria-label={label} onClick={() => update({open: !open})}>
-    <Activity className="ad-mark" />
-    <span className="ad-title">Activity</span>
+   <button type="button" className="nx-activity-bar row" aria-expanded={open} aria-controls={bodyId} aria-label={label} onClick={() => update({open: !open})}>
+    <Activity className="nx-activity-mark" />
+    <span className="nx-activity-title">Activity</span>
     {segments.map(s => (
-     <span key={s.key} data-stat={s.key} className={'ad-stat' + (s.key === 'attention' ? ' gold' : '')} title={s.title}>
+     <span key={s.key} data-stat={s.key} className={'nx-activity-stat' + (s.key === 'attention' ? ' gold' : '')} title={s.title}>
       <b>{s.value}</b> {s.label}
-      {s.detail && <small className="ad-detail">{s.detail}</small>}
+      {s.detail && <small className="nx-activity-detail">{s.detail}</small>}
      </span>
     ))}
-    {!loading && !segments.length && <small className="ad-idle">No active runs</small>}
+    {!loading && !segments.length && <small className="nx-activity-idle">No active runs</small>}
     <span className="space" />
-    {loading && <small className="ad-detail">Loading…</small>}
-    <ChevronDown className="ad-chevron" />
+    {loading && <small className="nx-activity-detail">Loading…</small>}
+    <ChevronDown className="nx-activity-chevron" />
    </button>
    {open && (
-    <div className="ad-body" id={bodyId}>
-     <div className="ad-tools row">
-      <div className="ad-tabs row" role="tablist" aria-label="Activity">
+    <div className="nx-activity-body" id={bodyId}>
+     <div className="nx-activity-tools row">
+      <div className="nx-activity-tabs row" role="tablist" aria-label="Activity">
        {TABS.map(id => {
         const Icon = TAB_ICONS[id]
         return (
@@ -504,7 +504,7 @@ export default function ActivityDrawer({board, storageKey, onOpenTask, onAssign,
           aria-selected={tab === id}
           aria-controls={ids + '-panel'}
           tabIndex={tab === id ? 0 : -1}
-          className="ad-tab row"
+          className="nx-activity-tab row"
           ref={el => {
            tabRefs.current[id] = el || undefined
           }}
@@ -517,9 +517,9 @@ export default function ActivityDrawer({board, storageKey, onOpenTask, onAssign,
        })}
       </div>
       <span className="space" />
-      <label className="ad-search row">
+      <label className="nx-activity-search row">
        <Search />
-       <span className="ad-sr">Search {TAB_LABELS[tab]}</span>
+       <span className="nx-activity-sr">Search {TAB_LABELS[tab]}</span>
        <input
         type="search"
         value={query}
@@ -533,8 +533,8 @@ export default function ActivityDrawer({board, storageKey, onOpenTask, onAssign,
         }}
        />
       </label>
-      <label className="ad-filter row">
-       <span className="ad-sr">Filter {TAB_LABELS[tab]} by status</span>
+      <label className="nx-activity-filter row">
+       <span className="nx-activity-sr">Filter {TAB_LABELS[tab]} by status</span>
        <select value={status} onChange={e => update({filters: {...state.filters, [tab]: e.target.value}})}>
         {options.map(o => (
          <option key={o} value={o}>
@@ -544,7 +544,7 @@ export default function ActivityDrawer({board, storageKey, onOpenTask, onAssign,
        </select>
       </label>
       {filtered.hidden > 0 && (
-       <span className="ad-hidden row" role="status">
+       <span className="nx-activity-hidden row" role="status">
         {filtered.hidden} hidden by filter
         <button type="button" className="ghost" onClick={clearFilters}>
          <X />
@@ -553,27 +553,27 @@ export default function ActivityDrawer({board, storageKey, onOpenTask, onAssign,
        </span>
       )}
      </div>
-     <div className="ad-panel" role="tabpanel" id={ids + '-panel'} aria-labelledby={ids + '-tab-' + tab}>
+     <div className="nx-activity-panel" role="tabpanel" id={ids + '-panel'} aria-labelledby={ids + '-tab-' + tab}>
       {loading ? (
-       <p className="ad-empty" role="status">
+       <p className="nx-activity-empty" role="status">
         Loading activity…
        </p>
       ) : failed ? (
-       <p className="ad-empty">Activity is not available for this board right now.</p>
+       <p className="nx-activity-empty">Activity is not available for this board right now.</p>
       ) : !profilesKnown ? (
-       <p className="ad-empty">This board does not report agent profiles.</p>
+       <p className="nx-activity-empty">This board does not report agent profiles.</p>
       ) : !rows.length ? (
-       <p className="ad-empty">{EMPTY[tab]}</p>
+       <p className="nx-activity-empty">{EMPTY[tab]}</p>
       ) : !filtered.rows.length ? (
-       <p className="ad-empty">No {TAB_LABELS[tab].toLowerCase()} match the search or filter.</p>
+       <p className="nx-activity-empty">No {TAB_LABELS[tab].toLowerCase()} match the search or filter.</p>
       ) : (
        <>
         {page.newer > 0 && (
-         <button type="button" className="ad-more ghost" onClick={() => setOffset(page.start - ROW_CAP)}>
+         <button type="button" className="nx-activity-more ghost" onClick={() => setOffset(page.start - ROW_CAP)}>
           Show newer
          </button>
         )}
-        <ul className="ad-list" aria-label={TAB_LABELS[tab]}>
+        <ul className="nx-activity-list" aria-label={TAB_LABELS[tab]}>
          {page.rows.map((row: any) =>
           row.kind === 'run' ? (
            <RunItem key={row.key} row={row} now={now} onOpenTask={onOpenTask} />
@@ -593,7 +593,7 @@ export default function ActivityDrawer({board, storageKey, onOpenTask, onAssign,
          )}
         </ul>
         {page.older > 0 && (
-         <button type="button" className="ad-more ghost" onClick={() => setOffset(page.start + ROW_CAP)}>
+         <button type="button" className="nx-activity-more ghost" onClick={() => setOffset(page.start + ROW_CAP)}>
           Show older · {page.older} more
          </button>
         )}
