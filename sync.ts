@@ -136,7 +136,7 @@ export async function syncPair(pair: Pair, write = true) {
     throw Error('A branch was rewound or rewritten. Reconcile both local branches before continuing.')
    const incoming = await ancestor(root.dir, head, peerHead)
    if (!incoming && !(await ancestor(root.dir, peerHead, head))) throw Error('Local histories have diverged. Reconcile the branches manually, then sync again.')
-   const [to, from, old, tip] = incoming ? ([root, peer, head, peerHead] as const) : ([peer, root, peerHead, head] as const)
+   const [to, , old, tip] = incoming ? ([root, peer, head, peerHead] as const) : ([peer, root, peerHead, head] as const)
    if (!incoming) await fetchLocal(peer, root)
    await checkAddedPaths(to.dir, old, tip)
    const latest = await Promise.all([inspect(root), inspect(peer)])
@@ -210,7 +210,7 @@ export function startLocalSync(store: any, base = import.meta.dirname) {
  for (const b of store.db.boards) delete b.localSync
  if (!fs.existsSync(config)) return
  const {capabilities, ...pair}: Pair & {capabilities?: unknown} = JSON.parse(fs.readFileSync(config, 'utf8'))
- const board = store.db.boards.find(b => same(b.root, pair.root))
+ const board = store.db.boards.find((b: {root: string}) => same(b.root, pair.root))
  if (!board) throw Error('Local sync project is missing. Inspect ' + filename)
  // The hooks run the program pinned at install time. Its recorded descriptor decides whether this
  // service may fast-forward. A legacy install has none and keeps syncing as before.

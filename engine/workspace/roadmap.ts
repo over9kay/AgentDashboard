@@ -33,8 +33,24 @@ const git = async (root: string, ...args: string[]) => {
 }
 const sha = (v: unknown): v is string => typeof v === 'string' && /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/.test(v)
 const excerpt = (s: string) => clean(s, 220).replace(/\b(?:github_pat_|gh[pousr]_|sk-)[\w-]{8,}/gi, '[redacted]')
+// C0 control characters U+0000 to U+001F, checked per UTF-16 code unit.
+const hasControl = (s: string) => s.split('').some(c => c.charCodeAt(0) < 0x20)
 const safePath = (s: string) =>
- !/(?:^|\/)(?:\.git|\.env[^/]*|\.state[^/]*|credentials?[^/]*|secrets?[^/]*|id_rsa[^/]*)($|\/)|\.pem$|\.key$|[\x00-\x1f:\\]/i.test(s)
+ !/(?:^|\/)(?:\.git|\.env[^/]*|\.state[^/]*|credentials?[^/]*|secrets?[^/]*|id_rsa[^/]*)($|\/)|\.pem$|\.key$|[:\\]/i.test(s) && !hasControl(s)
+// Stored task fields the roadmap reads, as makeTask creates them.
+type Task = {
+ id: string
+ title: string
+ kind?: string
+ profile: string
+ created: number
+ due?: string
+ status: string
+ parent: string
+ depends: string[]
+ archivedAt?: number
+ completedAt?: number
+}
 export async function roadmap(b: any, d: any) {
  check(validWorkspaceAction(d), 'Invalid roadmap request')
  const offset = d.offset || 0
@@ -55,10 +71,10 @@ export async function roadmap(b: any, d: any) {
     })
    byTask.set(r.task, list)
   }
-  const tasks = b.tasks.filter(t => !['group', 'note'].includes(t.kind)).reverse()
+  const tasks = b.tasks.filter((t: Task) => !['group', 'note'].includes(t.kind ?? '')).reverse()
   return {
    total: tasks.length,
-   items: tasks.slice(offset, offset + 80).map(t => {
+   items: tasks.slice(offset, offset + 80).map((t: Task) => {
     const runs = byTask.get(t.id) || []
     return {
      id: t.id,
@@ -126,7 +142,7 @@ export async function roadmap(b: any, d: any) {
   '--skip=' + offset,
   '--'
  )
- const byCommit = new Map(b.runs.filter(r => sha(r.merge)).map(r => [r.merge, r]))
+ const byCommit = new Map(b.runs.filter((r: {merge?: unknown}) => sha(r.merge)).map((r: {merge: string}) => [r.merge, r]))
  const rows = log.trimEnd().split('\n').filter(Boolean)
  return {
   head: head.trim(),

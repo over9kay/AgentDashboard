@@ -5,6 +5,7 @@ import {project, requireThat as check} from '../coordinator/core.ts'
 import {cloneGitHub, parseGitHub, GitHubImportError} from '../../integrations/github/import-github.ts'
 
 type ImportJob = {id: string; source: string; name: string; status: 'cloning' | 'failed' | 'ready'; error: string}
+type Board = {name: string; root: string; github?: string}
 const key = (value: string) => value.toLowerCase()
 const interrupted = 'Nexus stopped during import. Check your GitHub folder on the PC before retrying.'
 export function displayName(value: unknown): string {
@@ -27,17 +28,17 @@ export function projectImports(store: any, clone = cloneGitHub, onProject?: (boa
  const {db, flush, log} = store
  const active = new Map<string, AbortController>()
  const base = store.importBase ?? path.resolve(installRoot, '..', 'GitHub')
- db.imports = (db.imports || []).slice(0, 8).map(job => (job.status === 'cloning' ? {...job, status: 'failed', error: interrupted} : job))
- const busy = (name: string) => db.imports.some(j => j.status === 'cloning' && key(j.name) === key(name))
- const used = (name: string) => busy(name) || db.boards.some(b => key(b.name) === key(name))
+ db.imports = (db.imports || []).slice(0, 8).map((job: ImportJob) => (job.status === 'cloning' ? {...job, status: 'failed', error: interrupted} : job))
+ const busy = (name: string) => db.imports.some((j: ImportJob) => j.status === 'cloning' && key(j.name) === key(name))
+ const used = (name: string) => busy(name) || db.boards.some((b: Board) => key(b.name) === key(name))
  function begin(input: unknown, label: unknown = '') {
   const {url, repo, owner} = parseGitHub(input)
   const name = displayName(label)
   const source = key(url)
   // Repeated clicks and lost acknowledgements must not start another clone.
-  const pending = db.imports.find(j => j.status === 'cloning' && j.source === source)
+  const pending = db.imports.find((j: ImportJob) => j.status === 'cloning' && j.source === source)
   if (pending) return {id: pending.id}
-  check(!db.boards.some(b => b.github && key(b.github) === source), 'This GitHub repository is already in Nexus')
+  check(!db.boards.some((b: Board) => b.github && key(b.github) === source), 'This GitHub repository is already in Nexus')
   check(active.size < 2, 'Two imports are in progress. Wait for one to finish.')
   let title = name || repo.slice(0, 80)
   if (!name && used(title)) title = (owner + ' · ' + repo).slice(0, 80)
@@ -47,7 +48,7 @@ export function projectImports(store: any, clone = cloneGitHub, onProject?: (boa
   db.imports.unshift(job)
   if (db.imports.length > 8)
    db.imports.splice(
-    db.imports.findLastIndex(j => j.status !== 'cloning'),
+    db.imports.findLastIndex((j: ImportJob) => j.status !== 'cloning'),
     1
    )
   active.set(job.id, signal)
@@ -56,7 +57,7 @@ export function projectImports(store: any, clone = cloneGitHub, onProject?: (boa
    try {
     const result = await clone(input as string, base, signal.signal)
     if (signal.signal.aborted) return
-    if (db.boards.some(b => key(b.name) === key(title) || !path.relative(b.root, result.root) || (b.github && key(b.github) === source))) {
+    if (db.boards.some((b: Board) => key(b.name) === key(title) || !path.relative(b.root, result.root) || (b.github && key(b.github) === source))) {
      job.status = 'failed'
      job.error = 'This project was added while cloning. The checkout is available in the GitHub folder on the PC.'
      return
@@ -83,7 +84,7 @@ export function projectImports(store: any, clone = cloneGitHub, onProject?: (boa
   busy,
   stop() {
    for (const [id, signal] of active) {
-    const job = db.imports.find(j => j.id === id)
+    const job = db.imports.find((j: ImportJob) => j.id === id)
     if (job) Object.assign(job, {status: 'failed', error: interrupted})
     signal.abort()
    }
