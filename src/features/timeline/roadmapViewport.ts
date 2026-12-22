@@ -13,6 +13,7 @@ export function useRoadmapSize() {
  const [size, resize] = useState({width: 0, height: 0})
  useLayoutEffect(() => {
   const el = track.current
+  if (!el) return
   const observer = new ResizeObserver(() => resize({width: el.clientWidth, height: el.clientHeight}))
   observer.observe(el)
   return () => observer.disconnect()
@@ -45,7 +46,7 @@ export function useRoadmapViewport({track, size}: ReturnType<typeof useRoadmapSi
   scaleOnScreen.current = scale
   const c = camera.current
   if (scale === c.scale) track.current?.scrollTo(c.x, c.y)
- }, [scale])
+ }, [track, scale])
  function today(k = camera.current.scale) {
   const width = graph.width * k
   move(
@@ -67,6 +68,11 @@ export function useRoadmapViewport({track, size}: ReturnType<typeof useRoadmapSi
   const k = clamp(c.scale * factor, minimum, maximum)
   move(k, ((x + from.x) * k) / c.scale - to.x, ((y + from.y) * k) / c.scale - to.y)
  }
+ // Effects call the newest camera moves, so a render alone never re-runs them.
+ const latest = useRef({move, today, zoom})
+ useLayoutEffect(() => {
+  latest.current = {move, today, zoom}
+ })
 
  useLayoutEffect(
   () => () => {
@@ -80,6 +86,7 @@ export function useRoadmapViewport({track, size}: ReturnType<typeof useRoadmapSi
   const el = track.current,
    old = previous.current
   if (!el || !size.width || !size.height) return
+  const {move, today} = latest.current
   previous.current = {key: resetKey, graph}
   if (!old || old.key !== resetKey) {
    today()
@@ -89,8 +96,8 @@ export function useRoadmapViewport({track, size}: ReturnType<typeof useRoadmapSi
   // prepended, filters reload, or a fresh event arrives during exploration.
   if (old.graph !== graph) {
    const k = camera.current.scale
-   let anchor: Point,
-    revised: Point,
+   let anchor: Point | undefined,
+    revised: Point | undefined,
     distance = Infinity
    for (const p of old.graph.points) {
     const changed = graph.by.get(p.id)
@@ -102,15 +109,17 @@ export function useRoadmapViewport({track, size}: ReturnType<typeof useRoadmapSi
      distance = d
     }
    }
-   if (anchor && (revised.x !== anchor.x || revised.y !== anchor.y)) {
+   if (anchor && revised && (revised.x !== anchor.x || revised.y !== anchor.y)) {
     move(k, el.scrollLeft + (revised.x - anchor.x) * k, el.scrollTop + (revised.y - anchor.y) * k)
    } else if (!anchor && graph.points.length) today()
   }
- }, [size, graph, resetKey])
+ }, [track, size, graph, resetKey])
 
  useEffect(() => {
-  const el = track.current
-  if (!el) return
+  const current = track.current
+  if (!current) return
+  // Handlers are hoisted, so they read the element through a binding typed after the check.
+  const el: HTMLDivElement = current
   const pointers = new Map<number, Point>()
   let dragged = false,
    start: Point
@@ -122,7 +131,7 @@ export function useRoadmapViewport({track, size}: ReturnType<typeof useRoadmapSi
    if (e.shiftKey || !e.deltaY || Math.abs(e.deltaX) > Math.abs(e.deltaY)) return
    e.preventDefault()
    const pixels = e.deltaY * (e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? el.clientHeight : 1)
-   zoom(Math.exp(-clamp(pixels, -250, 250) * (e.ctrlKey ? 0.008 : 0.002)), local(e))
+   latest.current.zoom(Math.exp(-clamp(pixels, -250, 250) * (e.ctrlKey ? 0.008 : 0.002)), local(e))
   }
   function begin(e: PointerEvent) {
    if (e.button !== 0 || pointers.size >= 2) return
@@ -147,11 +156,11 @@ export function useRoadmapViewport({track, size}: ReturnType<typeof useRoadmapSi
    el.classList.add('panning')
    pointers.set(e.pointerId, b)
    if (pointers.size === 1) {
-    zoom(1, a, b)
+    latest.current.zoom(1, a, b)
     return
    }
    const other = [...pointers.values()].find(p => p !== b)!
-   zoom(Math.max(8, gap(other, b)) / Math.max(8, gap(other, a)), middle(a, other), middle(b, other))
+   latest.current.zoom(Math.max(8, gap(other, b)) / Math.max(8, gap(other, a)), middle(a, other), middle(b, other))
   }
   function release(e: PointerEvent) {
    pointers.delete(e.pointerId)
@@ -178,7 +187,8 @@ export function useRoadmapViewport({track, size}: ReturnType<typeof useRoadmapSi
    el.removeEventListener('pointerup', release)
    el.removeEventListener('pointercancel', release)
    el.removeEventListener('click', click, true)
+   el.classList.remove('panning')
   }
- }, [minimum])
+ }, [track])
  return {scale, minimum, maximum, zoom, fit, today: () => today(), reset: () => today(1)}
 }

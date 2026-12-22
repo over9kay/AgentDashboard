@@ -1,4 +1,4 @@
-import {useEffect, useRef, useState} from 'react'
+import {useEffect, useLayoutEffect, useRef, useState} from 'react'
 import {
  Archive,
  ArchiveRestore,
@@ -28,6 +28,41 @@ const tabs = {
 }
 type Tab = keyof typeof tabs
 type Entry = {tab: Tab; id: string; offset: number}
+// Archive payloads, limited to the fields this view reads.
+type Summary = {id: string; title: string; status: string; meta: string; at: number; archived?: boolean; bookmarked?: boolean}
+type Row = Summary & {offset?: number; snippet?: string}
+type Message = {who: string; text: string; time: number; run: string}
+type Detail = Summary & {
+ detail?: string
+ criteria?: string
+ scope?: string
+ blocked?: string
+ parentId?: string
+ restoreParents?: number
+ canDelete?: boolean
+ taskId?: string
+ conversationId?: string
+ merge?: string
+ commit?: string
+ candidate?: string
+ checks?: string
+ review?: string
+ tokens?: number
+ prompt?: string
+ report?: string
+ result?: string
+ files?: string
+}
+type Page<T> = {items: T[]; offset: number; total: number; previous: number | null; next: number | null}
+type Open = (tab: Tab, id: string, offset?: number) => void
+type Params = {id?: string; tab?: Tab; kind?: string; confirm?: string; days?: number}
+type Mutate = (action: string, params?: Params) => Promise<void>
+// A detail page. Conversations page through their messages, tasks through their agent runs.
+type Shown =
+ | {tab: 'conversations'; data: Page<Message> & {detail: Detail}}
+ | {tab: 'tasks'; data: Page<Row> & {detail: Detail}}
+ | {tab: 'runs' | 'changes'; data: {detail: Detail}}
+type RecordProps = Shown & {open: Open; onPage: (offset: number) => void; back: () => void; mutate: Mutate; disabled: boolean}
 const stamp = (time: number) => (time ? new Date(time).toLocaleString(undefined, {dateStyle: 'medium', timeStyle: 'short'}) : '')
 const tone = (status: string) =>
  ['Current', 'Succeeded', 'Merged'].includes(status)
@@ -37,8 +72,18 @@ const tone = (status: string) =>
     : ['Failed', 'Blocked'].includes(status)
       ? 'red'
       : 'muted'
+// Rows without ids keep stable keys: their label, numbered when a label repeats.
+function keyed<T>(items: T[], label: (item: T) => string) {
+ const counts = new Map<string, number>()
+ return items.map(item => {
+  const name = label(item),
+   count = counts.get(name) ?? 0
+  counts.set(name, count + 1)
+  return {key: count + ':' + name, item}
+ })
+}
 
-function Pages({data, onPage}) {
+function Pages({data, onPage}: {data: Page<unknown>; onPage: (offset: number) => void}) {
  const {previous, offset, total, items, next} = data
  if (!total) return null
  return (
@@ -48,11 +93,11 @@ function Pages({data, onPage}) {
    </small>
    {(previous != null || next != null) && (
     <div className="row">
-     <button disabled={previous == null} onClick={() => onPage(previous)}>
+     <button disabled={previous == null} onClick={() => previous != null && onPage(previous)}>
       <ChevronLeft />
       Previous
      </button>
-     <button disabled={next == null} onClick={() => onPage(next)}>
+     <button disabled={next == null} onClick={() => next != null && onPage(next)}>
       Next
       <ChevronRight />
      </button>
@@ -62,7 +107,7 @@ function Pages({data, onPage}) {
  )
 }
 
-function RecordList({rows, tab, open}) {
+function RecordList({rows, tab, open}: {rows: Row[]; tab: Tab; open: Open}) {
  const Icon = tabs[tab].icon
  return (
   <div className="history-list">
@@ -86,7 +131,7 @@ function RecordList({rows, tab, open}) {
  )
 }
 
-function DeleteEntry({tab, entry, mutate, disabled}) {
+function DeleteEntry({tab, entry, mutate, disabled}: {tab: Tab; entry: Detail; mutate: Mutate; disabled: boolean}) {
  const [value, setValue] = useState('')
  const noun = tab === 'tasks' ? 'task' : 'conversation'
  return (
@@ -107,9 +152,11 @@ function DeleteEntry({tab, entry, mutate, disabled}) {
  )
 }
 
-function RecordView({data, tab, open, onPage, back, mutate, disabled}) {
+function RecordView({data, tab, open, onPage, back, mutate, disabled}: RecordProps) {
  const {openRun, select, setView, showFile} = useOrbit()
  const r = data.detail
+ // Locals, so a check before a button still holds in its click handler.
+ const {parentId, taskId, conversationId, restoreParents = 0, tokens = 0} = r
  const conversation = tab === 'conversations',
   task = tab === 'tasks',
   run = !conversation && !task
@@ -167,8 +214,8 @@ function RecordView({data, tab, open, onPage, back, mutate, disabled}) {
         </button>
        )}
        {!r.archived && r.blocked && <small>{r.blocked}</small>}
-       {r.archived && r.restoreParents > 0 && <small>Restoring this task also restores its archived parent tasks.</small>}
-       {r.parentId && <button onClick={() => open('tasks', r.parentId)}>View parent task</button>}
+       {r.archived && restoreParents > 0 && <small>Restoring this task also restores its archived parent tasks.</small>}
+       {parentId && <button onClick={() => open('tasks', parentId)}>View parent task</button>}
        {!r.archived && (
         <button aria-pressed={r.bookmarked} disabled={disabled} onClick={() => mutate('pin', {kind: 'task', id: r.id})}>
          <Bookmark fill={r.bookmarked ? 'currentColor' : 'none'} />
@@ -184,9 +231,9 @@ function RecordView({data, tab, open, onPage, back, mutate, disabled}) {
      )}
      {run && (
       <>
-       {r.tokens > 0 && <small>{r.tokens.toLocaleString()} tokens</small>}
-       {r.taskId && (
-        <button onClick={() => open('tasks', r.taskId)}>
+       {tokens > 0 && <small>{tokens.toLocaleString()} tokens</small>}
+       {taskId && (
+        <button onClick={() => open('tasks', taskId)}>
          <ListChecks />
          View task
         </button>
@@ -201,8 +248,8 @@ function RecordView({data, tab, open, onPage, back, mutate, disabled}) {
        )}
       </>
      )}
-     {r.conversationId && (
-      <button onClick={() => open('conversations', r.conversationId)}>
+     {conversationId && (
+      <button onClick={() => open('conversations', conversationId)}>
        <MessageSquare />
        View conversation
       </button>
@@ -212,10 +259,10 @@ function RecordView({data, tab, open, onPage, back, mutate, disabled}) {
     <article className="panel stack">
      <small className="label green">{tabs[tab].label}</small>
      <h2>{r.title}</h2>
-     {conversation && (
+     {tab === 'conversations' && (
       <>
-       {data.items.map((m, i) => (
-        <section key={i} className="history-message stack">
+       {keyed(data.items, m => [m.who, m.time, m.run].join(' ')).map(({key, item: m}) => (
+        <section key={key} className="history-message stack">
          <div className="row spread">
           <b className={m.who === 'You' ? 'blue' : 'green'}>{m.who}</b>
           <time>{stamp(m.time)}</time>
@@ -232,7 +279,7 @@ function RecordView({data, tab, open, onPage, back, mutate, disabled}) {
        <Pages data={data} onPage={onPage} />
       </>
      )}
-     {task && (
+     {tab === 'tasks' && (
       <>
        {r.detail && (
         <>
@@ -360,22 +407,26 @@ export default function History() {
   else setOffset(offset)
   resetScroll()
  }
+ const delay = !entry && q ? 250 : 0
+ // The newest sender, with the request and delay the key describes. Only a new key or connection reruns the effect.
+ const latest = useRef({send, request, delay})
+ useLayoutEffect(() => {
+  latest.current = {send, request, delay}
+ })
  useEffect(() => {
   if (!online) return
+  const {send, request, delay} = latest.current
   let stale = false
-  const timer = setTimeout(
-   async () => {
-    const value = await send('archive', request)
-    if (!stale) setResponse({key, value})
-   },
-   !entry && q ? 250 : 0
-  )
+  const timer = setTimeout(async () => {
+   const value = await send('archive', request)
+   if (!stale) setResponse({key, value})
+  }, delay)
   return () => {
    stale = true
    clearTimeout(timer)
   }
  }, [key, online])
- async function mutate(action: string, params: any = {}) {
+ async function mutate(action: string, params: Params = {}) {
   if (disabled) return
   setPending(true)
   const result = await send(action === 'pin' ? 'graph' : 'archive', {action, ...params})

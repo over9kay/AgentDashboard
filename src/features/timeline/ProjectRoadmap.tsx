@@ -1,5 +1,6 @@
-import React, {useEffect, useMemo, useState} from 'react'
+import React, {useEffect, useLayoutEffect, useMemo, useRef, useState} from 'react'
 import {GitBranch, Flag, Clock, ArrowRight, Plus, Minus, Focus, ChevronLeft, RefreshCw, CalendarDays, Bot} from 'lucide-react'
+import type {Release} from '../../../integrations/cloudflare/cloud-types'
 import {useOrbit} from '../../app/client'
 import {useRoadmapSize, useRoadmapViewport} from './roadmapViewport'
 import './roadmap.css'
@@ -19,6 +20,22 @@ const human = (t: any) => t.kind === 'milestone'
 const color = (p: any) => (human(p) ? gold : planned(p) ? blue : p.status === 'Running' ? lilac : p.status && p.status !== 'Succeeded' ? red : mint)
 function navigate(action: string, payload = {}) {
  window.dispatchEvent(new CustomEvent('orbit-action', {detail: {action, ...payload}}))
+}
+// Roadmap payloads, limited to the fields this view reads.
+type BoardEvent = {type: string; seq: number}
+type RoadmapRun = {id: string; at: number; profile: string; status: string; merge: string; check?: string; review?: string}
+type Searchable = {id: string; profile: string; title?: string; subject?: string; refs?: string[]; runs?: RoadmapRun[]}
+type ChangedFile = {file: string; added: string; removed: string}
+type CommitFiles = {files: ChangedFile[]; total: number}
+// Rows without ids keep stable keys: their label, numbered when a label repeats.
+function keyed<T>(items: T[], label: (item: T) => string) {
+ const counts = new Map<string, number>()
+ return items.map(item => {
+  const name = label(item),
+   count = counts.get(name) ?? 0
+  counts.set(name, count + 1)
+  return {key: count + ':' + name, item}
+ })
 }
 
 // Assign a lane to every unvisited parent. The first parent continues its
@@ -105,50 +122,73 @@ function ProjectRoadmap() {
   [head, setHead] = useState(''),
   [more, setMore] = useState(false),
   [busy, loading] = useState(true)
- const [files, changes] = useState<any>(null),
+ const [files, changes] = useState<CommitFiles | null>(null),
   [filter, setFilter] = useState('All activity')
- const [retry, refresh] = useState(0),
-  [failure, setFailure] = useState(false)
+ const [failure, setFailure] = useState(false)
  const viewport = useRoadmapSize()
  const {track, size} = viewport
  const available = size.width || 900
- const last = b.events.find(e => e.type === 'merge' || e.type === 'task' || e.type === 'state')?.seq
+ const last: number | undefined = b.events.find((e: BoardEvent) => e.type === 'merge' || e.type === 'task' || e.type === 'state')?.seq
+ // The newest sender, read when each request starts.
+ const latest = useRef({send})
+ useLayoutEffect(() => {
+  latest.current = {send}
+ })
+ // Restarts loading for a new roadmap event or a refresh. The loader below installs it while mounted.
+ const restart = useRef(() => {})
  useEffect(() => {
-  let cancel = false
-  async function load() {
-   const data: any[] = []
-   do {
-    const page = await send('roadmap', {action: 'tasks', offset: data.length})
+  let stop = () => {}
+  function start() {
+   stop()
+   let cancel = false
+   async function load() {
+    const data: any[] = []
+    do {
+     const page = await latest.current.send('roadmap', {action: 'tasks', offset: data.length})
+     if (cancel) return
+     if (!page) {
+      setFailure(true)
+      break
+     }
+     data.push(...page.items)
+     if (data.length >= page.total || !page.items.length) break
+    } while (!cancel)
+    const result = await latest.current.send('roadmap', {action: 'page'})
     if (cancel) return
-    if (!page) {
-     setFailure(true)
-     break
-    }
-    data.push(...page.items)
-    if (data.length >= page.total || !page.items.length) break
-   } while (!cancel)
-   const result = await send('roadmap', {action: 'page'})
-   if (cancel) return
-   if (result) {
-    setCommits(prev =>
-     prev[0]?.id === result.items[0]?.id && prev.length > result.items.length ? [...result.items, ...prev.slice(result.items.length)] : result.items
-    )
-    setMore(!!result.more)
-    setHead(result.head)
-    setFailure(false)
-   } else setFailure(true)
-   setTasks(data)
-   loading(false)
+    if (result) {
+     setCommits(prev =>
+      prev[0]?.id === result.items[0]?.id && prev.length > result.items.length ? [...result.items, ...prev.slice(result.items.length)] : result.items
+     )
+     setMore(!!result.more)
+     setHead(result.head)
+     setFailure(false)
+    } else setFailure(true)
+    setTasks(data)
+    loading(false)
+   }
+   load()
+   const tick = setInterval(() => {
+    if (!document.hidden) load()
+   }, 60000)
+   stop = () => {
+    cancel = true
+    clearInterval(tick)
+   }
   }
-  load()
-  const tick = setInterval(() => {
-   if (!document.hidden) load()
-  }, 60000)
+  restart.current = start
+  start()
   return () => {
-   cancel = true
-   clearInterval(tick)
+   restart.current = () => {}
+   stop()
   }
- }, [b.name, last, retry])
+ }, [])
+ // A newer roadmap event reloads at once. Mounting already loaded the current one.
+ const known = useRef(last)
+ useEffect(() => {
+  if (known.current === last) return
+  known.current = last
+  restart.current()
+ }, [last])
  const all = useMemo(() => {
   const seen = new Set<string>(),
    byId = new Map(commits.map(c => [c.id, c]))
@@ -164,7 +204,7 @@ function ProjectRoadmap() {
   if (branch) for (const c of commits) if (c.refs.includes(branch)) walk(c.id)
   const agents = new Set<string>()
   const entries = new Map<string, any>()
-  const allowed = (item: any) => {
+  const allowed = (item: Searchable) => {
    const workers = [item.profile, ...(item.runs || []).map(r => r.profile)].filter(Boolean)
    workers.forEach(a => {
     agents.add(a)
@@ -176,12 +216,12 @@ function ProjectRoadmap() {
    c =>
     allowed({...c, title: entries.get(c.task)?.title}) &&
     (!branch || seen.has(c.id)) &&
-    (filter === 'All activity' || filter === 'Git' || (filter === 'Milestones' && c.refs.some(r => r.startsWith('tag: '))))
+    (filter === 'All activity' || filter === 'Git' || (filter === 'Milestones' && c.refs.some((r: string) => r.startsWith('tag: '))))
   )
   const work = tasks.filter(
    t =>
     allowed(t) &&
-    (!branch || t.runs.some(r => seen.has(r.merge))) &&
+    (!branch || t.runs.some((r: RoadmapRun) => seen.has(r.merge))) &&
     (filter === 'All activity' || filter === 'Tasks' || (filter === 'Milestones' && human(t)) || (filter === 'Upcoming' && planned(t)))
   )
   return {
@@ -224,13 +264,13 @@ function ProjectRoadmap() {
   changes(null)
   if (!item?.git) return
   let alive = true
-  send('roadmap', {action: 'commit', id: item.id}).then(result => {
+  latest.current.send('roadmap', {action: 'commit', id: item.id}).then((result: CommitFiles | null) => {
    if (alive) changes(result)
   })
   return () => {
    alive = false
   }
- }, [item?.id])
+ }, [item?.id, item?.git])
  const jump = (t: any) => {
   if (!t) return
   if (t.archived) showHistory('tasks', t.id)
@@ -250,7 +290,7 @@ function ProjectRoadmap() {
      <button onClick={() => setView('deployments')}>
       Deployments <ArrowRight />
      </button>
-     {b.releases.slice(0, 5).map(r => (
+     {b.releases.slice(0, 5).map((r: Release) => (
       <button key={r.id} title={new Date(r.at).toLocaleString()} onClick={() => setView('deployments')}>
        <span className={r.status === 'success' ? 'green' : 'gold'}>
         {r.branch === 'orbit-preview' ? 'Preview' : 'Production'} · {r.status}
@@ -287,7 +327,7 @@ function ProjectRoadmap() {
      </button>
     </div>
     <span className="space" />
-    <button className="ghost" title="Refresh roadmap" onClick={() => refresh(retry + 1)}>
+    <button className="ghost" title="Refresh roadmap" onClick={() => restart.current()}>
      <RefreshCw />
     </button>
     <button onClick={() => navigate('suggest')}>
@@ -353,7 +393,7 @@ function ProjectRoadmap() {
         )
        })}
        {graph.points.flatMap(p =>
-        (p.git ? p.parents : p.depends).map(id => {
+        (p.git ? p.parents : p.depends).map((id: string) => {
          const from = graph.by.get(id)
          if (!from) return null
          const m = px((from.x + p.x) / 2)
@@ -407,7 +447,7 @@ function ProjectRoadmap() {
           )}
           <g transform={'scale(' + marker + ')'}>
            <circle r={active ? 14 : 11} fill={c} opacity={active ? 0.23 : 0.08} />
-           {human(p) || p.refs?.some(s => s.startsWith('tag: ')) ? (
+           {human(p) || p.refs?.some((s: string) => s.startsWith('tag: ')) ? (
             <path d="M0 -8 L8 0 L0 8 L-8 0Z" fill={planned(p) ? '#101920' : gold} stroke={gold} strokeWidth={2} />
            ) : (
             <circle r={p.id === head ? 7 : p.git ? 4.7 : 6} strokeWidth={2} fill={planned(p) ? '#111923' : c} stroke={c} />
@@ -480,7 +520,7 @@ function ProjectRoadmap() {
         <ArrowRight />
        </button>
        <button onClick={() => showHistory('tasks', selectedTask.id)}>Task history</button>
-       {selectedTask.runs.map(r => (
+       {selectedTask.runs.map((r: RoadmapRun) => (
         <button key={r.id} onClick={() => showHistory('runs', r.id)}>
          {r.profile} · {r.status}
          {r.check ? ' · Tests ' + r.check : ''}
@@ -492,8 +532,8 @@ function ProjectRoadmap() {
      {files && (
       <div className="road-files">
        <small>{files.total} changed files</small>
-       {files.files.map((f, i) => (
-        <div className="row" key={i}>
+       {keyed(files.files, f => f.file).map(({key, item: f}) => (
+        <div className="row" key={key}>
          {f.file === '[private file]' ? (
           <code className="space">{f.file}</code>
          ) : (
