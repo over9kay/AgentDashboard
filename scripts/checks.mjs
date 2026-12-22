@@ -10,10 +10,7 @@
 //  node scripts/checks.mjs <options>  forward node --test options, for example
 //                                     --test-name-pattern=backup
 //
-// Runtime: package.json engines records node ^26.13.1 only. No npm range is
-// recorded because the repository has no packageManager field and no installed
-// dependency declares an npm engine; lockfileVersion 3 shows only that npm 7 or
-// later can read the lockfile, which is not enough evidence for a supported range.
+// Runtime and package manager versions are recorded in package.json.
 //
 // Importing this module has no side effects. The CLI runs only when executed directly.
 import {spawn} from 'node:child_process'

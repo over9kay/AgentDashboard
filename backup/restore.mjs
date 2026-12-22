@@ -5,7 +5,7 @@ import {createHash} from 'node:crypto'
 import {isDeepStrictEqual} from 'node:util'
 import fs from 'node:fs'
 import path from 'node:path'
-import {restore as migrateWorkspace} from '../store.ts'
+import {restore as migrateWorkspace} from '../engine/workspace/store.ts'
 
 const database='.state-orbit.sqlite'
 const owner='.state-orbit-owner.sqlite'

@@ -3,9 +3,9 @@
 import assert from 'node:assert/strict'
 import {join} from 'node:path'
 import {chromium} from 'playwright-core'
-import {ownerPayload,restore} from './store.ts'
-import {makeTask} from './core.ts'
-import {remoteRequest} from './remote-bridge.mjs'
+import {ownerPayload,restore} from './engine/workspace/store.ts'
+import {makeTask} from './engine/coordinator/core.ts'
+import {remoteRequest} from './integrations/remote/remote-bridge.mjs'
 import service from './orbit-worker.mjs'
 
 const dist=process.env.ORBIT_TEST_DIST||'dist'
@@ -700,8 +700,100 @@ async function verify(browser,remote){
  }finally{await context.close()}
 }
 
+
+// Optional release checks reuse the same in-memory board and isolated transports.
+async function scaleSmoke(browser){
+{const remote=false
+  const {page,context,errors,store,push}=await setup(browser,remote)
+  page.setDefaultTimeout(15500)
+  try {
+   const b=store.db.boards[0],now=Date.now(),base=b.tasks[1],run=b.runs[0],event=b.events[0]
+   b.tasks=Array.from({length:144},(_,i)=>({...base,id:'g'+i,title:'Step '+(i+1),status:i<12?'Running':'Planned',depends:i>=12?['g'+(i-12)]:[]}))
+   b.runs=Array.from({length:12},(_,i)=>({...run,task:'g'+i,id:'r'+i}))
+   b.events=Array.from({length:360},(_,i)=>({...event,run:'r'+(i%12),task:'g'+(i%12),seq:360-i,time:now-i*1000}))
+   const start=Date.now()
+   await push()
+   await page.waitForFunction(()=>document.querySelectorAll('.react-flow__node').length>=145)
+   await page.waitForFunction(()=>document.querySelectorAll('.react-flow__edge').length>=144)
+   await page.evaluate(()=>new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(()=>r()))))
+   console.log('144 tasks, 12 agents, 360 events: first render',Date.now()-start,'ms including payload, layout and test transport')
+   const count=await page.locator('.react-flow__node').count()
+   const first=await page.locator('.react-flow__node').first().elementHandle()
+   for(let i=0;i<8;i++){b.runs[i].tokens+=77;await push()}
+   await page.waitForTimeout(500)
+   assert.ok(await first.evaluate(el=>el.isConnected))
+   assert.equal(await page.locator('.react-flow__node').count(),count)
+   await page.getByText('Chat',{exact:true}).first().click()
+   await page.getByText('Map',{exact:true}).first().click()
+   await page.waitForFunction(()=>document.querySelectorAll('.react-flow__node').length>=145)
+   assert.deepEqual(errors,[])
+   console.log('passed live updates, node retention and return to Map')
+  }finally{await context.close()}
+ }
+}
+
+async function historyWindowSmoke(browser){
+const {page,context,errors,store,push}=await setup(browser,false)
+ page.setDefaultTimeout(10500)
+ const b=store.db.boards[0]
+ b.chat=Array.from({length:325},(_,i)=>({who:'Coordinator',text:'Turn '+(i+1),time:Date.now()-(325-i)*4000}))
+ try{
+  const prev=[...b.tasks]
+  b.tasks=prev.slice(0,2);await push()
+  await page.waitForFunction(()=>document.querySelectorAll('.react-flow__node').length===3)
+  b.tasks=prev;await push()
+  await page.locator('.step-body[title="Lighting and effects"]').waitFor()
+  await page.locator('.step-body[title="Lighting and effects"]').click({button:'right'})
+  await page.getByText('Add visualizer',{exact:true}).first().waitFor()
+  await page.keyboard.press('Escape')
+  console.log('Passed task removal and re-add with a working context menu')
+  await page.getByText('Chat',{exact:true}).first().click()
+  const check=async n=>await page.waitForFunction(n=>document.querySelectorAll('.cf-message').length===n,n)
+  await check(120)
+  await page.locator('.cf-earlier').click()
+  await check(220)
+  await page.getByRole('button',{name:'Search conversation',exact:true}).click()
+  const input=page.getByRole('searchbox',{name:'Search this conversation',exact:true})
+  await input.fill('Turn 325')
+  await check(1)
+  await input.fill('')
+  await check(120)
+  await page.getByText('Turn 325',{exact:true}).waitFor()
+  assert.deepEqual(errors,[])
+  console.log('Passed 325-message conversation with 120 rendered, 220 expanded, 1 search result and 120 after reset')
+ }finally{await context.close()}
+}
+
+async function chunkRecoverySmoke(browser){
+for(const remote of [false,true]){
+  const {page,context,errors}=await setup(browser,remote)
+  page.setDefaultTimeout(15500)
+  try {
+   await page.locator('.rail [data-section="settings"]').click()
+   await page.locator('#tab-help').waitFor()
+   let blocked=0,offline=true
+   await page.route(/\/assets\/Tutorial[^/]*\.js$/,route=>{blocked++;if(offline){return route.abort('failed')}return route.fallback()})
+   await page.locator('#tab-help').click()
+   const retry=page.getByRole('button',{name:/retry|try again/i}).first()
+   await retry.waitFor({timeout:5000})
+   await page.getByRole('button',{name:'Copy error'}).first().waitFor()
+   offline=false;await retry.click()
+   await page.locator('#tutorial-open').waitFor()
+   assert.ok(blocked>=2,'the failed request was retried after reconnecting')
+   assert.deepEqual(errors,[])
+   console.log(remote?'Remote':'This PC','recovered from interrupted Help download without reloading')
+  }finally{await context.close()}
+ }
+}
+
 const browser=await chromium.launch({channel:'msedge',headless:true,args:['--mute-audio']})
 try{
+  if(process.argv.includes("--scale")){
+   await scaleSmoke(browser)
+   await historyWindowSmoke(browser)
+   await chunkRecoverySmoke(browser)
+  }else{
   await verify(browser,false)
   await verify(browser,true)
+  }
 }finally{await browser.close()}

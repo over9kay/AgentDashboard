@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import path from 'node:path'
 import {randomUUID} from 'node:crypto'
-import {runAgent, type RuntimeEvent} from './runtime.ts'
+import {runAgent, type RuntimeEvent} from './engine/providers/runtime.ts'
 
 const parent = path.join(process.env.LOCALAPPDATA, 'Orbit')
 fs.mkdirSync(parent, {recursive:true})

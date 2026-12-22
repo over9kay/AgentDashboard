@@ -2,12 +2,12 @@ import http from 'node:http'
 import fs from 'node:fs'
 import path from 'node:path'
 import {WebSocketServer} from 'ws'
-import {openStore} from './store.ts'
-import {controller} from './control.ts'
-import {startRemote} from './remote-bridge.mjs'
-import {createTickets} from './desktop-proof.mjs'
+import {openStore} from './engine/workspace/store.ts'
+import {controller} from './engine/coordinator/control.ts'
+import {startRemote} from './integrations/remote/remote-bridge.mjs'
+import {createTickets} from './engine/system/desktop-proof.mjs'
 import {startLocalSync} from './sync.ts'
-import {nexusAdmin,nexusRpc} from './nexus-mcp.ts'
+import {nexusAdmin,nexusRpc} from './integrations/remote/nexus-mcp.ts'
 
 process.chdir(import.meta.dirname)
 const port=Number(process.env.ORBIT_PORT||4782)

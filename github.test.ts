@@ -1,6 +1,6 @@
 import {test} from 'node:test'
 import assert from 'node:assert/strict'
-import {githubStatus} from './github.ts'
+import {githubStatus} from './integrations/github/github.ts'
 
 const repo='https://github.com/orbit-fixture/demo'
 const origin=async()=>repo

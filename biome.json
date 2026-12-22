@@ -1,91 +1,93 @@
 {
-  "$schema": "https://biomejs.dev/schemas/2.0.0/schema.json",
-  "root": true,
-  "vcs": {
-    "enabled": true,
-    "clientKind": "git",
-    "useIgnoreFile": true,
-    "defaultBranch": "main"
-  },
-  "files": {
-    "ignoreUnknown": true,
-    "includes": [
-      "*.ts",
-      "*.tsx",
-      "*.mjs",
-      "*.js",
-      "backup/**/*.mjs",
-      "monitor/**/*.mjs",
-      "scripts/**/*.mjs",
-      "scripts/**/*.ts",
-      "src/**/*.ts",
-      "src/**/*.tsx",
-      "src/**/*.mjs",
-      "src/**/*.js",
-      "engine/**/*.ts",
-      "engine/**/*.tsx",
-      "engine/**/*.mjs",
-      "integrations/**/*.ts",
-      "integrations/**/*.tsx",
-      "integrations/**/*.mjs",
-      "tests/**/*.ts",
-      "tests/**/*.tsx",
-      "tests/**/*.mjs",
-      "!**/node_modules/**",
-      "!**/.git/**",
-      "!**/.state*/**",
-      "!**/.wrangler/**",
-      "!**/worktrees/**",
-      "!dist/**",
-      "!build/**",
-      "!**/generated/**"
-    ]
-  },
-  "assist": {
-    "enabled": false
-  },
+ "$schema": "https://biomejs.dev/schemas/2.6.11/schema.json",
+ "root": true,
+ "vcs": {
+  "enabled": true,
+  "clientKind": "git",
+  "useIgnoreFile": true,
+  "defaultBranch": "main"
+ },
+ "files": {
+  "ignoreUnknown": true,
+  "includes": [
+   "*.ts",
+   "*.tsx",
+   "*.mjs",
+   "*.js",
+   "backup/**/*.mjs",
+   "monitor/**/*.mjs",
+   "scripts/**/*.mjs",
+   "scripts/**/*.ts",
+   "src/**/*.ts",
+   "src/**/*.tsx",
+   "src/**/*.mjs",
+   "src/**/*.js",
+   "engine/**/*.ts",
+   "engine/**/*.tsx",
+   "engine/**/*.mjs",
+   "integrations/**/*.ts",
+   "integrations/**/*.tsx",
+   "integrations/**/*.mjs",
+   "tests/**/*.ts",
+   "tests/**/*.tsx",
+   "tests/**/*.mjs",
+   "!!**/node_modules",
+   "!!**/.git",
+   "!!**/.state*",
+   "!!**/.wrangler",
+   "!!**/worktrees",
+   "!!dist",
+   "!!build",
+   "!!**/generated",
+   "!!**/.env*"
+  ]
+ },
+ "assist": {
+  "enabled": false
+ },
+ "formatter": {
+  "enabled": true,
+  "indentStyle": "space",
+  "indentWidth": 1,
+  "lineWidth": 160,
+  "lineEnding": "lf"
+ },
+ "javascript": {
   "formatter": {
-    "enabled": true,
-    "indentStyle": "space",
-    "indentWidth": 1,
-    "lineWidth": 160
-  },
-  "javascript": {
-    "formatter": {
-      "quoteStyle": "single",
-      "jsxQuoteStyle": "double",
-      "semicolons": "asNeeded",
-      "trailingCommas": "none",
-      "arrowParentheses": "asNeeded",
-      "bracketSpacing": false,
-      "bracketSameLine": true
-    }
-  },
-  "linter": {
-    "enabled": true,
-    "rules": {
-      "recommended": false,
-      "correctness": {
-        "recommended": true,
-        "noUnusedVariables": "warn",
-        "noUnusedImports": "warn",
-        "useExhaustiveDependencies": "warn"
-      },
-      "suspicious": {
-        "recommended": true,
-        "noExplicitAny": "off",
-        "noImplicitAnyLet": "warn",
-        "noAssignInExpressions": "warn",
-        "noDoubleEquals": "warn",
-        "noArrayIndexKey": "warn",
-        "noControlCharactersInRegex": "warn"
-      },
-      "style": {
-        "recommended": false
-      },
-      "complexity": {
-        "recommended": false
-      }
-    }
+   "quoteStyle": "single",
+   "jsxQuoteStyle": "double",
+   "semicolons": "asNeeded",
+   "trailingCommas": "none",
+   "arrowParentheses": "asNeeded",
+   "bracketSpacing": false,
+   "bracketSameLine": true
   }
+ },
+ "linter": {
+  "enabled": true,
+  "rules": {
+   "preset": "none",
+   "correctness": {
+    "preset": "recommended",
+    "noUnusedVariables": "warn",
+    "noUnusedImports": "warn",
+    "useExhaustiveDependencies": "warn"
+   },
+   "suspicious": {
+    "preset": "recommended",
+    "noExplicitAny": "off",
+    "noImplicitAnyLet": "warn",
+    "noAssignInExpressions": "warn",
+    "noDoubleEquals": "warn",
+    "noArrayIndexKey": "warn",
+    "noControlCharactersInRegex": "warn"
+   },
+   "style": {
+    "preset": "none"
+   },
+   "complexity": {
+    "preset": "none"
+   }
+  }
+ }
 }

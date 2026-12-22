@@ -1,4 +1,6 @@
-# Nexus 3.7 foundations
+# Nexus 3.7 foundations, pre-migration snapshot
+
+> Historical review. For the shipped folder layout, runtime, commands and complete move list, use [LAYOUT.md](LAYOUT.md). Paths and proposed checks below refer only to the staged snapshot.
 
 This document describes how AgentDashboard builds, type checks and tests. It also proposes a folder layout for a later bulk move run by the operator. Items marked **to confirm by operator** are inferences that nobody has run or checked yet.
 

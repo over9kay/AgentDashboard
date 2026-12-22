@@ -5,9 +5,9 @@ import {readFileSync} from 'node:fs'
 import path from 'node:path'
 import {gunzipSync} from 'node:zlib'
 import {chromium} from 'playwright-core'
-import {makeTask} from './core.ts'
-import {restore,ownerPayload} from './store.ts'
-import {remoteRequest} from './remote-bridge.mjs'
+import {makeTask} from './engine/coordinator/core.ts'
+import {restore,ownerPayload} from './engine/workspace/store.ts'
+import {remoteRequest} from './integrations/remote/remote-bridge.mjs'
 import {assets,html} from './.state-cloud/orbit-bundle.js'
 
 const dist=path.resolve(import.meta.dirname,process.env.ORBIT_TEST_DIST||'dist')

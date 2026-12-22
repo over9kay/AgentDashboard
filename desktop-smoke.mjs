@@ -1,3 +1,4 @@
+import {copyEngine} from './tests/copy-engine.mjs'
 // Run after both builds, with the website checkout alongside AgentDashboard.
 // Exercise the real child frame, local server and Studio shell on disposable data.
 import assert from 'node:assert/strict'
@@ -15,7 +16,7 @@ const origin='https://stats.liquidbrain.games',port=String(18000+Math.floor(Math
 const root=fs.mkdtempSync(join(tmpdir(),'orbit-desktop-')),dir=join(root,'AgentDashboard'),repo=join(root,'Kugelbrause')
 fs.mkdirSync(dir)
 fs.mkdirSync(repo)
-for(const file of fs.readdirSync('.').filter(f=>/\.(mjs|ts|js)$/.test(f)&&!f.includes('test.'))) fs.copyFileSync(file,join(dir,file))
+copyEngine(dir)
 fs.cpSync(process.env.ORBIT_TEST_DIST||'dist',join(dir,'dist'),{recursive:true})
 fs.cpSync('node_modules/ws',join(dir,'node_modules/ws'),{recursive:true})
 const checkout=join(root,'LOCAL_PRIVATE_CHECKOUT'),name='Desktop sample'
@@ -26,7 +27,7 @@ for(const cwd of [repo,checkout]){
  git('-c','user.name=Test','-c','user.email=test@example.invalid','commit','--allow-empty','-m','Initial')
  if(cwd===checkout)git('remote','add','origin','https://github.com/orbit-smoke/orbit-project.git')
 }
-fs.appendFileSync(join(dir,'server.mjs'),"\nimport {remoteRequest} from './remote-bridge.mjs'\nprocess.on('message',async msg=>process.send(await remoteRequest(store,engine,msg)))\n")
+fs.appendFileSync(join(dir,'server.mjs'),"\nimport {remoteRequest} from './integrations/remote/remote-bridge.mjs'\nprocess.on('message',async msg=>process.send(await remoteRequest(store,engine,msg)))\n")
 const child=fork('server.mjs',[],{cwd:dir,silent:true,windowsHide:true,env:{...process.env,ORBIT_PORT:port}})
 let browser
 try{
@@ -184,11 +185,9 @@ try{
  await frame.locator('#tab-memory').click()
  assert.equal(await note.inputValue(),'LOCAL_PRIVATE')
  await frame.getByRole('button',{name:'This PC'}).click()
- let confirmed=false
- page.once('dialog',async d=>{confirmed=true;await d.accept()})
  await frame.getByRole('button',{name:'Switch to remote controls'}).click()
+ await frame.getByRole('button',{name:'Switch to remote',exact:true}).click()
  await frame.getByText(/PC offline/).first().waitFor()
- assert.ok(confirmed)
  // On a remote device the same menu must only accept GitHub imports.
  remoteBoard=dashboard
  await frame.getByRole('button',{name:'Remote',exact:true}).waitFor()

@@ -4,10 +4,10 @@ import {tmpdir} from 'node:os'
 import path from 'node:path'
 import test, {type TestContext} from 'node:test'
 import {setImmediate} from 'node:timers/promises'
-import {controller, RECOVERY_LIMIT} from './control.ts'
-import {blockedBy, createPlan, migrate, project, scopeOverlap} from './core.ts'
-import {teamFor} from './team-presets.ts'
-import type {RuntimeOptions, RuntimeResult} from './runtime.ts'
+import {controller, RECOVERY_LIMIT} from './engine/coordinator/control.ts'
+import {blockedBy, createPlan, migrate, project, scopeOverlap} from './engine/coordinator/core.ts'
+import {teamFor} from './engine/coordinator/team-presets.ts'
+import type {RuntimeOptions, RuntimeResult} from './engine/providers/runtime.ts'
 
 // Only reader and coordinator runs are launched in these tests. No project,
 // repository, persistent store or subprocess is needed.

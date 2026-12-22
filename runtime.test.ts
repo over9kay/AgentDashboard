@@ -3,8 +3,8 @@ import {EventEmitter} from 'node:events'
 import {PassThrough} from 'node:stream'
 import test from 'node:test'
 import {setImmediate} from 'node:timers/promises'
-import {runAgent, type RuntimeEvent, type RuntimeOptions} from './runtime.ts'
-import {classifyFailure} from './failure-class.ts'
+import {runAgent, type RuntimeEvent, type RuntimeOptions} from './engine/providers/runtime.ts'
+import {classifyFailure} from './engine/coordinator/failure-class.ts'
 
 // Simulate the two line protocols without launching processes or spending quota.
 function fixture(settings: Partial<RuntimeOptions> = {}, badInit = false, busy = false, reported: object = {}) {

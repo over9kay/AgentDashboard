@@ -1,3 +1,4 @@
+import {copyEngine} from './tests/copy-engine.mjs'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
@@ -5,7 +6,7 @@ import {spawn,execFileSync} from 'node:child_process'
 import {randomUUID} from 'node:crypto'
 import assert from 'node:assert/strict'
 import {setTimeout as wait} from 'node:timers/promises'
-import {prepare,integrate} from './git2.ts'
+import {prepare,integrate} from './engine/git/git2.ts'
 import {DatabaseSync} from 'node:sqlite'
 const direct={mode:'direct',check:'',log:()=>{}}
 const gitOnly=process.argv.includes('--git-only')
@@ -20,8 +21,7 @@ const names=['alpha','beta']
 const suffix=gitOnly?'verified':randomUUID().slice(0,8)
 for(const x of [...names,'conflict'])fs.writeFileSync(path.join(root,x+'.txt'),'initial-'+suffix+'\n')
 git('add','.');git('commit','-m','Fixture')
-for(const file of fs.readdirSync('.').filter(f=>/\.(mjs|ts|js)$/.test(f)&&!f.includes('test.')))
- fs.copyFileSync(file,path.join(app,file))
+copyEngine(app)
 fs.cpSync(process.env.ORBIT_TEST_DIST||'dist',path.join(app,'dist'),{recursive:true})
 const server=spawn(process.execPath,['server.mjs'],{cwd:app,env:{...process.env,ORBIT_PORT:'14782'},windowsHide:true,stdio:['ignore','pipe','inherit']})
 const origin='http://127.0.0.1:14782'

@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import {once} from 'node:events'
 import fs from 'node:fs'
 import path from 'node:path'
-import {launchCodex} from './codex.mjs'
+import {launchCodex} from './engine/providers/codex.mjs'
 
 // Use a disposable sibling outside the system temp directory, since some
 // workspace profiles explicitly allow writes under TEMP.

@@ -1,3 +1,4 @@
+import {copyEngine} from './tests/copy-engine.mjs'
 // Real loopback UI, simulated cloud CLI, dedicated Windows key, disposable Nexus DB.
 // No owner files, cloud sessions, system notifications, or live database restores.
 import {strict as assert} from 'node:assert'
@@ -45,14 +46,15 @@ try{
  assert.ok(old.stale&&old.warning)
  fs.writeFileSync(state('automatic-failure.json'),'{}')
  assert.ok(backupStatus(home).failedAt)
- for(const name of fs.readdirSync('.').filter(n=>/\.(ts|mjs|js)$/.test(n)&&!n.includes('test.')))fs.copyFileSync(name,path.join(app,name))
+ copyEngine(app)
  for(const [src,dest] of [['backup','backup'],[process.env.ORBIT_TEST_DIST||'dist','dist'],['node_modules/ws','node_modules/ws']])fs.cpSync(src,path.join(app,dest),{recursive:true})
  fs.writeFileSync(path.join(app,'.state.json'),JSON.stringify({boards:[{name:'Test',root:app,ownerProject:{name:'Test',root:app},chat:[{who:'You',text:'Original saved conversation'}]}]}))
  const server=path.join(app,'server.mjs')
- const code=fs.readFileSync(server,'utf8').replace(/^const installed=.*$/m,'const installed=true')
-  .replace('if(installed)remote=startRemote(store,engine)','// fixture has no relay')
- assert.ok(!code.includes('remote=startRemote('))
- fs.writeFileSync(server,code+'\nimport {remoteRequest} from "./remote-bridge.mjs"\n'+
+ const code=fs.readFileSync(server,'utf8').replace(/^const installed\s*=.*$/m,'const installed=true')
+  .replace(/if\s*\(installed\)\s*remote\s*=\s*startRemote\(store,\s*engine\)/,'// fixture has no relay')
+ assert.match(code,/^const installed=true$/m)
+ assert.doesNotMatch(code,/\bstartRemote\s*\(/)
+ fs.writeFileSync(server,code+'\nimport {remoteRequest} from "./integrations/remote/remote-bridge.mjs"\n'+
  'process.on("message",async m=>{if(m.busy!==undefined){store.db.boards[0].auto=m.busy?["paused"]:[];store.db.boards[0].paused=m.busy;store.flush();return process.send(true)}process.send(await remoteRequest(store,engine,m))})')
  const keyId=execFileSync('powershell.exe',['-NoProfile','-NonInteractive','-Command',
   "$ErrorActionPreference='Stop';Add-Type -AssemblyName System.Security;$k=New-Object byte[] 32;[Security.Cryptography.RandomNumberGenerator]::Create().GetBytes($k);[IO.File]::WriteAllBytes((Join-Path $PWD 'backup.dpapi'),[Security.Cryptography.ProtectedData]::Protect($k,$null,'CurrentUser'));[BitConverter]::ToString([Security.Cryptography.SHA256]::Create().ComputeHash($k)).Replace('-','').ToLowerInvariant()"

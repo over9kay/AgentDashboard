@@ -1,0 +1,437 @@
+import {execFile} from 'node:child_process'
+import {launchCodex} from '../providers/codex.mjs'
+import {randomUUID} from 'node:crypto'
+import {existsSync, realpathSync} from 'node:fs'
+import {homedir} from 'node:os'
+import path from 'node:path'
+import {promisify} from 'node:util'
+
+export type IntegrationOptions = {
+  mode: 'direct' | 'verified' | 'manual'
+  check: string
+  approve?: boolean
+  review?: (cwd: string) => Promise<void>
+  executeCheck?: typeof runCheck
+  validateOutput?: (output:string) => void
+  onCandidate?: (cwd: string) => void | Promise<void>
+  beforeAdvance?: () => Promise<void>
+  log: (text: string) => void
+  signal?: AbortSignal
+}
+
+const run = promisify(execFile)
+const windows = process.platform === 'win32'
+const gitExe = windows ? 'git.exe' : 'git'
+const diffLimit = 1024 * 1024
+const shortened = '\n[Diff truncated. Inspect the remaining files in Git.]\n'
+const env = {...process.env, GIT_TERMINAL_PROMPT: '0', GIT_MERGE_AUTOEDIT: 'no'}
+// A server started from a Git hook must never inherit the hook's repository/index.
+for (const key of ['GIT_DIR','GIT_COMMON_DIR','GIT_WORK_TREE','GIT_INDEX_FILE','GIT_OBJECT_DIRECTORY','GIT_PREFIX']) {
+  delete (env as NodeJS.ProcessEnv)[key]
+}
+
+async function git(cwd: string, ...args: string[]): Promise<string> {
+  const patch = args[0] === 'diff' && args.includes('--patch')
+  try {
+    const {stdout} = await run(gitExe, ['-c', 'color.ui=false', ...args], {
+      cwd, env, windowsHide: true, encoding: 'utf8', timeout: 120000,
+      maxBuffer: patch ? diffLimit : 8 * 1024 * 1024
+    })
+    return patch ? stdout : stdout.trimEnd()
+  } catch (e: any) {
+    if (patch && e.code === 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER') return e.stdout + shortened
+    if (args.includes('--no-index') && e.code === 1) return e.stdout
+    // merge-tree emits a machine-readable list of conflicted paths on stdout.
+    if (args[0] === 'merge-tree' && e.code === 1) {
+      const conflicts = (e.stdout || '').split(/\r?\n/).slice(1).filter(Boolean)
+      const paths = conflicts.length ? ' in '+conflicts.join(', ') : ''
+      throw Object.assign(Error('CONFLICT'+paths+'. The builder worktree was retained.'),{conflicts})
+    }
+    const detail = [e.stderr, e.stdout].filter(Boolean).join('\n').trim().slice(-3000)
+    throw Error(detail || (e.killed ? 'Git timed out' : e.message))
+  }
+}
+
+function oid(value: string) {
+  if (!/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(value)) throw Error('Invalid Git commit')
+  return value
+}
+function worktree(id: string) {
+  if (!/^[\da-f-]{36}$/i.test(id)) throw Error('Invalid run ID')
+  const local = process.env.LOCALAPPDATA || path.join(homedir(),'.local','share')
+  return path.join(process.env.ORBIT_WORKTREES || path.join(local,'Orbit','worktrees'),id)
+}
+function sameDir(a: string, b: string) {
+  return path.relative(realpathSync.native(a), realpathSync.native(b)) === ''
+}
+
+async function inspect(dir: string) {
+  const [info, ref] = await Promise.all([
+    git(dir,'rev-parse','--path-format=absolute','--show-toplevel','--git-common-dir','--git-dir','--verify','HEAD'),
+    git(dir,'rev-parse','--abbrev-ref','HEAD')
+  ])
+  const [top, common, metadata, head] = info.split(/\r?\n/)
+  if (!top || !sameDir(dir,top)) throw Error('Project must be a Git root with a commit')
+  for (const marker of ['MERGE_HEAD','CHERRY_PICK_HEAD','REVERT_HEAD','rebase-merge','rebase-apply','BISECT_LOG','sequencer']) {
+    if (existsSync(path.join(metadata,marker))) throw Error('Finish the current Git operation first in ' + dir)
+  }
+  return {branch:ref, common, head:oid(head)}
+}
+
+async function dirty(dir: string) {
+  return git(dir,'status','--porcelain','--untracked-files=normal','--ignore-submodules=none')
+}
+async function target(root: string) {
+  const [info, changes] = await Promise.all([inspect(root),dirty(root)])
+  if (info.branch === 'HEAD') throw Error('Check out a target branch first')
+  if (changes) throw Error('Commit or stash project changes first')
+  return info
+}
+async function builder(root: string, r: any) {
+  if (r.branch !== 'orbit/'+r.id || !sameDir(r.dir,worktree(r.id)) || sameDir(root,r.dir)) {
+    throw Error('Unexpected builder worktree')
+  }
+  const [info, common] = await Promise.all([inspect(r.dir),git(root,'rev-parse','--path-format=absolute','--git-common-dir')])
+  if (!sameDir(info.common,common) || info.branch !== r.branch || info.head !== (r.commit || r.base)) {
+    throw Error('Unexpected builder branch or history. Inspect the worktree manually.')
+  }
+}
+
+export async function prepare(root: string, r: any): Promise<string> {
+  const info = await target(root)
+  r.target = info.branch
+  r.base = info.head
+  r.branch = 'orbit/' + r.id
+  r.dir = worktree(r.id)
+  await git(root,'worktree','add','-b',r.branch,r.dir,r.base)
+  return r.dir
+}
+
+function warning(r: any, message: string) {
+  r.warning = [r.warning,message].filter(Boolean).join('\n').slice(-4000)
+}
+
+async function cleanup(root: string, r: any) {
+  try {
+    await builder(root,r)
+    await git(root,'worktree','remove',r.dir)
+    r.cleaned = true
+    await git(root,'branch','-d',r.branch)
+  } catch (e: any) {
+    warning(r,'Inspect '+r.branch+' before removing it. '+e.message)
+  }
+}
+
+async function snapshot(root: string, r: any) {
+  await builder(root,r)
+  if (await git(r.dir,'ls-files','--unmerged')) throw Error('Resolve conflicts in the builder worktree first')
+  await git(r.dir,'add','-A','--','.')
+  const base = oid(r.base)
+  if (r.allowedScope) {
+    const allowed = r.allowedScope.split(/[,;\n]/).map((s:string)=>s.trim().replaceAll('\\','/').replace(/^\.\//,'').replace(/\/+$/,'')).filter(Boolean)
+    const files = (await git(r.dir,'diff','--cached','--no-renames','--name-only','-z',base,'--')).split('\0').filter(Boolean)
+    const outside = files.filter(file=>!allowed.some((p:string)=>file===p || file.startsWith(p+'/')))
+    if (outside.length) throw Error('Outside the allowed profile scope: '+outside.slice(0,20).join(', '))
+  }
+  await git(r.dir,'diff','--cached','--check',base,'--')
+  if (await git(r.dir,'diff','--cached','--name-only','HEAD','--')) {
+    const parent = r.commit || base
+    await git(r.dir,'commit','-m',(r.reverts ? 'Revert '+r.reverts : 'Nexus builder '+r.id))
+    const [commit,previous] = (await git(r.dir,'rev-list','--parents','-1','HEAD')).split(' ')
+    if (previous !== parent) throw Error('Builder history changed during commit')
+    r.commit = oid(commit)
+    delete r.candidate
+    delete r.candidateBase
+    delete r.pending
+  }
+  if (await dirty(r.dir)) throw Error('Builder changed during commit. Inspect its worktree and retry.')
+  r.files = r.commit ? await git(root,'diff','--name-only',base,oid(r.commit),'--') : ''
+}
+
+async function candidate(root: string, r: any, head: string) {
+  try { await git(root,'merge-base','--is-ancestor',r.base,head) }
+  catch { throw Error('The target no longer descends from the builder base') }
+  let tree: string
+  try {
+    tree = oid(await git(root,'merge-tree','--write-tree','--name-only','--no-messages',head,r.commit))
+  } catch (e: any) {
+    r.conflicts = e.conflicts
+    delete r.candidate
+    delete r.candidateBase
+    delete r.pending
+    throw e
+  }
+  if (tree === await git(root,'rev-parse',head+'^{tree}')) return null
+  await git(root,'diff','--check',head,tree,'--')
+  if (r.candidate && r.candidateBase === head) {
+    // Reuse only the exact pending tree with the same parents, including after a restart.
+    const expected = tree+' '+head+' '+r.commit
+    const saved = await git(root,'show','-s','--format=%T %P',oid(r.candidate)).catch(()=>'')
+    if (saved === expected) return false
+  }
+  r.candidate = oid(await git(root,'commit-tree',tree,'-p',head,'-p',r.commit,'-m','Merge '+r.branch))
+  r.candidateBase = head
+  return true
+}
+
+// Use only operator-approved commands or fixed verification presets. Never
+// interpolate repository content, task text, model output or file names.
+export async function runCheck(cwd: string, command: string, signal?: AbortSignal): Promise<string> {
+  signal?.throwIfAborted()
+  if (!command.trim()) throw Error('A command is required')
+  if (!windows) throw Error('Configured checks require the Windows Codex sandbox')
+  return new Promise<string>((resolve,reject) => {
+      // Match the worker's write boundaries. Granting access to a shared TEMP
+      // can make Windows walk unrelated files for every new checkout.
+      const child = launchCodex(cwd,['sandbox','-c','sandbox_mode="workspace-write"',
+        '-c','sandbox_workspace_write.exclude_tmpdir_env_var=true',
+        '-c','sandbox_workspace_write.exclude_slash_tmp=true',
+        '--','cmd.exe','/d','/s','/c',command])
+      child.stdin.end()
+      let stopped = ''
+      let output = ''
+      const collect = (data: Buffer) => { output = (output + data.toString()).slice(-16000) }
+      child.stdout.on('data',collect)
+      child.stderr.on('data',collect)
+      const stop = () => {
+        if (stopped) return
+        stopped = signal?.aborted ? 'Check cancelled' : 'Check timed out after 10 minutes'
+        if (!child.pid || child.exitCode !== null) return
+        execFile('taskkill.exe',['/pid',String(child.pid),'/t','/f'],{windowsHide:true},err=>{
+          if (err) child.kill()
+        })
+      }
+      const timer = setTimeout(stop,600000)
+      signal?.addEventListener('abort',stop,{once:true})
+      child.once('error',reject)
+      child.once('close',(code,reason)=>{
+        clearTimeout(timer)
+        signal?.removeEventListener('abort',stop)
+        const failure = stopped || (code !== 0 && 'Configured check failed ('+(code ?? reason)+')')
+        if (failure) reject(Object.assign(Error(failure+'\n'+output.slice(-2000)),{output}))
+        else resolve(output)
+      })
+  })
+}
+
+async function checkCandidate(cwd: string, r: any, opts: IntegrationOptions) {
+  r.checkStatus = 'running'
+  opts.log('Running configured check on '+r.candidate.slice(0,10))
+  try {
+    r.checkOutput = await (opts.executeCheck??runCheck)(cwd,opts.check,opts.signal)
+    opts.validateOutput?.(r.checkOutput)
+    r.checkStatus = 'passed'
+    opts.log('Configured check passed')
+  } catch (e: any) {
+    r.checkOutput = e.output || e.message
+    r.checkStatus = 'failed'
+    throw e
+  }
+}
+
+// Exercise a saved check against a detached copy. The user's checkout is
+// never the command's working directory, even on failure or cancellation.
+export async function testSnapshot(root:string,signal:AbortSignal,runTest:(cwd:string)=>Promise<void>){
+  const before=await target(root)
+  signal.throwIfAborted()
+  const cwd=worktree(randomUUID())
+  await git(root,'worktree','add','--detach',cwd,before.head)
+  const release=async()=>{
+    try{
+      const current=await inspect(cwd)
+      if(current.branch==='HEAD'&&current.head===before.head)await git(root,'worktree','remove',cwd)
+      else throw Error('Changed test worktree')
+    }catch{throw Error('Inspect retained verification worktree on the PC at '+cwd)}
+  }
+  try {
+    signal.throwIfAborted()
+    await runTest(cwd)
+    const result=await inspect(cwd)
+    if(result.branch!=='HEAD'||result.head!==before.head||await dirty(cwd))throw Error('Test changed checkout')
+    const after=await target(root)
+    if(after.head!==before.head||after.branch!==before.branch)throw Error('Project changed')
+  }catch(error){
+    // The test failure stays the reported error. A cleanup failure is attached to it.
+    await release().catch(failure=>{attachCleanupFailure(error,failure)})
+    throw error
+  }
+  await release()
+  return before.head
+}
+
+// Records a cleanup failure on the original error without replacing it.
+function attachCleanupFailure(error: unknown, failure: unknown) {
+  if (!(error instanceof Error) || !Object.isExtensible(error)) return
+  if (Object.getOwnPropertyDescriptor(error,'cause')?.configurable === false) return
+  const cause = error.cause === undefined ? failure : new AggregateError([error.cause, failure], 'Cleanup also failed')
+  Object.defineProperty(error,'cause',{value:cause,configurable:true,writable:true,enumerable:false})
+}
+
+async function validateCandidate(root: string, r: any, opts: IntegrationOptions) {
+  const cwd = worktree(randomUUID())
+  const expected = r.candidate
+  await git(root,'worktree','add','--detach',cwd,expected)
+  const verify = async () => {
+    opts.signal?.throwIfAborted()
+    const info = await inspect(cwd)
+    if (info.branch !== 'HEAD' || info.head !== expected || await dirty(cwd)) {
+      throw Error('The candidate worktree changed during verification. Inspect '+cwd)
+    }
+  }
+  // Cleanup failures are recorded as a run warning and never replace the result.
+  const release = async () => {
+    try {
+      // Never force-remove a test or review worktree with unexpected edits.
+      const info = await inspect(cwd)
+      if (info.branch !== 'HEAD' || info.head !== expected) throw Error('Candidate HEAD changed')
+      await git(root,'worktree','remove',cwd)
+    } catch (e: any) {
+      warning(r,'Candidate retained at '+cwd+'. '+e.message)
+    }
+  }
+  try {
+    await opts.onCandidate?.(cwd)
+    await verify()
+    await checkCandidate(cwd,r,opts)
+    await verify()
+    if (opts.mode === 'verified') {
+      r.reviewStatus = 'running'
+      opts.log('Requesting independent review of '+expected.slice(0,10))
+      try {
+        await opts.review!(cwd)
+        await verify()
+        r.reviewStatus = 'passed'
+      } catch (e) {
+        r.reviewStatus = 'failed'
+        throw e
+      }
+    }
+  } catch (e) {
+    await release()
+    throw e
+  }
+  await release()
+}
+
+export async function integrate(root: string, r: any, opts: IntegrationOptions): Promise<'merged'|'pending'|'unchanged'> {
+  if (r.merge) return 'merged'
+  if (r.cleaned) return 'unchanged'
+  if (!['direct','verified','manual'].includes(opts.mode)) throw Error('Unknown integration mode')
+  opts.signal?.throwIfAborted()
+  delete r.checkStatus
+  delete r.checkOutput
+  delete r.reviewStatus
+  delete r.conflicts
+  await snapshot(root,r)
+  if (!r.files) {
+    await cleanup(root,r)
+    return 'unchanged'
+  }
+  const {branch,head} = await target(root)
+  if (branch !== r.target) throw Error('Target branch changed. Return to '+r.target+' before retrying.')
+  const changed = await candidate(root,r,head)
+  // Another builder may already have landed the same patch. There is no
+  // target change to approve or roll back, and no reason for an empty merge.
+  if (changed === null) {
+    delete r.pending
+    delete r.candidate
+    delete r.candidateBase
+    await cleanup(root,r)
+    return 'unchanged'
+  }
+  if (opts.mode === 'manual' && (!opts.approve || changed || r.pending !== r.candidate)) {
+    r.pending = r.candidate
+    opts.log(opts.approve ? 'Changes since review. Inspect and approve the new diff.' : 'Awaiting approval')
+    return 'pending'
+  }
+  if (opts.mode === 'verified' && (!opts.check.trim() || !opts.review)) {
+    throw Error('Verified mode requires a configured check and an independent reviewer')
+  }
+  const expected = r.candidate
+  opts.signal?.throwIfAborted()
+  if (opts.mode !== 'direct' && opts.check.trim()) await validateCandidate(root,r,opts)
+  await builder(root,r)
+  if (await dirty(r.dir)) throw Error('Builder changed during verification. Review the new changes.')
+  await opts.beforeAdvance?.()
+  const current = await target(root)
+  if (current.branch !== branch || current.head !== head || expected !== r.candidate) {
+    throw Error('Target moved during verification. Retry with a fresh candidate.')
+  }
+  opts.signal?.throwIfAborted()
+  // Advance only to the exact commit reviewed and tested. Protect ignored user files too.
+  await git(root,'merge','--ff-only','--no-overwrite-ignore',expected)
+  r.merge = expected
+  delete r.pending
+  await cleanup(root,r)
+  return 'merged'
+}
+
+const patchArgs = ['diff','--patch','--no-color','--no-ext-diff','--no-textconv']
+// A file-only reviewer must receive the full candidate patch before approving.
+export async function reviewPatch(cwd:string){
+ const patch=await git(cwd,...patchArgs,'HEAD^1','HEAD','--')
+ if(!patch.trim()||patch.includes(shortened)||Buffer.byteLength(patch)>180000||
+    /^(?:Binary files .* differ|GIT binary patch|Submodule |[+-]Subproject commit )/m.test(patch)){
+  throw Error('Claude review requires a complete text patch up to 180 KB. Use a Codex reviewer for this change.')
+ }
+ return patch
+}
+export async function diff(root: string, r: any): Promise<string> {
+  if (r.merge) return git(root,...patchArgs,oid(r.merge)+'^1',r.merge,'--')
+  if (r.cleaned) return ''
+  const base = oid(r.base)
+  if (!r.live && r.pending && r.pending === r.candidate) {
+    return git(root,...patchArgs,oid(r.candidateBase),oid(r.candidate),'--')
+  }
+  if (r.dir && existsSync(r.dir)) {
+    await builder(root,r)
+    if (!r.candidate || await dirty(r.dir)) {
+      let patch = await git(r.dir,...patchArgs,base,'--')
+      if (patch.length >= diffLimit) return patch
+      // Show new files without staging anything in the live builder's index.
+      const files = (await git(r.dir,'ls-files','--others','--exclude-standard','-z')).split('\0').filter(Boolean)
+      for (let i=0; i<files.length; i++) {
+        if (i >= 100 || patch.length >= diffLimit) return patch.slice(0,diffLimit)+shortened
+        patch += await git(r.dir,...patchArgs,'--no-index','--','/dev/null',files[i])
+      }
+      return patch.length > diffLimit ? patch.slice(0,diffLimit)+shortened : patch
+    }
+  }
+  if (r.candidate) return git(root,...patchArgs,oid(r.candidateBase),oid(r.candidate),'--')
+  if (r.commit) return git(root,...patchArgs,base,oid(r.commit),'--')
+  return ''
+}
+
+export async function rollback(root: string, original: any, r: any): Promise<void> {
+  const merge = oid(original.merge)
+  const info = await target(root)
+  if (info.branch !== original.target) throw Error('Return to '+original.target+' to revert this merge')
+  const history = (await git(root,'rev-list','--parents','-1',merge)).split(' ')
+  if (history.length !== 3 || history[2] !== original.commit) throw Error('This is not the expected Nexus merge')
+  await git(root,'merge-base','--is-ancestor',merge,info.head)
+  r.reverts = merge
+  const cwd = await prepare(root,r)
+  if (r.base !== info.head || r.target !== info.branch) throw Error('Target moved before rollback')
+  // Revert against the current branch tip, retaining later commits and preserving
+  // any conflicts in the new worktree. The same approval gate applies to reverts.
+  try {
+    await git(cwd,'revert','--no-commit','--mainline','1',merge)
+  } catch (e) {
+    const files = await git(cwd,'diff','--name-only','--diff-filter=U','--')
+    r.conflicts = files.split(/\r?\n/).filter(Boolean)
+    throw e
+  } finally {
+    // Even a clean --no-commit revert can leave REVERT_HEAD. Quit retains the
+    // staged patch (and any unresolved index entries) for review and recovery.
+    const marker = await git(cwd,'rev-parse','--git-path','REVERT_HEAD')
+    if (existsSync(path.resolve(cwd,marker))) await git(cwd,'revert','--quit')
+  }
+}
+
+export async function github(root: string): Promise<string> {
+  const url = await git(root,'remote','get-url','origin').catch(()=>'')
+  // Only surface a canonical public hostname and owner/repo, never raw credentials.
+  const match = /^(?:https:\/\/github\.com\/|git@github\.com:|ssh:\/\/git@github\.com\/)([a-z\d-]+)\/([a-z\d._-]+?)(?:\.git)?\/?$/i.exec(url)
+  if (!match || /^\.+$/.test(match[2])) return ''
+  return 'https://github.com/'+match[1]+'/'+match[2]
+}

@@ -1,6 +1,6 @@
 # Nexus 3.7 Professional Edition
 
-Returning to this project after a break or starting a new chat? Read the [project handoff](HANDOFF.md) for the current state, recovery steps and code map. Build, test, CI and supported-runtime details are in [docs/FOUNDATIONS.md](docs/FOUNDATIONS.md).
+Returning to this project after a break or starting a new chat? Read the [project handoff](HANDOFF.md) for the current state, recovery steps and code map. Build, test, CI and supported-runtime details are in [docs/LAYOUT.md](docs/LAYOUT.md).
 
 ## What's new in 3.7
 
@@ -19,7 +19,7 @@ Use [Studio → Nexus](https://stats.liquidbrain.games/nexus) as your everyday d
 - **Remote** keeps the existing limited controls. On the paired PC, select **Remote → Connect this PC** and allow the browser's local connection prompt if needed. The connection choice is remembered in this browser.
 - **PC offline** keeps cloud monitoring available. Use **Start Nexus on this PC** to start the installed engine. You can also double-click **Start Dashboard.cmd** in this folder. Pass `--no-browser` to start silently or `--local` for the [offline interface](http://127.0.0.1:4782/).
 
-On a fresh checkout use Windows x64, Node 26 installed in Program Files, Git with a configured commit identity, a signed-in Codex installation and Microsoft Edge for tests. Run `npm ci`, `npm run build` and `npm start`. The app uses the Codex account on this computer. Real agent runs consume account quota.
+On a fresh checkout use Windows x64, Node 26.13.1 or later in the 26.x series installed in Program Files, Git with a configured commit identity, a signed-in Codex installation and Microsoft Edge for tests. Run `npm ci`, `npm run build` and `npm start`. The app uses the Codex account on this computer. Real agent runs consume account quota.
 
 On the paired PC run `.\desktop-setup.ps1` from the trusted, fixed installation directory to register the current user's sign-in action and the `orbit-desktop` launch link. Both use a fixed hidden launcher that ignores all URL arguments. Run `.\desktop-setup.ps1 -Uninstall` before moving the folder or to remove both registrations. Sign out to stop the background processes. Do not edit startup files from an untrusted branch.
 
@@ -194,7 +194,7 @@ Windows queues built-in npm installs across project worktrees. Builders can work
 
 ## Remote and local compatibility
 
-The engine reports a small capability descriptor: a contract version, the model and effort IDs it offers and its feature names. It never includes paths, project names, account data or secrets. This PC and Remote evaluate it with the same rules in `contract.ts`.
+The engine reports a small capability descriptor: a contract version, the model and effort IDs it offers and its feature names. It never includes paths, project names, account data or secrets. This PC and Remote evaluate it with the same rules in `src/shared/contract.ts`.
 
 - **Settings → General → Version and compatibility** shows the dashboard (browser bundle) contract, the engine contract, the status and any missing features or unrecognized models and efforts.
 - **Dashboard and engine are compatible** means both use the same contract. **Some features are not available** names what is missing when the engine is one contract version behind or lacks a feature. **Engine version not reported** means an older engine, and everything works as before.
@@ -259,12 +259,12 @@ The relay never delivers executable code from this PC. Use the site’s `tools/c
 
 ## Verification
 
-[docs/FOUNDATIONS.md](docs/FOUNDATIONS.md) is the reference for supported runtimes, scripts, test discovery, the strict type-check subset, lint and CI. In short:
+[docs/LAYOUT.md](docs/LAYOUT.md) is the reference for supported runtimes, scripts, test discovery, the strict type-check subset, lint and CI.
 
 - **Supported runtime** — Windows x64 with Node matching `engines.node` in `package.json` (`^26.13.1`), npm with the committed `package-lock.json`, and Git for Windows. Other platforms are not supported targets.
 - **Unit tests** — `npm test` runs `scripts/checks.mjs`, which discovers `*.test.ts` and `*.test.mjs` files at the root and in the project folders. `npm run test:list` lists them without running them. Some suites run only on Windows.
-- **CI** — `.github/workflows/ci.yml` runs on Windows for pushes and pull requests with read-only permissions and no secrets: `npm ci`, `npm run check`, the strict subset in `tsconfig.strict.json`, `npm test` and `npm run build`. It runs no live, integration or browser smoke tests. Its first hosted runs still need to be confirmed by the operator.
-- **Lint and format** — `package.json` defines `lint`, `format` and `format:check` for Biome with the settings in `biome.json`, but Biome is not yet in the dependencies, so those scripts need it installed first. They are not part of CI.
+- **CI** runs on Windows on pull requests and pushes outside deployment branches. It runs the locked installation, both type checks, lint, formatting checks, unit tests and both builds with read-only repository access. Use [the development guide](docs/LAYOUT.md) to run browser or integration tests separately.
+- **Lint and formatting** use the pinned version of Biome. Run `npm run lint` and `npm run format:check` to check the tree. Use `npm run format` to apply the formatting rules. `npm run verify` covers the local CI checks through the local bundle.
 
 Run the build first. Tests use disposable repositories and do not require your project files.
 

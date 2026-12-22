@@ -1,3 +1,4 @@
+import {copyEngine} from './tests/copy-engine.mjs'
 // After npm run build, run with node ui-smoke.mjs. No Codex installation or
 // credentials are copied. The fixture and its SQLite database stay in TEMP.
 import assert from 'node:assert/strict'
@@ -10,7 +11,7 @@ import {DatabaseSync} from 'node:sqlite'
 import {PassThrough} from 'node:stream'
 import {pathToFileURL} from 'node:url'
 import {chromium} from 'playwright-core'
-import {remoteRequest} from './remote-bridge.mjs'
+import {remoteRequest} from './integrations/remote/remote-bridge.mjs'
 const liveGitHub=process.argv.includes('--github')
 
 const origin = 'http://127.0.0.1:15782'
@@ -26,14 +27,7 @@ const engineMain = path.join(tmp, 'Engine main')
 const engineOther = path.join(tmp, 'Engine other')
 console.log('Fixture:', tmp)
 for (const dir of [app, repo, extra, linked, engineMain, engineOther]) fs.mkdirSync(dir)
-for (const file of ['server.mjs','desktop-proof.mjs','performance.ts','remote-bridge.mjs','sync.ts','git2.ts','github.ts','core.ts','store.ts','control.ts','runtime.ts','codex.mjs','claude.ts','projects.ts','import-github.ts','verification.ts','verification-detect.ts','dependencies.ts','dependencies-npm.ts','dependencies-python.ts','graph.ts','orbit-actions.js','archive.ts','project-files.ts','file-stats.ts','roadmap.ts','team-presets.ts']) {
-  fs.copyFileSync(path.join(import.meta.dirname, file), path.join(app, file))
-}
-for(const file of ['nexus-mcp.ts','local-project.ts','publishing.ts','cloud.ts','cloud-client.ts','cloud-types.ts','cloud-detect.ts','cf-setup.ts','cf-ops.ts','cf-cli-setup.ts','cf-cli-ops.ts','guidance.ts','chat-request.ts'])
-  fs.copyFileSync(path.join(import.meta.dirname,file),path.join(app,file))
-// Newer engine modules join the fixture when the combined checkout includes them.
-for(const file of ['failure-class.ts','contract.ts'])
-  if(fs.existsSync(path.join(import.meta.dirname,file)))fs.copyFileSync(path.join(import.meta.dirname,file),path.join(app,file))
+copyEngine(app)
 const uiDist=path.resolve(import.meta.dirname,process.env.ORBIT_TEST_DIST||'dist')
 fs.cpSync(uiDist,path.join(app,'dist'),{recursive:true})
 fs.cpSync(path.join(import.meta.dirname,'node_modules/ws'),path.join(app,'node_modules/ws'),{recursive:true})
@@ -1182,7 +1176,7 @@ async function teamPersistenceChecks(){
 // temporary copy, so a missing source in the copy list fails here too.
 async function engineChecks(){
   const load=file=>import(pathToFileURL(path.join(app,file)).href)
-  const [{controller},core,{teamFor},{claudeModels,runClaude}]=await Promise.all(['control.ts','core.ts','team-presets.ts','claude.ts'].map(load))
+  const [{controller},core,{teamFor},{claudeModels,runClaude}]=await Promise.all(['engine/coordinator/control.ts','engine/coordinator/core.ts','engine/coordinator/team-presets.ts','engine/providers/claude.ts'].map(load))
   const {migrate,migrateTeams}=core
   assert.deepEqual(claudeModels().find(m=>m.name==='claude-fable')?.levels,fableLevels)
 

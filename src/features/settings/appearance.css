@@ -1,0 +1,96 @@
+/* Only UI controls and reading surfaces scale. Canvas transforms, hit targets
+   and measured node geometry remain in the graph's coordinate system. */
+:root[data-orbit-theme=orbit],.appearance-sample[data-orbit-theme=orbit]{--bg:#0a0e12;--panel:#10151b;--surface:#181f27;--line:#26313a}
+:root[data-orbit-theme=dusk],.appearance-sample[data-orbit-theme=dusk]{--bg:#110f20;--panel:#1b192f;--surface:#282441;--line:#423d60;--dim:#b3b0ce;--text:#f0edff}
+:root[data-orbit-theme=contrast],.appearance-sample[data-orbit-theme=contrast]{--bg:#000;--panel:#070809;--surface:#18191b;--line:#646a73;--dim:#d7dce1;--text:#fff}
+:root[data-orbit-theme]:not([data-orbit-theme=orbit]) :is(.topbar,.rail,.section-tabs,.activity-drawer,.orbit-map-menu,.map-tools,.composer,.views .lane,#orbit-tutorial nav){background-color:var(--panel)}
+:root[data-orbit-theme]:not([data-orbit-theme=orbit]) :is(.defaults,.welcome button,.assignment,.activity-drawer .ad-drag,.views .panel .tools){background-color:var(--surface)}
+:root[data-orbit-theme]:not([data-orbit-theme=orbit]) :is(.flow-area .react-flow,.road-scroll){background-color:var(--bg)}
+:root[data-orbit-theme=contrast] :is(button,input,select,textarea):not(.primary,.icon,.ghost,.hub,.step-body){border-color:var(--line)}
+:root[data-orbit-theme=contrast] p:not([class]){color:var(--text)}
+:root[data-orbit-accent]:not([data-orbit-accent=Mint]) .primary:not(:disabled):hover{background:color-mix(in srgb,var(--mint) 76%,white)}
+:root[data-orbit-accent]:not([data-orbit-accent=Mint]) :is(.rail button[aria-current],.run-parallel,.welcome-icon,.map-tools .map-add,.role-line[aria-pressed=true]){
+  background:color-mix(in srgb,var(--mint) 12%,var(--panel));border-color:color-mix(in srgb,var(--mint) 35%,var(--panel))
+}
+:root[data-orbit-motion=reduced] :is(.spinning,.react-flow__edge-path){animation:none!important}
+:root[data-orbit-motion=reduced] .traveler{display:none}
+:root[data-orbit-motion=reduced] .workspace{scroll-behavior:auto}
+:root[data-orbit-motion=reduced] :is(button,select,.orb){transition:none}
+:root[data-orbit-grid=sparse] .road-scroll{background-size:30px 30px}
+:root[data-orbit-grid=dense] .road-scroll{background-size:11px 11px}
+
+:root[data-orbit-scale=compact]{--control-spacing:6px;--panel-padding:14px;--stack-gap:9px}
+:root[data-orbit-scale=roomy]{--control-spacing:11px;--panel-padding:26px;--stack-gap:16px}
+:root:is([data-orbit-scale=compact],[data-orbit-scale=roomy]) .views .panel{padding:var(--panel-padding) clamp(12px,4.8vw,var(--panel-padding))}
+:root:is([data-orbit-scale=compact],[data-orbit-scale=roomy]) :is(.views,.orbit-modal,#inspector) .stack{gap:var(--stack-gap)}
+:root:is([data-orbit-scale=compact],[data-orbit-scale=roomy]) :is(.task-info,.chat-area .history){padding:var(--panel-padding)}
+:root:is([data-orbit-scale=compact],[data-orbit-scale=roomy]) :is(.views,.orbit-modal,.task-info,.welcome) :is(button:not(.icon),select,input:not([type=checkbox],[type=range])):not(.road-zoom *,.appearance-themes *,.appearance-accents *,.files-map *){
+  padding-block:var(--control-spacing)
+}
+:root[data-orbit-font=small]{--body-size:13px;--control-size:12px;--caption-size:11px;font-size:var(--body-size)}
+:root[data-orbit-font=large]{--body-size:16px;--control-size:15px;--caption-size:14px;font-size:var(--body-size)}
+:root:is([data-orbit-font=small],[data-orbit-font=large]) :is(.views,.orbit-modal,.chat-area,.task-info) :is(p,h3,textarea){font-size:var(--body-size)}
+:root:is([data-orbit-font=small],[data-orbit-font=large]) :is(.views,.orbit-modal,.chat-area,.task-info) :is(label,button,select,input):not(.files-map *,.road-zoom *){font-size:var(--control-size)}
+:root:is([data-orbit-font=small],[data-orbit-font=large]) :is(.views,.orbit-modal,.chat-area,.task-info) :is(small,.mono,time):not(.files-map *){font-size:var(--caption-size)}
+
+@media(min-width:700px){
+  :root:is([data-orbit-font=small],[data-orbit-font=large]) .section-tabs button{font-size:var(--control-size)}
+  :root:is([data-orbit-scale=compact],[data-orbit-scale=roomy]) .section-tabs button{padding-block:var(--control-spacing)}
+}
+
+.appearance{container:appearance / inline-size}
+.appearance .appearance-heading{display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;margin-bottom:22px}
+.appearance .heading{min-width:0;overflow-wrap:anywhere;margin-bottom:0}
+.appearance .gold{margin-bottom:14px}
+.appearance-grid{display:grid;grid-template-columns:minmax(0,.92fr) minmax(0,1.08fr);gap:18px}
+.appearance-grid h2 svg{color:var(--mint);width:19px;height:19px}
+.appearance-palette h3{margin:24px 0 10px}
+.appearance-themes,.appearance-accents,.appearance-switch{display:grid;grid-auto-flow:column;grid-auto-columns:minmax(0,1fr);gap:8px}
+.appearance-grid [role=group] button{background:transparent;color:var(--dim);border-color:transparent;padding:6px;white-space:normal}
+.appearance-grid [role=group] button[aria-pressed=true]{
+  color:var(--mint);font-weight:600;background:color-mix(in srgb,var(--mint) 10%,var(--panel));
+  border-color:color-mix(in srgb,var(--mint) 60%,var(--panel))
+}
+.appearance-grid :is(.appearance-themes,.appearance-accents) button{flex-direction:column;border-color:var(--line);font-size:13px}
+.appearance-sample{display:grid;grid-template-columns:16% auto;grid-template-rows:24% auto;gap:5px;width:100%;height:78px;border:1px solid var(--line);border-radius:5px;background:var(--bg);padding:5px;position:relative}
+.appearance-sample i{border-radius:2px;background:var(--surface)}
+.appearance-sample i:first-child{grid-column:span 2;background:linear-gradient(to right,var(--mint) 16%,var(--surface) 16%)}
+.appearance-sample i:last-of-type{background:radial-gradient(var(--line) 1px,transparent 1px) center/10px 10px,var(--panel);border:1px solid var(--line)}
+[data-orbit-grid=sparse] .appearance-sample i:last-of-type{background-size:16px 16px}
+[data-orbit-grid=dense] .appearance-sample i:last-of-type{background-size:6px 6px}
+.appearance-sample svg{position:absolute;bottom:10px;right:10px;border-radius:50%;padding:2px;color:#0a1016;background:var(--mint)}
+.appearance-accents span{display:grid;place-items:center;width:25px;height:25px;border-radius:50%;color:#0a1016}
+.appearance-grid [role=group] svg{stroke-width:3}
+.appearance-option{display:grid;gap:14px;grid-template-columns:minmax(0,1fr) minmax(230px,49%);align-items:center;padding:17px 0}
+.appearance-option+.appearance-option{border-top:1px solid var(--line)}
+.appearance-option:last-child{padding-bottom:0}
+.appearance-option small{display:block;line-height:1.45;margin-top:3px}
+.appearance-switch{gap:2px;background:var(--bg);border-radius:10px;padding:3px;border:1px solid var(--line)}
+.appearance-grid .appearance-switch button{min-height:34px;padding-inline:3px}
+/* Density previews on this page. Comfortable keeps the values above, which
+   design-system.css also uses as its comfortable baseline. */
+:root[data-density=compact] .appearance-option{padding-block:11px}
+:root[data-density=compact] .appearance-grid .appearance-switch button{min-height:30px}
+:root[data-density=compact] .appearance-palette h3{margin-block:18px 8px}
+:root[data-density=spacious] .appearance-option{padding-block:23px}
+:root[data-density=spacious] .appearance-grid .appearance-switch button{min-height:40px}
+:root[data-density=spacious] .appearance-palette h3{margin-block:30px 12px}
+:root[data-density] .appearance-option:last-child{padding-bottom:0}
+@container appearance (max-width:980px){
+  .appearance-grid{grid-template-columns:minmax(0,1fr)}
+}
+@container appearance (max-width:550px){
+  .appearance-option{grid-template-columns:minmax(0,1fr);gap:8px}
+  .appearance :is(.appearance-accents,.appearance-themes){gap:4px}
+  .appearance-grid .appearance-accents button{padding-inline:1px}
+  .appearance-grid .appearance-themes button{padding-inline:3px}
+  .appearance-grid .appearance-switch button{padding-inline:1px}
+}
+@container appearance (max-width:356px){
+  .appearance-accents{grid-auto-flow:row;grid-template-columns:repeat(3,minmax(0,1fr))}
+  :root[data-orbit-font=large] .appearance-grid [role=group] button{font-size:13px}
+  .appearance-sample{padding:3px;gap:3px;height:60px}
+}
+@media (forced-colors:active){
+  .appearance-grid [role=group] button[aria-pressed=true]{border:2px solid Highlight}
+}

@@ -2,8 +2,8 @@
 import assert from 'node:assert/strict'
 import {chromium} from 'playwright-core'
 import {build} from 'vite'
-import {migrate} from './core.ts'
-import {validWorkspaceAction} from './orbit-actions.js'
+import {migrate} from './engine/coordinator/core.ts'
+import {validWorkspaceAction} from './src/shared/orbit-actions.js'
 
 const {output}=await build({build:{write:false},logLevel:'error'})
 const db=migrate(null,import.meta.dirname)

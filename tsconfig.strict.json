@@ -4,5 +4,32 @@
     "strict": true,
     "noEmit": true
   },
-  "include": ["task-ink.ts", "chat-request.ts", "publishing.ts"]
+  "include": [
+    "engine/coordinator/failure-class.ts",
+    "engine/git/git2.ts",
+    "engine/git/publishing.ts",
+    "engine/root.ts",
+    "engine/verification/dependencies-npm.ts",
+    "engine/verification/dependencies-python.ts",
+    "engine/verification/verification-detect.ts",
+    "engine/workspace/file-stats.ts",
+    "integrations/cloudflare/cf-cli-ops.ts",
+    "integrations/cloudflare/cf-ops.ts",
+    "integrations/cloudflare/cf-setup.ts",
+    "integrations/cloudflare/cloud-client.ts",
+    "integrations/cloudflare/cloud-detect.ts",
+    "integrations/cloudflare/cloud-types.ts",
+    "integrations/github/import-github.ts",
+    "integrations/remote/desktop.ts",
+    "integrations/remote/studio.ts",
+    "src/app/sections.ts",
+    "src/components/ui-kit.tsx",
+    "src/features/mission-map/PlanningStatus.tsx",
+    "src/features/mission-map/node-activity.ts",
+    "src/features/mission-map/planning-status.ts",
+    "src/shared/chat-request.ts",
+    "src/shared/contract.ts",
+    "src/shared/task-ink.ts",
+    "src/shared/ui-prefs.ts"
+  ]
 }

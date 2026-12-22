@@ -1,6 +1,6 @@
 # Nexus 3.7 handoff
 
-Updated 22 December 2026. Start here after closing a chat. [README.md](README.md) covers the controls and operating procedures. [docs/FOUNDATIONS.md](docs/FOUNDATIONS.md) covers build, tests, CI, supported runtimes and the proposed folder layout. The current task list and conversations live in Nexus.
+Updated 22 December 2026. Start here after closing a chat. [README.md](README.md) covers the controls and operating procedures. [docs/LAYOUT.md](docs/LAYOUT.md) covers build, tests, CI, supported runtimes and the folder layout. The current task list and conversations live in Nexus.
 
 ## Start here
 
@@ -13,69 +13,59 @@ Updated 22 December 2026. Start here after closing a chat. [README.md](README.md
 
 ## 3.7 architecture additions
 
-- **Header switcher.** `sections.ts` `headerSwitcher()` marks Mission Control as the section without a tab row. `Navigation.tsx` renders `ViewSwitcher` in the map toolbar (`main.tsx` `MapBar`) and the Chat header (`MissionChat.tsx`). `HeadingSwitcher` portals it into the Task Board heading rendered by `client.tsx`. `SectionTabs` still renders the tab row for every other section.
-- **Activity drawer.** `ActivityDrawer.tsx` is mounted by `main.tsx` `Workspace`, below `MissionMap` and outside the React Flow viewport. Pure data shaping (summary, rows, filters, row windows, quick actions and stored state) lives in `activity-drawer.ts`. Its **Agents** tab replaces the former map role shelf. Role clicks, the drawer's **Assign** button and role drops on task cards all go through the same `assign` handler, which opens the **Assign agent** dialog. Drawer state is stored per project under `orbit.activity.<project name>` in browser storage.
-- **Coordinator All threads node.** `Map.tsx` adds the coordinator's **Add visualizer** item (hint **All threads**). It calls `allThreads()`, which reveals the existing follow-all node or creates one through `VisualizerDock.tsx` `openAll()`. Follow-all nodes have `mode:'all'` and an optional status filter. They are presentation-only and never reach the board or scheduler. `visualizer-scope.ts` resolves which threads are shown or hidden. The map's **Reveal** clears map filters, and the node's **Reveal** clears its own status filter. There is no persistent Add visualizer button. Visualizers open from menus only, and `visualizer-smoke.mjs` asserts that.
-- **Density.** `Appearance.tsx` adds **Density** (`compact`, `comfortable`, `spacious`, default `comfortable`). It drives `html[data-density]` and the spacing tokens in `design-system.css`, which `main.tsx` loads before the app styles. Comfortable matches the earlier spacing.
-- **UI kit and preferences.** `ui-kit.tsx` provides `Button`, `StatusChip`, `Tooltip`, `StateBlock`, `ConfirmDialog` and `useUndoToast`. `main.tsx` and `MissionChat.tsx` use it. `ui-prefs.ts` reads and writes small browser preferences for `MissionChat.tsx`.
-- **Failure classification and bounded recovery.** `failure-class.ts` is pure and classifies a stopped run as `stall`, `provider`, `permission`, `verification`, `interrupted` or `unknown`. It attaches recovery options and a summary redacted by `redactSummary`. `control.ts` records `r.failure` and allows automatic retry or resume only for failed or stalled main runs, within the project's retries and `RECOVERY_LIMIT` (3). Verification and permission failures are never automatic. The owner's auto-repair opt-in is the documented exception, limited by **Maximum retries**. `ActiveRuns.tsx` `FailureNote` shows the kind, summary and options. Only **Inspect the run output** and an available **Resume the preserved attempt** are buttons. Remote receives only the kind and a summary that went through `redactSummary` and `clean`.
-- **Model and effort used.** `runtime.ts` (Codex) and `claude.ts` reject a reported model that does not match the request, so the run fails as `provider` with no fallback. A differing effort is logged as a notice, and `control.ts` keeps the requested effort. `ActiveRuns.tsx` `RunModel` and the drawer's run rows show the recorded values and source.
-- **Guidance delivery.** `guidance.ts` `deliverGuidance` returns `sent`, `queued`, `unsupported` or `failed` receipts with reasons. `control.ts` marks a queued receipt sent only when the next turn launches, or failed if the run ends first. `ConversationFeed.tsx` renders them under **Guidance**.
-- **Capability contract.** `contract.ts` defines a versioned descriptor (contract number, model and effort IDs, feature names) with strict validation that rejects anything able to carry paths or secrets. `store.ts` publishes the engine's descriptor. `remote-bridge.mjs` and `sync.ts` check peers with `peerStatus`. `client.tsx` derives `useCompatibility()`, and `Settings.tsx` `VersionCompatibility` shows it in **Settings → General** on This PC and Remote. Only an incompatible engine shows the hideable `CompatibilityNotice`. An engine without a descriptor is treated as legacy and keeps working.
-- **Planning status.** `PlanningStatus.tsx` with `planning-status.ts` shows coordinator planning progress above the map in `main.tsx`. It is empty while idle.
-- **Tooling.** `tsconfig.strict.json`, `.github/workflows/ci.yml`, `.editorconfig`, `biome.json`, `.github/dependabot.yml` and `scripts/checks.mjs` are described in [docs/FOUNDATIONS.md](docs/FOUNDATIONS.md). Biome scripts exist in `package.json`, but Biome is not yet a dependency.
+- **Header switcher.** `src/app/sections.ts` `headerSwitcher()` marks Mission Control as the section without a tab row. `src/app/Navigation.tsx` renders `ViewSwitcher` in the map toolbar (`src/app/main.tsx` `MapBar`) and the Chat header (`src/features/chat/MissionChat.tsx`). `HeadingSwitcher` portals it into the Task Board heading rendered by `src/app/client.tsx`. `SectionTabs` still renders the tab row for every other section.
+- **Activity drawer.** `src/features/mission-map/ActivityDrawer.tsx` is mounted by `src/app/main.tsx` `Workspace`, below `MissionMap` and outside the React Flow viewport. Pure data shaping (summary, rows, filters, row windows, quick actions and stored state) lives in `src/features/mission-map/activity-drawer.ts`. Its **Agents** tab replaces the former map role shelf. Role clicks, the drawer's **Assign** button and role drops on task cards all go through the same `assign` handler, which opens the **Assign agent** dialog. Drawer state is stored per project under `orbit.activity.<project name>` in browser storage.
+- **Coordinator All threads node.** `src/features/mission-map/Map.tsx` adds the coordinator's **Add visualizer** item (hint **All threads**). It calls `allThreads()`, which reveals the existing follow-all node or creates one through `src/features/visualizers/VisualizerDock.tsx` `openAll()`. Follow-all nodes have `mode:'all'` and an optional status filter. They are presentation-only and never reach the board or scheduler. `src/features/visualizers/visualizer-scope.ts` resolves which threads are shown or hidden. The map's **Reveal** clears map filters, and the node's **Reveal** clears its own status filter. There is no persistent Add visualizer button. Visualizers open from menus only, and `visualizer-smoke.mjs` asserts that.
+- **Density.** `src/features/settings/Appearance.tsx` adds **Density** (`compact`, `comfortable`, `spacious`, default `comfortable`). It drives `html[data-density]` and the spacing tokens in `src/styles/design-system.css`, which `src/app/main.tsx` loads before the app styles. Comfortable matches the earlier spacing.
+- **UI kit and preferences.** `src/components/ui-kit.tsx` provides `Button`, `StatusChip`, `Tooltip`, `StateBlock`, `ConfirmDialog` and `useUndoToast`. `src/app/main.tsx` and `src/features/chat/MissionChat.tsx` use it. `src/shared/ui-prefs.ts` reads and writes small browser preferences for `src/features/chat/MissionChat.tsx`.
+- **Failure classification and bounded recovery.** `engine/coordinator/failure-class.ts` is pure and classifies a stopped run as `stall`, `provider`, `permission`, `verification`, `interrupted` or `unknown`. It attaches recovery options and a summary redacted by `redactSummary`. `engine/coordinator/control.ts` records `r.failure` and allows automatic retry or resume only for failed or stalled main runs, within the project's retries and `RECOVERY_LIMIT` (3). Verification and permission failures are never automatic. The owner's auto-repair opt-in is the documented exception, limited by **Maximum retries**. `src/features/agents/ActiveRuns.tsx` `FailureNote` shows the kind, summary and options. Only **Inspect the run output** and an available **Resume the preserved attempt** are buttons. Remote receives only the kind and a summary that went through `redactSummary` and `clean`.
+- **Model and effort used.** `engine/providers/runtime.ts` (Codex) and `engine/providers/claude.ts` reject a reported model that does not match the request, so the run fails as `provider` with no fallback. A differing effort is logged as a notice, and `engine/coordinator/control.ts` keeps the requested effort. `src/features/agents/ActiveRuns.tsx` `RunModel` and the drawer's run rows show the recorded values and source.
+- **Guidance delivery.** `engine/coordinator/guidance.ts` `deliverGuidance` returns `sent`, `queued`, `unsupported` or `failed` receipts with reasons. `engine/coordinator/control.ts` marks a queued receipt sent only when the next turn launches, or failed if the run ends first. `src/features/chat/ConversationFeed.tsx` renders them under **Guidance**.
+- **Capability contract.** `src/shared/contract.ts` defines a versioned descriptor (contract number, model and effort IDs, feature names) with strict validation that rejects anything able to carry paths or secrets. `engine/workspace/store.ts` publishes the engine's descriptor. `integrations/remote/remote-bridge.mjs` and `sync.ts` check peers with `peerStatus`. `src/app/client.tsx` derives `useCompatibility()`, and `src/features/settings/Settings.tsx` `VersionCompatibility` shows it in **Settings → General** on This PC and Remote. Only an incompatible engine shows the hideable `CompatibilityNotice`. An engine without a descriptor is treated as legacy and keeps working.
+- **Planning status.** `src/features/mission-map/PlanningStatus.tsx` with `src/features/mission-map/planning-status.ts` shows coordinator planning progress above the map in `src/app/main.tsx`. It is empty while idle.
+- **Tooling.** `tsconfig.strict.json`, `.github/workflows/ci.yml`, `.editorconfig`, `biome.json`, `.github/dependabot.yml` and `scripts/checks.mjs` are described in [docs/LAYOUT.md](docs/LAYOUT.md). Biome is pinned in the lockfile. CI runs lint and checks formatting.
 
 ## New modules and their owners
 
-Ownership follows the feature area each module belongs to in the proposed layout. Tests sit beside their module and move with it.
+Feature code stays with its view. Unit tests for these modules live in `tests/`.
 
 | Module | Owner (feature area) | Used by |
 | --- | --- | --- |
-| `ActivityDrawer.tsx`, `activity-drawer.ts`, `activity-drawer.css`, `activity-drawer.test.ts` | visualizers (map activity) | `main.tsx` mounts the drawer and reuses `boardProfiles`, `buildAgentRows` and `quickAction` |
-| `visualizer-scope.ts`, `visualizer-scope.test.ts` | visualizers | `VisualizerDock.tsx`, `Map.tsx` |
-| `PlanningStatus.tsx`, `planning-status.ts`, `planning-status.css`, `planning-status.test.ts` | chat | `main.tsx` |
-| `ui-kit.tsx`, `design-system.css` | shared | `main.tsx`, `MissionChat.tsx` |
-| `ui-prefs.ts`, `ui-prefs.test.ts` | shared | `MissionChat.tsx` |
-| `failure-class.ts`, `failure-class.test.ts` | engine | `control.ts`, `remote-bridge.mjs` (`redactSummary`), `claude.test.ts`, `runtime.test.ts` |
-| `contract.ts`, `contract.test.ts` | shared (browser and engine) | `client.tsx`, `store.ts`, `remote-bridge.mjs`, `sync.ts` and their tests |
+| `src/features/mission-map/ActivityDrawer.tsx`, `src/features/mission-map/activity-drawer.ts`, `src/features/mission-map/activity-drawer.css`, `tests/activity-drawer.test.ts` | mission map (activity drawer) | `src/app/main.tsx` mounts the drawer and reuses `boardProfiles`, `buildAgentRows` and `quickAction` |
+| `src/features/visualizers/visualizer-scope.ts`, `tests/visualizer-scope.test.ts` | visualizers | `src/features/visualizers/VisualizerDock.tsx`, `src/features/mission-map/Map.tsx` |
+| `src/features/mission-map/PlanningStatus.tsx`, `src/features/mission-map/planning-status.ts`, `src/features/mission-map/planning-status.css`, `tests/planning-status.test.ts` | mission map | `src/app/main.tsx` |
+| `src/components/ui-kit.tsx`, `src/styles/design-system.css` | shared | `src/app/main.tsx`, `src/features/chat/MissionChat.tsx` |
+| `src/shared/ui-prefs.ts`, `tests/ui-prefs.test.ts` | shared | `src/features/chat/MissionChat.tsx` |
+| `engine/coordinator/failure-class.ts`, `tests/failure-class.test.ts` | engine | `engine/coordinator/control.ts`, `integrations/remote/remote-bridge.mjs` (`redactSummary`), `tests/claude.test.ts`, `runtime.test.ts` |
+| `src/shared/contract.ts`, `tests/contract.test.ts` | shared (browser and engine) | `src/app/client.tsx`, `engine/workspace/store.ts`, `integrations/remote/remote-bridge.mjs`, `sync.ts` and their tests |
 
-`contract.ts` and `contract.test.ts` were added after snapshot `0e3fda4`, so they are not in the FOUNDATIONS move table. By the layering rule there (modules used by both the browser and the engine go to `src/shared/`), they belong in `src/shared/`. `sync.ts` loads `./contract.ts` with a dynamic import and checks its own file name, so update that import when moving.
+Keep the shared descriptor in `src/shared/contract.ts` synchronized with both transports. The standalone `sync.ts` entry point loads this contract dynamically.
 
 ## File-ownership conventions
 
-- One task edits only the files in its declared scope. Parallel builders get separate tasks and file scopes. Shared files such as `main.tsx`, `client.tsx` and `control.ts` should change in one task at a time.
-- Pure logic lives in a `.ts` module with no React, Node or browser side effects, next to its `.test.ts`. The `.tsx` component that renders it, and its CSS side-effect import, sit beside it (`activity-drawer.ts` and `ActivityDrawer.tsx`, `planning-status.ts` and `PlanningStatus.tsx`).
+- One task edits only the files in its declared scope. Parallel builders get separate tasks and file scopes. Shared files such as `src/app/main.tsx`, `src/app/client.tsx` and `engine/coordinator/control.ts` should change in one task at a time.
+- Pure logic lives in a `.ts` module with no React, Node or browser side effects, with a corresponding test in `tests/`. The `.tsx` component that renders it, and its CSS side-effect import, sit beside it (`src/features/mission-map/activity-drawer.ts` and `src/features/mission-map/ActivityDrawer.tsx`, `src/features/mission-map/planning-status.ts` and `src/features/mission-map/PlanningStatus.tsx`).
 - A module used by one feature stays with that feature. A module used by more than one feature, or by both the browser and the engine, belongs in shared. Shared code never imports a feature.
-- Engine imports keep their `.ts`, `.mjs` or `.js` extension so Node can run them directly. UI imports of `./client` stay without an extension.
+- Engine imports keep their `.ts`, `.mjs` or `.js` extension so Node can run them directly. The bundler resolves extensionless UI imports.
 - Engine code never returns raw provider diagnostics, paths or secrets to Remote. Use `redactSummary` and the existing remote cleaning.
 - `control.test.ts`, `github.test.ts` and `runtime.test.ts` are Nexus check entry points and must stay at the root.
 
-## Pending bulk move to `src/features`
+## Source layout
 
-The move into `src/`, `src/shared/` and `src/features/<area>/` is planned but **not done**. The operator runs it as one commit. Follow [docs/FOUNDATIONS.md](docs/FOUNDATIONS.md) sections 2 to 4, which list every file, the new path and everything that must change in the same commit: `tsconfig.strict.json` includes, the `index.html` script path, `ui-smoke.mjs` copy paths, relative imports, `import.meta.dirname` paths and documentation.
-
-- Keep `control.test.ts`, `github.test.ts` and `runtime.test.ts` as real test files at the root, and change only their imports. If one must move, leave a thin root shim and give the moved file a name that does not end in `.test.ts`, or `scripts/checks.mjs` will run it twice.
-- Add files created after snapshot `0e3fda4`, including `contract.ts` and `contract.test.ts`, to the operator's final mapping.
-- Compare `npm run test:list` before and after the move.
-- Until the move lands, all modules stay at the repository root and new files follow the same flat layout.
+The [3.7 layout guide](docs/LAYOUT.md) maps each moved file and lists the release checks. Keep smoke-test fixture copies aligned with the actual installation using `tests/copy-engine.mjs`. Compare `npm run test:list` before and after future moves.
 
 ## Open follow-ups
 
-- **Codex model check.** `runtime.ts` requires the reported model ID to equal the requested one exactly. A server that reports an alias or dated ID would fail every Codex run as `provider`. This has not been checked against a real server.
-- **Feed window reset.** In `ConversationFeed.tsx`, the expanded window size can come back after a search is typed and cleared, because the stored scope is compared rather than reset. Reset it whenever the scope changes.
-- **Drawer fit padding.** `mapGraph.ts` `fitPadding` adds the drawer height to a plain number (`55+extra`). Confirm how React Flow 13.1 reads plain numbers, or write pixel strings.
-- **Map callback cache.** The per-node callback cache in `Map.tsx` keeps entries for deleted tasks. Prune it to current task IDs.
-- **Coordinator workload animation.** Its timer lives in `client.tsx` and still needs the hidden-tab treatment the map and node activity received.
-- **Missing tests.** Nothing tests the chat **Send and start** confirmation, the milestone-suggestion undo toast, the feed window or the Tools retry boundary. A stall that retries and then stops at the limit is also untested.
+- **Codex model check.** `engine/providers/runtime.ts` requires the reported model ID to equal the requested one exactly. A server that reports an alias or dated ID would fail every Codex run as `provider`. This has not been checked against a real server.
+- **More browser coverage.** Add a focused test for the milestone-suggestion undo toast and the Tools retry boundary. `npm run test:scale` covers the feed window, large graphs and Help recovery. `node chat-smoke.mjs` covers keyboard confirmation.
 - **Previous-attempt note.** On a live run, a failure note from an earlier attempt shows under **Previous attempt**, and its **Inspect the run output** button stays active.
-- **Strict type checking.** Make `core.ts`, `performance.ts`, `graph.ts`, `archive.ts`, `claude.ts` and `team-presets.ts` strict-clean, then add `roadmap.ts`, `store.ts` and `projects.ts` to `tsconfig.strict.json`.
-- **Biome and CI.** Pin `@biomejs/biome`, then add `npm run lint` and `npm run format:check` to CI once both commands pass on the main branch. The first hosted CI runs, including the Windows-only suites, still need to be confirmed by the operator.
+- **Strict type checking.** Make `engine/coordinator/core.ts`, `engine/system/performance.ts`, `engine/workspace/graph.ts`, `engine/workspace/archive.ts`, `engine/providers/claude.ts` and `engine/coordinator/team-presets.ts` strict-clean, then add `engine/workspace/roadmap.ts`, `engine/workspace/store.ts` and `engine/workspace/projects.ts` to `tsconfig.strict.json`.
 
 ## Where earlier work ended
 
 - The product name is **Nexus**. The private repository and the project selector still say **AgentDashboard**. Existing ORBIT paths, branch names, data files, device registration and Worker bindings support current installations. Keep them compatible.
 - Studio build `825e2f8` brought connected visualizer nodes to the mission map. 3.7 keeps them and opens them from menus only.
-- A 3.6 fix stopped false npm cache rejections caused by a `workspaces` field in published registry metadata. Nexus still rejects project workspaces, links, local references and invalid tarball URLs or digests. A related fix makes `verification-detect.ts` skip only leading JavaScript comments before checking test sources.
+- A 3.6 fix stopped false npm cache rejections caused by a `workspaces` field in published registry metadata. Nexus still rejects project workspaces, links, local references and invalid tarball URLs or digests. A related fix makes `engine/verification/verification-detect.ts` skip only leading JavaScript comments before checking test sources.
 
 ## Operating the PC
 
@@ -111,18 +101,20 @@ Deleting an external chat leaves the checkout and Nexus database in place. A fre
 
 ## Development map
 
+See [the 3.7 source layout and release checks](docs/LAYOUT.md) before moving entry points or changing test discovery.
+
 | Change | Start with |
 | --- | --- |
-| Navigation and header switcher | `sections.ts`, `Navigation.tsx`, `main.tsx`, `MissionChat.tsx`, `client.tsx` |
-| Mission map, Activity drawer and visualizers | `main.tsx`, `Map.tsx`, `MapMenu.tsx`, `ActivityDrawer.tsx`, `activity-drawer.ts`, `NodeActivity.tsx`, `VisualizerDock.tsx`, `visualizer-scope.ts`, `VisualizerCharts.tsx`, `activity.ts`, `mapGraph.ts` |
-| Appearance, density and UI kit | `Appearance.tsx`, `design-system.css`, `ui-kit.tsx`, `ui-prefs.ts` |
-| Task graph, roadmap, files and history | `graph.ts`, `roadmap.ts`, `ProjectRoadmap.tsx`, `project-files.ts`, `archive.ts`, `store.ts` |
-| Chat, plan cards, planning status and worker guidance | `main.tsx`, `MissionChat.tsx`, `ConversationFeed.tsx`, `PlanningStatus.tsx`, `planning-status.ts`, `guidance.ts`, `control.ts` |
-| Teams, queue, steering, failures and review | `team-presets.ts`, `core.ts`, `control.ts`, `failure-class.ts`, `runtime.ts`, `claude.ts`, `ActiveRuns.tsx`, `Review.tsx` |
-| Imports, worktrees, verification and synchronization | `local-project.ts`, `import-github.ts`, `git2.ts`, `verification-detect.ts`, `verification.ts`, `dependencies.ts`, `dependencies-npm.ts`, `dependencies-python.ts`, `sync.ts` |
-| Local access, remote relay, compatibility and assistant connections | `server.mjs`, `desktop.ts`, `remote-bridge.mjs`, `contract.ts`, `studio.ts`, `Settings.tsx`, `Connections.tsx`, `nexus-mcp.ts`, `nexus-stdio.mjs` |
-| Releases and health monitoring | `publishing.ts`, `cloud.ts`, `studio-build.mjs`, `orbit-worker.mjs`, `monitor/watch.mjs` |
-| Build, tests and CI | `package.json`, `scripts/checks.mjs`, `tsconfig.json`, `tsconfig.strict.json`, `.github/workflows/ci.yml`, `biome.json`, `docs/FOUNDATIONS.md` |
+| Navigation and header switcher | `src/app/sections.ts`, `src/app/Navigation.tsx`, `src/app/main.tsx`, `src/features/chat/MissionChat.tsx`, `src/app/client.tsx` |
+| Mission map, Activity drawer and visualizers | `src/app/main.tsx`, `src/features/mission-map/Map.tsx`, `src/features/mission-map/MapMenu.tsx`, `src/features/mission-map/ActivityDrawer.tsx`, `src/features/mission-map/activity-drawer.ts`, `src/features/mission-map/NodeActivity.tsx`, `src/features/visualizers/VisualizerDock.tsx`, `src/features/visualizers/visualizer-scope.ts`, `src/features/visualizers/VisualizerCharts.tsx`, `src/features/visualizers/activity.ts`, `src/features/mission-map/mapGraph.ts` |
+| Appearance, density and UI kit | `src/features/settings/Appearance.tsx`, `src/styles/design-system.css`, `src/components/ui-kit.tsx`, `src/shared/ui-prefs.ts` |
+| Task graph, roadmap, files and history | `engine/workspace/graph.ts`, `engine/workspace/roadmap.ts`, `src/features/timeline/ProjectRoadmap.tsx`, `engine/workspace/project-files.ts`, `engine/workspace/archive.ts`, `engine/workspace/store.ts` |
+| Chat, plan cards, planning status and worker guidance | `src/app/main.tsx`, `src/features/chat/MissionChat.tsx`, `src/features/chat/ConversationFeed.tsx`, `src/features/mission-map/PlanningStatus.tsx`, `src/features/mission-map/planning-status.ts`, `engine/coordinator/guidance.ts`, `engine/coordinator/control.ts` |
+| Teams, queue, steering, failures and review | `engine/coordinator/team-presets.ts`, `engine/coordinator/core.ts`, `engine/coordinator/control.ts`, `engine/coordinator/failure-class.ts`, `engine/providers/runtime.ts`, `engine/providers/claude.ts`, `src/features/agents/ActiveRuns.tsx`, `src/features/review/Review.tsx` |
+| Imports, worktrees, verification and synchronization | `engine/workspace/local-project.ts`, `integrations/github/import-github.ts`, `engine/git/git2.ts`, `engine/verification/verification-detect.ts`, `engine/verification/verification.ts`, `engine/verification/dependencies.ts`, `engine/verification/dependencies-npm.ts`, `engine/verification/dependencies-python.ts`, `sync.ts` |
+| Local access, remote relay, compatibility and assistant connections | `server.mjs`, `integrations/remote/desktop.ts`, `integrations/remote/remote-bridge.mjs`, `src/shared/contract.ts`, `integrations/remote/studio.ts`, `src/features/settings/Settings.tsx`, `src/features/settings/Connections.tsx`, `integrations/remote/nexus-mcp.ts`, `nexus-stdio.mjs` |
+| Releases and health monitoring | `engine/git/publishing.ts`, `integrations/cloudflare/cloud.ts`, `studio-build.mjs`, `orbit-worker.mjs`, `monitor/watch.mjs` |
+| Build, tests and CI | `package.json`, `scripts/checks.mjs`, `tsconfig.json`, `tsconfig.strict.json`, `.github/workflows/ci.yml`, `biome.json`, `docs/LAYOUT.md` |
 
 Coordinator and worker choices are per project. Pinned profiles take priority. A resumed run keeps the team it started with. Claude workers use the signed-in Claude Code installation for file operations. Codex handles command-capable work. Nexus runs configured tests separately. Keep the Windows sandbox enabled.
 
@@ -130,12 +122,12 @@ Coordinator and worker choices are per project. Pinned profiles take priority. A
 
 ## Verification and release
 
-- The configured checks are `npm run check`, `npm test` and `npm run build`. CI runs the same plus the strict subset. See [docs/FOUNDATIONS.md](docs/FOUNDATIONS.md) for discovery, Windows-only suites and runtimes. For cache changes also run `node --test dependencies-npm.test.ts`. Work in an isolated checkout when rebuilding might disrupt the owner.
+- Run `npm ci`, `npm run verify` and `node studio-build.mjs --worker` in a clean checkout. See [docs/LAYOUT.md](docs/LAYOUT.md) for the strict subset, runtime and discovery. Check the browser suites separately. For cache changes run `node --test tests/dependencies-npm.test.ts`.
 - For the local UI run `npm run build` then `npm run test:ui`. For chat, the header switcher and the Activity drawer run `npm run test:chat`. For visualizers build both editions with the local build and `node studio-build.mjs --worker`, then run `npm run test:visualizers`. The desktop integration test `node desktop-smoke.mjs` also uses the adjacent website checkout. Live agent tests spend account quota.
 - Verified merging tests the combined candidate and requires independent review. Automatic publishing checks that the configured GitHub branch is still at the merge parent. A local merge can succeed while the push pauses. Inspect branch tips and reconcile without force pushing.
-- Local engine changes take effect after a supervised restart. Local UI changes need a new `dist` build. Remote UI changes use the separate `orbit-deploy` branch and Cloudflare Builds. Only recognized test and documentation paths skip that branch. For example, `docs/` and `README.md` qualify, while root `HANDOFF.md` and `AGENTS.md` count as release changes under `publishing.ts`. Other workflows may watch `main` directly.
+- Local engine changes take effect after a supervised restart. Local UI changes need a new `dist` build. Remote UI changes use the separate `orbit-deploy` branch and Cloudflare Builds. Only recognized test and documentation paths skip that branch. For example, `docs/` and `README.md` qualify, while root `HANDOFF.md` and `AGENTS.md` count as release changes under `engine/git/publishing.ts`. Other workflows may watch `main` directly.
 - The private Studio Worker is `orbit-studio-private`. The owner site in the separate `liquidbrain-start` repository serves the bundle via `ORBIT_UI`. The independent monitoring Worker `orbit-watch-private` owns automatic rollback. Check the actual build, health and monitor settings in **Settings → Deployments**. Never submit a second deployment just because the local app is waiting for status. A cloud restore leaves Git and stored data alone.
 
 ## Prompt for a new chat
 
-> Read HANDOFF.md, README.md, docs/FOUNDATIONS.md and the local snapshot if present. Check the current branch, active Nexus runs and latest task evidence. Preserve other work and the existing verification and publication settings. Summarize anything that has changed since the handoff, then work only on my new request.
+> Read HANDOFF.md, README.md, docs/LAYOUT.md and the local snapshot if present. Check the current branch, active Nexus runs and latest task evidence. Preserve other work and the existing verification and publication settings. Summarize anything that has changed since the handoff, then work only on my new request.

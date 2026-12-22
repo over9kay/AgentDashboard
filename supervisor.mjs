@@ -1,4 +1,4 @@
-// ORBIT Windows background engine supervisor (Node 24, ESM). Lives next to server.mjs; started hidden by wscript
+// Nexus Windows background engine supervisor (Node 26, ESM). Lives next to server.mjs; started hidden by wscript
 // at logon or manually. Only ever spawns `node server.mjs`: no shell, no other commands, never kills foreign processes.
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';

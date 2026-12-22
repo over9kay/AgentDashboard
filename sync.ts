@@ -5,11 +5,11 @@ import path from 'node:path'
 import {execFile} from 'node:child_process'
 import {promisify} from 'node:util'
 import {DatabaseSync} from 'node:sqlite'
-import type {PeerStatus} from './contract.ts'
+import type {PeerStatus} from './src/shared/contract.ts'
 
 type Pair = {root:string, branch:string, peer:string, peerBranch:string}
 // The pinned hook copy in .git runs alone and never evaluates capability descriptors.
-const contract = path.basename(import.meta.filename)==='orbit-local-sync.mts' ? undefined : await import('./contract.ts')
+const contract = path.basename(import.meta.filename)==='orbit-local-sync.mts' ? undefined : await import('./src/shared/contract.ts')
 function requireContract() {
   if(!contract)throw Error('The Nexus capability contract is unavailable to this copy.')
   return contract
