@@ -5,5 +5,8 @@
     "allowImportingTsExtensions":true,"noEmit":true,"skipLibCheck":true,
     "esModuleInterop":true,"types":["node","vite/client"]
   },
-  "include":["*.ts","*.tsx"]
+  "include":["*.ts","*.tsx",
+    "src/**/*.ts","src/**/*.tsx","engine/**/*.ts","engine/**/*.tsx",
+    "integrations/**/*.ts","integrations/**/*.tsx","tests/**/*.ts","tests/**/*.tsx","scripts/**/*.ts"],
+  "exclude":["node_modules","**/node_modules","dist","build",".wrangler","**/.state*","**/worktrees"]
 }
