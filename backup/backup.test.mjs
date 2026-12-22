@@ -108,3 +108,97 @@ test('cloud listing uses every page, skips parts and reports incomplete retentio
  assert.equal(names[0],latest)
  await assert.rejects(remote.trim(latest),/Incomplete cloud retention/)
 })
+
+function simulatedKV(root){
+ const cli=path.join(root,'offline-cli.mjs'),delays=[]
+ fs.writeFileSync(cli,`
+  import fs from 'node:fs'
+  const a=process.argv.slice(2),op=a[2],name=a[3]
+  const mode=fs.readFileSync('mode','utf8')
+  fs.appendFileSync('requests',op+' '+name+'\\n')
+  function fail(reason){console.error(reason+' PRIVATE_SENTINEL');process.exit(1)}
+  if(op==='put'){
+   const source=a[a.indexOf('--file')+1]
+   if(mode==='denied')fail('HTTP 403')
+   if(mode==='offline')fail('ECONNRESET')
+   const data=fs.readFileSync(source)
+   if(fs.existsSync(name)&&!data.equals(fs.readFileSync(name)))fail('wrong bytes')
+   fs.writeFileSync(name,data)
+   if(mode==='dropped'){
+    fs.writeFileSync('mode','delay')
+    fail('socket hang up')
+   }
+  }else if(op==='get'){
+   if(mode==='delay'){fs.writeFileSync('mode','ok');fail('HTTP 404')}
+   process.stdout.write(fs.readFileSync(name))
+  }else if(op==='list'){
+   if(mode==='bad-list')console.log('PRIVATE_SENTINEL')
+   else console.log(JSON.stringify(fs.readdirSync('.').filter(n=>n.endsWith('.nxb')).map(name=>({name}))))
+  }else fail('unexpected operation')
+ `)
+ const local=path.join(root,'local')
+ fs.mkdirSync(local)
+ const config={cli,account:'1'.repeat(32),namespace:'2'.repeat(32),local,source:root}
+ const state={}
+ const remote=()=>cloud(config,root,async ms=>{delays.push(ms)})
+ return {config,state,delays,remote,mode:value=>fs.writeFileSync(path.join(root,'mode'),value),
+  calls:()=>fs.readFileSync(path.join(root,'requests'),'utf8').trim().split('\n')}
+}
+
+test('lost upload response retries identical bytes and accepts a delayed read-back',async t=>{
+ const {root,key}=fixture(t),kv=simulatedKV(root)
+ kv.mode('dropped')
+ const name=await save(kv.config,key,root,kv.state,kv.remote())
+ assert.deepEqual(kv.delays,[3000,5000])
+ assert.deepEqual(kv.calls(),['put '+name,'put '+name,'get '+name,'get '+name,'list --prefix'])
+ assert.equal(kv.state.cloud.name,name)
+ assert.equal(kv.state.local.name,name)
+ assert.equal(kv.state.lastCloudIssue.stage,'read-back')
+ assert.ok(!fs.existsSync(path.join(root,'upload.nxb')))
+ assert.doesNotMatch(JSON.stringify(kv.state),/PRIVATE_SENTINEL/)
+})
+test('an outage stops rotation and the next good run verifies the newest copy before repairing the gap',async t=>{
+ const {root,key}=fixture(t),kv=simulatedKV(root)
+ kv.mode('offline')
+ await assert.rejects(save(kv.config,key,root,kv.state,kv.remote()),/incomplete/)
+ const missing=kv.state.local.name
+ assert.deepEqual(kv.delays,[3000,12000,30000])
+ assert.deepEqual(kv.calls(),Array(4).fill('put '+missing))
+ assert.equal(kv.state.cloud,undefined)
+ assert.equal(kv.state.lastCloudIssue.reason,'network')
+ assert.equal(kv.state.lastCloudIssue.attempt,4)
+ assert.deepEqual(kv.state.pendingUploads,[missing])
+ assert.ok(!fs.existsSync(path.join(root,'upload.nxb')))
+ kv.mode('ok')
+ const state=JSON.parse(JSON.stringify(kv.state))
+ const newest=await save(kv.config,key,root,state,kv.remote())
+ assert.deepEqual(kv.calls().slice(4),['put '+newest,'get '+newest,'put '+missing,'get '+missing,'list --prefix'])
+ assert.equal(state.cloud.name,newest)
+ assert.deepEqual(state.pendingUploads,[])
+ assert.deepEqual(fs.readFileSync(path.join(root,missing)),fs.readFileSync(path.join(kv.config.local,missing)))
+ recover(await kv.remote().get(missing),key,path.join(root,'cloud-copy'))
+})
+test('permanent denial stops immediately, CLI output stays private and corrupt backlog cannot block a good point',async t=>{
+ const {root,key}=fixture(t),kv=simulatedKV(root)
+ kv.mode('denied')
+ await assert.rejects(save(kv.config,key,root,kv.state,kv.remote()))
+ const bad=kv.state.local.name
+ assert.deepEqual(kv.calls(),['put '+bad])
+ assert.equal(kv.state.lastCloudIssue.reason,'access')
+ assert.doesNotMatch(JSON.stringify(kv.state),/PRIVATE_SENTINEL/)
+ await assert.rejects(save(kv.config,key,root,kv.state,kv.remote()))
+ const good=kv.state.local.name
+ assert.deepEqual(kv.delays,[])
+ fs.writeFileSync(path.join(kv.config.local,bad),'corrupt')
+ kv.mode('ok')
+ await save(kv.config,key,root,kv.state,kv.remote())
+ assert.equal(kv.state.lastCloudIssue.stage,'catch-up')
+ assert.deepEqual(kv.state.pendingUploads,[good,bad])
+ await save(kv.config,key,root,kv.state,kv.remote())
+ assert.ok(!fs.existsSync(path.join(root,bad)))
+ assert.ok(fs.existsSync(path.join(root,good)))
+ // Four saves can fall into the same retention window, expiring the oldest.
+ assert.deepEqual(kv.state.pendingUploads,fs.existsSync(path.join(kv.config.local,bad))?[bad]:[])
+ kv.mode('bad-list')
+ await assert.rejects(kv.remote().list(),{message:'Invalid Cloudflare response'})
+})

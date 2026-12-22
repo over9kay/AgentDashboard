@@ -152,10 +152,24 @@ export function prune(names){
  }
  return remove
 }
-function call(command,args,cwd,env=process.env,info){
+// CLI output can contain paths, credentials or backup data. Only fixed categories
+// cross the subprocess boundary into status files and user-facing errors.
+const cloudReasons=['access','configuration','rate limit','service','timeout','network','command','verification','staging']
+function commandFailure(err,out,stderr){
+ const message=stderr+'\n'+(out||'').slice(0,2048)
+ const reason=err.killed?'timeout':
+  /\b(?:401|403|unauthorized|forbidden|not authenticated|authentication error|permission denied|login required|please log in)\b/i.test(message)?'access':
+  ['ENOENT','EACCES','EPERM'].includes(err.code)||/\b(?:400|404|unknown option|invalid argument|invalid namespace|cannot find module)\b/i.test(message)?'configuration':
+  /\b(?:429|too many requests|rate limit)\b/i.test(message)?'rate limit':
+  /\b5\d\d\b/.test(message)?'service':
+  /\b(?:ETIMEDOUT|timeout|timed out)\b/i.test(message)?'timeout':
+  /\b(?:ECONNRESET|ENOTFOUND|EAI_AGAIN|ECONNREFUSED|fetch failed|network|socket hang up)\b/i.test(message)?'network':'command'
+ return Object.assign(Error('Backup command failed ('+reason+')'),{reason})
+}
+function call(command,args,cwd,env=process.env,info,timeout=90000){
  return new Promise((resolve,reject)=>{
-  const child=execFile(command,args,{cwd,env,timeout:90000,maxBuffer:26*1024*1024,windowsHide:true,encoding:'utf8'},(err,out,stderr)=>{
-   if(err)return reject(Error('Command failed, check sign-in and permissions'))
+  const child=execFile(command,args,{cwd,env,timeout,maxBuffer:26*1024*1024,windowsHide:true,encoding:'utf8'},(err,out,stderr)=>{
+   if(err)return reject(commandFailure(err,out,stderr))
    if(info){
     const metadata=/result_info:\s*(\{[^\r\n]*\})/.exec(stderr)
     if(metadata)try{info.cursor=JSON.parse(metadata[1]).cursor}catch{return reject(Error('Invalid pagination information'))}
@@ -172,19 +186,30 @@ const blocks=name=>{
  return Array.from({length:count},(_,i)=>i===0?name:name+'.part'+i)
 }
 
-export function cloud(config,work){
+function parseResult(text){
+ try{return JSON.parse(text)}catch{throw Error('Invalid Cloudflare response')}
+}
+export function cloud(config,work,wait=delay){
  const {account,namespace,cli}=config
  verify([namespace,account].every(v=>/^[a-f0-9]{32}$/.test(v)),'Check namespace configuration')
  const env={...process.env,CI:'true',CLOUDFLARE_ACCOUNT_ID:account}
- const run=(...args)=>call(process.execPath,[cli,'kv','keys',...args,'--namespace-id',namespace],work,env)
+ // Share an eight-minute ceiling across uploads, read-back and rotation.
+ // Leave time for the scheduler lock, local snapshot and final status write.
+ let deadline=Infinity
+ function request(args,info){
+  const remaining=Math.floor(deadline-performance.now())
+  if(remaining<=0)throw Object.assign(Error('Cloud backup timed out'),{reason:'timeout'})
+  return call(process.execPath,[cli,'kv','keys',...args,'--namespace-id',namespace],work,env,info,Math.min(90000,remaining))
+ }
+ const run=(...args)=>request(args)
  async function list(){
   const keys=new Set(),seen=new Set()
   let cursor=''
   do{
    const info={}
-   const args=[cli,'kv','keys','list','--prefix','nx1-','--limit','1000','--namespace-id',namespace]
+   const args=['list','--prefix','nx1-','--limit','1000']
    if(cursor)args.push('--cursor',cursor)
-   const rows=JSON.parse(await call(process.execPath,args,work,env,info))
+   const rows=parseResult(await request(args,info))
    verify(Array.isArray(rows)&&(rows.length<1000||typeof info.cursor==='string'),'Incomplete cloud listing')
    for(const row of rows)if(fileRE.test(row.name))keys.add(row.name)
    cursor=info.cursor
@@ -200,18 +225,40 @@ export function cloud(config,work){
   verify(String(text.length)===name.match(fileRE)[3]&&hash(text).startsWith(name.match(fileRE)[2]),'Incomplete cloud download')
   return text
  }
- async function put(name,text){
+ async function put(name,text,record=()=>{}){
+  if(!Number.isFinite(deadline))deadline=performance.now()+480000
+  // One retry budget for the entire snapshot, including multipart uploads.
+  const waits=[3000,12000,30000]
   // Write later parts first. The first object doubles as the completion marker.
   const keys=blocks(name)
   for(let i=keys.length-1;i>=0;i--){
    const bytes=text.slice(i*partSize,(i+1)*partSize)
    const part=path.join(work,'upload.nxb')
    fs.writeFileSync(part,bytes,{flag:'wx'})
-   try{await run('put',keys[i],'--file',part)}finally{fs.unlinkSync(part)}
+   try{
+    for(let attempt=1;;attempt++){
+     try{await run('put',keys[i],'--file',part);break}
+     catch(err){
+      record('upload',err.reason,attempt)
+      if(!waits.length||performance.now()+waits[0]>=deadline||['access','configuration'].includes(err.reason))throw err
+      // A lost response may follow a successful write. Reuse exactly the
+      // same content-addressed key and staged bytes for an idempotent retry.
+      await wait(waits.shift())
+     }
+    }
+   }finally{fs.unlinkSync(part)}
   }
+  let attempt=0
   for(const ms of [0,5000,20000,45000]){
-   if(ms)await delay(ms)
-   try{if(await get(name)===text)return}catch{}
+   if(ms&&performance.now()+ms>=deadline)break
+   if(ms)await wait(ms)
+   attempt++
+   try{verify(await get(name)===text,'Cloud copy differs');return}
+   catch(err){
+    record('read-back',err.reason||'verification',attempt)
+    // A just-uploaded key can still return a temporary 404 on read-back.
+    if(err.reason==='access')throw err
+   }
   }
   throw Error('Could not verify cloud read-back')
  }
@@ -220,11 +267,11 @@ export function cloud(config,work){
   if(!rows.includes(name)||rows[0]!==name)return
   const stale=prune(rows).slice(0,20).flatMap(blocks)
   if(stale.length){
-   const result=JSON.parse(await run('bulk-delete','--body',JSON.stringify(stale),'--force'))
+   const result=parseResult(await run('bulk-delete','--body',JSON.stringify(stale),'--force'))
    verify(result.successful_key_count===stale.length&&!result.unsuccessful_keys?.length,'Incomplete cloud retention')
   }
  }
- return {list,get,put,trim}
+ return {list,get,put,trim,canCatchUp:()=>deadline-performance.now()>240000}
 }
 
 function portableKey(file){
@@ -240,6 +287,32 @@ async function windowsKey(home){
  verify(key.length===32,'Unable to open Windows backup key')
  return key
 }
+// A failed point stays eligible only while its authenticated local file is
+// retained. Repair one per later job, after the new upload has been verified.
+async function catchUp(config,key,state,remote,record){
+ if(!state.pendingUploads?.length)return
+ folder(config.local)
+ const files=new Set(fs.readdirSync(config.local))
+ state.pendingUploads=state.pendingUploads.filter(name=>files.has(name))
+ const name=state.pendingUploads[0]
+ if(!name)return
+ const file=path.join(config.local,name)
+ try{
+  safeFile(file)
+  const [,,prefix,size]=name.match(fileRE)
+  verify(fs.statSync(file).size===+size,'Local archive changed')
+  const text=fs.readFileSync(file,'utf8')
+  verify(text.length===+size&&hash(text).startsWith(prefix),'Local archive changed')
+  unseal(text,key)
+  await remote.put(name,text,(_,reason,attempt)=>record('catch-up',reason,attempt))
+  state.pendingUploads.shift()
+ }catch(err){
+  // One damaged point must not prevent other valid points from catching up.
+  state.pendingUploads.push(state.pendingUploads.shift())
+  throw err
+ }
+}
+
 export async function save(config,key,work,state,remote=cloud(config,work),safety=false){
  const snapshot=await capture(config.source,work)
  const text=seal(snapshot,key)
@@ -261,13 +334,30 @@ export async function save(config,key,work,state,remote=cloud(config,work),safet
    fs.unlinkSync(oldPath)
   }
  }catch{failures++;state.warning='Check the local backup drive.'}
+ const record=(stage,reason,attempt=1)=>{
+  state.lastCloudIssue={at:iso(),stage,reason:cloudReasons.includes(reason)?reason:'command',attempt}
+ }
+ let stage='upload'
+ const previous=state.lastCloudIssue
  try{
-  await remote.put(name,text)
+  await remote.put(name,text,record)
   state.cloud={at:iso(),name}
-  if(!safety)await remote.trim(name)
- }catch{
+  if(!safety){
+   stage='catch-up'
+   const latest=state.lastCloudIssue
+   try{if(remote.canCatchUp?.()!==false)await catchUp(config,key,state,remote,record)}
+   catch(err){if(state.lastCloudIssue===latest)record(stage,err.reason||'verification')}
+   stage='retention'
+   await remote.trim(name)
+  }
+ }catch(err){
   failures++
-  state.warning=(state.warning||'')+' Check Cloudflare KV connectivity, CLI login, read-back and retention.'
+  if(stage==='upload'&&state.local?.name===name){
+   state.pendingUploads=[...new Set([...(state.pendingUploads||[]),name])].slice(-64)
+  }
+  if(stage==='retention'||state.lastCloudIssue===previous)record(stage,err.reason||'staging')
+  const issue=state.lastCloudIssue
+  state.warning=(state.warning||'')+' Cloudflare KV '+issue.stage+' failed ('+issue.reason+').'
  }
  verify(!failures,'Backup was incomplete')
  return name
@@ -293,6 +383,12 @@ export async function runBackup(home,interactive=false,safety=false){
   const prior=JSON.parse(fs.readFileSync(statusFile,'utf8'))
   state.local=prior.local
   state.cloud=prior.cloud
+  const issue=prior.lastCloudIssue
+  if(issue&&['upload','read-back','catch-up','retention'].includes(issue.stage)&&cloudReasons.includes(issue.reason)&&
+   Number.isFinite(Date.parse(issue.at))&&Number.isSafeInteger(issue.attempt)){
+   state.lastCloudIssue={at:new Date(issue.at).toISOString(),stage:issue.stage,reason:issue.reason,attempt:issue.attempt}
+  }
+  if(Array.isArray(prior.pendingUploads))state.pendingUploads=prior.pendingUploads.filter(n=>typeof n==='string'&&fileRE.test(n)).slice(-64)
  }catch{}
  state.attempt=iso()
  state.ok=false
@@ -310,6 +406,8 @@ export async function runBackup(home,interactive=false,safety=false){
   const report=['Nexus backup status (UTC)',state.ok?'Verified':'ATTENTION: '+state.warning,
    'Attempt: '+state.attempt,'Last verified local copy: '+(state.local?.at||'none'),
    'Last verified Cloudflare copy: '+(state.cloud?.at||'none'),
+   'Missed cloud copies waiting for retry: '+(state.pendingUploads?.length||0),
+   ...(state.lastCloudIssue?['Last cloud issue: '+state.lastCloudIssue.at+' '+state.lastCloudIssue.stage+' ('+state.lastCloudIssue.reason+'), attempt '+state.lastCloudIssue.attempt]:[]),
    'Check Task Scheduler if timestamps are older than one hour while signed in.'].join('\r\n')
   try{folder(config.recovery);atomic(path.join(config.recovery,'Last backup.txt'),report)}catch{
    console.error('Recovery folder unavailable. See the installation status.json.')
