@@ -496,6 +496,18 @@ function Canvas({onChat,onNew,onDeploy,onSettings,onAction}:Controller) {
     })
     return h
   }
+  // Releases callbacks of tasks removed from the board once a render commits.
+  // Every board task stays, including filtered or folded ones, so kept ids
+  // never change identity. Ids seen by a newer render are kept as well.
+  const boardIds=useMemo(()=>[...lookup.keys()].join('\n'),[lookup])
+  const rendered=useRef(lookup)
+  rendered.current=lookup
+  useEffect(()=>{
+    const present=new Set(boardIds.split('\n'))
+    for(const id of handlers.current.keys()){
+      if(id!==hub&&!present.has(id)&&!rendered.current.has(id))handlers.current.delete(id)
+    }
+  },[boardIds])
   // Previous render's nodes and edges. An equal rebuild returns the previous
   // object, so React Flow and the cards skip unchanged elements.
   const cache=useRef({items:new Map<string,Item>(),edges:new Map<string,Edge>(),flow:new Map<string,{base:Item,node:Item}>()})
