@@ -2,5 +2,6 @@
 *.tsx text eol=lf
 *.js text eol=lf
 *.mjs text eol=lf
+biome.json text eol=lf
 *.cmd text eol=crlf
 *.vbs text eol=crlf
