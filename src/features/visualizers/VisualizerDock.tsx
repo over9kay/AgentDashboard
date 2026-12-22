@@ -1,5 +1,6 @@
 import {
  Component,
+ useCallback,
  useEffect,
  useId,
  useLayoutEffect,
@@ -49,8 +50,10 @@ type Rect = {x: number; y: number; w: number; h: number}
 // mode:'all' follows every current thread of this project. It is presentation
 // only: the board, controller and scheduler never see it.
 type Win = {id: string; view: View; ids: string[]; rect: Rect; pinned: boolean; z: number; mode?: 'all'; status?: StatusFilter}
+// The board fields this hook reads. Tasks and runs keep their other board fields.
+type DockBoard = {name: string; tasks: {id: string}[]; runs: {task: string; live?: boolean}[]}
 type BoardProps = {
- board: any
+ board: DockBoard
  panel: {current: HTMLDivElement | null}
  tasks: any[]
  positions: Layout
@@ -115,7 +118,8 @@ function fnv(text: string, seed: number) {
 const storageKey = (project: string) => (project ? STORAGE_PREFIX + fnv(project, 0x811c9dc5) + fnv(project, 0x9747b28c) : '')
 
 function readRaw(key: string): string | null {
- if (memory.has(key)) return memory.get(key)
+ const cached = memory.get(key)
+ if (cached !== undefined) return cached
  try {
   return localStorage.getItem(key)
  } catch {
@@ -141,8 +145,11 @@ function place(anchors: Rect[], taken: Rect[]): Rect {
  const bottom = anchors.length ? Math.max(...anchors.map(r => r.y + r.h)) : HEIGHT
  const y = Math.round((top + bottom - HEIGHT) / 2)
  const intersects = (r: Rect) => x < r.x + r.w + 36 && x + WIDTH + 36 > r.x && y < r.y + r.h + 24 && y + HEIGHT + 24 > r.y
- let hit: Rect
- while ((hit = taken.find(intersects))) x = hit.x + hit.w + 68
+ let hit = taken.find(intersects)
+ while (hit) {
+  x = hit.x + hit.w + 68
+  hit = taken.find(intersects)
+ }
  return {x, y, w: WIDTH, h: HEIGHT}
 }
 
@@ -258,11 +265,14 @@ type VizData = {
 export type VisualNode = Node<VizData, 'visualizer'>
 
 export function Observation(props: EdgeProps) {
+ // useVisualizers gives every observation edge its data. Without it there is nothing to draw.
+ const data = props.data
+ if (!data) return null
  const targetX = props.targetX + 6,
-  targetY = props.targetY + Number(props.data.offset)
+  targetY = props.targetY + Number(data.offset)
  const [path] = getBezierPath({...props, targetX, targetY})
- const color = String(props.data.color)
- const live = !!props.data.live
+ const color = String(data.color)
+ const live = !!data.live
  return (
   <>
    <BaseEdge
@@ -272,7 +282,7 @@ export function Observation(props: EdgeProps) {
     style={{stroke: color, strokeOpacity: live ? 0.85 : 0.58, strokeWidth: 1.55, strokeDasharray: '1 5', strokeLinecap: 'round'}}
    />
    <circle cx={targetX} cy={targetY} r={5} fill={color} stroke="#0a141c" strokeWidth={1} pointerEvents="none" />
-   {live && !props.data.reduced && (
+   {live && !data.reduced && (
     <g fill={color} className="viz-signal" pointerEvents="none">
      <circle r="7" opacity=".23" />
      <circle r="3" />
@@ -531,10 +541,11 @@ export function useVisualizers({board, panel, tasks, positions, moving, reduced,
  const [expanded, setExpanded] = useState('')
  const [changing, setChanging] = useState(false)
  const latest = useRef(wins)
- function apply(next: Win[]) {
+ // Stable for the hook's lifetime: it reads the list through the ref and only calls the state setter.
+ const apply = useCallback((next: Win[]) => {
   latest.current = rank(next)
   setWins(latest.current)
- }
+ }, [])
  function update(id: string, patch: Partial<Win>) {
   apply(latest.current.map(w => (w.id === id ? {...w, ...patch} : w)))
  }
@@ -543,7 +554,7 @@ export function useVisualizers({board, panel, tasks, positions, moving, reduced,
   if (list.some(w => w.ids.some(id => !lookup.has(id)))) {
    apply(list.map(w => ({...w, ids: w.ids.filter(id => lookup.has(id))})))
   }
- }, [lookup])
+ }, [lookup, apply])
  useEffect(() => {
   if (!changing) persist(board.name, wins)
  }, [board.name, changing, wins])
@@ -571,7 +582,7 @@ export function useVisualizers({board, panel, tasks, positions, moving, reduced,
    if (map) map.inert = false
    panel.current?.querySelector<HTMLElement>('.react-flow [data-vdock-window="' + expanded + '"]')?.focus({preventScroll: true})
   }
- }, [expanded])
+ }, [expanded, panel])
 
  function show(rect: Rect) {
   requestAnimationFrame(() => {

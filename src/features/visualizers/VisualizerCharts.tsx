@@ -47,6 +47,7 @@ import {
  type Model,
  type Inspection,
  type RoleGroup,
+ type Segment,
  type Timeline
 } from './activity.ts'
 import './visualizer-charts.css'
@@ -91,9 +92,12 @@ function useSystemReducedMotion() {
  return value
 }
 // Ticks only while an open interval is on screen and the page is visible. Board updates refresh it too.
-function useNow(active: boolean, board: any) {
+function useNow(active: boolean, board: unknown) {
  const [now, setNow] = useState(() => Date.now())
+ const sampled = useRef(board)
  useEffect(() => {
+  if (sampled.current === board) return
+  sampled.current = board
   setNow(Date.now())
  }, [board])
  useEffect(() => {
@@ -165,6 +169,12 @@ const ink = (color: string) => ({'--tone': color}) as React.CSSProperties
 // ---------------------------------------------------------------- Thread flow
 
 const flowOrder: LinkType[] = ['review', 'shared', 'dependency', 'parent', 'inspection']
+// Travelling specks on a live strand, identified by their position across the bundle.
+const SPECKS = [
+ {id: 'centre', u: 0},
+ {id: 'outer', u: 0.6},
+ {id: 'inner', u: -0.6}
+]
 const flowGlyph = {review: GitPullRequest, shared: GitCompareArrows, dependency: GitBranch, parent: Network, inspection: Search}
 const nodeInk = (n: FlowNode) => profileInk(n.profiles[0], n.group)
 const profileName = (n: FlowNode) => n.profiles.join(' + ') || 'Unassigned'
@@ -302,15 +312,15 @@ function FlowChart({flow, model, size, still, item, active}: {flow: Flow; model:
        </g>
        {l.live &&
         !still &&
-        Array.from({length: count > 8 ? 3 : 1}, (_, j) => (
-         <g key={j} className="vc-speck" fill={j % 2 ? nodeInk(dst) : color}>
+        SPECKS.slice(0, count > 8 ? 3 : 1).map((speck, j) => (
+         <g key={speck.id} className="vc-speck" fill={j % 2 ? nodeInk(dst) : color}>
           <circle r="5.5" opacity=".17" />
           <circle r="2" stroke="#e4faff" strokeWidth=".6" />
           <animateMotion
            begin={-i * 0.37 - j * 1.41 + 's'}
            dur={3.5 + (i % 5) * 0.24 + 's'}
            repeatCount="indefinite"
-           path={strand([0, 0.6, -0.6][j])}
+           path={strand(speck.u)}
            {...(l.type === 'shared' && j === 1 ? {keyPoints: '1;0', keyTimes: '0;1', calcMode: 'linear'} : {})}
           />
          </g>
@@ -437,6 +447,10 @@ function FlowInspection({flow, info, slot, now}: {flow: Flow; info: Inspection; 
 }
 
 // ---------------------------------------------------------------- Run timeline
+
+// Only phases with a recorded end are drawn as bars.
+type EndedSegment = Segment & {end: number}
+const ended = (s: Segment): s is EndedSegment => s.end != null
 
 function TimelineChart({
  tl,
@@ -577,7 +591,7 @@ function TimelineChart({
       ) : (
        <>
         {row.segments
-         .filter(s => s.end != null)
+         .filter(ended)
          .map(s => {
           const a = sx(s.start),
            width = Math.max(1.5, sx(s.end) - a - 1)
@@ -758,7 +772,7 @@ const HINTS: Record<View, string> = {
 export default function VisualizerCharts({board, scope, view, reduced}: {board: any; scope: string[]; view: 'flow' | 'timeline' | 'files'; reduced: boolean}) {
  const remote = studio
  const current: View = view === 'timeline' || view === 'files' ? view : 'flow'
- const model = useMemo(() => normalizeBoard(board, remote), [board, remote])
+ const model = useMemo(() => normalizeBoard(board, studio), [board])
  const scopeKey = JSON.stringify(Array.isArray(scope) ? scope.slice(0, 200) : [])
  const sc = useMemo(() => resolveScope(model, JSON.parse(scopeKey)), [model, scopeKey])
  const systemReduced = useSystemReducedMotion()

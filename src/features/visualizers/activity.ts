@@ -88,6 +88,10 @@ export interface ActivityEvent {
  task: string
  order: number
 }
+// Events indexed per run always have a recorded time.
+export interface TimedEvent extends ActivityEvent {
+ time: number
+}
 export interface Model {
  remote: boolean
  tasks: Thread[]
@@ -96,7 +100,7 @@ export interface Model {
  runs: Run[]
  runById: Map<string, Run>
  events: ActivityEvent[]
- eventsByRun: Map<string, ActivityEvent[]>
+ eventsByRun: Map<string, TimedEvent[]>
  hiddenPaths: number
  skipped: number
  truncated: {tasks: number; runs: number; events: number}
@@ -111,6 +115,7 @@ const record = (value: any) => !!value && typeof value === 'object' && !Array.is
 const maxOf = (a: number | null, b: number | null) => (a == null ? b : b == null ? a : Math.max(a, b))
 const minOf = (a: number | null, b: number | null) => (a == null ? b : b == null ? a : Math.min(a, b))
 const plural = (n: number, word: string, many = word + 's') => n + ' ' + (n === 1 ? word : many)
+const hasTime = (e: ActivityEvent): e is TimedEvent => e.time != null
 
 export function roleGroup(role: any): RoleGroup {
  const r = typeof role === 'string' ? role.toLowerCase() : ''
@@ -127,6 +132,12 @@ export function scrub(value: any, max = 120) {
  return typeof value === 'string' ? value.replace(PATHLIKE, '[path]').replace(/\s+/g, ' ').trim().slice(0, max) : ''
 }
 
+// True when the text holds a C0 control character, U+0000 to U+001F.
+function hasControl(value: string) {
+ for (let i = 0; i < value.length; i++) if (value.charCodeAt(i) <= 0x1f) return true
+ return false
+}
+
 // Returns a project-relative path, or null for absolute, escaping, malformed or redacted paths.
 export function relativePath(value: any): string | null {
  if (typeof value !== 'string') return null
@@ -135,7 +146,7 @@ export function relativePath(value: any): string | null {
  if (arrow >= 0) p = p.slice(arrow + 4).trim()
  if (p.length >= 2 && p.startsWith('"') && p.endsWith('"')) p = p.slice(1, -1)
  p = p.replaceAll('\\', '/')
- if (!p || p.length > 400 || /[\x00-\x1f]/.test(p)) return null
+ if (!p || p.length > 400 || hasControl(p)) return null
  if (p.startsWith('/') || p.startsWith('~') || /^[a-z][a-z0-9+.-]*:/i.test(p)) return null
  while (p.startsWith('./')) p = p.slice(2)
  p = p.replace(/\/+$/, '')
@@ -268,9 +279,9 @@ export function normalizeBoard(board: any, remote = false, limits: Limits = LIMI
  }
  // Board events are newest first. Sort ascending by time, then sequence, then original order.
  events.sort((a, c) => (a.time ?? Infinity) - (c.time ?? Infinity) || (a.seq != null && c.seq != null ? a.seq - c.seq : c.order - a.order))
- const eventsByRun = new Map<string, ActivityEvent[]>()
+ const eventsByRun = new Map<string, TimedEvent[]>()
  for (const e of events)
-  if (e.run && e.time != null && runById.has(e.run)) {
+  if (e.run && hasTime(e) && runById.has(e.run)) {
    const list = eventsByRun.get(e.run) || []
    list.push(e)
    eventsByRun.set(e.run, list)
@@ -453,7 +464,10 @@ export function buildFlow(model: Model, scope: Scope, limits: Limits = LIMITS): 
   })
  }
  const primary = new Map<string, string>()
- for (const r of runs) if (r.task && r.main && !primary.has(r.task)) primary.set(r.task, runNode.get(r.id))
+ for (const r of runs) {
+  const own = runNode.get(r.id)
+  if (own && r.task && r.main && !primary.has(r.task)) primary.set(r.task, own)
+ }
  for (const n of nodes.values()) if (n.task && !primary.has(n.task) && n.group === 'build') primary.set(n.task, n.key)
  for (const n of nodes.values()) if (n.task && !primary.has(n.task)) primary.set(n.task, n.key)
 
@@ -489,6 +503,7 @@ export function buildFlow(model: Model, scope: Scope, limits: Limits = LIMITS): 
   const byPath = new Map<string, Map<string, boolean>>()
   for (const r of runs) {
    const key = runNode.get(r.id)
+   if (!key) continue
    for (const f of r.files) {
     const touch = byPath.get(f.path) || new Map<string, boolean>()
     touch.set(key, touch.get(key) || (r.live && f.source === 'workingFiles'))
@@ -498,6 +513,7 @@ export function buildFlow(model: Model, scope: Scope, limits: Limits = LIMITS): 
   const paths = [...byPath.keys()].sort()
   for (const path of paths) {
    const touch = byPath.get(path)
+   if (!touch) continue
    const keys = [...touch.keys()].sort().slice(0, limits.sharedNodesPerPath)
    for (let i = 0; i < keys.length; i++)
     for (let j = i + 1; j < keys.length; j++) {
@@ -509,13 +525,13 @@ export function buildFlow(model: Model, scope: Scope, limits: Limits = LIMITS): 
      l.count = 1
      l.pathCount++
      if (l.paths.length < limits.sharedPaths) l.paths.push(path)
-     l.live ||= touch.get(a.key) && touch.get(c.key)
+     l.live ||= touch.get(a.key) === true && touch.get(c.key) === true
     }
   }
  }
  if (!scope.all) {
   for (const l of [...links.values()]) {
-   l.focus = nodes.get(l.source).focus || nodes.get(l.target).focus
+   l.focus = nodes.get(l.source)?.focus === true || nodes.get(l.target)?.focus === true
    if (!l.focus) links.delete(l.key)
   }
   const linked = new Set<string>()
@@ -602,6 +618,7 @@ export function strandAnchors(links: FlowLink[], segments: Map<string, Arc>) {
  const out = new Map<string, {s: number; t: number}>()
  for (const [key, list] of ends) {
   const seg = segments.get(key)
+  if (!seg) continue
   list.sort((a, c) => c.rel - a.rel || a.link.localeCompare(c.link))
   list.forEach((e, i) => {
    const angle = seg.a0 + ((i + 1) / (list.length + 1)) * (seg.a1 - seg.a0)
@@ -655,6 +672,11 @@ export interface Timeline {
  handoffs: Handoff[]
  open: boolean
 }
+// Rows with a recorded start, and those whose active interval also has a known end.
+type TimedRow = Row & {start: number}
+type ClosedRow = TimedRow & {activeEnd: number}
+const isTimed = (r: Row): r is TimedRow => r.start != null
+const isClosed = (r: TimedRow): r is ClosedRow => r.activeEnd != null
 
 const TERMINAL = /^(Succeeded|Failed|Blocked|Stopped|Needs review|Awaiting approval|Interrupted|Declined)(?: · |$)/
 export function phaseKind(label: string): SegmentKind {
@@ -802,30 +824,32 @@ export function buildTimeline(model: Model, scope: Scope, now: number, limits: L
   let p = row.handoff
   while (p && !seen.has(p)) {
    seen.add(p)
-   p = byKey.get(p).handoff
+   p = byKey.get(p)?.handoff ?? ''
   }
   if (p === row.key) row.handoff = ''
  }
- const timed = all.filter(r => r.start != null),
+ const timed = all.filter(isTimed),
   untimed = all.length - timed.length
  // Overlap counts only use active run intervals with a known end. Touching boundaries do not overlap.
- const closed = timed.filter(r => r.activeEnd != null)
+ const closed = timed.filter(isClosed)
  for (const a of closed) a.overlaps = closed.filter(c => c !== a && a.start < c.activeEnd && c.start < a.activeEnd).length
  // Timed runs nest under their timed parent at any depth. A run whose parent has no start keeps its own place.
- const kids = new Map<string, Row[]>()
+ const kids = new Map<string, TimedRow[]>()
  for (const r of timed) {
-  if (r.handoff && byKey.get(r.handoff).start != null) {
+  if (r.handoff && byKey.get(r.handoff)?.start != null) {
    const list = kids.get(r.handoff) || []
    list.push(r)
    kids.set(r.handoff, list)
   } else r.handoff = ''
  }
  for (const list of kids.values()) list.sort((a, c) => a.start - c.start || a.key.localeCompare(c.key))
- const family = (top: Row) => {
-  const out: Row[] = [],
-   stack: [Row, number][] = [[top, 0]]
+ const family = (top: TimedRow) => {
+  const out: TimedRow[] = [],
+   stack: [TimedRow, number][] = [[top, 0]]
   while (stack.length) {
-   const [r, d] = stack.pop()
+   const next = stack.pop()
+   if (!next) break
+   const [r, d] = next
    r.depth = d
    out.push(r)
    const list = kids.get(r.key) || []
@@ -834,7 +858,7 @@ export function buildTimeline(model: Model, scope: Scope, now: number, limits: L
   return out
  }
  const tops = timed.filter(r => !r.handoff).sort((a, c) => c.start - a.start || a.key.localeCompare(c.key))
- const chosen: Row[][] = []
+ const chosen: TimedRow[][] = []
  let room = limits.rows
  for (const top of tops) {
   if (room <= 0) break
@@ -863,7 +887,7 @@ export function buildTimeline(model: Model, scope: Scope, now: number, limits: L
  }
  if (t1 - t0 < 10000) t1 = t0 + 10000
  const handoffs: Handoff[] = ordered
-  .filter(r => r.depth && r.start != null)
+  .filter((r): r is TimedRow => r.depth > 0 && isTimed(r))
   .map(r => ({key: r.handoff + '>' + r.key, from: r.handoff, to: r.key, time: r.start, type: r.run.reading === r.handoff ? 'inspection' : 'review'}))
  return {rows: ordered, t0, t1, omitted, untimed, handoffs, open: ordered.some(r => r.endState === 'live' || r.endState === 'waiting')}
 }
@@ -929,6 +953,10 @@ export interface Files {
  capped: boolean
 }
 
+// Contributors with a recorded added or removed line count.
+type WithAdded = Contributor & {added: number}
+type WithRemoved = Contributor & {removed: number}
+
 const median = (values: number[]) => {
  if (!values.length) return 0
  const s = [...values].sort((a, c) => a - c),
@@ -986,8 +1014,8 @@ export function buildFiles(model: Model, scope: Scope, limits: Limits = LIMITS):
  for (const [path, {contributors, worktrees}] of byPath) {
   if (!scope.all && !contributors.some(c => scope.focus.has(c.task))) continue
   const both = contributors.filter(c => c.added != null && c.removed != null)
-  const anyA = contributors.filter(c => c.added != null),
-   anyR = contributors.filter(c => c.removed != null)
+  const anyA = contributors.filter((c): c is WithAdded => c.added != null),
+   anyR = contributors.filter((c): c is WithRemoved => c.removed != null)
   const measure: Measure = both.length === contributors.length ? 'measured' : anyA.length || anyR.length ? 'partial' : 'unknown'
   let weight = 0
   for (const c of contributors) weight += c.added != null && c.removed != null ? c.added + c.removed : neutral
@@ -1049,7 +1077,7 @@ function remoteFiles(model: Model, scope: Scope, limits: Limits): Files {
  let tiles: FileTile[] = []
  for (const [id, n] of counts) {
   const r = model.runById.get(id)
-  if (!runVisible(model, scope, r) || (!scope.all && !scope.focus.has(r.task))) continue
+  if (!r || !runVisible(model, scope, r) || (!scope.all && !scope.focus.has(r.task))) continue
   const title = model.taskById.get(r.task)?.title || (r.task ? 'Task not on this board' : 'Project activity')
   tiles.push({
    key: 'run:' + id,
@@ -1170,7 +1198,7 @@ export function changeLabel(added: number | null, removed: number | null, measur
  return measure === 'partial' ? counts + ' (some counts unknown)' : added === 0 && removed === 0 ? counts + ' (no line changes)' : counts
 }
 
-export function describeNode(model: Model, flow: Flow, n: FlowNode): Inspection {
+export function describeNode(_model: Model, flow: Flow, n: FlowNode): Inspection {
  const types = new Map<string, number>()
  for (const l of flow.links) if (l.source === n.key || l.target === n.key) types.set(LINK_TYPES[l.type].label, (types.get(LINK_TYPES[l.type].label) || 0) + 1)
  const rel = [...types].map(([k, v]) => v + ' ' + k.toLowerCase()).join(', ')
@@ -1205,7 +1233,7 @@ export function describeLink(flow: Flow, l: FlowLink, remote: boolean): Inspecti
   shared: plural(l.pathCount, 'shared path') + (remote ? '' : ': ' + l.paths.join(', ') + (l.pathCount > l.paths.length ? ' …' : '')) + ' · ' + a + ' and ' + b
  }[l.type]
  const who = [s, t]
-  .filter(Boolean)
+  .filter((n): n is FlowNode => !!n)
   .map(n => n.profiles.join(', ') || 'No agent')
   .join(' → ')
  return {title: l.label, kind: 'Relationship', what: what + (l.live ? ' · live now' : ''), who, start: l.start, end: l.live ? null : l.end, live: l.live}
