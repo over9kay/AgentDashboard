@@ -140,12 +140,14 @@ async function walk(root: string, budget: Budget, exclude: string, add: (file: I
  }
  return skipped
 }
+// Stored history is untrusted. Keep entries whose totals are whole, non-negative numbers.
+const whole = (n: unknown) => typeof n === 'number' && Number.isSafeInteger(n) && n >= 0
 function summaries(b: any): Summary[] {
  if (!Array.isArray(b.fileHistory)) return []
  return b.fileHistory
   .slice(-24)
-  .filter(x => x && [x.at, x.size, x.count, x.worktrees].every(n => Number.isSafeInteger(n) && n >= 0))
-  .map(({at, size, count, worktrees}) => ({at, size, count, worktrees}))
+  .filter((x: Partial<Record<keyof Summary, unknown>> | null) => x && [x.at, x.size, x.count, x.worktrees].every(whole))
+  .map(({at, size, count, worktrees}: Summary) => ({at, size, count, worktrees}))
 }
 async function scan(b: any, store: any) {
  const root = b.root
@@ -206,7 +208,7 @@ async function scan(b: any, store: any) {
    trees.push(tree)
   } catch (error) {
    // Older run records can outlive a manually removed worktree.
-   if (error?.code !== 'ENOENT') treeSkipped++
+   if (!(error instanceof Error && 'code' in error && error.code === 'ENOENT')) treeSkipped++
   }
  }
  if (root !== b.root) throw Error('Project folder changed')
@@ -234,12 +236,13 @@ async function index(b: any, store: any, refresh: boolean) {
   if (cache.size >= 4 && !cache.has(b)) throw Error('Other scans are active. Please try again shortly.')
   entry = {root: b.root, pending: scan(b, store)}
   cache.set(b, entry)
+  const current = entry
   const finish = () => {
-   entry.finished = Date.now()
+   current.finished = Date.now()
   }
   entry.pending.then(finish, finish)
  }
- let timer: ReturnType<typeof setTimeout>
+ let timer: ReturnType<typeof setTimeout> | undefined
  try {
   return await Promise.race([
    entry.pending,
@@ -322,10 +325,13 @@ export async function projectFiles(b: any, d: any, store: any) {
    sub = {path: name, type: 'Folder', group: f.group, count: 0, size: 0, modified: 0, parts: {}}
    children.set(name, sub)
   }
+  // Prefix keys belong to folder entries, which always carry a type breakdown.
+  const parts = sub.parts
+  if (!parts) throw Error('Project folder changed')
   sub.count += f.count
   sub.size += f.size
   sub.modified = Math.max(sub.modified, f.modified)
-  sub.parts[f.type] = (sub.parts[f.type] || 0) + f.size
+  parts[f.type] = (parts[f.type] || 0) + f.size
  }
  const sorted = [...children.values()].sort((a, b) => b.size - a.size || (a.path < b.path ? -1 : a.path > b.path ? 1 : 0))
  const offset = d.offset < sorted.length ? d.offset : 0

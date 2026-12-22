@@ -14,6 +14,10 @@ const collision = 'This GitHub repository is already in Nexus.'
 const conflict = 'This folder already has an origin. Nexus left it unchanged.'
 const uncertain = 'Could not confirm private repository creation. Check GitHub before retrying.'
 const login = 'Sign in to GitHub with Git Credential Manager on this PC and try again.'
+// Stored records, limited to the fields this module reads.
+type Board = {name: string; root: string; github?: string}
+type Run = {live?: boolean; verificationAdvice?: boolean}
+type ImportJob = {status: string; source: string}
 
 function gitAt(cwd: string, ...args: string[]) {
  try {
@@ -47,11 +51,14 @@ function repository(root: string) {
  return {github, hasOrigin}
 }
 
+// C0 control characters U+0000 to U+001F, checked per UTF-16 code unit.
+const hasControl = (s: string) => s.split('').some(c => c.charCodeAt(0) < 0x20)
+
 function resolveFolder(input: unknown, create: boolean) {
- const value = line(input, 500)
+ const value: string = line(input, 500)
  check(path.isAbsolute(value) && (!windows || /^[A-Za-z]:[\\/]/.test(value)), invalid)
  const parts = value.slice(path.parse(value).root.length).split(/[\\/]/)
- check(!parts.some(p => /[\x00-\x1f:*?"<>|]|[. ]$|^\.git$|^(con|prn|aux|nul|com\d|lpt\d)(\.|$)/i.test(p)), invalid)
+ check(!parts.some(p => hasControl(p) || /[:*?"<>|]|[. ]$|^\.git$|^(con|prn|aux|nul|com\d|lpt\d)(\.|$)/i.test(p)), invalid)
  const folder = path.resolve(value)
  check(path.dirname(folder) !== folder, invalid)
  if (create) check(!fs.lstatSync(folder, {throwIfNoEntry: false}), exists)
@@ -162,12 +169,12 @@ export function localProjects(store: any, busy: (name: string) => boolean, regis
   stop = new AbortController()
  // The automatic verification adviser sees only metadata and runs outside
  // the checkout. It can start while GitHub is still creating a repository.
- const idle = (b: any) => !b.runs.some(r => r.live && !r.verificationAdvice) && !b.publishing?.enabled
+ const idle = (b: any) => !b.runs.some((r: Run) => r.live && !r.verificationAdvice) && !b.publishing?.enabled
  function available(url: string, b?: any) {
   if (url)
    check(
-    !db.boards.some(a => a !== b && a.github?.toLowerCase() === url.toLowerCase()) &&
-     !db.imports?.some(j => j.status === 'cloning' && j.source === url.toLowerCase()),
+    !db.boards.some((a: Board) => a !== b && a.github?.toLowerCase() === url.toLowerCase()) &&
+     !db.imports?.some((j: ImportJob) => j.status === 'cloning' && j.source === url.toLowerCase()),
     collision
    )
  }
@@ -216,7 +223,7 @@ export function localProjects(store: any, busy: (name: string) => boolean, regis
   const create = d.create === true,
    root = resolveFolder(d.root, create)
   const name = displayName(d.name ?? '') || displayName(path.basename(root))
-  check(!busy(name) && !db.boards.some(a => a.name.toLowerCase() === name.toLowerCase() || !path.relative(a.root, root)), 'Project already added')
+  check(!busy(name) && !db.boards.some((a: Board) => a.name.toLowerCase() === name.toLowerCase() || !path.relative(a.root, root)), 'Project already added')
   const choice = target(d)
   available(choice.url)
   if (create || !fs.lstatSync(path.join(root, '.git'), {throwIfNoEntry: false})) {
@@ -236,7 +243,7 @@ export function localProjects(store: any, busy: (name: string) => boolean, regis
    try {
     await connect(b, d)
    } catch (e) {
-    return {name, github, warning: e.message}
+    return {name, github, warning: e instanceof Error ? e.message : String(e)}
    }
   }
   return {name, github: b.github}
