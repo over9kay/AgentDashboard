@@ -15,6 +15,9 @@ export type Choice = {
  // Accessible name when the visible label and hint form one action, such as
  // 'Add visualizer: All threads'. Defaults to the label.
  name?: string
+ // Identity among the menu's choices when a group and label can repeat, such
+ // as link targets with equal titles. Defaults to the group and label.
+ id?: string
 }
 export type MenuPoint = {x: number; y: number}
 
@@ -39,10 +42,15 @@ export function MapMenu({
 }) {
  const [query, setQuery] = useState('')
  const root = useRef<HTMLDivElement>(null)
+ // Listeners registered for a point call the latest close, so a parent that
+ // passes a new function on every render never registers them again.
+ const latestClose = useRef(close)
+ latestClose.current = close
  const matching = choices.filter(c => (c.label + ' ' + (c.name || '') + ' ' + (c.group || '')).toLowerCase().includes(query.trim().toLowerCase()))
  useLayoutEffect(() => {
   const el = root.current,
    previous = document.activeElement
+  if (!el) return
   const reposition = () => {
    const viewport = window.visualViewport
    const {width, height, offsetLeft: left, offsetTop: top} = viewport || {width: window.innerWidth, height: window.innerHeight, offsetLeft: 0, offsetTop: 0}
@@ -51,13 +59,13 @@ export function MapMenu({
    el.style.top = Math.max(top + 8, Math.min(point.y, height + top - el.offsetHeight - 8)) + 'px'
   }
   const outside = (e: Event) => {
-   if (!el.contains(e.target as Node)) close()
+   if (!el.contains(e.target as Node)) latestClose.current()
   }
   const onEscape = (e: globalThis.KeyboardEvent) => {
    if (e.key !== 'Escape') return
    e.preventDefault()
    e.stopPropagation()
-   close()
+   latestClose.current()
    if (previous instanceof HTMLElement || previous instanceof SVGElement) previous.focus({preventScroll: true})
   }
   reposition()
@@ -77,7 +85,7 @@ export function MapMenu({
  }, [point])
  function key(e: KeyboardEvent<HTMLDivElement>) {
   e.stopPropagation()
-  const items = Array.from(root.current.querySelectorAll<HTMLButtonElement>('[role=menuitem]:enabled'))
+  const items = Array.from(e.currentTarget.querySelectorAll<HTMLButtonElement>('[role=menuitem]:enabled'))
   if (!items.length) return
   const index = items.indexOf(e.target as HTMLButtonElement)
   if (index < 0 && e.key === 'Enter') {
@@ -87,7 +95,7 @@ export function MapMenu({
   }
   if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
    e.preventDefault()
-   if (index === 0 && e.key === 'ArrowUp' && searchable) root.current.querySelector('input').focus()
+   if (index === 0 && e.key === 'ArrowUp' && searchable) e.currentTarget.querySelector('input')?.focus()
    else items[(index + (e.key === 'ArrowDown' ? 1 : -1) + items.length) % items.length].focus()
   }
  }
@@ -108,8 +116,8 @@ export function MapMenu({
     </label>
    )}
    <div role="menu" aria-label={title}>
-    {matching.map(({icon: Icon, label, group, run, hint, danger, disabled, primary, name}, i) => (
-     <div key={i} className={i > 0 && group !== matching[i - 1].group ? 'map-divider' : ''}>
+    {matching.map(({icon: Icon, label, group, run, hint, danger, disabled, primary, name, id}, i) => (
+     <div key={id ?? (group ?? '') + '\n' + label} className={i > 0 && group !== matching[i - 1].group ? 'map-divider' : ''}>
       {group === 'charts' && matching[i - 1]?.group !== 'charts' && <div className="map-menu-label">Open in a new window</div>}
       <button
        role="menuitem"

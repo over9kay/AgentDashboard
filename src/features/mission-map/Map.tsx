@@ -1,4 +1,4 @@
-import {memo, useCallback, useEffect, useMemo, useRef, useState, type CSSProperties} from 'react'
+import {memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties} from 'react'
 import {
  Background,
  BackgroundVariant,
@@ -131,6 +131,13 @@ const kinds = {
  group: {name: 'Group', icon: Boxes, color: 'var(--mint)'}
 }
 type Kind = keyof typeof kinds
+const isKind = (key: string): key is Kind => Object.hasOwn(kinds, key)
+// Converts the value to a key as indexing does, but matches own entries only, so
+// a missing, unknown or inherited name such as 'constructor' falls back.
+const kindOf = (value: unknown) => {
+ const key = String(value)
+ return isKind(key) ? kinds[key] : undefined
+}
 type Controller = {
  onNew: (profile?: string) => void
  onChat: () => void
@@ -138,6 +145,21 @@ type Controller = {
  onDeploy: (id: string, profile: string) => void
  onAction?: (action: string, info?: any) => void
 }
+// Board records arrive as untyped JSON. These name the fields the map reads.
+type Run = {
+ task?: string
+ live?: boolean
+ main?: boolean
+ role?: string
+ profile?: string
+ phase?: string
+ checkStatus?: string
+ fileStats?: {path: string}[]
+ workingFiles?: string[]
+}
+type BoardPin = {kind: string; id: string}
+// The task fields that decide its label on the map.
+type TaskState = {id: string; status: string; depends?: string[]}
 type NodeData = {
  title: string
  description?: string
@@ -150,13 +172,17 @@ type NodeData = {
  toggle?: () => void
  onProfile?: (name: string) => void
  index?: number
- live?: any[]
+ live?: Run[]
  chosen?: boolean
  pinned?: boolean
  board?: any
  reduced?: boolean
 }
-type Item = Node<NodeData>
+// Every map card type has a footprint in sizes.
+type Item = Node<NodeData, 'hub' | 'step' | 'action'>
+// The map's own threads: dependencies, parent links and coordinator links.
+type ThreadData = {relation?: Relation; hierarchy?: boolean; tone: string; live: boolean; moving: boolean; reducedMotion: boolean}
+type ThreadEdge = Edge<ThreadData, 'thread'>
 
 const category = (s: string) => (['Planned', 'Running', 'Succeeded', 'Waiting', 'Reviewing'].includes(s) ? s : 'Attention')
 export const tone = (s: string) =>
@@ -181,7 +207,7 @@ function MenuButton({data}: {data: NodeData}) {
    title={'Actions for ' + data.title + ' (Shift+F10)'}
    onClick={e => {
     e.stopPropagation()
-    data.menu(menuPoint(e.currentTarget))
+    data.menu?.(menuPoint(e.currentTarget))
    }}>
    <Ellipsis />
   </button>
@@ -238,7 +264,7 @@ function Action({id, data}: NodeProps<Item>) {
 function Step({data: d, selected}: NodeProps<Item>) {
  const [over, setOver] = useState(false)
  const {task: t, live = []} = d
- const kind = kinds[t.kind || 'task'] || kinds.task
+ const kind = kindOf(t.kind || 'task') || kinds.task
  const activity = runnable(t) && !!d.board
  const Strip = activity ? NodeActivity : ContextActivity
  const profile = t.kind === 'verification' ? 'Verification' : t.profile || 'Developer'
@@ -252,7 +278,7 @@ function Step({data: d, selected}: NodeProps<Item>) {
       .tracks.get(t.id)
       ?.runs.find(r => r.main && r.status === 'Succeeded')
    : null
- const files = new Set((recent ? [recent] : live).flatMap(r => (r.fileStats?.length ? r.fileStats.map(f => f.path) : r.workingFiles || []))).size
+ const files = new Set((recent ? [recent] : live).flatMap((r: Run) => (r.fileStats?.length ? r.fileStats.map(f => f.path) : r.workingFiles || []))).size
  const verifying = t.kind === 'verification' || live.some(r => r.checkStatus === 'running' || r.role === 'Verification')
  const label = !activity
   ? kind.name
@@ -367,7 +393,7 @@ function Step({data: d, selected}: NodeProps<Item>) {
      className="nodrag fold"
      onClick={e => {
       e.stopPropagation()
-      d.toggle()
+      d.toggle?.()
      }}
      aria-expanded={!d.collapsed}
      title={d.collapsed ? 'Expand subtasks' : 'Collapse subtasks'}>
@@ -388,7 +414,7 @@ function Step({data: d, selected}: NodeProps<Item>) {
  )
 }
 
-function Thread(props: EdgeProps) {
+function Thread(props: EdgeProps<ThreadEdge>) {
  const [path] = getBezierPath(props)
  const live = !!props.data?.live
  const color = String(props.data?.tone)
@@ -507,7 +533,7 @@ function ZoomDetail({panel}: {panel: {current: HTMLDivElement | null}}) {
   if (!el) return
   el.dataset.detail = low ? 'low' : 'full'
   el.style.setProperty('--map-detail', String(scale))
- }, [low, scale])
+ }, [low, scale, panel])
  return null
 }
 
@@ -536,6 +562,19 @@ async function arrange(ids: string[], edges: Edge[]) {
  return Object.fromEntries(graph.children!.map(n => [n.id, {x: n.x!, y: n.y!}]))
 }
 
+// The value from the committed render in which key last changed. Memos and
+// effects that depend on it run again exactly when they would with key itself
+// as their dependency, and read the value of that render.
+function useKeyed<T>(key: string, value: T): T {
+ const committed = useRef<{key: string; value: T} | null>(null)
+ const last = committed.current
+ const entry = last && last.key === key ? last : {key, value}
+ useLayoutEffect(() => {
+  committed.current = entry
+ }, [entry])
+ return entry.value
+}
+
 // Keep only settled moves in the history. The server receives one layout per
 // gesture in order, even while streaming status updates or rapidly undoing.
 function useMapLayout(nodes: Item[], edges: Edge[], tasks: any[], fitOptions: () => FitOptions) {
@@ -547,6 +586,9 @@ function useMapLayout(nodes: Item[], edges: Edge[], tasks: any[], fitOptions: ()
  const [history, setHistory] = useState<{past: Layout[]; future: Layout[]}>({past: [], future: []})
  const writes = useRef(Promise.resolve())
  const revision = useRef(0)
+ // Layout work reports through the latest notify and never restarts when it changes.
+ const latestNotify = useRef(notify)
+ latestNotify.current = notify
  const saved: Layout = pending || b.layout || {}
  const topology = JSON.stringify([nodes.map(n => n.id), edges.map(e => e.id)])
  // Restore a gesture only when returning to the same graph. New nodes or
@@ -558,9 +600,14 @@ function useMapLayout(nodes: Item[], edges: Edge[], tasks: any[], fitOptions: ()
    delete mission.current.viewport
    mission.current.topology = topology
   }
- }, [topology])
+ }, [topology, mission])
  const signature = JSON.stringify(saved)
- const positions = useMemo(() => placeNodes(nodes, saved, automatic), [topology, signature, automatic])
+ // The graph as of its last topology change and the saved layout as of its
+ // last content change. Placement and automatic layout follow only those.
+ const graphNodes = useKeyed(topology, nodes)
+ const graphEdges = useKeyed(topology, edges)
+ const savedLayout = useKeyed(signature, saved)
+ const positions = useMemo(() => placeNodes(graphNodes, savedLayout, automatic), [graphNodes, savedLayout, automatic])
  const active = new Set([hub, ...shortcuts, ...tasks.map(t => t.id)])
  function save(layout: Layout) {
   const next = Object.fromEntries(Object.entries(layout).filter(([id]) => active.has(id)))
@@ -588,9 +635,10 @@ function useMapLayout(nodes: Item[], edges: Edge[], tasks: any[], fitOptions: ()
  }
  const fitMap = () => requestAnimationFrame(() => fitView(fitOptions()))
  function undo() {
-  if (!history.past.length) return
+  const previous = history.past.at(-1)
+  if (!previous) return
   setHistory({past: history.past.slice(0, -1), future: [saved, ...history.future]})
-  save(history.past.at(-1))
+  save(previous)
   fitMap()
  }
  function redo() {
@@ -627,10 +675,10 @@ function useMapLayout(nodes: Item[], edges: Edge[], tasks: any[], fitOptions: ()
  useEffect(() => {
   let cancelled = false
   setDrag({})
-  if (nodes.some(n => n.type === 'step')) {
+  if (graphNodes.some(n => n.type === 'step')) {
    arrange(
-    nodes.map(n => n.id),
-    edges
+    graphNodes.map(n => n.id),
+    graphEdges
    )
     .then(result => {
      if (!cancelled) setAutomatic(result)
@@ -638,19 +686,25 @@ function useMapLayout(nodes: Item[], edges: Edge[], tasks: any[], fitOptions: ()
     .catch(() => {
      if (!cancelled) {
       setAutomatic({})
-      notify('Using the simple map layout')
+      latestNotify.current('Using the simple map layout')
      }
     })
   } else setAutomatic({})
   return () => {
    cancelled = true
   }
- }, [topology])
+ }, [graphNodes, graphEdges])
+ // The automatic layout the view was last fitted to. Each new layout is fitted
+ // once it is on screen, unless a saved viewport is being resumed.
+ const fitted = useRef<Layout | null>(null)
  useEffect(() => {
-  if (resume.current) return
-  const id = fitMap()
+  if (resume.current || fitted.current === automatic) return
+  const id = requestAnimationFrame(() => {
+   fitted.current = automatic
+   void fitView(fitOptions())
+  })
   return () => cancelAnimationFrame(id)
- }, [automatic, fitView])
+ }, [automatic, fitView, fitOptions])
  return {
   positions,
   drag,
@@ -681,7 +735,7 @@ function Canvas({onChat, onNew, onDeploy, onSettings, onAction}: Controller) {
  const [focus, setFocus] = useState(saved.focus || '')
  useEffect(() => {
   Object.assign(saved, {filter, query, folded, focus})
- }, [filter, query, folded, focus])
+ }, [filter, query, folded, focus, saved])
  const [picked, setPicked] = useState<string[]>([])
  const [clipboard, setClipboard] = useState<string[]>([])
  const [menu, setMenu] = useState<Menu | null>(null)
@@ -703,7 +757,9 @@ function Canvas({onChat, onNew, onDeploy, onSettings, onAction}: Controller) {
   const tasks = share(prev?.tasks, b.tasks)
   const quiet = !!prev && sameRecord(prev.events, b.events, 4) && sameRecord(prev.runs, b.runs, 4)
   const next = quiet ? {tasks, runs: prev.runs, events: prev.events} : {tasks, runs: b.runs, events: b.events}
-  return (snapshot.current = prev && sameRecord(prev, next) ? prev : next)
+  const kept = prev && sameRecord(prev, next) ? prev : next
+  snapshot.current = kept
+  return kept
  }, [b.tasks, b.runs, b.events])
  const tasks: any[] = shared.tasks
  const lookup = useMemo(() => new Map(tasks.map(t => [t.id, t])), [tasks])
@@ -721,11 +777,11 @@ function Canvas({onChat, onNew, onDeploy, onSettings, onAction}: Controller) {
     if (r.role === 'Reviewer' || r.checkStatus === 'running') reviewing.add(r.task)
    }
   return {children, live, reviewing, order: new Map(tasks.map((t, i) => [t, i + 1]))}
- }, [shared])
+ }, [shared, tasks])
  const {children} = derived
- const pins = useMemo(() => new Set((b.pins || []).filter(p => p.kind === 'task').map(p => p.id)), [b.pins])
+ const pins = useMemo(() => new Set((b.pins || []).filter((p: BoardPin) => p.kind === 'task').map((p: BoardPin) => p.id)), [b.pins])
  const pinned = (id: string) => pins.has(id)
- const label = t =>
+ const label = (t: TaskState) =>
   t.status === 'Running' && derived.reviewing.has(t.id)
    ? 'Reviewing'
    : t.status === 'Planned' && t.depends?.some(id => lookup.get(id)?.status !== 'Succeeded')
@@ -755,8 +811,8 @@ function Canvas({onChat, onNew, onDeploy, onSettings, onAction}: Controller) {
  const shown = new Set(visible.map(t => t.id))
  const selection = picked.filter(id => shown.has(id))
  const copied = clipboard.filter(id => lookup.has(id))
- const plan = shared.runs.some((r: any) => r.live && r.role === 'Coordinator')
- const workers = shared.runs.filter(r => r.live && r.role !== 'Coordinator').length
+ const plan = shared.runs.some((r: Run) => r.live && r.role === 'Coordinator')
+ const workers = shared.runs.filter((r: Run) => r.live && r.role !== 'Coordinator').length
  const openNode = useCallback((id: string, point: MenuPoint) => setMenu({id, point, page: 'node'}), [])
  // Node callbacks are created once per id and call the latest handlers, so
  // they never make an otherwise unchanged card look different.
@@ -765,19 +821,18 @@ function Canvas({onChat, onNew, onDeploy, onSettings, onAction}: Controller) {
  const handlers = useRef(new Map<string, {open: () => void; menu: (p: MenuPoint) => void; onProfile: (name: string) => void; toggle: () => void}>())
  const handlersFor = (id: string) => {
   let h = handlers.current.get(id)
-  if (!h)
-   handlers.current.set(
-    id,
-    (h = {
-     open: () => {
-      if (id === hub) latest.current.onChat()
-      else latest.current.select(id)
-     },
-     menu: point => openNode(id, point),
-     onProfile: name => latest.current.onDeploy(id, name),
-     toggle: () => setFolded(ids => (ids.includes(id) ? ids.filter(x => x !== id) : [...ids, id]))
-    })
-   )
+  if (!h) {
+   h = {
+    open: () => {
+     if (id === hub) latest.current.onChat()
+     else latest.current.select(id)
+    },
+    menu: point => openNode(id, point),
+    onProfile: name => latest.current.onDeploy(id, name),
+    toggle: () => setFolded(ids => (ids.includes(id) ? ids.filter(x => x !== id) : [...ids, id]))
+   }
+   handlers.current.set(id, h)
+  }
   return h
  }
  // Releases callbacks of tasks removed from the board once a render commits.
@@ -794,9 +849,9 @@ function Canvas({onChat, onNew, onDeploy, onSettings, onAction}: Controller) {
  }, [boardIds])
  // Previous render's nodes and edges. An equal rebuild returns the previous
  // object, so React Flow and the cards skip unchanged elements.
- const cache = useRef({items: new Map<string, Item>(), edges: new Map<string, Edge>(), flow: new Map<string, {base: Item; node: Item}>()})
+ const cache = useRef({items: new Map<string, Item>(), edges: new Map<string, ThreadEdge>(), flow: new Map<string, {base: Item; node: Item}>()})
  const items = new Map<string, Item>(),
-  threads = new Map<string, Edge>()
+  threads = new Map<string, ThreadEdge>()
  const keep = (item: Item) => {
   const prev = cache.current.items.get(item.id)
   const kept = prev && sameRecord(prev, item, 3) ? prev : item
@@ -822,7 +877,7 @@ function Canvas({onChat, onNew, onDeploy, onSettings, onAction}: Controller) {
    }
   })
  ]
- const edges: Edge[] = []
+ const edges: ThreadEdge[] = []
  // Shared, cached per board update. Only live targets are summarized.
  const activity = activityIndex(shared)
  const now = Date.now()
@@ -834,7 +889,7 @@ function Canvas({onChat, onNew, onDeploy, onSettings, onAction}: Controller) {
  function connect(source: string, target: Item, relation?: Relation) {
   const hierarchy = relation === 'parent'
   const live = !!target.data.live?.length
-  const edge: Edge = {
+  const edge: ThreadEdge = {
    id: [source, target.id, relation || 'root'].join('-'),
    source,
    target: target.id,
@@ -878,7 +933,7 @@ function Canvas({onChat, onNew, onDeploy, onSettings, onAction}: Controller) {
    }
   ]
   choices.forEach(({id, ...data}, i) => {
-   const item = {id, type: 'action', position: {x: 400, y: -29 + i * 116}, draggable: true, selectable: false, data}
+   const item: Item = {id, type: 'action', position: {x: 400, y: -29 + i * 116}, draggable: true, selectable: false, data}
    nodes.push(item)
    connect(hub, item)
   })
@@ -929,7 +984,7 @@ function Canvas({onChat, onNew, onDeploy, onSettings, onAction}: Controller) {
     // Only the activity feed and tasks: cards and strips read nothing else.
     board: shared,
     reduced: reducedMotion,
-    tone: executable(task) || live.length || task.status === 'Succeeded' ? tone(description) : kinds[task.kind]?.color || tone(description),
+    tone: executable(task) || live.length || task.status === 'Succeeded' ? tone(description) : kindOf(task.kind)?.color || tone(description),
     count: children.get(id),
     collapsed: folded.includes(id),
     open: h.open,
@@ -975,7 +1030,7 @@ function Canvas({onChat, onNew, onDeploy, onSettings, onAction}: Controller) {
        : y + h <= hubAt.y
          ? 'all-top'
          : 'all-bottom'
- const coordinatorEdges: Edge[] = following.map(n => ({
+ const coordinatorEdges: ThreadEdge[] = following.map(n => ({
   id: allEdgePrefix + n.id,
   source: hub,
   target: n.id,
@@ -1023,6 +1078,8 @@ function Canvas({onChat, onNew, onDeploy, onSettings, onAction}: Controller) {
   }
  }, [wake])
  useEffect(() => {
+  const el = panel.current
+  if (!el) return
   const observer = new ResizeObserver(([entry]) => {
    const {width, height} = entry.contentRect
    if (!width || !height) return
@@ -1030,9 +1087,9 @@ function Canvas({onChat, onNew, onDeploy, onSettings, onAction}: Controller) {
    if (saved.size !== size) void fitView(fitOptions())
    saved.size = size
   })
-  observer.observe(panel.current!)
+  observer.observe(el)
   return () => observer.disconnect()
- }, [fitView, fitOptions])
+ }, [fitView, fitOptions, saved])
  function clear() {
   setFilter('All')
   search('')
@@ -1100,7 +1157,7 @@ function Canvas({onChat, onNew, onDeploy, onSettings, onAction}: Controller) {
  }
  function create(kind: Kind, info: any = {}) {
   if (info.parent) setFolded(ids => ids.filter(id => id !== info.parent))
-  onAction('new', {kind, ...info})
+  onAction?.('new', {kind, ...info})
  }
  function copy(ids: string[]) {
   if (!ids.length) return
@@ -1129,13 +1186,15 @@ function Canvas({onChat, onNew, onDeploy, onSettings, onAction}: Controller) {
  function menuFor(target: Element, point: MenuPoint) {
   const id = target.closest('.react-flow__node')?.getAttribute('data-id')
   const edge = target.closest('.react-flow__edge')?.getAttribute('data-id')
-  if (id === hub || lookup.has(id)) openNode(id, point)
+  if (typeof id === 'string' && (id === hub || lookup.has(id))) openNode(id, point)
   else if (edge) setMenu({page: 'edge', id: edge, point})
   else if (target.closest('.react-flow__nodesselection') && selection.length) setMenu({page: 'selection', point})
   else setMenu({page: 'pane', point, position: spot(point)})
  }
  function mapMenu(point: MenuPoint) {
-  setMenu({point, page: 'pane', position: spot(menuPoint(panel.current))})
+  const el = panel.current
+  if (!el) return
+  setMenu({point, page: 'pane', position: spot(menuPoint(el))})
  }
  function connectNodes(link: Link) {
   const error = linkProblem(link, lookup)
@@ -1165,7 +1224,7 @@ function Canvas({onChat, onNew, onDeploy, onSettings, onAction}: Controller) {
    add(Group, 'Group selection', () => group(ids), {group: 'selection', hint: 'Ctrl+G'})
    add(Copy, 'Copy selection', () => copy(ids), {group: 'selection', hint: 'Ctrl+C'})
    add(CopyPlus, 'Duplicate selection', () => duplicate(ids), {group: 'selection', hint: 'Ctrl+D'})
-   add(Save, 'Save as template', () => onAction('templateSave', {ids}), {group: 'selection'})
+   add(Save, 'Save as template', () => onAction?.('templateSave', {ids}), {group: 'selection'})
    add(X, 'Clear selection', () => setPicked([]), {group: 'selection'})
   }
   function addKinds() {
@@ -1186,21 +1245,21 @@ function Canvas({onChat, onNew, onDeploy, onSettings, onAction}: Controller) {
    addVisualizers([])
    searchable = true
    addKinds()
-   add(LayoutGrid, 'Use template', () => onAction('templates'))
+   add(LayoutGrid, 'Use template', () => onAction?.('templates'))
    add(ClipboardPaste, 'Paste', () => duplicate(copied, position), {group: 'edit', hint: 'Ctrl+V', disabled: !copied.length})
    add(MousePointer2, 'Select all', () => setPicked([...shown]), {group: 'edit', hint: 'Ctrl+A', disabled: !shown.size})
    addSelection(selection)
    add(Network, 'Auto-arrange', actions.arrange, {group: 'layout', disabled: !shown.size})
    add(Focus, 'Fit map', () => fitView(fitOptions()), {group: 'layout'})
    add(Layers, 'Reset node positions', actions.reset, {group: 'layout'})
-   add(ListTree, 'Manage nodes', () => onAction('manage'), {group: 'board'})
+   add(ListTree, 'Manage nodes', () => onAction?.('manage'), {group: 'board'})
   } else if (page === 'create') {
    if (!t && id !== hub) return null
    searchable = true
    title = id === hub ? 'Add to mission' : m.fromInput ? 'Add prerequisite for ' + t.title : 'Connect to ' + t.title
    addKinds()
   } else if (page === 'link') {
-   if (!t) return null
+   if (!t || id === undefined) return null
    searchable = true
    title = 'Connect from ' + t.title
    for (const relation of ['depends', 'parent'] as Relation[]) {
@@ -1208,7 +1267,11 @@ function Canvas({onChat, onNew, onDeploy, onSettings, onAction}: Controller) {
      const link = {source: id, target: target.id, relation}
      if (linkProblem(link, lookup)) continue
      const child = relation === 'parent'
-     add(child ? CornerDownRight : ArrowRight, target.title, () => connectNodes(link), {group: relation, hint: child ? 'Child' : 'Follow-up'})
+     add(child ? CornerDownRight : ArrowRight, target.title, () => connectNodes(link), {
+      group: relation,
+      hint: child ? 'Child' : 'Follow-up',
+      id: relation + ':' + target.id
+     })
     }
    }
   } else if (page === 'edge') {
@@ -1233,7 +1296,7 @@ function Canvas({onChat, onNew, onDeploy, onSettings, onAction}: Controller) {
    const edge = edges.find(e => e.id === id)
    if (!edge) return null
    const {source, target} = edge
-   const relation = edge.data.relation as Relation
+   const relation = edge.data?.relation
    const destination = lookup.get(target)
    if (!destination) return null
    title = (relation === 'parent' ? 'Parent link' : relation ? 'Dependency' : 'Coordinator') + ' · ' + destination.title
@@ -1265,23 +1328,23 @@ function Canvas({onChat, onNew, onDeploy, onSettings, onAction}: Controller) {
    add(FileStack, 'File activity', () => allThreads('files'), {group: 'visualizer'})
    add(Plus, 'Add task', () => create('task', {position: adjacent(hub)}))
    add(Flag, 'Add milestone', () => create('milestone', {position: adjacent(hub)}))
-   add(ListTree, 'Manage nodes', () => onAction('manage'), {hint: 'Add / remove'})
+   add(ListTree, 'Manage nodes', () => onAction?.('manage'), {hint: 'Add / remove'})
    add(MessageSquare, 'Plan with coordinator', onChat, {group: 'work'})
-   add(SlidersHorizontal, 'Coordinator model and effort', () => onAction('coordinatorSettings'), {group: 'work'})
-   add(Route, 'Create roadmap', () => onAction('roadmap'), {group: 'work'})
-   add(Rocket, 'Deploy agents', () => onAction('deploy', {}), {group: 'work', disabled: !tasks.some(executable)})
+   add(SlidersHorizontal, 'Coordinator model and effort', () => onAction?.('coordinatorSettings'), {group: 'work'})
+   add(Route, 'Create roadmap', () => onAction?.('roadmap'), {group: 'work'})
+   add(Rocket, 'Deploy agents', () => onAction?.('deploy', {}), {group: 'work', disabled: !tasks.some(executable)})
    add(UserRound, 'Configure agents', onSettings, {group: 'work'})
-   add(ChartNoAxesColumn, 'Review progress', () => onAction('progress'), {group: 'board'})
-   add(History, 'Project history', () => onAction('history', {}), {group: 'board'})
-   add(LayoutGrid, 'Use template', () => onAction('templates'), {group: 'board'})
-   add(Archive, 'Archive completed', () => onAction('completed'), {group: 'cleanup', disabled: !tasks.some(t => t.status === 'Succeeded')})
-   add(PanelsTopLeft, 'Start fresh', () => onAction('fresh'), {group: 'cleanup', danger: true})
+   add(ChartNoAxesColumn, 'Review progress', () => onAction?.('progress'), {group: 'board'})
+   add(History, 'Project history', () => onAction?.('history', {}), {group: 'board'})
+   add(LayoutGrid, 'Use template', () => onAction?.('templates'), {group: 'board'})
+   add(Archive, 'Archive completed', () => onAction?.('completed'), {group: 'cleanup', disabled: !tasks.some(t => t.status === 'Succeeded')})
+   add(PanelsTopLeft, 'Start fresh', () => onAction?.('fresh'), {group: 'cleanup', danger: true})
   } else {
-   if (!t) return null
+   if (!t || id === undefined) return null
    title = t.title
-   const details = () => onAction('details', {id})
-   const action = (key: string) => () => onAction(key, {id})
-   const active = t.status === 'Running' || b.runs.some(r => r.task === id && r.live)
+   const details = () => onAction?.('details', {id})
+   const action = (key: string) => () => onAction?.(key, {id})
+   const active = t.status === 'Running' || b.runs.some((r: Run) => r.task === id && r.live)
    const chosen = selection.includes(id)
    const multi = chosen && selection.length > 1
    addVisualizers(multi ? selection : [id])
@@ -1305,7 +1368,7 @@ function Canvas({onChat, onNew, onDeploy, onSettings, onAction}: Controller) {
    add(History, 'View history', action('history'), {group: 'view'})
    add(Scan, focus === id ? 'Exit focus' : 'Focus on node', () => (focus === id ? clear() : showFocus(id)), {group: 'view'})
    if (children.has(id))
-    add(ListTree, folded.includes(id) ? 'Expand subtasks' : 'Collapse subtasks', () => nodes.find(n => n.id === id).data.toggle(), {group: 'view'})
+    add(ListTree, folded.includes(id) ? 'Expand subtasks' : 'Collapse subtasks', () => nodes.find(n => n.id === id)?.data.toggle?.(), {group: 'view'})
    add(pinned(id) ? PinOff : Pin, pinned(id) ? 'Unpin node' : 'Pin node', () => send('graph', {action: 'pin', kind: 'task', id}), {group: 'view'})
    add(MousePointer2, chosen ? 'Remove from selection' : 'Add to selection', () => setPicked(chosen ? selection.filter(i => i !== id) : [...selection, id]), {
     group: 'edit',
@@ -1314,7 +1377,7 @@ function Canvas({onChat, onNew, onDeploy, onSettings, onAction}: Controller) {
    if (!multi) {
     add(CopyPlus, 'Duplicate', () => duplicate([id]), {group: 'edit', hint: 'Ctrl+D'})
     add(Copy, 'Copy', () => copy([id]), {group: 'edit', hint: 'Ctrl+C'})
-    add(Save, 'Save as template', () => onAction('templateSave', {ids: [id]}), {group: 'edit'})
+    add(Save, 'Save as template', () => onAction?.('templateSave', {ids: [id]}), {group: 'edit'})
    }
    add(Archive, 'Archive node', action('archive'), {group: 'cleanup', disabled: active})
    add(Trash2, 'Delete node', action('delete'), {group: 'cleanup', danger: true, disabled: active})
@@ -1324,19 +1387,19 @@ function Canvas({onChat, onNew, onDeploy, onSettings, onAction}: Controller) {
 
  const press = useRef<{point: MenuPoint; timeout: number} | null>(null)
  const longPressed = useRef(false)
- function cancelPress() {
+ const cancelPress = useCallback(() => {
   if (press.current) window.clearTimeout(press.current.timeout)
   press.current = null
- }
- useEffect(() => cancelPress, [])
+ }, [])
+ useEffect(() => cancelPress, [cancelPress])
  const clientPoint = (e: {clientX: number; clientY: number}) => ({x: e.clientX, y: e.clientY})
  function keyboard(e: React.KeyboardEvent<HTMLDivElement>) {
   const target = e.target as Element
-  if (!panel.current.contains(target) || target.closest('input,textarea,select,[contenteditable=true],[data-vdock-window]')) return
+  if (!e.currentTarget.contains(target) || target.closest('input,textarea,select,[contenteditable=true],[data-vdock-window]')) return
   const key = e.key.toLowerCase(),
    edge = target.closest('.react-flow__edge')
   const nodeId = target.closest('.react-flow__node')?.getAttribute('data-id')
-  const ids = selection.length ? selection : lookup.has(nodeId) ? [nodeId] : []
+  const ids = selection.length ? selection : typeof nodeId === 'string' && lookup.has(nodeId) ? [nodeId] : []
   if ((e.shiftKey && key === 'f10') || key === 'contextmenu' || (edge && (key === 'enter' || key === ' '))) {
    e.preventDefault()
    e.stopPropagation()
@@ -1365,7 +1428,7 @@ function Canvas({onChat, onNew, onDeploy, onSettings, onAction}: Controller) {
    command[key]()
   }
  }
- const link = ({source, target, sourceHandle}: {source: string; target: string; sourceHandle?: string}): Link => ({
+ const link = ({source, target, sourceHandle}: {source: string; target: string; sourceHandle?: string | null}): Link => ({
   source,
   target,
   relation: sourceHandle === 'parent' ? 'parent' : 'depends'
@@ -1392,7 +1455,7 @@ function Canvas({onChat, onNew, onDeploy, onSettings, onAction}: Controller) {
    onKeyDownCapture={keyboard}
    onContextMenu={e => {
     const target = e.target as HTMLElement
-    if (!panel.current.contains(target) || target.closest('.react-flow__panel,[data-vdock-window]')) return
+    if (!e.currentTarget.contains(target) || target.closest('.react-flow__panel,[data-vdock-window]')) return
     e.preventDefault()
     if (press.current) longPressed.current = true
     cancelPress()
@@ -1401,10 +1464,10 @@ function Canvas({onChat, onNew, onDeploy, onSettings, onAction}: Controller) {
    onPointerDownCapture={e => {
     const target = e.target as HTMLElement
     longPressed.current = false
-    if (!panel.current.contains(target)) return
+    if (!e.currentTarget.contains(target)) return
     cancelPress()
     if (target.closest('.react-flow__panel,.react-flow__handle,[data-vdock-window]')) return
-    if (!target.closest('button,input,select')) panel.current.focus({preventScroll: true})
+    if (!target.closest('button,input,select')) e.currentTarget.focus({preventScroll: true})
     if (e.pointerType === 'mouse' || !e.isPrimary) return
     const point = clientPoint(e)
     press.current = {
@@ -1482,12 +1545,12 @@ function Canvas({onChat, onNew, onDeploy, onSettings, onAction}: Controller) {
      if (!pointer) return
      const point = clientPoint(pointer)
      const el = document.elementFromPoint(point.x, point.y)
-     if (!el || !panel.current.contains(el) || el.closest('.react-flow__panel')) return
+     if (!el || !panel.current?.contains(el) || el.closest('.react-flow__panel')) return
      const id = state.fromNode.id,
       fromInput = state.fromHandle.type === 'target'
      const to = state.toNode?.id || el.closest('.react-flow__node')?.getAttribute('data-id')
      if (viz.has(id)) return
-     if (viz.has(to)) {
+     if (to && viz.has(to)) {
       if (!fromInput) viz.follow(to, id)
       return
      }
