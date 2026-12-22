@@ -64,6 +64,8 @@ const required = [
  '--effort'
 ]
 const builtins = new Set(['cc-plugin-agents-md', 'cc-plugin-telemetry', 'cc-plugin-privacy', 'cc-plugin-plugin-authoring', 'cc-plugin-verbs'])
+// A reported plugin entry is untrusted. A null entry still throws on access and fails as an invalid stream event.
+type PluginEntry = {name?: unknown; source?: unknown}
 const empty = (value: unknown) => Array.isArray(value) && value.length === 0
 
 export function runClaude(opts: RuntimeOptions, launch: Launch = launchCli): AgentRun {
@@ -187,7 +189,7 @@ export function runClaude(opts: RuntimeOptions, launch: Launch = launchCli): Age
       !empty(packet.skills) ||
       !empty(packet.slash_commands) ||
       !Array.isArray(packet.plugins) ||
-      packet.plugins.some(p => !builtins.has(p.name) || p.source !== p.name + '@builtin')
+      packet.plugins.some((p: PluginEntry) => typeof p.name !== 'string' || !builtins.has(p.name) || p.source !== p.name + '@builtin')
      ) {
       return rejectRun(restricted)
      }

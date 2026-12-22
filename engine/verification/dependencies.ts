@@ -48,6 +48,12 @@ function temporaryInstallError(error: any, modules: string) {
  return !path.isAbsolute(rel) && rel !== '..' && !rel.startsWith('..' + path.sep)
 }
 
+// A rejected install is untrusted. Read its output, then its message, as property access would.
+function failureText(error: unknown): unknown {
+ if (typeof error !== 'object' || error === null) return undefined
+ return ('output' in error && error.output) || ('message' in error ? error.message : undefined)
+}
+
 async function ensureModulesPath(modules: string) {
  const dir = await fs.lstat(modules).catch(e => {
   if (e.code !== 'ENOENT') throw e
@@ -74,7 +80,7 @@ async function install(cwd: string, modules: string, locked: boolean, runner: ty
     if (windows && retries < 2 && temporaryInstallError(e, modules)) {
      progress('Retrying npm after a Windows file lock')
      await delay([600, 1800][retries++], undefined, {signal})
-    } else if (!warmed && locked && /ENOTCACHED|only-if-cached|cache (?:miss|is empty)|EINTEGRITY/i.test(e.output || e.message)) {
+    } else if (!warmed && locked && /ENOTCACHED|only-if-cached|cache (?:miss|is empty)|EINTEGRITY/i.test(String(failureText(e)))) {
      warmed = true
      progress('Downloading missing npm packages')
      await npm.warmNpm(cwd, signal)
