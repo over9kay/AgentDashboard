@@ -300,10 +300,10 @@ async function verify(browser, remote) {
   // Bottom area: no role shelf, exactly one collapsed Activity bar, and no planning status while
   // the coordinator is idle (only workers are live in this fixture).
   const drawer = page.locator('.map-column>.activity-drawer'),
-   bar = drawer.locator('.ad-bar')
+   bar = drawer.locator('.nx-activity-bar')
   assert.equal(await page.locator('.profile-strip,.profile-list').count(), 0, 'no role shelf on the map')
   assert.equal(await page.locator('.activity-drawer').count(), 1)
-  assert.equal(await page.locator('.activity-drawer .ad-bar').count(), 1)
+  assert.equal(await page.locator('.activity-drawer .nx-activity-bar').count(), 1)
   assert.equal(await bar.getAttribute('aria-expanded'), 'false')
   assert.equal(await page.locator('.planning-status').count(), 0, 'no planning status while the coordinator is idle')
   assert.match(await task('Track geometry').innerText(), /events\/min/i)
@@ -729,7 +729,7 @@ async function verify(browser, remote) {
     await settle()
     assert(await planning.isVisible(), 'planning status visible at ' + size.width)
     // The collapsed Activity bar, with its accessible summary, stays fully on screen beside it.
-    const bar = await page.locator('.map-column>.activity-drawer .ad-bar').evaluate(el => {
+    const bar = await page.locator('.map-column>.activity-drawer .nx-activity-bar').evaluate(el => {
      const r = el.getBoundingClientRect()
      return {top: r.top, bottom: r.bottom, height: r.height, view: innerHeight, label: el.getAttribute('aria-label') || ''}
     })
@@ -740,7 +740,7 @@ async function verify(browser, remote) {
     assert.equal(await planning.count(), 1)
     const box = await planning.boundingBox()
     const controls = await page
-     .locator('.map-tools,.map-tools button,.map-bar .view-switcher,.map-bar button,.map-column>.activity-drawer .ad-bar,.flow-area .react-flow__panel')
+     .locator('.map-tools,.map-tools button,.map-bar .view-switcher,.map-bar button,.map-column>.activity-drawer .nx-activity-bar,.flow-area .react-flow__panel')
      .evaluateAll(list =>
       list
        .map(el => {
@@ -785,9 +785,9 @@ async function verify(browser, remote) {
    const handle = drawer.getByRole('separator', {name: 'Resize activity drawer'})
    await handle.press('PageDown')
    await handle.press('PageDown')
-   await drawer.locator('.ad-search input').fill('Developer')
-   const row = drawer.locator('.ad-agent').filter({has: page.locator('.ad-drag b', {hasText: /^Developer$/})})
-   const role = row.locator('button.ad-drag')
+   await drawer.locator('.nx-activity-search input').fill('Developer')
+   const row = drawer.locator('.nx-activity-agent').filter({has: page.locator('.nx-activity-drag b', {hasText: /^Developer$/})})
+   const role = row.locator('button.nx-activity-drag')
    await role.scrollIntoViewIfNeeded()
    await role.click()
    await notice('click')
@@ -810,7 +810,7 @@ async function verify(browser, remote) {
    await row.locator('select').selectOption({label: 'Final integration'})
    await row.getByRole('button', {name: 'Assign', exact: true}).click()
    await notice('Assign')
-   await drawer.locator('.ad-search input').fill('')
+   await drawer.locator('.nx-activity-search input').fill('')
    await bar.click()
    assert.equal(await bar.getAttribute('aria-expanded'), 'false')
    store.db.boards[0].check = 'fixture'

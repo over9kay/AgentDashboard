@@ -4,7 +4,7 @@
 :root[data-orbit-theme=dusk],.appearance-sample[data-orbit-theme=dusk]{--bg:#110f20;--panel:#1b192f;--surface:#282441;--line:#423d60;--dim:#b3b0ce;--text:#f0edff}
 :root[data-orbit-theme=contrast],.appearance-sample[data-orbit-theme=contrast]{--bg:#000;--panel:#070809;--surface:#18191b;--line:#646a73;--dim:#d7dce1;--text:#fff}
 :root[data-orbit-theme]:not([data-orbit-theme=orbit]) :is(.topbar,.rail,.section-tabs,.activity-drawer,.orbit-map-menu,.map-tools,.composer,.views .lane,#orbit-tutorial nav){background-color:var(--panel)}
-:root[data-orbit-theme]:not([data-orbit-theme=orbit]) :is(.defaults,.welcome button,.assignment,.activity-drawer .ad-drag,.views .panel .tools){background-color:var(--surface)}
+:root[data-orbit-theme]:not([data-orbit-theme=orbit]) :is(.defaults,.welcome button,.assignment,.activity-drawer .nx-activity-drag,.views .panel .tools){background-color:var(--surface)}
 :root[data-orbit-theme]:not([data-orbit-theme=orbit]) :is(.flow-area .react-flow,.road-scroll){background-color:var(--bg)}
 :root[data-orbit-theme=contrast] :is(button,input,select,textarea):not(.primary,.icon,.ghost,.hub,.step-body){border-color:var(--line)}
 :root[data-orbit-theme=contrast] p:not([class]){color:var(--text)}
