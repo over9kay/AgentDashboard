@@ -1,4 +1,4 @@
-import {useEffect, useState, type FormEvent} from 'react'
+import {useEffect, useLayoutEffect, useRef, useState, type FormEvent} from 'react'
 import {Activity, ArrowRight, ArrowUpRight, Check, Cloud, GitBranch, History, KeyRound, RefreshCw, RotateCcw, ShieldCheck, Terminal} from 'lucide-react'
 import {Heading, AddProjectButton, useOrbit} from '../../app/client'
 import {Publishing} from '../settings/Settings'
@@ -19,6 +19,8 @@ const operations = {
  health: ['Check health', ''],
  advice: ['Ask coordinator', 'Request deployment advice using a coordinator turn?']
 }
+type Operation = keyof typeof operations
+const operationNames = Object.keys(operations).filter((action): action is Operation => Object.hasOwn(operations, action))
 
 function Site({url, label}: {url?: string; label?: string}) {
  if (!url || !/^https:\/\/[a-z\d.-]+(?:[/?#]|$)/i.test(url)) return null
@@ -61,7 +63,7 @@ function ProjectDeployments() {
   try {
    await job()
   } catch (e) {
-   warn(e.message)
+   warn(e instanceof Error ? e.message : String(e))
   } finally {
    working('')
   }
@@ -74,7 +76,7 @@ function ProjectDeployments() {
  async function load(template?: string) {
   const data: Detection = await cloud('detect', template ? {template} : {})
   if (!data) return warn('Unable to detect this project. Check its GitHub origin and try again.')
-  if (template) detect({...data, plan: info.plan, configured: info.configured})
+  if (template && info) detect({...data, plan: info.plan, configured: info.configured})
   else detect(data)
   setDraft(data.plan)
   inspect(undefined)
@@ -85,26 +87,36 @@ function ProjectDeployments() {
    if (data.configured && data.ready) await refresh()
   }
  }
+ // The engine lists the newest release first. When it changes, history reloads unless it already shows that release.
+ const newestRelease: Release | undefined = b.releases?.[0]
+ const releaseId = newestRelease?.id
+ const releaseStatus = newestRelease?.status
+ function autodetect() {
+  if (!info) void run('Detecting project', () => load())
+ }
+ function syncHistory(id?: string, status?: string) {
+  if (!online || !configured || blocked || !records || id === undefined) return
+  const newest = records.history[0]
+  if (id !== newest?.id || status !== newest?.status) void run('Refreshing deployment history', refresh)
+ }
+ // Effects call the newest handlers, so a new closure on every render never re-runs them.
+ const latest = useRef({autodetect, syncHistory})
+ useLayoutEffect(() => {
+  latest.current = {autodetect, syncHistory}
+ })
  useEffect(() => {
-  if (online && !info) void run('Detecting project', () => load())
+  if (online) latest.current.autodetect()
  }, [online])
  useEffect(() => {
-  if (
-   online &&
-   configured &&
-   !blocked &&
-   records &&
-   b.releases?.length &&
-   (b.releases[0].id !== records.history[0]?.id || b.releases[0].status !== records.history[0]?.status)
-  )
-   void run('Refreshing deployment history', refresh)
- }, [b.releases?.[0]?.id, b.releases?.[0]?.status])
+  latest.current.syncHistory(releaseId, releaseStatus)
+ }, [releaseId, releaseStatus])
  function change(values: Partial<Plan>) {
-  setDraft({...draft, ...values})
+  if (draft) setDraft({...draft, ...values})
   inspect(undefined)
   warn('')
  }
  async function connect(action: 'inspect' | 'setup' | 'list') {
+  if (!draft) return
   const {worker, existing, domain, private: restricted, template, autoRollback, preview} = draft
   if (action !== 'list') {
    if (!/^[a-z0-9][a-z0-9-]{0,62}$/.test(worker)) return warn('Use a Worker name up to 63 characters long with lowercase letters, digits and internal hyphens.')
@@ -118,7 +130,7 @@ function ProjectDeployments() {
    return
   await run(action === 'setup' ? 'Connecting Worker' : 'Checking Cloudflare', async () => {
    const result: Inspection = await cloud(action === 'list' ? 'inspect' : action, {
-    worker: action === 'list' ? draft.worker || target.worker : worker,
+    worker: action === 'list' ? draft.worker || target?.worker : worker,
     existing,
     domain: action === 'list' ? '' : domain,
     private: restricted,
@@ -144,9 +156,9 @@ function ProjectDeployments() {
    } else warn(result.message)
   })
  }
- function operate(action: string) {
+ function operate(action: Operation) {
   const [label, prompt] = operations[action]
-  if (prompt && !confirm(info.plan.repo + ' · ' + info.plan.worker + '\n' + prompt)) return
+  if (prompt && (!info || !confirm(info.plan.repo + ' · ' + info.plan.worker + '\n' + prompt))) return
   void run(label, async () => {
    const result = await cloud(action)
    if (!result) return warn('Action unconfirmed. Refresh deployment history before retrying.')
@@ -159,7 +171,7 @@ function ProjectDeployments() {
   const form = event.currentTarget
   const fields = new FormData(form)
   const name = String(fields.get('name'))
-  if (!confirm('Set ' + name + ' on ' + info.plan.worker + '? This replaces any previous value and may deploy a new version.')) return
+  if (!info || !confirm('Set ' + name + ' on ' + info.plan.worker + '? This replaces any previous value and may deploy a new version.')) return
   form.reset()
   void run('Saving secret', async () => {
    const result = await cloud('secret', {name, value: fields.get('value')})
@@ -198,7 +210,7 @@ function ProjectDeployments() {
       <div className="cloud-route">
        <div>
         <small>GitHub</small>
-        <strong>{target.repo || 'No origin'}</strong>
+        <strong>{info.plan.repo || 'No origin'}</strong>
        </div>
        <ArrowRight />
        <div>
@@ -208,7 +220,7 @@ function ProjectDeployments() {
        <ArrowRight />
        <div>
         <small>{configured ? 'Worker' : 'Suggested Worker'}</small>
-        <strong>{target.worker || 'Choose a name'}</strong>
+        <strong>{info.plan.worker || 'Choose a name'}</strong>
        </div>
       </div>
      )}
@@ -217,7 +229,7 @@ function ProjectDeployments() {
        <span className={configured ? 'green' : 'muted'}>
         {configured ? 'Configured' : 'Setup required'} · {info.framework}
        </span>
-       {configured && <Site url={records?.url || target.url} />}
+       {configured && <Site url={records?.url || info.plan.url} />}
       </div>
      )}
      {(!online || busy || notice) && <p role="status">{!online ? 'Waiting for the PC to reconnect…' : busy ? busy + '…' : notice}</p>}
@@ -241,9 +253,9 @@ function ProjectDeployments() {
        )}
       </div>
      )}
-     {info && !target.repo && <AddProjectButton />}
+     {info && !info.plan.repo && <AddProjectButton />}
     </section>
-    {draft && (
+    {draft && info && (
      <div className="cloud-columns">
       <div className="stack">
        {step > 0 ? (
@@ -391,7 +403,7 @@ function ProjectDeployments() {
            </p>
           ))}
           {step > 1 && !draft.private && <p className="gold">This Worker may be public even if the repository is private.</p>}
-          {step === 3 && (
+          {step === 3 && inspection && (
            <>
             <p>{inspection.message}</p>
             <Site url={inspection.githubUrl} label="Review GitHub access" />
@@ -411,7 +423,7 @@ function ProjectDeployments() {
              Check connection <ArrowRight />
             </button>
            ) : (
-            <button className="primary" disabled={!inspection.ready && !inspection.connected} onClick={() => connect('setup')}>
+            <button className="primary" disabled={!inspection || (!inspection.ready && !inspection.connected)} onClick={() => connect('setup')}>
              <Cloud />
              Connect Worker
             </button>
@@ -431,12 +443,12 @@ function ProjectDeployments() {
             Edit setup
            </button>
           </div>
-          <Production records={records} plan={target} />
+          <Production records={records} plan={info.plan} />
           <div className="row tools">
-           {Object.keys(operations).map(action => (
+           {operationNames.map(action => (
             <button
              key={action}
-             disabled={blocked || !info.ready || (action === 'preview' && !target.preview) || (action === 'health' && target.private)}
+             disabled={blocked || !info.ready || (action === 'preview' && !info.plan.preview) || (action === 'health' && info.plan.private)}
              className={action === 'release' ? 'primary' : action === 'rollback' ? 'danger' : ''}
              onClick={() => operate(action)}>
              {action === 'rollback' ? <RotateCcw /> : action === 'release' ? <GitBranch /> : null}
@@ -496,7 +508,7 @@ function ProjectDeployments() {
          Connections
         </h2>
         <div className="row spread">
-         GitHub <span>{target.repo ? 'Origin detected' : 'Missing origin'}</span>
+         GitHub <span>{info.plan.repo ? 'Origin detected' : 'Missing origin'}</span>
         </div>
         <div className="row spread">
          Cloudflare <span>{!info.ready ? 'Authorization required' : records ? 'Connected' : 'Credentials available'}</span>

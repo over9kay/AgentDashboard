@@ -1,4 +1,4 @@
-import {useEffect, useRef, useState} from 'react'
+import {useCallback, useEffect, useRef, useState} from 'react'
 import {Activity, Cloud, Settings2, ShieldCheck} from 'lucide-react'
 import './cloudHealth.css'
 import {monitorRequest} from '../../../integrations/remote/desktop'
@@ -16,6 +16,8 @@ type Project = Probe & {
  samples: Sample[]
  incidents: {at: number; kind: string; message: string}[]
 }
+// One bar of the latency chart: the samples recorded in a time window, identified by its start.
+type Bucket = {from: number; samples: Sample[]}
 const time = (at: number) => new Date(at).toLocaleString(undefined, {month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit', second: '2-digit'})
 const settings = (s: Project): Probe => ({
  path: s.path,
@@ -28,13 +30,13 @@ const settings = (s: Project): Probe => ({
 
 function History({samples, now}: {samples: Sample[]; now: number}) {
  const [hours, setHours] = useState(1)
- const buckets = Array.from({length: 60}, (): Sample[] => [])
  const step = hours * 60000,
   start = now - step * 60
- for (const s of samples) if (s.at >= start && s.at <= now) buckets[Math.min(59, Math.floor((s.at - start) / step))].push(s)
- const values = buckets.flat()
+ const buckets = Array.from({length: 60}, (_, i): Bucket => ({from: start + i * step, samples: []}))
+ for (const s of samples) if (s.at >= start && s.at <= now) buckets[Math.min(59, Math.floor((s.at - start) / step))].samples.push(s)
+ const values = buckets.flatMap(b => b.samples)
  const avg = (b: Sample[]) => (b.length ? Math.round(b.reduce((sum, s) => sum + s.ms, 0) / b.length) : 0)
- const peak = Math.max(1, ...buckets.map(avg))
+ const peak = Math.max(1, ...buckets.map(b => avg(b.samples)))
  const ok = values.filter(s => s.ok).length
  return (
   <div className="watch-history">
@@ -53,11 +55,11 @@ function History({samples, now}: {samples: Sample[]; now: number}) {
     </div>
    </div>
    <div className="watch-bars" role="img" aria-label={ok + ' of ' + values.length + ' checks passed in the last ' + hours + ' hours'}>
-    {buckets.map((b, i) => (
+    {buckets.map(({from, samples: b}) => (
      <div
-      key={i}
+      key={from}
       className={!b.length ? '' : b.some(s => !s.ok) ? 'failed' : 'passed'}
-      title={time(start + i * step) + ' · ' + (b.length ? b.filter(s => !s.ok).length + ' failed of ' + b.length + ' · ' + avg(b) + ' ms' : 'No checks')}>
+      title={time(from) + ' · ' + (b.length ? b.filter(s => !s.ok).length + ' failed of ' + b.length + ' · ' + avg(b) + ' ms' : 'No checks')}>
       {b.length > 0 && <i style={{height: Math.max(4, (avg(b) / peak) * 85) + '%'}} />}
      </div>
     ))}
@@ -79,14 +81,16 @@ function Monitor({project: s, now, reload}: {project: Project; now: number; relo
   [note, setNote] = useState('')
  const stale = s.enabled && s.checkedAt && now - s.checkedAt > 180000
  async function submit(action: 'configure' | 'check') {
-  if (
-   action === 'configure' &&
-   draft.autoRollback &&
-   draft.enabled &&
-   (!s.autoRollback || s.expect !== draft.expect || s.path !== draft.path || s.status !== draft.status) &&
-   !confirm('Allow Cloudflare to restore a healthy Worker version after three failures on a new release? Stored data stays unchanged.')
-  )
-   return
+  if (action === 'configure') {
+   if (!draft) return
+   if (
+    draft.autoRollback &&
+    draft.enabled &&
+    (!s.autoRollback || s.expect !== draft.expect || s.path !== draft.path || s.status !== draft.status) &&
+    !confirm('Allow Cloudflare to restore a healthy Worker version after three failures on a new release? Stored data stays unchanged.')
+   )
+    return
+  }
   setBusy(true)
   setNote('')
   try {
@@ -201,8 +205,8 @@ function Monitor({project: s, now, reload}: {project: Project; now: number; relo
     <small>No incidents recorded</small>
    ) : (
     <div className="watch-events">
-     {s.incidents.map((e, i) => (
-      <div key={i}>
+     {s.incidents.map(e => (
+      <div key={e.at + ':' + e.kind + ':' + e.message}>
        <small>{time(e.at)}</small>
        <b className={['recovery', 'restored'].includes(e.kind) ? 'green' : 'gold'}>{e.kind}</b>
        <span>{e.message}</span>
@@ -218,7 +222,8 @@ export default function CloudHealth({worker, standalone = false}: {worker?: stri
  const [data, setData] = useState<{now: number; projects: Project[]}>(),
   [error, warn] = useState(false)
  const seq = useRef(0)
- async function reload() {
+ // Only the newest request may update the view. A new Worker or unmount discards older responses.
+ const reload = useCallback(async () => {
   const n = ++seq.current
   try {
    const response = await monitorRequest(worker ? '?worker=' + encodeURIComponent(worker) : '', {cache: 'no-store', signal: AbortSignal.timeout(10000)})
@@ -231,7 +236,7 @@ export default function CloudHealth({worker, standalone = false}: {worker?: stri
   } catch {
    if (n === seq.current) warn(true)
   }
- }
+ }, [worker])
  useEffect(() => {
   void reload()
   const poll = setInterval(() => {
@@ -241,8 +246,8 @@ export default function CloudHealth({worker, standalone = false}: {worker?: stri
    ++seq.current
    clearInterval(poll)
   }
- }, [worker])
- const projects = data?.projects.filter(p => standalone || p.worker === worker)
+ }, [reload])
+ const projects = data?.projects.filter(p => standalone || p.worker === worker) ?? []
  return (
   <div className="watch stack">
    <div className="row spread">
@@ -258,9 +263,7 @@ export default function CloudHealth({worker, standalone = false}: {worker?: stri
    ) : (
     !projects.length && <p>Monitoring is not connected. Reconnect this Worker or check its private binding.</p>
    )}
-   {projects?.map(p => (
-    <Monitor project={p} now={data.now} key={p.worker} reload={reload} />
-   ))}
+   {data && projects.map(p => <Monitor project={p} now={data.now} key={p.worker} reload={reload} />)}
   </div>
  )
 }
