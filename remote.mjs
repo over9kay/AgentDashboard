@@ -2,6 +2,7 @@ import {spawn} from 'node:child_process'
 import {pathToFileURL} from 'node:url'
 
 // Run on a trusted second machine with an existing SSH login to the ORBIT host.
+/** @param {string} target */
 export function tunnel(target) {
  if (!/^(?:[\w][\w.-]*@)?[a-zA-Z0-9][a-zA-Z0-9.-]*$/.test(target || '')) throw Error('Use an SSH host alias or user@hostname')
  return ['-N', '-T', '-o', 'ExitOnForwardFailure=yes', '-o', 'ServerAliveInterval=30', '-L', '127.0.0.1:4782:127.0.0.1:4782', target]

@@ -1,23 +1,64 @@
 // Shared by the PC and the Studio Worker. These actions have no shell, host
 // path, arbitrary settings or merge-policy fields.
+/** @typedef {{source: string, target: string, relation: 'depends' | 'parent'}} GraphLink */
+
+/** @param {unknown} s */
 const token = s => typeof s === 'string' && /^[a-z0-9][\w.-]{0,87}$/i.test(s) && !['constructor', 'prototype'].includes(s)
+/**
+ * @param {unknown} v
+ * @param {number} max
+ * @returns {v is string}
+ */
 const text = (v, max) => typeof v === 'string' && v.length <= max
-const relative = v => text(v, 512) && !/[\\:\x00-\x1f]/.test(v) && !v.startsWith('/') && !v.split('/').some(s => s === '.' || s === '..')
+/**
+ * Backslash, colon or a C0 control character (U+0000 to U+001F).
+ * @param {string} v
+ */
+const reserved = v => [...v].some(c => c === '\\' || c === ':' || c.charCodeAt(0) < 0x20)
+/** @param {unknown} v */
+const relative = v => text(v, 512) && !reserved(v) && !v.startsWith('/') && !v.split('/').some(s => s === '.' || s === '..')
+/**
+ * @param {unknown} v
+ * @returns {v is Record<string, unknown>}
+ */
 const object = v => !!v && typeof v === 'object' && !Array.isArray(v)
+/**
+ * @param {object} d
+ * @param {...string} valid
+ */
 const keys = (d, ...valid) => Object.keys(d).every(k => valid.includes(k))
-const point = v => object(v) && keys(v, 'x', 'y') && [v.x, v.y].every(n => Number.isFinite(n) && Math.abs(n) < 1e7)
+/** @param {unknown} v */
+const point = v => object(v) && keys(v, 'x', 'y') && [v.x, v.y].every(n => typeof n === 'number' && Number.isFinite(n) && Math.abs(n) < 1e7)
+/** @param {unknown} v */
 const positions = v => object(v) && Object.entries(v).length <= 1000 && Object.entries(v).every(([k, p]) => token(k) && point(p))
-const link = v => object(v) && token(v.source) && token(v.target) && v.source !== v.target && ['depends', 'parent'].includes(v.relation)
+/**
+ * @param {unknown} v
+ * @returns {v is GraphLink}
+ */
+const link = v => object(v) && token(v.source) && token(v.target) && v.source !== v.target && (v.relation === 'depends' || v.relation === 'parent')
+/**
+ * @param {unknown} v
+ * @returns {v is string[]}
+ */
 const ids = v => Array.isArray(v) && v.length <= 250 && v.every(token) && v.length === new Set(v).size
 export const kinds = ['task', 'group', 'note', 'decision', 'verification', 'milestone']
+/** @param {unknown} d */
 export function validWorkspaceAction(d) {
  if (!object(d) || !text(d.board, 96) || !d.board.trim()) return false
+ /** @param {...string} rest */
  const fields = (...rest) => keys(d, 'op', 'board', 'action', ...rest)
+ /**
+  * @param {string} key
+  * @param {(value: unknown) => boolean} f
+  */
  const optional = (key, f) => d[key] === undefined || f(d[key])
- const offset = optional('offset', n => Number.isSafeInteger(n) && n >= 0 && n <= 1e7)
+ const offset = optional('offset', n => typeof n === 'number' && Number.isSafeInteger(n) && n >= 0 && n <= 1e7)
  const {op, action: a, id} = d
+ // Every accepted action is a string, so other values could never match below.
+ if (typeof a !== 'string') return false
  if (op === 'cloud') {
-  const template = v => ['auto', 'website', 'game', 'api', 'private'].includes(v)
+  /** @param {unknown} v */
+  const template = v => typeof v === 'string' && ['auto', 'website', 'game', 'api', 'private'].includes(v)
   if (a === 'detect') return fields('template') && optional('template', template)
   if (['inspect', 'setup'].includes(a))
    return (
@@ -36,11 +77,11 @@ export function validWorkspaceAction(d) {
   return ['history', 'advice', 'preview', 'release', 'redeploy', 'rollback', 'health'].includes(a) && fields()
  }
  if (op === 'archive') {
-  const tab = ['tasks', 'runs', 'conversations', 'changes'].includes(d.tab)
+  const tab = typeof d.tab === 'string' && ['tasks', 'runs', 'conversations', 'changes'].includes(d.tab)
   if (a === 'list') return tab && fields('tab', 'offset', 'q') && offset && optional('q', s => text(s, 200))
   if (a === 'detail') return tab && fields('tab', 'id', 'offset') && offset && token(id)
   if (['fresh', 'completed'].includes(a)) return fields()
-  if (a === 'auto') return fields('days') && [0, 1, 7, 30].includes(d.days)
+  if (a === 'auto') return fields('days') && typeof d.days === 'number' && [0, 1, 7, 30].includes(d.days)
   return ['continue', 'archiveTask', 'restoreTask', 'duplicateTask'].includes(a) && fields('id') && token(id)
  }
  if (op === 'roadmap') {
@@ -85,12 +126,13 @@ export function validWorkspaceAction(d) {
    return (
     fields('id', 'kind', 'title', 'detail', 'priority', 'scope', 'profile', 'criteria', 'parent', 'depends', 'due', 'position', 'before', 'insert') &&
     optional('id', token) &&
+    typeof d.kind === 'string' &&
     kinds.includes(d.kind) &&
     text(d.title, 240) &&
     !!d.title.trim() &&
     ['detail', 'scope', 'criteria'].every(k => optional(k, v => text(v, 12000))) &&
     optional('profile', v => text(v, 60)) &&
-    optional('priority', n => Number.isInteger(n) && n >= -10 && n <= 100) &&
+    optional('priority', n => typeof n === 'number' && Number.isInteger(n) && n >= -10 && n <= 100) &&
     optional('parent', v => v === '' || token(v)) &&
     optional('depends', ids) &&
     optional('position', point) &&

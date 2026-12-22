@@ -6,6 +6,10 @@ const cli = path.join(installRoot, 'node_modules/@openai/codex-win32-x64/vendor/
 
 // The npm executable is not part of the MSIX app. Let it provision its own
 // Windows sandbox without changing the environment of Orbit or the desktop.
+/**
+ * @param {string} cwd
+ * @param {readonly string[]} args
+ */
 export function launchCodex(cwd, args) {
  const env = {...process.env}
  // Keep a parent node:test runner from suppressing independent child suites.

@@ -17,10 +17,14 @@ const result = await build({
  publicDir: false,
  build: {write: false, sourcemap: false}
 })
+// One non-watch build config yields a single RolldownOutput.
+assert('output' in result)
+/** @type {Record<string, string>} */
 const assets = {}
 let html
 for (const file of result.output) {
  if (file.fileName === 'index.html') {
+  assert(file.type === 'asset')
   html = String(file.source)
   continue
  }
@@ -30,16 +34,21 @@ for (const file of result.output) {
 }
 assert(html?.includes('src="/orbit/assets/'))
 assert(Object.keys(assets).length > 2)
+// The JSDoc types match src/shared/studio-assets.d.ts, so typechecks agree before and after a build.
 const output =
  '// Generated from AgentDashboard by node studio-build.mjs. No runtime data.\n' +
+ '/** @type {string} */\n' +
  'export const html = ' +
  JSON.stringify(html) +
- ';\nexport const assets = ' +
+ ';\n' +
+ '/** @type {Record<string, string>} */\n' +
+ 'export const assets = ' +
  JSON.stringify(assets, null, 2) +
  ';\n'
 writeFileSync(join(target, 'orbit-bundle.js'), output)
 if (worker) {
  const {default: service} = await import('./orbit-worker.mjs')
+ /** @param {string} p */
  const get = p => service.fetch(new Request('https://private.invalid' + p))
  assert.equal(await (await get('/orbit/app')).text(), html)
  for (const path of Object.keys(assets)) {

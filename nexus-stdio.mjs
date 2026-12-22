@@ -3,10 +3,25 @@
 // checks the local connector grant again for every call.
 import {once} from 'node:events'
 
+/** @typedef {string | number | null} RpcId */
+/** @typedef {{jsonrpc: '2.0', id: RpcId, result?: unknown, error?: {code: number, message: string}}} RpcResponse */
+/** @typedef {(url: string, init: RequestInit) => Promise<Response>} Fetch */
+
 const endpoint = 'http://127.0.0.1:4782/nexus-local'
 const maxBytes = 32768
+/**
+ * @param {RpcId} id
+ * @param {number} code
+ * @param {string} message
+ * @returns {RpcResponse}
+ */
 const failure = (id, code, message) => ({jsonrpc: '2.0', id, error: {code, message}})
 
+/**
+ * @param {string} line
+ * @param {Fetch} request
+ * @returns {Promise<RpcResponse | null>}
+ */
 async function forward(line, request) {
  let rpc
  try {
@@ -35,9 +50,15 @@ async function forward(line, request) {
 }
 
 // Bound storage even if a client sends an unterminated or oversized frame.
+/**
+ * @param {AsyncIterable<string | Uint8Array>} input
+ * @param {NodeJS.WritableStream} output
+ * @param {Fetch} [request]
+ */
 export async function serve(input, output, request = fetch) {
  let buf = Buffer.alloc(0),
   discard = false
+ /** @param {RpcResponse | null} value */
  const send = async value => {
   if (value && !output.write(JSON.stringify(value) + '\n')) await once(output, 'drain')
  }
