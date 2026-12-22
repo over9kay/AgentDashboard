@@ -7,6 +7,10 @@ import {detect, preset} from './cloud-detect.ts'
 import type {Plan, Release} from './cloud-types.ts'
 import {validWorkspaceAction} from '../../src/shared/orbit-actions.js'
 
+type Detection = ReturnType<typeof detect>
+// Only the board and run fields read here. Both come from the local store.
+type Board = {cloudPlan?: Plan}
+type BoardRun = {live?: boolean}
 const configure = (p: Plan, apply: boolean) => (direct ? setup(cf, p, apply) : cliConfigure(cf, p, apply, run))
 const operate = (p: Plan, d: any) => operations(cf, p, d)
 const authorization = 'https://github.com/settings/installations'
@@ -23,13 +27,14 @@ export async function release(root: string, target: any, preview: boolean, cmd =
    ?.split('\t')[0]
  if (!/^[a-f0-9]{40}$/.test(head) || head !== tip(ref)) return decline('Sync the current project branch with GitHub first.')
  if (head === tip(dest)) return {message: 'This commit is already on ' + dest.slice(11) + '. No second build requested.'}
- if (tip(dest)) await cmd(root, 'merge-base', '--is-ancestor', tip(dest), head)
+ const published = tip(dest)
+ if (published) await cmd(root, 'merge-base', '--is-ancestor', published, head)
  const current = await destination(root, cmd)
  if (current.url !== target.url || current.branch !== target.branch) return decline('GitHub destination changed. Refresh first.')
  await cmd(root, 'push', '--no-follow-tags', '--recurse-submodules=no', 'origin', head + ':' + dest)
  return {message: 'Published ' + head.slice(0, 8) + ' to ' + dest.slice(11) + '. Waiting for Cloudflare.'}
 }
-export function manager(store: any, advice: (b: any, info: any) => Promise<any>, deps = {destination, configure, operate, release}) {
+export function manager(store: any, advice: (b: any, info: Detection) => Promise<unknown>, deps = {destination, configure, operate, release}) {
  const busy = new Set<any>()
  const reads = new Map<any, Promise<any>>()
  let closed = false
@@ -37,9 +42,9 @@ export function manager(store: any, advice: (b: any, info: any) => Promise<any>,
  async function history(b: any, p: Plan) {
   const result = await deps.operate(p, {action: 'history'})
   if (closed) return result
-  const recent: Release[] = result.history.filter(r => ['orbit-deploy', 'orbit-preview'].includes(r.branch)).slice(0, 20)
+  const recent: Release[] = result.history.filter((r: Release) => r.branch === 'orbit-deploy' || r.branch === 'orbit-preview').slice(0, 20)
   const prod = recent.find(r => r.branch === 'orbit-deploy')
-  const last = b.releases?.find(r => r.branch === 'orbit-deploy')
+  const last = b.releases?.find((r: Release) => r.branch === 'orbit-deploy')
   const changed = JSON.stringify(recent) !== JSON.stringify(b.releases)
   const baseline = b.cloudBaseline
   b.releases = recent
@@ -82,7 +87,7 @@ export function manager(store: any, advice: (b: any, info: any) => Promise<any>,
    const target = await deps.destination(b.root).catch(() => null)
    if (!target) return decline('Connect this project to one GitHub origin and select its project branch.')
    const repo = target.url.slice('https://github.com/'.length)
-   const saved: Plan = b.cloudPlan?.repo === repo ? b.cloudPlan : preset(repo)
+   const saved: Plan | undefined = b.cloudPlan?.repo === repo ? b.cloudPlan : preset(repo)
    const info = detect(b.root, repo, d)
    if (d.action === 'detect') return {...info, plan: (!d.template && saved) || info.plan, configured: !!saved, ready: installed, authorization}
    if (d.action === 'advice') return await advice(b, info)
@@ -92,13 +97,13 @@ export function manager(store: any, advice: (b: any, info: any) => Promise<any>,
      apply = d.action === 'setup'
     if (saved && saved.worker !== plan.worker)
      return decline('This project already has a production Worker. Disconnect its Cloudflare build before changing targets to avoid a second deployment.')
-    if (store.db.boards.some(other => other !== b && other.cloudPlan?.repo === repo && other.cloudPlan.worker !== plan.worker))
+    if (store.db.boards.some((other: Board) => other !== b && other.cloudPlan?.repo === repo && other.cloudPlan.worker !== plan.worker))
      return decline('Another Nexus project already connects this repository to a different production Worker.')
     if (saved?.worker === plan.worker) {
      plan.tag = saved.tag
      plan.previewTag = saved.previewTag
     }
-    if (apply && b.runs.some(r => r.live)) return decline('Wait for active work before connecting production.')
+    if (apply && b.runs.some((r: BoardRun) => r.live)) return decline('Wait for active work before connecting production.')
     const result = await deps.configure(plan, apply)
     if (result.connected && apply && !closed) {
      if (saved?.worker !== plan.worker) {
@@ -126,7 +131,7 @@ export function manager(store: any, advice: (b: any, info: any) => Promise<any>,
    if (d.action === 'history') return await history(b, saved)
    if (['preview', 'release'].includes(d.action)) {
     if (d.action === 'preview' && !saved.preview) return decline('Enable a preview target first.')
-    if (b.mode !== 'verified' || b.runs.some(r => r.live)) return decline('Enable verified merging and wait for an idle project.')
+    if (b.mode !== 'verified' || b.runs.some((r: BoardRun) => r.live)) return decline('Enable verified merging and wait for an idle project.')
     const checked = await deps.configure(saved, false)
     if (!checked.connected) return decline(checked.message)
     const result = await deps.release(b.root, target, d.action === 'preview')
@@ -140,7 +145,7 @@ export function manager(store: any, advice: (b: any, info: any) => Promise<any>,
    }
    if (result.message) log(b, 'Cloudflare', result.message, undefined, 'info')
    return result
-  } catch (e) {
+  } catch {
    if (['preview', 'release'].includes(d.action)) return decline('Push not confirmed. Check branch ancestry and GitHub access before retrying.')
    return decline(
     d.action === 'secret'

@@ -83,10 +83,12 @@ function revoke(p: Proposal) {
 export function nexusAdmin(store: any, b: any, d: any) {
  if (!member(store, b) || d?.op !== 'nexus' || d.board !== b.name) throw Error('Choose a valid Nexus project.')
  if (d.action === 'access') {
-  if (!only(d, ['op', 'board', 'action', 'client', 'enabled']) || !validClient(d.client) || typeof d.enabled !== 'boolean')
+  const client: unknown = d.client
+  if (!only(d, ['op', 'board', 'action', 'client', 'enabled']) || !validClient(client) || typeof d.enabled !== 'boolean')
    throw Error('Choose a connector and an access setting.')
-  const s: State = (b.nexus ??= {access: {}, proposals: [], audit: []})
-  s.access[d.client] = d.enabled
+  b.nexus ??= {access: {}, proposals: [], audit: []}
+  const s: State = b.nexus
+  s.access[client] = d.enabled
   if (!d.enabled) for (const p of s.proposals) if (p.client === d.client && revocable(p)) revoke(p)
   audit(store, s, d.client, d.enabled ? 'enabled' : 'disabled')
   return {}
@@ -151,7 +153,7 @@ const tools = [
  })
 ]
 const allowedText = (s: any, max: number) =>
- typeof s === 'string' && s.length <= max && !!s.trim() && !/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069]/u.test(s)
+ typeof s === 'string' && s.length <= max && !!s.trim() && !/(?![\t\n\r])\p{Cc}|[\u202a-\u202e\u2066-\u2069]/u.test(s)
 function validArgs(schema: (typeof tools)[number]['inputSchema'], args: any) {
  return (
   only(args, schema.required) &&

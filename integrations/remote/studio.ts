@@ -20,7 +20,8 @@ export function watchStudio(project: string, update: (value: any) => void, conne
   if (closed) return
   clearTimeout(timer)
   current?.abort()
-  const controller = (current = new AbortController())
+  const controller = new AbortController()
+  current = controller
   const timeout = setTimeout(() => controller.abort(), 11000)
   try {
    const url = '/orbit/data?' + new URLSearchParams({board: project || ''})
