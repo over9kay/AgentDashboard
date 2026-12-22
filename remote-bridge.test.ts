@@ -1,6 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import {remoteRequest} from './remote-bridge.mjs'
+import {remoteRequest,handshake} from './remote-bridge.mjs'
+import {CONTRACT_VERSION,describeLocal,featuresAt} from './contract.ts'
 import {controller} from './control.ts'
 import {project,makeTask} from './core.ts'
 import {teamFor} from './team-presets.ts'
@@ -385,4 +386,102 @@ test('real controller updates only in-memory queue state and redacts refusals',a
   assert.equal(engine.active.size,0)
   assert.deepEqual(b.runs,[])
  }finally{engine.shutdown()}
+})
+
+const local=describeLocal()
+const newFeatures=featuresAt(CONTRACT_VERSION).filter(f=>!featuresAt(CONTRACT_VERSION-1).includes(f))
+const peers={
+ match:handshake({op:'hello',capabilities:local}).status,
+ legacy:handshake({op:'hello'}).status,
+ incompatible:handshake({op:'hello',capabilities:{...local,contract:CONTRACT_VERSION+1}}).status,
+ malformed:handshake({op:'hello',capabilities:{...local,root:root}}).status
+}
+// The private data of the trace and sync redaction fixture, with a peer-aware sender.
+function seeded(){
+ const f=fixture()
+ const engine={async handle(d:any){f.calls.push(d)}}
+ const t={...makeTask('Fixture'),detail:'Check C:\\private-data\\file.txt',criteria:'Read /home/private-user/file',scope:'private-scope'}
+ f.b.tasks.push(t)
+ Object.assign(f.b,{setup:'private-setup',coordinatorThread:'private-thread',memoryLog:[{text:'private-history'}],
+  localSync:{state:'blocked',message:'private-failure',peer:root,checked:42,head:'abcdef1234567890'}})
+ f.b.runs.push({id:'r',task:t.id,role:'Builder',live:true,profile:'Developer',phase:'Implementing',status:'Running',time:80,tokens:300,
+  threadId:'private-id',approvals:[{id:'private-token',text:'private-request'}],dir:root,checkOutput:'private-log',diffText:'private-diff'})
+ f.b.events.push({time:98,seq:4,run:'r',type:'phase',msg:'Implementing'},{time:97,seq:3,run:'r',type:'state',msg:'Started · private-message'})
+ f.b.chat.push({who:'You',text:'Inspect '+root},{who:'Coordinator',text:'See src/private-file.ts'})
+ return {...f,task:t,peerSend:(msg:any,peer?:any)=>remoteRequest(f.store,engine,msg,peer)}
+}
+
+test('hello handshake exchanges path-free capabilities and reports a match',()=>{
+ const {status,reply}=handshake({op:'hello',capabilities:local})
+ assert.deepEqual(reply,{ok:true,capabilities:local,compatibility:{level:'match',legacy:false,missingFeatures:[]}})
+ assert.deepEqual([status.ok,status.level,status.legacy,status.peerContract],[true,'match',false,CONTRACT_VERSION])
+ assert.doesNotMatch(JSON.stringify(reply),/[\\/]|AIProjects|Kugelbrause|AgentDashboard|Users|owner|private-/)
+})
+
+test('a legacy peer without capabilities is degraded and keeps every existing operation',async()=>{
+ const {status,reply}=handshake({op:'hello'})
+ assert.deepEqual(reply.compatibility,{level:'degraded',legacy:true,missingFeatures:newFeatures})
+ assert.deepEqual([status.ok,status.peerContract],[true,CONTRACT_VERSION-1])
+ assert.ok(status.reasons.length>0)
+ const {b,calls,peerSend}=seeded()
+ const {id,profile}=makeTask('Example')
+ b.tasks.push({...makeTask('Task'),id})
+ b.runs.push({id:'run',live:true})
+ const expected=[
+  {op:'chat',board,text:'Plan',auto:true},{op:'add',board,title:'Example',profile},{op:'deploy',board,id,profile,text:'Read first'},
+  {op:'queue',board,parallel:false},{op:'pause',board},{op:'resumeQueue',board},{op:'stop',board,id:'run'}
+ ]
+ for(const d of expected)assert.equal((await peerSend(d,status)).ok,true,d.op)
+ assert.deepEqual(calls,expected)
+})
+
+test('an incompatible or malformed peer keeps read access but cannot run operations',async()=>{
+ for(const peer of [peers.incompatible,peers.malformed]){
+  assert.deepEqual([peer.ok,peer.level],[false,'incompatible'])
+  const {b,calls,send,peerSend,task}=seeded()
+  b.runs.push({id:'run',live:true})
+  assert.deepEqual(await peerSend({op:'state'},peer),await send({op:'state'}))
+  assert.deepEqual(await peerSend({op:'dashboard'},peer),await send({op:'dashboard'}))
+  const view={op:'files',board,action:'view'}
+  assert.equal((await peerSend(view,peer)).ok,true)
+  for(const msg of [{op:'chat',text:'Plan'},{op:'add',title:'Example',profile:'Developer'},{op:'deploy',id:task.id,profile:'Developer'},
+   {op:'queue'},{op:'pause'},{op:'resumeQueue'},{op:'stop',id:'run'},{op:'coordinator',model:'fixture',effort:'low',mixed:false},
+   {op:'workerModel',profile:'Developer',model:'',effort:''},{op:'verification',action:'detect'},{op:'publishing',action:'inspect'},
+   {op:'importGitHub',url:'https://github.com/example/project'},{op:'archive',action:'fresh'},{op:'preset',action:'reset'},
+   {op:'nexusMcp',client:'claude',rpc:{}},{op:'desktop',challenge:'x'}]){
+   assert.deepEqual(await peerSend({board,...msg},peer),{error:'unsupported'},msg.op)
+  }
+  assert.deepEqual(calls,[view])
+ }
+})
+
+test('a peer that lacks a feature is refused only that feature',async()=>{
+ const {status}=handshake({op:'hello',capabilities:{...local,features:local.features.filter(f=>f!=='publishing')}})
+ assert.deepEqual(status.missingFeatures,['publishing'])
+ const {calls,peerSend}=seeded()
+ assert.deepEqual(await peerSend({op:'publishing',board,action:'inspect'},status),{error:'unsupported'})
+ assert.deepEqual(await peerSend({op:'add',board,title:'Example',profile:'Developer'},status),{ok:true})
+ assert.equal(calls.length,1)
+})
+
+test('unknown peer models are reported and never routed or substituted',async()=>{
+ const {status}=handshake({op:'hello',capabilities:{...local,models:[...local.models,'gpt-9-mystery']}})
+ assert.equal(status.level,'match')
+ assert.ok(status.reasons.some(r=>r.includes('gpt-9-mystery')))
+ const {calls,peerSend}=seeded()
+ for(const op of ['workerModel','coordinator']){
+  const msg={op,board,profile:'Developer',model:'gpt-9-mystery',effort:'low',mixed:false}
+  assert.deepEqual(await peerSend(msg,status),{error:'invalid'})
+ }
+ assert.deepEqual(calls,[])
+})
+
+test('redaction output is unchanged for every peer status',async()=>{
+ const {send,peerSend}=seeded()
+ const before={state:await send({op:'state'}),dashboard:await send({op:'dashboard'})}
+ for(const peer of [peers.match,peers.legacy,peers.incompatible,peers.malformed]){
+  assert.deepEqual({state:await peerSend({op:'state'},peer),dashboard:await peerSend({op:'dashboard'},peer)},before,peer.level)
+ }
+ assert.deepEqual({state:await send({op:'state'}),dashboard:await send({op:'dashboard'})},before)
+ assert.doesNotMatch(JSON.stringify(before.dashboard),/private-|AIProjects|threadId|checkOutput|diffText|capabilit|contract/)
 })
