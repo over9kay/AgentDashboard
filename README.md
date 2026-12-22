@@ -20,7 +20,7 @@ Hover over the sidebar for labels and use the pin to keep it open. On smaller sc
 
 | Section | Tabs and shortcuts |
 | --- | --- |
-| Mission Control | Map and Task Board share the project selection. Switching between them keeps filters and the map view for an unchanged graph. |
+| Mission Control | Map shows the full graph. Task Board organizes work by status. Chat brings together the coordinator, plan progress, worker messages and task details. |
 | Agents | Profiles configures workers. Active Runs shows elapsed time, models, effort, queue and slot use. |
 | Review | Attention lists decisions, blocked runs and paused queues. The badge takes priority over the last tab. Changes lists unmerged builders. Merged includes completed integrations for archived tasks and opens historical records in Timeline → History. |
 | Timeline | Roadmap shows Git and planned work. Execution shows live events and replay. History stores conversations, tasks, runs and changes. |
@@ -34,17 +34,30 @@ Appearance and sidebar preferences apply to this browser and site. Reset appeara
 
 1. Choose **+ Add project** in the top project list or **Settings → General**. Open an existing folder, import from GitHub or create a new project. Review and commit the files you want to share with agents before starting. Nexus requires a clean branch. Untracked files, ignored dependencies and uncommitted changes do not appear in a new worktree.
 2. **Project → Memory** stores project conventions, design decisions and known issues. Every agent receives those notes. Keep private credentials out of instructions and project files. Use **Agents** to add profiles and configure roles, instructions, effort overrides, maximum runtime and file scope.
-3. Choose the worker model and effort in the header. Set the coordinator separately in **Mission map → Coordinator**. Both default to GPT-6.3 Astra Lite on new installations. The selected project keeps its own choices. Existing runs retain the settings they started with.
-4. Tell the coordinator what to build. It can answer questions or propose up to 24 new steps. **Start proposed tasks automatically** explicitly authorizes scheduling the resulting plan. Leave it off to inspect first. **Run parallel** schedules independent steps from the plan. **Run in order** starts one worker at a time. Both respect prerequisites and prioritize higher priority numbers. Drag cards on **Mission Control → Task Board** to order equal priorities.
+3. Open **Mission Control → Chat**. Choose the coordinator model and effort there, and set worker defaults in the header. Both default to GPT-6.3 Astra Lite on new installations. The selected project keeps its own choices. Existing runs retain the settings they started with.
+4. Ask a question or describe a change. Leave **Start proposed tasks automatically** off to review up to 24 proposed steps first. Select a step in the chat to see task details. When ready, send **“Go ahead and implement the plan.”** Turning the switch on allows Nexus to queue new proposals immediately.
 5. Pan, zoom, filter and fold the **Mission map**. Select a step to edit prerequisites, inspect its criteria or create a subtask. Parent links group steps. A dependency controls when a step can run. Drag a worker profile from the map onto a step to assign or deploy it. A task allows one builder at a time and additional read-only agents. Use child tasks for separate writing assignments.
 6. Select a live run to see its plan, diff and activity, steer the agent or stop the run. Open **Review → Attention** for decisions, blocked work and time-limited permission requests. Approval can allow a one-time exception to the worker sandbox. Review the command first. Background alerts are opt-in and require browser permission and an open page.
 7. **Review** shows patches, changed lines, test results, reviewer reports and rollback controls. Click a diff line to attach a comment to guidance for an active or resumable worker. A rollback creates a new, unmerged revert for inspection. It never resets the target branch. **Timeline → Execution** replays recorded task snapshots without modifying files. **Project → Resources** shows reported tokens, rate limits when available, slots, host CPU, GPU and RAM. Token limits stop new work when reported usage reaches the threshold. In-flight work may exceed it.
+
+## Talk to the coordinator
+
+| What you want | What to do in Chat |
+| --- | --- |
+| Explore an idea | Ask “How would you make the search results easier to scan on a phone? Give me options first.” |
+| Plan a change | Say “Plan the compact layout and add a mobile regression test.” Ask follow-up questions and check the proposed steps. |
+| Start just that plan | Say “Go ahead and implement the plan” or “Run the plan in order.” This applies only to the latest eligible, unchanged proposal in this conversation. A bare “yes” does not start it. |
+| Guide work in progress | Ask “Tell the frontend agent to keep the search field visible while scrolling.” Or choose one active worker or all active workers in the recipient selector and send your instruction directly. |
+
+You can keep talking to the coordinator even when all worker slots are occupied. Check each worker’s delivery receipt. **Sent** means the worker accepted the message. **Queued** means Nexus will pass it to the same assignment on its next turn before integration. Codex App Server supports live delivery. Claude and Codex CLI use the next turn. For a failed or unsupported delivery, check **Agents → Active Runs** before resending.
+
+On **Map**, **Run parallel** queues all eligible planned and retrying work for this project, including earlier tasks. **Run in order** uses one worker at a time. Both respect prerequisites. Check the project’s merge, GitHub push and deployment settings before starting work from either Chat or Map.
 
 ## Working visually
 
 - **Mission map** — Drag cards, the coordinator or starter shortcuts to arrange the map. The globe rotates faster as the workload grows, with one orbiting marker per active worker and a gold ring while planning. Open the coordinator’s three-dot menu to set its model and effort. Right-click or long-press a card, the coordinator, the background or a connection. Add a child task, a linked note, a group or a prerequisite. Drag a connection to empty space to create a step. Notes supply context. Decision and milestone nodes wait for a person. Verification nodes run the configured checks on a detached copy of the combined revision. They require a verified project.
 - **Workflows** — Select multiple nodes with Shift. Save the selection as a workflow, or start with a built-in template. Use focus, folding and automatic layout to manage large plans. Undo and redo apply to layout changes. Removing nodes from the active map archives them.
-- **Timeline → History** — Start a new conversation from Coordinator to save the previous chat. Continue a saved chat, restore a task or duplicate it with a fresh status. Archive completed tasks in bulk. Automatic archiving is optional and skips pinned tasks and work that is still needed. Permanent deletion requires the local dashboard and confirmation. Archiving never rewrites Git history.
+- **Timeline → History** — In **Chat**, choose **New conversation** to save the previous chat or **History** to find earlier conversations. Continue a saved chat, restore a task or duplicate it with a fresh status. Archive completed tasks in bulk. Automatic archiving is optional and skips pinned tasks and work that is still needed. Permanent deletion requires the local dashboard and confirmation. Archiving never rewrites Git history.
 - **Timeline → Roadmap** — Use the graph to follow branches, merges, tags, milestones and tasks. Drag to pan, scroll or pinch to zoom, or use the plus and minus controls. Click the percentage to reset or Fit roadmap to see the loaded history. Select a commit to inspect changed files. Load older commits as needed. The time scale compresses quiet periods. Dated plans appear beyond Today and undated tasks stay in a separate list.
 - **Project → Files** — Select a rectangle to inspect a folder or file. Area represents file size. Include dependencies, build output or Git metadata with the filters. Storage snapshots and worktree totals help explain changes. Scans skip links and sensitive names and flag incomplete results. An optimization request creates a task for review.
 - **Search** — Press Ctrl+K to find tasks, conversations, files, bookmarks and commands. The illustrated guide covers each view.

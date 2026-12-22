@@ -393,7 +393,7 @@ function Tasks(){
       const id=e.dataTransfer.getData('task');if(id&&i===0)send('move',{id,target:t.id})
      }}>
       <small className={hue(t.status)}>{t.status} · P{t.priority}</small>
-      <button className="card-title" onClick={()=>{select(t.id);setView('map')}}>{t.title}</button>
+      <button className="card-title" onClick={()=>{select(t.id);setView('chat')}}>{t.title}</button>
       {blockers.length>0&&<p>Waiting for {blockers.map(x=>x.title).join(', ')}</p>}
       {t.status==='Retrying'&&<small>Next attempt {stamp(t.retryAt)}</small>}
       {t.scope&&<code>{t.scope}</code>}

@@ -48,6 +48,12 @@ export function migrate(raw:any,base:string){
   const b={...project(old.name,root),...old}
   if(!old.mode)b.mode='direct'
   b.tasks=b.tasks.map(t=>({...makeTask(t.title),...t}))
+  // The guidance inbox belongs to one live process and is never replayed on startup.
+  for(const chat of [b.chat,...(b.sessions||[]).map(s=>s.chat)]){
+   for(const m of chat||[])for(const receipt of m.receipts||[])if(receipt.status==='queued'){
+    receipt.status='failed';receipt.reason='Run interrupted before delivery.'
+   }
+  }
   if(b.chat.length&&!b.sessionId){
    b.sessionId=uid()
    for(const r of b.runs)r.sessionId??=b.sessionId
@@ -169,9 +175,14 @@ export function routingChoices(team:any,choices:any[]){
  return choices.filter(m=>m.name===team.model||mixedModels.includes(m.name))
 }
 // A running coordinator passes the team snapshot it started with, so later switches cannot change its plan.
-export function createPlan(db:any,b:any,text:string,choices:any[]=[],team:any=teamOf(db,b)){
+export function coordinatorResponse(text:string){
  const data=JSON.parse(text.trim().replace(/^\x60{3}(?:json)?\s*|\s*\x60{3}$/gi,''))
  requireThat(Array.isArray(data.steps)&&data.steps.length<=24&&typeof data.reply==='string','Invalid coordinator response')
+ if(data.guidance!==undefined)requireThat(Array.isArray(data.guidance)&&(!data.guidance.length||!data.steps.length),'Send guidance and propose new work in separate messages.')
+ return data
+}
+export function createPlan(db:any,b:any,text:string,choices:any[]=[],team:any=teamOf(db,b)){
+ const data=coordinatorResponse(text)
  const copy={tasks:[...b.tasks],team},added=[]
  for(const s of data.steps){
   const ref=(key:any)=>{
@@ -212,7 +223,7 @@ export function blockedBy(db:any,b:any,t:any){
 }
 export function readyTask(db:any,b:any){
  if(b.paused||!b.auto.length||b.budget&&b.used>=b.budget)return
- const running=b.runs.filter(r=>r.live&&!r.parentRun)
+ const running=b.runs.filter(r=>r.live&&!r.parentRun&&!r.conversationTurn)
  if(running.length>=(b.parallel?b.slots:1))return
  return b.tasks.filter(t=>!t.archivedAt&&(!t.kind||['task','verification'].includes(t.kind))&&b.auto.includes(t.id)&&['Planned','Retrying'].includes(t.status)&&!(t.retryAt>Date.now())&&!blockedBy(db,b,t))
  .sort((a,c)=>c.priority-a.priority)[0]

@@ -293,6 +293,152 @@ const opus = {model:'claude-opus',effort:'high'}
 const route = (value:any) => ({model:value.model,effort:value.effort})
 const proposal = (...steps:object[]) => JSON.stringify({reply:'Ready',steps})
 
+test('chat approval launches only the displayed proposal in parallel and preserves its prerequisites', async t => {
+  const {b,c,jobs,send,add} = fixture(t)
+  b.parallel=false
+  await add('Unrelated high priority work',{priority:10})
+  const {id} = await send('chat',{text:'Plan two investigations and a summary',auto:false})
+  jobs[0].complete(proposal(
+    {title:'Design',profile:'Researcher'}, {title:'Gameplay',profile:'Architect'},
+    {title:'Summary',profile:'Reviewer',depends:[1,2]}
+  ))
+  await setImmediate()
+  const [unrelated,a,other,summary]=b.tasks
+  assert.deepEqual(b.chat.at(-1).planIds,[a.id,other.id,summary.id])
+  assert.equal(c.active.size,0)
+  await send('chat',{text:'/plan stale\ngo ahead and implement the plan'})
+  assert.equal(c.active.size,0)
+  assert.equal(jobs.length,1)
+  const approve={text:'/plan '+id+'\ngo ahead and implement the plan'}
+  await send('chat',approve)
+  assert.equal(b.chat.at(-2).text,'go ahead and implement the plan')
+  assert.equal(b.parallel,true)
+  assert.equal(c.active.size,2)
+  assert.deepEqual(b.auto,[summary.id])
+  assert.deepEqual(b.supervised,[a.id,other.id,summary.id])
+  assert.deepEqual(b.tasks.map(n=>n.status),['Planned','Running','Running','Planned'])
+  await send('chat',approve)
+  assert.equal(jobs.length,3,'repeating approval must not create another plan or assignment')
+  jobs[1].complete()
+  await setImmediate()
+  assert.equal(summary.status,'Planned')
+  jobs[2].complete()
+  await setImmediate()
+  assert.equal(summary.status,'Running')
+  jobs[3].complete()
+  await setImmediate()
+  c.monitor()
+  assert.equal(c.active.size,0)
+  assert.equal(unrelated.status,'Planned')
+  assert.equal(jobs.length,4)
+  assert.match(b.chat.at(-1).text,/All 3 assigned steps completed/)
+})
+
+test('status and coordinator-routed guidance stay available when all worker slots are occupied', async t => {
+  const {b,db,c,jobs,send,add} = fixture(t)
+  db.slots=b.slots=1
+  const task=await add('Inspect controls')
+  await add('Second assignment')
+  await send('queue',{parallel:true})
+  const run=b.runs[0].id
+  await send('chat',{text:'How is it coming along?'})
+  assert.equal(c.active.size,2)
+  assert.equal(jobs[1].options.coordinator,true)
+  assert.equal(jobs[1].options.write,false)
+  assert.ok(jobs[1].options.prompt.includes(run))
+  jobs[1].complete(JSON.stringify({reply:'Inspecting controls',steps:[]}))
+  await setImmediate()
+  assert.equal(b.chat.at(-1).text,'Inspecting controls')
+  assert.deepEqual(jobs[0].guidance,[])
+  const text='Tell the researcher to check X'
+  await send('chat',{text})
+  jobs[2].complete(JSON.stringify({reply:'Routing',steps:[],guidance:[{run},{run}]}))
+  await setImmediate()
+  assert.deepEqual(jobs[0].guidance,[text])
+  const receipts=b.chat.at(-1).receipts
+  assert.deepEqual(receipts.map(r=>[r.run,r.task,r.status]),[[run,task,'sent']])
+  assert.equal(c.active.size,1)
+  assert.equal(b.tasks[1].status,'Planned')
+  assert.equal(jobs.length,3)
+  jobs[0].complete()
+  await setImmediate()
+  assert.equal(b.tasks[1].status,'Running')
+  assert.equal(jobs.length,4)
+})
+
+test('a coordinator response cannot turn a status question into steering or mix guidance with new tasks', async t => {
+  const {b,jobs,send,add}=fixture(t)
+  const task=await add('Inspect')
+  const {id:run}=await send('deploy',{id:task,profile:'Researcher'})
+  for(const [text,steps] of [
+    ['What is the status?',[]],
+    ['Can you tell me what the agents are doing?',[]],
+    ['Tell the researcher to check X',[{title:'Unexpected task',profile:'Researcher'}]]
+  ] as const){
+    await send('chat',{text,auto:true})
+    jobs.at(-1).complete(JSON.stringify({reply:'Sent',steps,guidance:[{run}]}))
+    await setImmediate()
+    assert.equal(b.runs[0].status,'Failed')
+    assert.notEqual(b.chat.at(-1).text,'Sent')
+    assert.deepEqual(jobs[0].guidance,[])
+    assert.equal(b.tasks.length,1)
+    assert.deepEqual(b.auto,[])
+  }
+})
+
+for(const backend of ['claude','cli']){
+  test('direct '+backend+' guidance runs in a follow-up on the same assignment before completion', async t => {
+    const {b,db,c,jobs,send,add}=fixture(t)
+    if(backend==='claude')await send('workerModel',{profile:'Researcher',...opus})
+    else db.backend='cli'
+    const task=await add('Inspect controls')
+    const {id}=await send('deploy',{id:task,profile:'Researcher'})
+    jobs[0].emit({type:'backend',text:backend})
+    await send('chat',{text:'/guide '+id+'@2\nOld instruction'})
+    assert.equal(b.chat.at(-1).receipts[0].status,'failed')
+    const text='Also check keyboard navigation.'
+    await send('chat',{text:'/guide '+id+'@1\n'+text})
+    assert.equal(b.chat.at(-2).text,text)
+    const [receipt]=b.chat.at(-1).receipts
+    assert.equal(receipt.status,'queued')
+    assert.equal(jobs.length,1)
+    assert.deepEqual(jobs[0].guidance,[])
+    jobs[0].complete('Initial findings')
+    await setImmediate()
+    assert.equal(jobs.length,2)
+    assert.equal(jobs[1].options.model,jobs[0].options.model)
+    assert.equal(jobs[1].options.cwd,jobs[0].options.cwd)
+    assert.ok(jobs[1].options.prompt.includes(text))
+    assert.match(jobs[1].options.prompt,/Initial findings/)
+    assert.doesNotMatch(jobs[1].options.prompt,/Old instruction|\/guide /)
+    assert.equal(receipt.status,'sent')
+    assert.equal(b.tasks[0].status,'Running')
+    assert.ok(c.active.has(id))
+    jobs[1].complete('Keyboard navigation checked')
+    await setImmediate()
+    assert.equal(b.tasks.length,1)
+    assert.equal(b.tasks[0].status,'Succeeded')
+    assert.equal(b.runs.length,1)
+    assert.equal(b.runs[0].attempt,1)
+    assert.equal(b.runs[0].result,'Keyboard navigation checked')
+  })
+}
+
+test('stopping an assignment marks undelivered chat guidance as failed without restarting it', async t => {
+  const {b,jobs,send,add}=fixture(t)
+  const task=await add('Inspect')
+  const {id}=await send('deploy',{id:task,profile:'Researcher'})
+  jobs[0].emit({type:'backend',text:'cli'})
+  await send('chat',{text:'/guide '+id+'@1\nCheck the layout.'})
+  const [receipt]=b.chat.at(-1).receipts
+  assert.equal(receipt.status,'queued')
+  await send('stop',{id})
+  await setImmediate()
+  assert.equal(receipt.status,'failed')
+  assert.equal(jobs.length,1)
+  assert.equal(b.tasks[0].status,'Stopped')
+})
+
 test('migration seeds the coordinator once from its pinned profile or legacy worker defaults', () => {
   const root = process.cwd()
   const legacy = migrate({...astra,effort:'medium'},root)

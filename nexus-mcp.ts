@@ -146,7 +146,7 @@ function propose(store:any,b:any,c:Client,args:any,connectionId?:string){
  return {proposalId:p.id,status:p.status}
 }
 function ready(store:any,engine:any,b:any){
- const running=(o:any)=>o.runs.filter((r:any)=>r.live&&!r.parentRun).length
+ const running=(o:any)=>o.runs.filter((r:any)=>r.live&&!r.parentRun&&!r.conversationTurn).length
  const globalCount=store.db.boards.reduce((n:number,o:any)=>n+running(o),0)
  return verified(b)&&builder(b)&&!b.paused&&!engine.verifications?.has(b)&&
   !b.runs.some((r:any)=>r.live&&r.role==='Verification')&&(!b.budget||b.used<b.budget)&&

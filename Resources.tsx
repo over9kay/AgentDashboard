@@ -30,7 +30,7 @@ export default function Resources(){
  const done=b.runs.filter(r=>r.finished)
  const merges=b.runs.filter(r=>r.role==='Builder'&&r.merge?.trim())
  const verified=merges.filter(r=>r.mode==='verified'&&r.checkStatus==='passed'&&r.reviewStatus==='passed')
- const active=db.boards.flatMap(b=>b.runs).filter(r=>r.live&&!r.parentRun)
+ const active=db.boards.flatMap(b=>b.runs).filter(r=>r.live&&!r.parentRun&&!r.conversationTurn)
  const metrics=[
  ['Global slots',active.length+' / '+db.slots,'Includes active integrations'],
  ['Project tokens',fmt(b.used),b.budget?'of '+fmt(b.budget)+' since reset':'No quota configured'],

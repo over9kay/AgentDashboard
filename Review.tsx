@@ -409,7 +409,7 @@ function Detail({summary:s,close}:{summary:any,close:()=>void}){
         <span>{(r.tokens||0).toLocaleString()} tokens</span>
         {r.target && <span className="row"><GitBranch/>{r.target}</span>}
         {(r.merge||r.candidate) && <span className="row"><GitCommitHorizontal/>{short(r.merge||r.candidate)}</span>}
-        {task && <button className="ghost" onClick={()=>{close();setView('map');select(task.id)}}>View task<ArrowRight/></button>}
+        {task && <button className="ghost" onClick={()=>{close();setView('chat');select(task.id)}}>View task<ArrowRight/></button>}
       </div>
     </header>
     <div className="row rv-tabs">{tabs.map(name=>{

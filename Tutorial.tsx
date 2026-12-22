@@ -59,7 +59,7 @@ type Chapter=Lesson&{label?:string,more?:Lesson[]}
 const navigation:Lesson={
   name:'Navigation',title:'Find your way around Nexus',
   picture:<Example label="Workspace">
-    <Line><Network/><b>Mission Control</b><Chip tone="active">Map</Chip><Chip>Task Board</Chip></Line>
+    <Line><Network/><b>Mission Control</b><Chip tone="active">Map</Chip><Chip>Task Board</Chip><Chip>Chat</Chip></Line>
     <Line><Users/><b>Agents</b><small>Profiles · Active Runs</small></Line>
     <Line><GitMerge/><b>Review</b><small>Attention · Changes · Merged</small></Line>
     <Line><History/><b>Timeline</b><small>Roadmap · Execution · History</small></Line>
@@ -68,7 +68,7 @@ const navigation:Lesson={
   caption:'Select a section, then choose a tab. With a tab focused, use the left and right arrow keys to switch.',
   steps:[
     <>On desktop, hover over the sidebar to read labels. Choose <b>Pin sidebar</b> to keep them visible. On a phone, tap a section in the navigation bar.</>,
-    <>Use <b>Mission Control</b> to switch between <b>Map</b> and <b>Task Board</b>. Nexus remembers the last tab for each section of a project. When a decision is pending, <b>Review</b> opens <b>Attention</b>.</>,
+    <>In <b>Mission Control</b>, choose <b>Map</b> for the full graph, <b>Task Board</b> to organize work or <b>Chat</b> for the coordinator and task details. Nexus remembers the last tab for each section of a project.</>,
     <>Open <b>Agents</b> to manage profiles or check active runs. Use <b>Timeline</b> for the roadmap, execution log and history. Find files, resources and memory under <b>Project</b>.</>,
     <>Use <b>Search and bookmarks</b> to jump straight to an item. Open <b>Settings</b> for <b>General</b>, <b>Deployments</b>, <b>Appearance</b> or <b>Help &amp; Tutorial</b>.</>,
   ]
@@ -114,9 +114,24 @@ const conversations:Lesson={
   </Example>,
   caption:'Starting or continuing a conversation saves the current chat first. Tasks stay on the board.',
   steps:[
-    <>In <b>Coordinator</b>, choose <b>New conversation</b>. You can also choose <b>Start fresh</b> in the coordinator’s map menu. Let the coordinator finish its reply before switching.</>,
-    <>Choose <b>Timeline → History → Conversations</b>. Search for a phrase from a prompt or reply. Open a match to read the exchange. Use <b>Agent run</b> to see linked work when available.</>,
+    <>In <b>Mission Control → Chat</b>, choose <b>New conversation</b>. You can also choose <b>Start fresh</b> in the coordinator’s map menu. Let the coordinator finish its reply before switching.</>,
+    <>Choose <b>History</b> in Chat or open <b>Timeline → History → Conversations</b>. Search for a phrase from a prompt or reply. Open a match to read the exchange. Use <b>Agent run</b> to see linked work when available.</>,
     <>Choose <b>Continue conversation</b> to return to the saved chat. Review the latest reply before sending a follow-up.</>,
+  ]
+}
+
+const workerGuidance:Lesson={
+  name:'Worker guidance',title:'Send instructions while agents work',
+  picture:<Example label="Chat · Coordinator">
+    <div className="lesson-input">Tell the frontend agent to keep the filter visible while scrolling.</div>
+    <Line><MessageSquare/><b>Frontend · Filter</b><Chip tone="active"><Check/>Sent</Chip></Line>
+  </Example>,
+  caption:'Check the receipt for each worker. Sent means they received your message. Check the finished task to confirm the change.',
+  steps:[
+    <>Open <b>Mission Control → Chat</b>. You can ask the coordinator questions even when every worker slot is busy. Name the agent or task when asking it to pass on an instruction.</>,
+    <>To send a message directly, choose a worker or all active workers in the recipient selector. Use a short instruction that makes sense on its own.</>,
+    <>Codex App Server can accept guidance live. For Claude or Codex CLI, <b>Queued</b> means the same worker will get your message on its next turn before integration.</>,
+    <>If delivery fails, read the reason and check <b>Agents → Active Runs</b> before resending. A worker may already have finished.</>,
   ]
 }
 
@@ -668,17 +683,18 @@ const activityLimits:Lesson={
 
 const lessons:Chapter[]=[
   {
-    name:'Start here',label:'First plan',more:[navigation,search,appearance,conversations],title:'Plan your first change',
-    picture:<Example label="Mission map">
-      <Line><Chip><FolderGit2/>Recipe book<ChevronDown/></Chip><Chip tone="active">New task</Chip></Line>
+    name:'Start here',label:'First plan',more:[navigation,search,appearance,conversations,workerGuidance],title:'Plan your first change',
+    picture:<Example label="Mission Control">
+      <Line><Chip>Map</Chip><Chip>Task Board</Chip><Chip tone="active">Chat</Chip></Line>
       <Line><Bot/><b>Coordinator</b><small>Review before running</small></Line>
       <div className="lesson-input">Plan a filter for vegetarian recipes. Include tests.</div>
     </Example>,
     caption:'The coordinator plans the work. Workers carry out individual tasks.',
     steps:[
       <>Choose a project at the top, or select <b>+ Add project</b> in the same list.</>,
-      <>Open <b>Mission Control → Map</b> and select <b>Coordinator</b>. Describe one outcome and how to check it. If chat is disabled, open <b>Settings → General</b> and check project verification.</>,
-      <>Leave <b>Start proposed tasks automatically</b> off for your first plan. Send the message, then inspect each proposed task before running it. Agent requests use account quota.</>,
+      <>Open <b>Mission Control → Chat</b>. Tell the coordinator what you want and how to check it. If chat is disabled, open <b>Settings → General</b> and check project verification.</>,
+      <>Leave <b>Start proposed tasks automatically</b> off for your first plan. Select any proposed step to see task details. Ask follow-up questions before you decide.</>,
+      <>When ready, send <b>“Go ahead and implement the plan.”</b> Nexus queues only the latest unchanged plan in this conversation. Your project’s merge and publishing rules still apply. Agent requests use account quota.</>,
     ],
   },
   {
@@ -744,7 +760,7 @@ const lessons:Chapter[]=[
     </Example>,
     caption:'A pinned profile wins over the task’s model. Otherwise the worker uses the task choice or the header default.',
     steps:[
-      <>Set worker defaults in the header. Open the globe’s three-dot menu and choose <b>Coordinator model and effort</b>. Changes save automatically across projects.</>,
+      <>Set worker defaults in the header. Choose the coordinator model and effort in <b>Chat</b> or from the globe’s three-dot menu. Changes apply to the selected project.</>,
       <>Turn on <b>Mixed</b> for per-task choices on new plans. The coordinator can choose the default, Astra, Claude Sonnet or Claude Opus. Pin a worker in <b>Agents → Profiles</b> to keep its choice fixed.</>,
       <>Claude or Mixed can send project files, instructions and conversation context to Anthropic. Keep secrets out of the project and prompts. Use Codex for command-line work or live guidance.</>,
     ],
@@ -794,7 +810,7 @@ const lessons:Chapter[]=[
     ],
   },
   {
-    name:'Run the plan',title:'Schedule one task or several',
+    name:'Run the plan',label:'Scheduling',more:[workerGuidance],title:'Schedule one task or several',
     picture:<Example label="Mission map">
       <Line><Chip><ListChecks/>Run in order</Chip><small>01 → 02 → 03</small></Line>
       <Line><Chip tone="active"><Play/>Run parallel</Chip><small>01 → 02 + 03</small></Line>
@@ -802,7 +818,8 @@ const lessons:Chapter[]=[
     </Example>,
     caption:'Workers can run together. On Windows, npm installs take turns and temporary file locks retry automatically.',
     steps:[
-      <>Check the active project, planned tasks and merge mode. Choose <b>Run in order</b> for one worker at a time or <b>Run parallel</b> for independent work.</>,
+      <>In <b>Chat</b>, say “Go ahead and implement the plan” to run just the latest proposal. If tasks or settings changed, review them on the map or request a new plan. Enable <b>Start proposed tasks automatically</b> to let workers start new proposals immediately.</>,
+      <>On <b>Map</b>, check all planned and retrying tasks, including older work. <b>Run parallel</b> queues them all and starts independent steps together. <b>Run in order</b> starts one worker at a time.</>,
       <>Higher priority numbers go first among ready tasks. On the PC, drag cards in <b>Mission Control → Task Board</b> to order equal priorities. If a decision blocks work, inspect it before choosing <b>Approve decision</b>.</>,
       <>Use <b>Pause queue</b> to prevent new starts while current workers finish. Resume when ready. To interrupt an active worker, open its run and choose Stop.</>,
     ],

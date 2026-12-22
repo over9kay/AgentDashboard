@@ -70,7 +70,7 @@ function dashboard(store,allowed,selected){
  const boards=allowed.map(b=>{
   const board={name:b.name,canRun:canRun(b),root:'',memory:'',memoryLog:[],mode:identifier(b.mode),paused:!!b.paused,
    slots:num(b.slots),feedSince:num(b.feedSince),used:num(b.used),budget:num(b.budget),parallel:!!b.parallel,tasks:[],events:[],chat:[],auto:[],
-   runs:b.runs.filter(r=>r.live).slice(0,64).map(r=>({live:true,parentRun:identifier(r.parentRun)}))}
+   runs:b.runs.filter(r=>r.live&&!r.conversationTurn).slice(0,64).map(r=>({live:true,parentRun:identifier(r.parentRun)}))}
   if(b!==selected)return board
   b=activeBoard(b)
   if(b.cloudAlert)board.cloudAlert=clean(b.cloudAlert,250)
@@ -85,6 +85,8 @@ function dashboard(store,allowed,selected){
   board.autoArchiveDays=num(b.autoArchiveDays)
   board.archiveCount=b.archiveCount
   board.conversationCount=b.conversationCount
+  board.sessionId=identifier(b.sessionId)
+  if(b.pendingPlan)board.pendingPlan={runId:identifier(b.pendingPlan.runId)}
   if(b.verification){
    const {status,selected:choice,options,message}=b.verification
    board.verification={status:identifier(status),taskId:identifier(b.verification.taskId),selected:identifier(choice),message:clean(message,360),
@@ -105,7 +107,7 @@ function dashboard(store,allowed,selected){
   })).reverse()
   board.auto=b.auto.slice(0,250).map(identifier).filter(Boolean)
   board.runs=b.runs.filter((r,i)=>i<100||r.live).slice(0,164).map(r=>({
-   id:identifier(r.id),task:identifier(r.task),parentRun:identifier(r.parentRun),profile:clean(r.profile),role:identifier(r.role),
+   id:identifier(r.id),task:identifier(r.task),parentRun:identifier(r.parentRun),profile:clean(r.profile),role:identifier(r.role),conversationTurn:!!r.conversationTurn,
    status:clean(r.status,40),live:!!r.live,phase:phases.has(r.phase)?r.phase:clean(r.status,40),main:!!r.main,
    time:num(r.time),last:num(r.last),finished:num(r.finished),tokens:num(r.tokens),attempt:num(r.attempt),
    model:clean(r.model),effort:clean(r.effort),mode:identifier(r.mode),merge:shortHash(r.merge),
@@ -116,7 +118,15 @@ function dashboard(store,allowed,selected){
   remaining=120000
   for(const m of b.chat.slice(-60).reverse()){
    if(!remaining)break
-   board.chat.unshift({who:m.who==='You'?'You':'Coordinator',text:bounded(m.text,12000)})
+   const entry={who:m.who==='You'?'You':'Coordinator',text:bounded(m.text,12000)}
+   if(m.time)entry.time=num(m.time)
+   if(m.run)entry.run=identifier(m.run)
+   if(Array.isArray(m.planIds))entry.planIds=m.planIds.slice(0,24).map(identifier).filter(Boolean)
+   if(Array.isArray(m.receipts))entry.receipts=m.receipts.slice(0,16).map(r=>({
+    run:identifier(r.run),task:identifier(r.task),profile:clean(r.profile,80),reason:bounded(r.reason,160),
+    status:['sent','queued','unsupported'].includes(r.status)?r.status:'failed'
+   }))
+   board.chat.unshift(entry)
   }
   const sync=b.localSync
   if(sync){

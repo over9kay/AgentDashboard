@@ -65,7 +65,7 @@ export default function ActiveRuns(){
   const live=b.runs.filter(r=>r.live)
   const pending=issues(b).filter(r=>!r.live)
   // Independent review runs share their builder's slot.
-  const occupied=live.filter(r=>!r.parentRun).length
+  const occupied=live.filter(r=>!r.parentRun&&!r.conversationTurn).length
   return <section className="active-runs">
     <Heading caption={studio?'Track agent progress here. Open Nexus on the PC for working files, logs and permissions.':'See what each agent is working on. Open a run to inspect activity, send guidance or stop it.'}>Active Runs</Heading>
     <div className="row active-load">

@@ -1,0 +1,196 @@
+import {useEffect,useLayoutEffect,useRef,useState,type FormEvent,type ReactNode} from 'react'
+import {Activity,ArrowLeft,ArrowUp,Bot,CheckCircle2,ChevronRight,CircleDashed,FileText,History,ListChecks,MessageSquarePlus,Network,Orbit,PanelRight,PanelRightClose,Search,ShieldCheck,Users,X} from 'lucide-react'
+import {useOrbit,verificationHint} from './client'
+import {studio} from './studio'
+import {ConversationFeed} from './ConversationFeed'
+import {chatRequest} from './chat-request'
+import Orb from './Globe'
+import {useAppearance} from './Appearance'
+import './mission-chat.css'
+
+const starters=[
+ ['Explore this project','Summarize this project and explain where to start.',Search],
+ ['Plan a new feature','Plan the following feature and identify which tasks can run in parallel. ',Network],
+ ['Review recent changes','Review recent changes and summarize any risks.',ShieldCheck]
+] as const
+const worker=(r:any)=>r.live&&!r.parentRun&&r.task&&['Builder','Researcher','Reviewer'].includes(r.role)
+const recipient=(r:any)=>({run:r.id,attempt:r.attempt||1})
+const targetKey=(r:any)=>r.id+'@'+(r.attempt||1)
+const stage=(task:any,b:any)=>b.auto.includes(task.id)?'Queued':task.status
+const review=(task:any)=>['Needs review','Blocked','Failed','Awaiting approval','Interrupted'].includes(task.status)
+
+function WorkList({show,focus}:any){
+ const {b,openRun,setView}=useOrbit()
+ const active=b.runs.filter(worker)
+ const [filter,search]=useState('')
+ const tasks=b.tasks.filter(t=>!['note','group'].includes(t.kind))
+ const done=tasks.filter(t=>t.status==='Succeeded').length
+ const todo=tasks.filter(t=>t.status==='Planned'&&!b.auto.includes(t.id)).length
+ const ordered=[...b.tasks].reverse().sort((a,c)=>rank(a)-rank(c))
+ function rank(t:any){return t.status==='Running'?0:review(t)?1:b.auto.includes(t.id)?2:t.status==='Planned'?3:4}
+ const visible=ordered.filter(t=>(t.title+' '+t.profile).toLowerCase().includes(filter.toLowerCase()))
+ return <div className="mc-work">
+  <div className="mc-progress">
+   <div className="row"><b className="space">Project tasks</b><strong>{done} / {tasks.length}</strong></div>
+   <div className="mc-track" aria-hidden="true">
+    {tasks.map(t=><i key={t.id} data-tone={t.status==='Succeeded'?'done':t.status==='Running'?'active':review(t)?'attention':''}/>)}
+   </div>
+   <div className="row"><span>{todo} planned</span><span>{b.auto.length} queued</span><span>{tasks.filter(t=>t.status==='Running').length} running</span>
+    {tasks.some(review)&&<button className="gold ghost" onClick={()=>setView('attention')}>Needs review</button>}</div>
+  </div>
+  <div className="mc-workers">
+   <h3 className="row"><Activity/>Active agents<span className="space"/>{active.length}</h3>
+   {active.map(r=><div key={r.id} className="row">
+    <button className="ghost space" onClick={()=>openRun(r.id)}><i className="mc-pulse"/><span className="truncate">{r.profile}</span><small className="truncate">{r.phase}</small></button>
+    <button className="icon" title={'Message '+r.profile} onClick={()=>focus(r)}><MessageSquarePlus/></button>
+   </div>)}
+   {!active.length&&<small>Agents appear here as work starts.</small>}
+  </div>
+  <label className="mc-search"><Search/><input type="search" aria-label="Find a task" placeholder="Find a task or agent" value={filter} onChange={e=>search(e.target.value)}/></label>
+  <div className="mc-list">
+   {visible.map(t=><button type="button" className="ghost" key={t.id} onClick={()=>show(t.id)}>
+    {t.status==='Succeeded'?<CheckCircle2 className="green"/>:t.status==='Running'?<Activity className="blue"/>:<CircleDashed className={review(t)?'gold':''}/>}
+    <span><b>{t.title}</b><small>{stage(t,b)}{t.profile?' · '+t.profile:''}</small></span><ChevronRight/>
+   </button>)}
+   {!visible.length&&<p>{filter?'No matching tasks.':'Ask for a plan to see its steps here.'}</p>}
+  </div>
+ </div>
+}
+
+export default function MissionChat({settings:Settings,details,suggestion,reset,act,policy}:{
+ settings:any,details:ReactNode,suggestion:string,reset:(s:string)=>void,act:(action:string,info?:any)=>void,policy:string
+}){
+ const {b,online,send,mission,selected,select,setView,openRun}=useOrbit()
+ const {reducedMotion}=useAppearance()
+ const key=b.sessionId||'initial'
+ const [text,setText]=useState<string>(mission.current.drafts?.[key]||'')
+ const [busy,working]=useState(false)
+ const [saving,setSaving]=useState(false)
+ const [auto,setAuto]=useState(false)
+ const [filter,search]=useState('')
+ const [searching,toggleSearch]=useState(false)
+ const [target,route]=useState('')
+ const [panel,setPanel]=useState(!!selected||window.innerWidth>1000)
+ const input=useRef<HTMLTextAreaElement>(null)
+ const chat=b.runs.find(r=>r.live&&r.role==='Coordinator')
+ const workers=b.runs.filter(worker)
+ const locked=studio&&b.canRun===false
+ const step=b.tasks.find(t=>t.id===selected)
+ const proposal=b.chat.findLast(m=>m.planIds?.length)
+ const pending=proposal?.run&&proposal.run===b.pendingPlan?.runId&&proposal.planIds.every(id=>b.tasks.some(t=>t.id===id&&t.status==='Planned'&&!b.auto.includes(id)))
+ const destinations=target==='all'?workers:workers.filter(r=>targetKey(r)===target)
+ const unavailable=!!target&&!destinations.length
+ const header=chatRequest('',proposal?.run,destinations.map(recipient))
+ const max=Math.min(12000,(studio?6000:13500)-header.length)
+ const disabled=busy||saving||locked||!online||unavailable||!!chat&&!target
+ const publish=b.publishing?.enabled?(b.publishing.deploy?'Push & deploy':'Push to GitHub'):''
+ const mode=b.mode==='verified'?'Verified merge':b.mode==='manual'?'Manual approval':'Automatic merge'
+ function show(id:string){select(id);setPanel(true)}
+ function focus(r?:any){
+  route(r?targetKey(r):'')
+  if(window.innerWidth<=1000)setPanel(false)
+  requestAnimationFrame(()=>input.current?.focus())
+ }
+ function draft(value:string){
+  setText(value)
+  mission.current.drafts??={}
+  mission.current.drafts[key]=value
+ }
+ useEffect(()=>{
+  if(!suggestion)return
+  if(!text||confirm('Replace your current draft with a milestone request?')){
+   setAuto(false);draft(suggestion);focus()
+  }
+  reset('')
+ },[suggestion])
+ useLayoutEffect(()=>{
+  const el=input.current
+  if(el){el.style.height='auto';el.style.height=Math.min(el.scrollHeight+2,155)+'px'}
+ },[text])
+ useEffect(()=>{
+  if(mission.current.focusChat){mission.current.focusChat=false;focus()}
+ },[])
+ async function submit(e:FormEvent<HTMLFormElement>){
+  e.preventDefault()
+  if(disabled||!text.trim()||text.length>max)return
+  const start=auto&&!target
+  if(start&&!confirm('Start the proposed plan automatically in '+b.name+'? '+policy))return
+  working(true)
+  try{
+   if(await send('chat',{text:header+text.trim(),auto:!!start})){
+    draft('');search('');toggleSearch(false);route('')
+   }
+  }finally{working(false)}
+ }
+ return <div className="mc-shell" data-panel={panel}>
+  <div className="mc-main">
+   <div className="mc-top row">
+    <span className="mc-logo"><Orbit/></span>
+    <h1 className="truncate">Coordinator</h1>
+    <div className="space"/>
+    <button className="icon" title="Search conversation" aria-pressed={searching} onClick={()=>{toggleSearch(!searching);search('')}}><Search/></button>
+    <button className="ghost" title="History" onClick={()=>act('history')}><History/><span>History</span></button>
+    <button className="ghost" title="New conversation" onClick={()=>act('fresh')} disabled={busy||!!chat}><MessageSquarePlus/><span>New conversation</span></button>
+    <button className="mc-toggle" title={panel?'Hide task details':'Show task details'} aria-expanded={panel} onClick={()=>setPanel(!panel)}>
+      {panel?<PanelRightClose/>:<PanelRight/>}<span>Task details</span>
+    </button>
+   </div>
+   {searching&&<div className="mc-find row"><Search/><input autoFocus className="space" value={filter} onChange={e=>search(e.target.value)}
+    onKeyDown={e=>{if(e.key==='Escape'){search('');toggleSearch(false)}}} type="search" placeholder="Search this conversation" aria-label="Search this conversation"/>
+    <button className="icon" title="Close search" onClick={()=>{search('');toggleSearch(false)}}><X/></button></div>}
+   {b.chat.length||chat||searching?<ConversationFeed b={b} onTask={show} query={filter} onRun={openRun}/>:<div className="mc-intro">
+    <div>
+     <Orb planning={false} workers={workers.length} reduced={reducedMotion}/>
+     <small className="mc-project">{b.name}</small>
+     <h2>What should we build?</h2>
+     <p>Ask a question, plan a change or guide a running agent.</p>
+     <div className="mc-starters">{starters.map(([label,copy,Icon])=>
+       <button key={label} disabled={locked} onClick={()=>{draft(copy);focus()}}><Icon/>{label}</button>)}</div>
+    </div>
+   </div>}
+   <form id="chat" onSubmit={submit}>
+    {locked&&<div className="row gold mc-notice"><span className="space">{verificationHint(b)}</span><button type="button" id="verification-chat" onClick={()=>setView('settings')}>Open verification settings</button></div>}
+    {!locked&&pending&&!target&&!chat&&<div className="mc-notice row">
+     <ListChecks/><span className="space">To start this plan, say <b>“Go ahead and implement the plan.”</b></span>
+     <button type="button" className="ghost" onClick={()=>{draft('Go ahead and implement the plan.');focus()}}>Use reply</button>
+    </div>}
+    <div className="mc-composer">
+     <textarea id="message" rows={2} ref={input} aria-label="Message" value={text} onChange={e=>draft(e.target.value)}
+      disabled={busy||locked} maxLength={max} placeholder={target?'What should the selected agents change?':'Ask the coordinator or give instructions…'}
+      onKeyDown={e=>{if(e.key==='Enter'&&!e.shiftKey&&!e.nativeEvent.isComposing){e.preventDefault();e.currentTarget.form?.requestSubmit()}}}/>
+     <div className="mc-actions row">
+      <label className="mc-target" title="Send to the coordinator or guide specific agents">
+       {target?<Users/>:<Bot/>}<select aria-label="Message recipient" value={target} onChange={e=>route(e.target.value)} disabled={busy||locked}>
+        <option value="">Coordinator</option>
+        {!!workers.length&&<option value="all">All active agents ({workers.length})</option>}
+        {workers.map(r=><option key={r.id} value={targetKey(r)}>{r.profile} · {b.tasks.find(t=>t.id===r.task)?.title}</option>)}
+        {unavailable&&<option value={target}>Run finished</option>}
+       </select>
+      </label>
+      <div className="space"/>
+      {!target&&<Settings locked={busy||locked||!!chat} onPending={setSaving}/>}
+      {target&&<small>{unavailable?'Choose another recipient.':'Guidance only'}</small>}
+      <button className="primary icon" title="Send message" aria-label="Send message" disabled={disabled||!text.trim()||text.length>max}><ArrowUp/></button>
+     </div>
+    </div>
+    <div className="mc-foot row">
+     {!target?<label className="row" title="Start new proposals immediately after confirmation">
+      <input type="checkbox" disabled={locked||busy} checked={auto} onChange={e=>setAuto(e.target.checked)}/>Start proposed tasks automatically</label>:
+      <small>Live where supported. Other agents get a follow-up before integration.</small>}
+     <span className="space"/>
+     {text.length>max?<small className="gold">Shorten by {text.length-max} characters</small>:
+      chat&&!target?<small>Waiting for coordinator…</small>:<small title={policy}>{mode}{publish?' · '+publish:''}</small>}
+    </div>
+   </form>
+  </div>
+  {panel&&<aside id="inspector" aria-label="Task details">
+   <div className="mc-side-title row">
+    {step?<button className="ghost" onClick={()=>select(null)}><ArrowLeft/>All tasks</button>:<h2 className="row"><FileText/>Task details</h2>}
+    <span className="space"/>
+    {step&&workers.some(r=>r.task===step.id)&&<button className="ghost" onClick={()=>focus(workers.find(r=>r.task===step.id))}><MessageSquarePlus/>Guide</button>}
+    <button className="icon" title="Close task details" onClick={()=>setPanel(false)}><X/></button>
+   </div>
+   {step?details:<WorkList show={show} focus={focus}/>}
+  </aside>}
+ </div>
+}

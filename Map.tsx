@@ -683,7 +683,7 @@ function Canvas({onChat,onNew,onDeploy,onSettings,onAction}:Controller) {
     }else{
       if(!t)return null
       title=t.title
-      const details=()=>select(id)
+      const details=()=>onAction('details',{id})
       const action=(key:string)=>()=>onAction(key,{id})
       const active=t.status==='Running'||b.runs.some(r=>r.task===id&&r.live)
       const chosen=selection.includes(id)

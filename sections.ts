@@ -1,6 +1,6 @@
 export const sections = [
   {key:'mission', label:'Mission Control', tabs:[
-    {view:'map', label:'Map'}, {view:'tasks', label:'Task Board'}
+    {view:'map', label:'Map'}, {view:'tasks', label:'Task Board'}, {view:'chat', label:'Chat'}
   ]},
   {key:'agents', label:'Agents', tabs:[
     {view:'agents', label:'Profiles'}, {view:'active', label:'Active Runs'}

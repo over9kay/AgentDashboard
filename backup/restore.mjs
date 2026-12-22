@@ -98,6 +98,12 @@ function prepareWorkspace(saved,current){
   }
   if(b.auto?.length)b.paused=true
   b.auto=[]
+  delete b.pendingPlan
+  for(const chat of [b.chat,...(b.sessions||[]).map(s=>s.chat)]){
+   for(const m of chat||[])for(const receipt of m.receipts||[])if(receipt.status==='queued'){
+    receipt.status='failed';receipt.reason='Cancelled by workspace restore.'
+   }
+  }
   if(b.supervised?.length)b.supervised=[]
   for(const t of b.tasks){
    if(['Running','Retrying','Awaiting approval'].includes(t.status)){

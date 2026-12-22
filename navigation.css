@@ -136,15 +136,6 @@
   .section-switcher .section-tabs button {font-size:11px;padding-inline:3px}
 }
 
-/* Make the same room for the inspector as on a narrow tablet when the rail is pinned. */
-@media(min-width:931px) and (max-width:1090px){
-  .workspace-sidebar[data-pinned=true]~.section-shell .workspace {display:flex;flex-direction:column}
-  .workspace-sidebar[data-pinned=true]~.section-shell .map-column {flex:none;height:max(590px,100%)}
-  .workspace-sidebar[data-pinned=true]~.section-shell #inspector {
-    height:max(560px,85dvh);flex:none;border-top:1px solid var(--line)
-  }
-  .workspace-sidebar[data-pinned=true]~.section-shell .mobile-only {display:inline-flex}
-}
 @media(min-width:771px) and (max-width:980px){
   .workspace-sidebar[data-pinned=true]~.section-shell .views :is(.settings-grid,.pair,.kanban) {
     grid-template-columns:minmax(0,1fr)

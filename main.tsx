@@ -4,8 +4,8 @@ import { MotionConfig, motion } from 'motion/react'
 import {
   Activity, ArrowDown, ArrowLeft, ArrowRight, ArrowUp, Bot, Boxes, BrainCircuit,
   ChevronDown, ChevronRight, CircleCheck, CirclePlus, CircuitBoard, Clock3, FileText, FolderGit2, GitMerge,
-  Layers, ListChecks, ListOrdered, MessageSquare, Network, PanelRight, Pause, PencilLine, Play, Plus, Rocket,
-  ShieldCheck, Square, Terminal, Trash2, Users, X, History, Archive, Pin, MessageSquarePlus,
+  Layers, ListChecks, ListOrdered, Network, Pause, PencilLine, Play, Plus, Rocket,
+  ShieldCheck, Square, Terminal, Trash2, Users, X, Archive, Pin,
 } from 'lucide-react'
 import { Extras, Provider, useOrbit, claude, disclosure, modelName, effortName, useWorkerModel, planningHelp, verificationHint } from './client'
 import {studio,hosted,toggleStudio} from './studio'
@@ -19,6 +19,7 @@ import {Rail, SectionTabs} from './Navigation'
 import {useAppearance} from './Appearance'
 import Tools from './Tools'
 import './workspace.css'
+import MissionChat from './MissionChat'
 import {BackupWarning} from './BackupWarning'
 const nodeKinds={task:'Task',note:'Note',group:'Group',decision:'Decision',verification:'Verification',milestone:'Milestone'}
 const executable=t=>!t.kind||t.kind==='task'
@@ -240,7 +241,7 @@ function TeamChip(){
 }
 
 function MapBar(){
-  const {b,send,setView,select}=useOrbit()
+  const {b,send,setView,selected}=useOrbit()
   const work=b.tasks.filter(t=>!passive(t))
   const planned = work.some(t=>(executable(t)||t.kind==='verification')&&t.status==='Planned')
   const complete = work.filter(t=>t.status==='Succeeded').length
@@ -265,7 +266,7 @@ function MapBar(){
         <button id="queue" disabled={!planned||planningOnly(b)} onClick={()=>queue(false)}><ListOrdered/>Run in order</button>
         <button id="parallel" className="run-parallel" disabled={!planned||planningOnly(b)} onClick={()=>queue(true)}><Play/>Run parallel</button>
       </>}
-    <button className="icon mobile-only" title="Open coordinator" onClick={()=>{select(null);document.getElementById('inspector')?.scrollIntoView()}}><PanelRight/></button>
+    {selected&&b.tasks.some(t=>t.id===selected)&&<button className="ghost" onClick={()=>setView('chat')}><FileText/>Task details</button>}
   </div></>
 }
 
@@ -396,7 +397,7 @@ function AddProject(){
 
 type EditState={id?:string,parent?:string,profile?:string,kind?:string,position?:any,before?:string,insert?:any,depends?:string[]}
 function Editor({draft,close}:{draft:EditState,close:()=>void}){
-  const {b,team,send,select,setView}=useOrbit()
+  const {b,team,send,select,setView,view}=useOrbit()
   const task=b.tasks.find((t:any)=>t.id===draft.id)||draft
   const options=b.tasks.filter((t:any)=>t.id!==draft.id)
   const [kind,change]=useState(task.kind||'task')
@@ -431,7 +432,7 @@ function Editor({draft,close}:{draft:EditState,close:()=>void}){
     setBusy(false)
     if(result){
       close()
-      setView('map')
+      if(view!=='chat')setView('map')
       select(draft.id || result.id || null)
     }
   }
@@ -514,70 +515,6 @@ function Deployment({draft,close}:{draft:DeployState,close:()=>void}){
   </Modal>
 }
 
-function Chat({suggestion,reset}:any){
-  const {b,send,openRun,setView,mission}=useOrbit()
-  const [saving,setSaving]=useState(false)
-  const [auto,setAuto]=useState(false)
-  const [text,setText]=useState(mission.current.draft||'')
-  useEffect(()=>{mission.current.draft=text},[text])
-  const [busy,setBusy]=useState(false)
-  const history=useRef<HTMLDivElement>(null)
-  useEffect(()=>{
-    if(!suggestion)return
-    if(!text||confirm('Replace your current draft with a milestone request?')){
-     setAuto(false);setText(suggestion)
-     requestAnimationFrame(()=>document.getElementById('message')?.focus())
-    }
-    reset('')
-  },[suggestion])
-  const plan=b.runs.find((r:any)=>r.live && r.role==='Coordinator')
-  useEffect(()=>{
-    const el=history.current
-    if(el)el.scrollTop=el.scrollHeight
-  },[b.chat.length,plan?.id,studio?b.chat.at(-1)?.text:null])
-  async function submit(e:FormEvent<HTMLFormElement>){
-    e.preventDefault()
-    if(planningOnly(b)||!text.trim() || plan || busy || saving)return
-    if(auto && !confirm('Start the proposed plan automatically in '+b.name+'? '+policy(b)))return
-    setBusy(true)
-    if(await send('chat',{text,auto}))setText('')
-    setBusy(false)
-  }
-  return <>
-    <CoordinatorSettings locked={busy||planningOnly(b)} onPending={setSaving}/>
-    <div className="row thread-nav"><button className="ghost" onClick={()=>action('history')}><History/>History{b.conversationCount?' · '+b.conversationCount:''}</button><span className="space"/><button className="ghost" onClick={()=>action('fresh')} disabled={busy||!!plan}><MessageSquarePlus/>New conversation</button></div>
-    <div ref={history} className="history" role="log" aria-label="Coordinator conversation">
-      {planningOnly(b)&&<div className="stack"><p className="gold">{verificationHint(b)}</p><button id="verification-chat" onClick={()=>setView('settings')}>Open verification settings</button></div>}
-      {!planningOnly(b)&&!b.chat.length && <motion.div initial={{opacity:0,y:8}} animate={{opacity:1,y:0}} className="welcome">
-        <div className="welcome-icon"><Bot/></div>
-        <h2>What should we build?</h2>
-        <p>Describe the outcome you want. I’ll break it into tasks, suggest agents and flag what needs to happen first.</p>
-        <span className="label muted">Start a conversation</span>
-        {['Explore this project','Plan a new feature','Review recent changes'].map((title,i)=>
-          <button key={title} className="spread" onClick={()=>{
-            setText(['Summarize this project and explain where to start.','Plan the following feature and identify which tasks can run in parallel. ','Review recent changes and summarize any risks.'][i])
-            document.getElementById('message')?.focus()
-          }}>{title}<ArrowRight/></button>)}
-      </motion.div>}
-      {b.chat.map((m:any,i:number)=><div key={i} className="message">
-        <b className={m.who==='You'?'blue':'green'}>{m.who}</b><p>{m.text}</p>
-      </div>)}
-      {plan && <button className="row gold" onClick={()=>openRun(plan.id)}><Activity/>Coordinator working<ChevronRight/></button>}
-    </div>
-    <form id="chat" className="stack" onSubmit={submit}>
-      <label className="row"><input type="checkbox" disabled={planningOnly(b)} checked={auto} onChange={e=>setAuto(e.target.checked)}/>Start proposed tasks automatically</label>
-      <div className="composer">
-        <textarea required id="message" rows={3} placeholder="Give the coordinator a goal…" maxLength={studio?6000:12000}
-          value={text} onChange={e=>setText(e.target.value)} disabled={busy||planningOnly(b)}
-          onKeyDown={e=>{if(e.key==='Enter' && !e.shiftKey && !e.nativeEvent.isComposing){e.preventDefault();e.currentTarget.form?.requestSubmit()}}}/>
-        <div className="row spread"><small>{auto?'Auto-start enabled':'Review before running'}</small>
-          <button className="primary icon" title="Send message" disabled={planningOnly(b)||busy||saving||!!plan||!text.trim()}><ArrowUp/></button>
-        </div>
-      </div>
-    </form>
-  </>
-}
-
 function RunRow({run:r}:{run:any}){
   const {b,send,inspectRun}=useOrbit()
   const verified=!r.live && r.status==='Succeeded' && r.role==='Builder' && typeof r.merge==='string' && r.merge.trim() &&
@@ -606,7 +543,7 @@ function RunRow({run:r}:{run:any}){
 
 function LiveFeed(){
   const {b,db,openRun,select,setView}=useOrbit()
-  const active=db.boards.flatMap((board:any)=>board.runs).filter((r:any)=>r.live&&!r.parentRun).length
+  const active=db.boards.flatMap((board:any)=>board.runs).filter((r:any)=>r.live&&!r.parentRun&&!r.conversationTurn).length
   const [shut,setShut]=useState(false)
   const trace=b.events.filter(ev=>ev.time>=(b.feedSince||0)&&(!ev.task||b.tasks.some(t=>t.id===ev.task)))
   const runs=[...b.runs].sort((a,c)=>Number(c.live)-Number(a.live))
@@ -696,41 +633,24 @@ function Details({task:t,edit,deploy}:{task:any,edit:(draft:EditState)=>void,dep
   </motion.div>
 }
 
-function Workspace({edit,deploy,act,suggestion,suggest}:any){
-  const {b,selected,select,setView,notify}=useOrbit()
-  const task=b.tasks.find((t:any)=>t.id===selected)
-  const last=useRef<string>(null)
-  useEffect(()=>{
-    if(task){
-      last.current=task.id
-      if(getComputedStyle(document.querySelector('.workspace')).flexDirection==='column')document.getElementById('inspector')?.scrollIntoView()
-    }
-  },[task?.id])
+function Workspace({edit,deploy,act}:any){
+  const {b,select,setView,notify,mission}=useOrbit()
   const openChat=()=>{
     if(planningOnly(b)){setView('settings');return}
-    select(null)
-    requestAnimationFrame(()=>document.getElementById('message')?.focus())
+    mission.current.focusChat=true
+    select(null);setView('chat')
   }
-  return <>
-    <div className="map-column">
-      <MapBar/>
-      <MissionMap onAction={act} onChat={openChat} onSettings={()=>setView('agents')}
-        onNew={profile=>edit({profile})} onDeploy={(id,profile)=>planningOnly(b)?notify(verificationHint(b)):deploy({id,profile})}/>
-      <LiveFeed/>
-    </div>
-    <aside id="inspector">
-      <div className="inspector-tabs row">
-        <button aria-pressed={!task} onClick={openChat}><MessageSquare/>Coordinator</button>
-        <button aria-pressed={!!task} disabled={!b.tasks.length} onClick={()=>select(b.tasks.find((t:any)=>t.id===last.current)?.id || b.tasks[0]?.id)}><FileText/>Task details</button>
-      </div>
-      <div className={'chat-area'+(task?' concealed':'')}><Chat suggestion={suggestion} reset={suggest}/></div>
-      {task && <Details task={task} edit={edit} deploy={deploy}/>}
-    </aside>
-  </>
+  return <div className="map-column">
+    <MapBar/>
+    <MissionMap onAction={act} onChat={openChat} onSettings={()=>setView('agents')}
+      onNew={profile=>edit({profile})} onDeploy={(id,profile)=>planningOnly(b)?notify(verificationHint(b)):deploy({id,profile})}/>
+    <LiveFeed/>
+  </div>
 }
 
 function Shell(){
-  const {view,b}=useOrbit()
+  const {view,b,selected}=useOrbit()
+  const task=b.tasks.find(t=>t.id===selected)
   const {reducedMotion}=useAppearance()
   const [draft,edit]=useState<EditState|null>(null)
   const [deployment,deploy]=useState<DeployState|null>(null)
@@ -740,6 +660,7 @@ function Shell(){
   const act=async(action:string,info:any={})=>{
     const t=b.tasks.find(t=>t.id===info.id)
     switch(action){
+      case 'details':select(info.id);setView('chat');return
       case 'new':edit({...info,kind:info.kind||'task'});return
       case 'edit':edit({id:info.id});return
       case 'run':case 'deploy':case 'assign':
@@ -757,7 +678,7 @@ function Shell(){
         const result=await send('archive',action==='archive'?{action:'archiveTask',id:t.id}:{action})
         if(result){
           select(null)
-          if(action==='fresh'){suggest('');setView('map')}
+          if(action==='fresh'){suggest('');setView('chat')}
           notify(action==='completed'?result.count+' completed tasks archived':action==='fresh'?'New conversation started':'Archived in History')
         }
         return
@@ -780,7 +701,7 @@ function Shell(){
       case 'progress':setView('timeline');return
       case 'suggest':case 'roadmap':
         if(planningOnly(b)){notify(verificationHint(b));return}
-        select(null);setView('map')
+        select(null);setView('chat')
         suggest('Review the current work and suggest a roadmap of 2 to 5 milestones. Return only milestone steps with kind "milestone". Use existing task dependencies when useful. Leave dates empty unless I have given a target date. Do not start work.')
         return
     }
@@ -805,7 +726,9 @@ function Shell(){
       <BackupWarning/>
       {view!=='map'&&<SectionTabs/>}
       <main id="section-panel" role="tabpanel" aria-labelledby={'tab-'+view} key={view} className={view==='map'?'workspace':'extras'}>
-        {view==='map'?<Workspace edit={edit} deploy={deploy} act={act} suggestion={suggestion} suggest={suggest}/>:<Extras/>}
+        {view==='map'?<Workspace edit={edit} deploy={deploy} act={act}/>:view==='chat'?
+          <MissionChat key={b.sessionId||'initial'} settings={CoordinatorSettings} suggestion={suggestion} reset={suggest} act={act}
+           policy={policy(b)} details={task&&<Details task={task} edit={edit} deploy={deploy}/>}/>:<Extras/>}
       </main>
     </div>
     {dialog?.action==='coordinatorSettings'?<CoordinatorDialog key={b.name} close={()=>open(null)}/>:dialog&&<Modal id="workspace-tools" title={{palette:'Search and bookmarks',templateSave:'Save workflow',templates:'Workflow templates',manage:'Manage nodes'}[dialog.action]} close={()=>open(null)}>

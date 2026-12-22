@@ -1,0 +1,192 @@
+// Run after npm run build and node studio-build.mjs --worker. All requests
+// terminate in Playwright. No live engine, credentials, worktrees or agents.
+import assert from 'node:assert/strict'
+import {readFileSync} from 'node:fs'
+import path from 'node:path'
+import {gunzipSync} from 'node:zlib'
+import {chromium} from 'playwright-core'
+import {makeTask} from './core.ts'
+import {restore,ownerPayload} from './store.ts'
+import {remoteRequest} from './remote-bridge.mjs'
+import {assets,html} from './.state-cloud/orbit-bundle.js'
+
+const dist=path.resolve(import.meta.dirname,process.env.ORBIT_TEST_DIST||'dist')
+const origin='https://nexus-chat.invalid'
+const requestPlan='Plan a faster way to search the catalog, with keyboard navigation.'
+const approve='Go ahead and implement the plan.'
+const relay='Tell the developer to match complete words first.'
+const single='Keep focus in the search field when results change.'
+const broadcast='Use the same labels on desktop and mobile.'
+const proposal='plan-1'
+const actions=[
+ '/plan none\n'+requestPlan,
+ '/plan '+proposal+'\n'+approve,
+ '/plan '+proposal+'\n'+relay,
+ '/guide ui@2\n'+single,
+ '/guide ui@2,index@1\n'+broadcast,
+]
+
+function fixture(){
+ const name='Northstar',root=path.resolve('fixture',name)
+ const db=restore(JSON.stringify({boards:[{name,root,ownerProject:{name,root},mode:'verified',check:'fixture',sessionId:'session-1'}]}),root)
+ const b=db.boards[0]
+ const choices=[{name:db.model,levels:['low','medium','high','ultra']}]
+ const history=Array.from({length:31},(_,i)=>({at:Date.now()-(30-i)*1000,cpu:22+Math.round(13*Math.sin(i/3)),gpu:8+Math.round(4*Math.sin(i/4)),ram:(14+i/50)*1024**3}))
+ const resources={...history.at(-1),history,total:32*1024**3}
+ const store={db,choices,payload:()=>ownerPayload(db,choices,resources)}
+ const sent=[]
+ const push=(who,text,extra={})=>b.chat.push({who,text,time:Date.now(),...extra})
+ const engine={handle:async msg=>{
+  sent.push(msg)
+  const text=msg.text.split('\n').slice(1).join('\n')
+  push('You',text)
+  if(sent.length===1){
+   b.tasks=[
+    {...makeTask('Build the search controls'),id:'controls',profile:'Frontend',detail:'Keep keyboard focus visible as the results update.'},
+    {...makeTask('Index the catalog'),id:'catalog',profile:'Developer'},
+    {...makeTask('Check keyboard navigation'),id:'checks',profile:'QA Engineer',depends:['controls','catalog']}
+   ]
+   b.pendingPlan={runId:proposal}
+   push('Coordinator','I can split this into **three steps**. The first two can run in parallel. The final check needs both.',{run:proposal,planIds:b.tasks.map(t=>t.id)})
+  }else if(sent.length===2){
+   delete b.pendingPlan
+   b.auto=['checks']
+   b.runs=b.tasks.slice(0,2).map((t,i)=>{
+    t.status='Running'
+    return {id:i?'index':'ui',profile:t.profile,task:t.id,attempt:i?1:2,role:'Builder',live:true,
+     phase:'Implementing',status:'Running',time:Date.now(),last:Date.now(),approvals:[],model:db.model,effort:db.effort}
+   })
+   push('Coordinator','Two agents are working. Keyboard checks will start once both changes are ready.')
+  }else{
+   const recipients=text===relay?[b.runs[1]]:text===single?[b.runs[0]]:b.runs
+   const receipts=recipients.map((r,i)=>({
+    run:r.id,task:r.task,profile:r.profile,status:i?'queued':'sent',reason:i?'Waiting for the next turn':''
+   }))
+   push('Coordinator','Here’s where your instructions went.',{receipts})
+  }
+  return {}
+ }}
+ return {store,engine,sent,name}
+}
+
+async function check(browser,studio){
+ const {store,engine,sent,name}=fixture()
+ const errors=[]
+ const page=await browser.newPage({viewport:{width:1440,height:1040},serviceWorkers:'block',reducedMotion:'reduce'})
+ page.setDefaultTimeout(7500)
+ page.on('pageerror',err=>errors.push(err.message))
+ page.on('dialog',async d=>{errors.push('Unexpected prompt '+d.message());await d.dismiss()})
+ await page.routeWebSocket('**/*',ws=>ws.onMessage(()=>errors.push('Unexpected socket message')))
+ if(!studio)await page.addInitScript(()=>{
+  // The local client subscribes once. Emit the next owner payload after each action.
+  window.EventSource=class {
+   constructor(url){
+    window.fixtureUpdate=async()=>this.onmessage?.({data:await (await fetch(url)).text()})
+    queueMicrotask(window.fixtureUpdate)
+   }
+   close(){}
+  }
+ })
+ await page.route('**/*',async route=>{
+  const req=route.request(),url=new URL(req.url()),p=url.pathname
+  if(url.origin!==origin){errors.push('Unexpected network request');return route.abort()}
+  if(p===(studio?'/orbit/app':'/'))return route.fulfill({contentType:'text/html',body:studio?html:readFileSync(path.join(dist,'index.html'))})
+  if(studio?Object.hasOwn(assets,p):/^\/assets\/[\w.-]+\.(js|css)$/.test(p)){
+   return route.fulfill({contentType:p.endsWith('.css')?'text/css':'text/javascript',body:studio?
+    gunzipSync(Buffer.from(assets[p],'base64')):readFileSync(path.join(dist,p))})
+  }
+  if(!studio&&p==='/events')return route.fulfill({body:store.payload()})
+  if(studio&&p==='/orbit/data')return route.fulfill({json:await remoteRequest(store,engine,{op:'dashboard'})})
+  if(studio&&p==='/orbit/monitor')return route.fulfill({json:{events:[]}})
+  if(p===(studio?'/orbit/action':'/api')&&req.method()==='POST'){
+   const msg=req.postDataJSON()
+   if(msg.op==='chat'&&msg.board===name){
+    const json=studio?await remoteRequest(store,engine,msg):await engine.handle(msg)
+    if(!studio)await page.evaluate(()=>window.fixtureUpdate())
+    return route.fulfill({json})
+   }
+  }
+  errors.push('Unexpected request '+p)
+  return route.abort()
+ })
+ const input=page.locator('#message')
+ const send=async text=>{
+  await input.fill(text)
+  await input.press('Enter')
+  await page.waitForFunction(()=>document.querySelector('#message')?.value==='')
+  assert.equal(sent.at(-1).text,actions[sent.length-1])
+  assert.equal(sent.at(-1).auto,false)
+ }
+ const snap=async label=>{
+  if(!studio)await page.screenshot({path:'.state-chat-'+label+'.png',animations:'disabled'})
+ }
+ const layout=async()=>{
+  const overflow=await page.evaluate(()=>[document.documentElement,...document.querySelectorAll('.mc-shell,.mc-main,.cf-stream,#chat,.mc-composer,.mc-actions,.mc-top')].filter(el=>el.scrollWidth>el.clientWidth+1).map(el=>el.className||el.tagName))
+  assert.deepEqual(overflow,[])
+ }
+ try{
+  await page.goto(origin+(studio?'/orbit/app':'/'))
+  await page.locator('#tab-chat').click()
+  await page.locator('.mc-starters').waitFor()
+  await snap('empty')
+  await page.getByRole('button',{name:'Plan a new feature'}).click()
+  assert.match(await input.inputValue(),/Plan/)
+  await send(requestPlan)
+  await page.locator('.cf-plan').waitFor()
+  assert.equal(await page.locator('.cf-step').count(),3)
+  await page.getByRole('button',{name:'Use reply'}).click()
+  assert.equal(await input.inputValue(),approve)
+  await page.locator('#tab-map').click()
+  await page.locator('#parallel').waitFor()
+  assert.ok(await page.locator('#parallel').isEnabled())
+  assert.equal(await page.locator('#inspector,#chat').count(),0)
+  await page.locator('#tab-tasks').click()
+  await page.locator('#tab-chat').click()
+  assert.equal(await input.inputValue(),approve)
+  await send(approve)
+  await page.locator('.cf-step[data-state="active"]').first().waitFor()
+  assert.equal(await page.locator('.cf-step[data-state="active"]').count(),2)
+  assert.equal(await page.locator('.cf-step .cf-status').last().textContent(),'Queued')
+  await layout()
+  await snap('desktop')
+  await send(relay)
+  await page.locator('.cf-receipt').waitFor()
+  assert.match(await page.locator('.cf-receipt').textContent(),/Developer/)
+  await page.locator('.cf-step').first().click()
+  await page.locator('#inspector .task-info h2').filter({hasText:'Build the search controls'}).waitFor()
+  await page.getByRole('button',{name:'Guide',exact:true}).click()
+  const target=page.getByLabel('Message recipient')
+  assert.equal(await target.inputValue(),'ui@2')
+  await send(single)
+  await page.locator('.cf-receipt').nth(1).waitFor()
+  assert.match(await page.locator('.cf-receipt').nth(1).textContent(),/Frontend/)
+  await page.getByRole('button',{name:'All tasks'}).click()
+  await target.selectOption('all')
+  await send(broadcast)
+  await page.locator('.cf-receipt').nth(3).waitFor()
+  assert.deepEqual(await page.locator('.cf-receipt .cf-status').allTextContents(),['Sent','Sent','Sent','Queued'])
+  assert.doesNotMatch(await page.locator('.cf-stream').innerText(),/\/(guide|plan) /)
+  await page.getByTitle('Search conversation').click()
+  const search=page.getByLabel('Search this conversation')
+  await search.fill('focus')
+  assert.equal(await page.locator('.cf-message').count(),1)
+  assert.equal(await page.locator('.cf-message mark').textContent(),'focus')
+  await search.press('Escape')
+  await page.getByTitle('Close task details').click()
+  await page.setViewportSize({width:390,height:844})
+  await page.locator('.cf-receipt').last().scrollIntoViewIfNeeded()
+  await layout()
+  await snap('mobile')
+  await page.locator('.cf-step').first().click()
+  await page.locator('#inspector .task-info').waitFor()
+  await layout()
+  await page.getByTitle('Close task details').click()
+  assert.equal(sent.length,actions.length)
+  assert.deepEqual(errors,[])
+  console.log('PASS',studio?'Studio':'Local','chat, draft, map, plan approval, guidance receipts, search and mobile task details')
+ }catch(error){if(errors.length)console.error(errors);throw error}
+ finally{await page.close()}
+}
+const browser=await chromium.launch({channel:'msedge',headless:true})
+try{await check(browser,false);await check(browser,true)}
+finally{await browser.close()}

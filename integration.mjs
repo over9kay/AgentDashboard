@@ -40,22 +40,33 @@ try{
   page.on('response',async r=>{if(r.status()>=400)console.error(r.status(),await r.text())})
   await page.goto(origin)
   sql=new DatabaseSync(path.join(app,'.state-orbit.sqlite'),{readOnly:true})
-  const go=name=>page.click('nav [aria-label="'+name+'"]')
+  async function go(section,view){
+   await page.click('.rail [data-section="'+section+'"]')
+   await page.click('#tab-'+view)
+   await page.locator('#tab-'+view+'[aria-selected="true"]').waitFor()
+  }
   const btn=name=>page.getByRole('button',{name,exact:true})
   async function configure(mode,cmd){
-   await go('Settings')
+   await go('settings','settings')
    await page.selectOption('#execution select[name=mode]',mode)
    await page.fill('#execution input[name=check]',cmd)
    await page.fill('#execution input[name=retries]','0')
    await page.click('#execution .primary')
    await page.getByText('Execution settings saved').waitFor()
    assert.equal(board().mode,mode)
-   await go('Mission map')
+   await go('mission','map')
   }
   await configure('verified','findstr approved- alpha.txt')
+  await page.click('#tab-chat')
   await page.fill('#message','Create exactly one Developer task. Replace the word initial in alpha.txt with approved, preserving the hyphen and suffix. Use simple Get-Content and Set-Content commands. No other changes. No extra tasks.')
-  await page.check('#chat input[type=checkbox]')
-  await page.click('#chat .primary')
+  await page.getByRole('checkbox',{name:'Start proposed tasks automatically'}).check()
+  const [submitted]=await Promise.all([
+   page.waitForResponse(r=>r.url()===origin+'/api'&&r.request().postDataJSON().op==='chat'),
+   btn('Send message').click()
+  ])
+  assert.ok(submitted.ok())
+  assert.equal(submitted.request().postDataJSON().auto,true)
+  await page.click('#tab-map')
   await page.waitForFunction(()=>document.querySelectorAll('#runs .run').length>0)
   for(let i=0;i<240;i++){
    const state=board()

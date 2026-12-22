@@ -74,7 +74,7 @@ function RecordView({data,tab,open,onPage,back,mutate,disabled}){
     {r.at>0&&<time>{stamp(r.at)}</time>}
     {conversation&&(r.archived?
      <button className="primary" disabled={disabled} onClick={()=>mutate('continue',{id:r.id})}><ArchiveRestore/>Continue conversation</button>:
-     <button className="primary" onClick={()=>goMap(null)}>Open conversation</button>)}
+     <button className="primary" onClick={()=>{select(null);setView('chat')}}>Open conversation</button>)}
     {conversation&&r.archived&&<small>Continuing saves your current conversation in History.</small>}
     {task&&<>
      {!r.archived&&<button className="primary" onClick={()=>goMap(r.id)}>Open on map</button>}
@@ -183,7 +183,9 @@ export default function History(){
   setPending(false)
   if(!result||!top.current)return
   switch(action){
-   case 'fresh':case 'continue':case 'duplicateTask':
+   case 'fresh':case 'continue':
+    select(null);setView('chat');return
+   case 'duplicateTask':
     select(result.id||null);setView('map');return
    case 'delete':setTrail([]);notify('Removed from History');break
    case 'archiveTask':notify('Task archived');break

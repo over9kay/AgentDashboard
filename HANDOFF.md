@@ -7,7 +7,8 @@ Updated 22 December 2026. Start here after closing a chat. [README.md](README.md
 1. Open [Studio → Nexus](https://stats.liquidbrain.games/nexus) as the owner. Select **This PC** on the paired Windows PC for full control. **Remote** on another device has fewer controls. Click the Nexus logo to show the Studio navigation again.
 2. Select the intended project. Check **Agents → Active Runs** and **Review → Attention** before starting or resuming anything. Look at **Project → Memory** for conventions and **Timeline → Roadmap** for proposed work. **Timeline → History** has archived tasks and conversations. A proposal or milestone alone gives no authority to implement it.
 3. For this dashboard, use the **AgentDashboard** project. The installed engine runs from the working checkout. Check its branch, working files, worktrees and health before switching branches, rebuilding or restarting it. Read the optional local file `.state-nexus-local.md` in the installation directory for the machine snapshot. That file stays outside Git.
-4. Ask the coordinator for a plan with **Start proposed tasks automatically** off when you want to review the plan first. Assign independent edits to separate tasks. One builder writes to each task. Use dependencies for ordering and linked notes for context.
+4. Open **Mission Control → Chat** beside **Map** and **Task Board** for coordinator settings, task details and conversation history. Leave **Start proposed tasks automatically** off to review a plan. “Go ahead and implement the plan” queues only the latest unchanged proposal in this conversation. **Map → Run parallel** queues all eligible planned and retrying tasks. Both use the project’s merge and publishing settings.
+5. Chat stays available when workers fill the slots. Ask “Tell the frontend agent to keep the menu visible” or select one or all active workers. Check individual delivery receipts. Codex App Server supports live guidance. Claude and Codex CLI get queued guidance on the same assignment’s next turn before integration.
 
 ## Where the last work ended
 
@@ -56,6 +57,7 @@ Deleting an external chat leaves the checkout and Nexus database in place. A fre
 | --- | --- |
 | Mission control, navigation and visualizers | `main.tsx`, `client.tsx`, `sections.ts`, `Map.tsx`, `MapMenu.tsx`, `NodeActivity.tsx`, `VisualizerDock.tsx`, `VisualizerCharts.tsx`, `activity.ts` |
 | Task graph, roadmap, files and history | `graph.ts`, `roadmap.ts`, `ProjectRoadmap.tsx`, `project-files.ts`, `archive.ts`, `store.ts` |
+| Chat, plan approval and worker guidance | `main.tsx`, `ConversationFeed.tsx`, `plan-approval.ts`, `guidance.ts`, `control.ts` |
 | Teams, queue, steering and review | `team-presets.ts`, `core.ts`, `control.ts`, `runtime.ts`, `claude.ts`, `Review.tsx` |
 | Imports, worktrees, verification and synchronization | `local-project.ts`, `import-github.ts`, `git2.ts`, `verification-detect.ts`, `verification.ts`, `dependencies.ts`, `dependencies-npm.ts`, `dependencies-python.ts`, `sync.ts` |
 | Local access, remote relay and assistant connections | `server.mjs`, `desktop.ts`, `remote-bridge.mjs`, `studio.ts`, `Connections.tsx`, `nexus-mcp.ts`, `nexus-stdio.mjs` |
