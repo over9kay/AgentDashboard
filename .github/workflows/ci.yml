@@ -54,7 +54,18 @@ jobs:
         run: npm run format:check
 
       - name: Unit tests
-        run: npm test
+        # The default Windows temp path can be an 8.3 alias. Path-safety
+        # tests require real directories, and fixtures commit in disposable repos.
+        env:
+          TEMP: ${{ runner.temp }}
+          TMP: ${{ runner.temp }}
+          LOCALAPPDATA: ${{ runner.temp }}\nexus-local
+          GIT_CONFIG_GLOBAL: ${{ runner.temp }}\nexus-fixture.gitconfig
+        run: |
+          New-Item -ItemType Directory -Path $env:LOCALAPPDATA -Force | Out-Null
+          git config --global user.name "Nexus CI"
+          git config --global user.email "fixture@example.invalid"
+          npm test
 
       - name: Build
         run: npm run build
