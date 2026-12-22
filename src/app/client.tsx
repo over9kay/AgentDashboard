@@ -1,22 +1,6 @@
 import React, {createContext, useContext, useState, useRef, useEffect, lazy, Suspense} from 'react'
 import {createPortal} from 'react-dom'
-import {
- AlertCircle,
- ArrowRight,
- CheckCircle2,
- Play,
- Pause,
- Plus,
- ChevronRight,
- Clock3,
- ShieldCheck,
- Save,
- FolderGit2,
- Link2,
- History,
- Settings2,
- Bell
-} from 'lucide-react'
+import {AlertCircle, ArrowRight, CheckCircle2, Play, Pause, Plus, ChevronRight, Save, Bell} from 'lucide-react'
 import {Review, RunDetail} from '../features/review/Review'
 import '../styles/extras.css'
 import {StateBlock} from '../components/ui-kit'
@@ -39,6 +23,38 @@ function saved(key: string, value?: string) {
 const Orbit = createContext<any>(null)
 export const useOrbit = () => useContext(Orbit)
 
+// Engine payload shapes, limited to the fields this file reads. They arrive as JSON from the engine on
+// This PC or from the paired relay on Remote.
+type Board = {name: string}
+type Task = {id: string; title: string; status: string; profile: string; priority: number; scope: string; depends: string[]; retryAt?: number | null}
+type Approval = {id: string; text: string}
+type Run = {
+ id: string
+ task?: string
+ role?: string
+ profile?: string
+ status: string
+ live?: boolean
+ approvals?: Approval[]
+ approvalCount?: number
+ dismissed?: boolean
+ parentRun?: string
+ time: number
+ finished?: number | null
+ warning?: string
+ lastError?: string
+ result?: string
+}
+type BoardEvent = {seq: number; time: number; title: string; msg: string; run?: string}
+type FrameTask = [id: string, title: string, status: string, depends: string[]]
+type MemoryEntry = {time: number; text: string}
+type ModelChoice = {name: string; levels?: string[]}
+type WorkerProfile = {name: string; role: string}
+// Where History opens. Every request raises revision, which remounts the History view.
+type HistoryTarget = {tab: string; id?: string; q?: string; revision?: number}
+type MissionStore = {board: string | undefined; current: Record<string, unknown>}
+type StudioView = 'settings' | 'agents' | 'memory'
+
 // The effective team of the selected project. This PC reads the project's working copy and the
 // preset library. Remote dashboards only carry the selected project's sanitized label and routing.
 export type EffectiveTeam = {
@@ -53,7 +69,9 @@ export type EffectiveTeam = {
  modified: boolean
  remote: boolean
 }
-const str = (value: any) => (typeof value === 'string' ? value : '')
+const str = (value: unknown) => (typeof value === 'string' ? value : '')
+// Raw engine entries are read leniently. Anything that is not an object is skipped.
+const isRecord = (value: unknown): value is Record<string, unknown> => !!value && typeof value === 'object'
 // Shared with Agent profiles (TeamPresets.tsx) so the map, team summary and preset panel always agree.
 // Same normalization as the engine's scopePaths(). Paths stay case sensitive, like the engine's check.
 export const scopeList = (scope: any) =>
@@ -69,8 +87,9 @@ export const scopeKey = (scope: any) =>
 // coordinator routing, so only the routing is compared. Raw engine data is read leniently.
 export function teamSignature(t: any) {
  const c = t?.coordinator && typeof t.coordinator === 'object' ? t.coordinator : {}
- const profiles = (Array.isArray(t?.profiles) ? t.profiles : [])
-  .filter(p => p && typeof p === 'object')
+ const entries: unknown[] = Array.isArray(t?.profiles) ? t.profiles : []
+ const profiles = entries
+  .filter(isRecord)
   .map(p => {
    const lead = p.role === 'Coordinator',
     model = lead ? '' : str(p.model),
@@ -102,7 +121,7 @@ export function effectiveTeam(db: any, b: any): EffectiveTeam | null {
    model: str(db.model),
    effort: str(db.effort),
    coordinator: {model: str(c.model) || str(db.model), effort: str(c.effort) || str(db.effort), mixed: c.mixed === true},
-   profiles: Array.isArray(db.profiles) ? db.profiles.filter(p => p && typeof p === 'object') : [],
+   profiles: Array.isArray(db.profiles) ? db.profiles.filter(isRecord) : [],
    linked: false,
    modified: false,
    remote: true
@@ -119,7 +138,7 @@ export function effectiveTeam(db: any, b: any): EffectiveTeam | null {
  }
  const c = source.coordinator && typeof source.coordinator === 'object' ? source.coordinator : {}
  const id = working ? teamPresetId(working) : ''
- const preset = id && Array.isArray(db.presets) ? db.presets.find(p => p && typeof p === 'object' && p.id === id) : null
+ const preset = id && Array.isArray(db.presets) ? db.presets.find((p: unknown) => isRecord(p) && p.id === id) : null
  return {
   id,
   name: str(preset?.name).trim() || str(working?.name).trim() || (working ? 'Custom team' : 'Global settings'),
@@ -127,7 +146,7 @@ export function effectiveTeam(db: any, b: any): EffectiveTeam | null {
   model: str(source.model),
   effort: str(source.effort),
   coordinator: {model: str(c.model) || str(source.model), effort: str(c.effort) || str(source.effort), mixed: c.mixed === true},
-  profiles: Array.isArray(source.profiles) ? source.profiles.filter(p => p && typeof p === 'object') : [],
+  profiles: Array.isArray(source.profiles) ? source.profiles.filter(isRecord) : [],
   linked: !!preset,
   modified: !!working && (!preset || teamSignature(preset) !== teamSignature(working)),
   remote: false
@@ -137,7 +156,7 @@ export function effectiveTeam(db: any, b: any): EffectiveTeam | null {
 function labelRemote(value: any) {
  if (!value || !Array.isArray(value.boards)) return value
  const label = str(value.team).trim()
- return {...value, boards: value.boards.map(board => (board?.name === value.board ? {...board, preset: label} : board))}
+ return {...value, boards: value.boards.map((board: Board | null) => (board?.name === value.board ? {...board, preset: label} : board))}
 }
 // The engine's capability descriptor travels as engineContract inside the payload each surface
 // already receives: the owner payload on This PC and the dashboard object on Remote.
@@ -150,10 +169,22 @@ const contractKey = (payload: any) => {
   return ''
  }
 }
+// The status depends on the descriptor alone, so it is read back from its key and a memo on the key
+// recomputes it only when the descriptor changes. An empty key (a descriptor that could not be serialized) stays unreadable.
+const keyedCompatibility = (key: string): CompatibilityStatus => {
+ let descriptor: unknown = key
+ try {
+  descriptor = JSON.parse(key)
+ } catch {
+  /* contractKey could not serialize this descriptor. */
+ }
+ return compatibilityStatus(describeLocal(), descriptor)
+}
 // Same status on both surfaces, recomputed only when the engine's descriptor changes.
 export function useCompatibility(): CompatibilityStatus {
  const {db} = useOrbit()
- return React.useMemo(() => engineCompatibility(db), [contractKey(db)])
+ const key = contractKey(db)
+ return React.useMemo(() => keyedCompatibility(key), [key])
 }
 // Only an incompatible engine is announced outside Settings. The notice can be hidden and blocks nothing.
 function CompatibilityNotice({status}: {status: CompatibilityStatus}) {
@@ -222,20 +253,21 @@ const Connections = lazyView(() => import('../features/settings/Connections'))
 const Backups = lazyView(() => import('../features/settings/Backups').then(m => ({default: m.Backups})))
 const stamp = (time: number) => new Date(time).toLocaleString()
 const friendly = (r: any) => r.profile || r.role
-const titleOf = (b: any, r: any) => b.tasks.find(t => t.id === r.task)?.title || friendly(r)
+const titleOf = (b: any, r: any) => b.tasks.find((t: Task) => t.id === r.task)?.title || friendly(r)
 export function issues(b: any) {
- return b.runs.filter((r, i) => {
+ return b.runs.filter((r: Run, i: number) => {
   if (r.approvals?.length || r.approvalCount) return true
   if (r.dismissed || !['Needs review', 'Blocked', 'Failed', 'Interrupted', 'Awaiting approval', 'Stopped'].includes(r.status)) return false
   if (r.parentRun) return false
-  if (r.task && !b.tasks.some(t => t.id === r.task && t.status !== 'Succeeded')) return false
-  return !b.runs.slice(0, i).some(n => r.task === n.task && n.role === r.role)
+  if (r.task && !b.tasks.some((t: Task) => t.id === r.task && t.status !== 'Succeeded')) return false
+  return !b.runs.slice(0, i).some((n: Run) => r.task === n.task && n.role === r.role)
  })
 }
-function RunModal({id, close}) {
+function RunModal({id, close}: {id: string; close: () => void}) {
  const ref = useRef<HTMLDialogElement>(null)
  useEffect(() => {
   const dialog = ref.current
+  if (!dialog) return
   dialog.showModal()
   return () => dialog.close()
  }, [])
@@ -245,13 +277,13 @@ function RunModal({id, close}) {
   </dialog>
  )
 }
-export function Provider({children}) {
+export function Provider({children}: {children: React.ReactNode}) {
  const [db, update] = useState<any>(),
   [view, setView] = useState('map'),
   [online, connect] = useState(false)
- const [selected, select] = useState<string>(null),
+ const [selected, select] = useState<string | null>(null),
   [project, setProject] = useState(studio ? new URLSearchParams(location.search).get('board') || '' : saved('board'))
- const [historyTarget, setHistoryTarget] = useState<any>({tab: 'tasks'})
+ const [historyTarget, setHistoryTarget] = useState<HistoryTarget>({tab: 'tasks'})
  const [fileFocus, setFileFocus] = useState('')
  const showHistory = (tab = 'tasks', id = '', q = '') => {
   setHistoryTarget(previous => ({tab, id, q, revision: (previous.revision || 0) + 1}))
@@ -265,11 +297,12 @@ export function Provider({children}) {
  const socket = useRef<WebSocket>(null),
   pendingCalls = useRef(new Map()),
   timer = useRef<any>(null)
- function notify(message: string) {
+ // Stable, so effects that report through it run only when their own inputs change.
+ const notify = React.useCallback((message: string) => {
   clearTimeout(timer.current)
   setToast(message)
   timer.current = setTimeout(() => setToast(''), 5500)
- }
+ }, [])
  useEffect(() => {
   if (!hosted || !online) return
   const seen = new Map<string, number>()
@@ -297,10 +330,10 @@ export function Provider({children}) {
    closed = true
    clearInterval(poll)
   }
- }, [online])
+ }, [online, notify])
  useEffect(() => {
   if (!studio) return
-  const channel = watchStudio(project, value => update(labelRemote(value)), connect, notice)
+  const channel = watchStudio(project ?? '', value => update(labelRemote(value)), connect, notice)
   relay.current = channel
   return () => channel.close()
  }, [project])
@@ -343,9 +376,11 @@ export function Provider({children}) {
    socket.current?.close()
   }
  }, [])
- const b = db?.boards.find(b => b.name === (studio ? db.board : project)) || db?.boards[0]
+ const b = db?.boards.find((b: Board) => b.name === (studio ? db.board : project)) || db?.boards[0]
+ const boardName: string | undefined = b?.name
  const team = React.useMemo(() => effectiveTeam(db, b), [db, b])
- const compat = React.useMemo(() => engineCompatibility(db), [contractKey(db)])
+ const contract = contractKey(db)
+ const compat = React.useMemo(() => keyedCompatibility(contract), [contract])
  async function send(op: string, data: any = {}): Promise<any> {
   try {
    if (op === 'switch') {
@@ -372,7 +407,8 @@ export function Provider({children}) {
     if (!['files', 'roadmap'].includes(op) && !['list', 'detail', 'templates'].includes(data.action)) void relay.current?.refresh()
     return result
    }
-   if (['stop', 'steer', 'permit'].includes(op) && socket.current?.readyState === WebSocket.OPEN) {
+   const ws = socket.current
+   if (['stop', 'steer', 'permit'].includes(op) && ws?.readyState === WebSocket.OPEN) {
     return await new Promise((resolve, reject) => {
      const key = crypto.randomUUID()
      const timer = setTimeout(() => {
@@ -380,7 +416,7 @@ export function Provider({children}) {
       reject(new Error('No response. Check run status.'))
      }, 65000)
      pendingCalls.current.set(key, {resolve, reject, timer})
-     socket.current.send(JSON.stringify({key, request}))
+     ws.send(JSON.stringify({key, request}))
     })
    }
    const res = await fetch('/api', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(request)})
@@ -388,14 +424,15 @@ export function Provider({children}) {
    if (!res.ok) throw Error(answer.error || 'Request failed')
    return answer
   } catch (e) {
+   const message = e instanceof Error ? e.message : String(e)
    // These callers show the reason next to the control that failed.
-   if (['importGitHub', 'project', 'connectGitHub', 'preset', 'backup'].includes(op)) return {error: e.message}
-   notify(e.message)
+   if (['importGitHub', 'project', 'connectGitHub', 'preset', 'backup'].includes(op)) return {error: message}
+   notify(message)
    return null
   }
  }
  // Keep map state in memory only for the selected project, never in the relay or browser storage.
- const mission = React.useMemo(() => ({current: {} as Record<string, any>}), [b?.name])
+ const mission = React.useMemo<MissionStore>(() => ({board: boardName, current: {}}), [boardName])
  const showFile = (file: string) => {
   const path = file.replaceAll('\\', '/')
   if (/^[a-z]:/i.test(path) || path.split('/').some(part => !part || part === '..' || part === '.')) return notify('Choose a project-relative file path.')
@@ -403,13 +440,19 @@ export function Provider({children}) {
   setView('files')
  }
  function inspectRun(r: any) {
-  if (issues(b).some(item => item.id === r.id)) setView('attention')
+  if (issues(b).some((item: Run) => item.id === r.id)) setView('attention')
   openRun(r.id)
  }
  const pending = b ? issues(b).length + Number(!!b.budget && b.used >= b.budget) + Number(!!b.paused) + Number(!!b.cloudAlert) : 0
  const prev = useRef<number>(null)
+ // Read by the effect below when it runs, so board updates alone do not re-run it.
+ const boardShown = useRef(false)
+ React.useLayoutEffect(() => {
+  boardShown.current = !!b
+ })
+ // Keyed on the project name, not the board object, which changes with every update.
  useEffect(() => {
-  if (!b) return
+  if (!boardShown.current) return
   if (
    !studio &&
    pending &&
@@ -419,11 +462,11 @@ export function Provider({children}) {
    saved('alerts') === 'yes' &&
    window.Notification?.permission === 'granted'
   ) {
-   new Notification('Nexus · ' + b.name, {body: pending + ' items need your attention', tag: 'orbit-' + b.name})
+   new Notification('Nexus · ' + boardName, {body: pending + ' items need your attention', tag: 'orbit-' + boardName})
   }
   prev.current = pending
-  document.title = (pending ? '(' + pending + ') ' : '') + b.name + ' · Nexus'
- }, [pending, b?.name])
+  document.title = (pending ? '(' + pending + ') ' : '') + boardName + ' · Nexus'
+ }, [pending, boardName])
  if (studio && (!b || !online))
   return (
    <div className="studio-wait stack">
@@ -487,12 +530,13 @@ export function Provider({children}) {
   </Orbit.Provider>
  )
 }
-function StudioRun({id, close}) {
+function StudioRun({id, close}: {id: string; close: () => void}) {
  const {b, send} = useOrbit()
  const ref = useRef<HTMLDialogElement>(null)
- const r = b.runs.find(a => a.id === id)
+ const r = b.runs.find((a: Run) => a.id === id)
  useEffect(() => {
   const dialog = ref.current
+  if (!dialog) return
   dialog.showModal()
   return () => dialog.close()
  }, [])
@@ -529,9 +573,9 @@ function StudioRun({id, close}) {
      </button>
     )}
     {b.events
-     .filter(e => e.run === id)
+     .filter((e: BoardEvent) => e.run === id)
      .slice(0, 20)
-     .map(e => (
+     .map((e: BoardEvent) => (
       <p key={e.seq}>
        {stamp(e.time)} · {e.title} · {e.msg}
       </p>
@@ -567,11 +611,14 @@ export function useWorkerModel(profile?: any) {
  const current = profile || team
  const model = pending?.model ?? current.model ?? ''
  const effort = pending?.effort ?? current.effort ?? ''
- const models = (db.models || []).filter(m => m.levels?.length)
- const levels = models.find(m => m.name === model)?.levels || []
+ const models = (db.models || []).filter((m: ModelChoice) => m.levels?.length)
+ const levels = models.find((m: ModelChoice) => m.name === model)?.levels || []
  const confirmed = pending && pending.model === (current.model || '') && pending.effort === (current.effort || '')
- // A pending choice belongs to the project and team it was made for.
+ // A pending choice belongs to the project and team it was made for, so a switch drops it.
+ const owner = useRef<{board: string; team: string}>({board: b.name, team: team.id})
  useEffect(() => {
+  if (owner.current.board === b.name && owner.current.team === team.id) return
+  owner.current = {board: b.name, team: team.id}
   setPending(null)
  }, [b.name, team.id])
  useEffect(() => {
@@ -585,9 +632,9 @@ export function useWorkerModel(profile?: any) {
    notify('Could not confirm the worker model. Check the current setting.')
   }, 20000)
   return () => clearTimeout(timer)
- }, [pending, confirmed])
+ }, [pending, confirmed, notify])
  async function change(name: string, level = effort) {
-  const choices = models.find(m => m.name === name)?.levels
+  const choices = models.find((m: ModelChoice) => m.name === name)?.levels
   if (pending || (!name && !profile) || (name && !choices)) return
   if (!confirmWorker(model || team.model, name || team.model, b.name)) return
   const next = {model: name, effort: name ? (choices.includes(level) ? level : choices[0]) : ''}
@@ -598,7 +645,7 @@ export function useWorkerModel(profile?: any) {
  return {models, model, effort, levels, change, disabled: !!pending || !online || !models.length || (studio && b.canRun === false)}
 }
 
-function StudioWorker({profile}) {
+function StudioWorker({profile}: {profile: WorkerProfile}) {
  const {team} = useOrbit()
  const {models, model, effort, levels, change, disabled} = useWorkerModel(profile)
  return (
@@ -619,7 +666,7 @@ function StudioWorker({profile}) {
         {modelName(model)} · unavailable
        </option>
       )}
-      {models.map(m => (
+      {models.map((m: ModelChoice) => (
        <option key={m.name} value={m.name}>
         {modelName(m.name)}
        </option>
@@ -634,7 +681,7 @@ function StudioWorker({profile}) {
       value={model ? effort : ''}
       onChange={e => change(model, e.target.value)}>
       {model ? (
-       levels.map(l => (
+       levels.map((l: string) => (
         <option key={l} value={l}>
          {effortName(model, l)}
         </option>
@@ -670,7 +717,7 @@ export function AddProjectButton() {
  )
 }
 
-function StudioInfo({view}) {
+function StudioInfo({view}: {view: StudioView}) {
  const {b, team} = useOrbit()
  const captions = {
   settings: ['Settings', 'Choose tests for this project and review its merge policy.'],
@@ -710,8 +757,8 @@ function StudioInfo({view}) {
     <div className="stack">
      <TeamPresets />
      {team.profiles
-      .filter(a => a.role !== 'Coordinator')
-      .map(a => (
+      .filter((a: WorkerProfile) => a.role !== 'Coordinator')
+      .map((a: WorkerProfile) => (
        <StudioWorker key={a.name} profile={a} />
       ))}
     </div>
@@ -776,7 +823,7 @@ function Tasks() {
  const [search, query] = useState(mission.current.boardQuery || '')
  useEffect(() => {
   mission.current.boardQuery = search
- }, [search])
+ }, [search, mission])
  const lanes = [['Planned'], ['Running', 'Retrying'], ['Awaiting approval', 'Needs review', 'Blocked', 'Stopped', 'Interrupted', 'Failed'], ['Succeeded']]
  return (
   <>
@@ -787,7 +834,7 @@ function Tasks() {
     <input placeholder="Filter by title or agent" value={search} onChange={e => query(e.target.value)} />
     <button onClick={() => showHistory('tasks')}>History ({b.archiveCount || 0} archived)</button>
     <button
-     disabled={!b.tasks.some(t => t.status === 'Succeeded')}
+     disabled={!b.tasks.some((t: Task) => t.status === 'Succeeded')}
      onClick={async () => {
       if (!confirm('Archive completed tasks? You can restore them in History.')) return
       const result = await send('archive', {action: 'completed'})
@@ -798,15 +845,15 @@ function Tasks() {
    </div>
    <div className="kanban">
     {lanes.map((states, i) => {
-     const tasks = b.tasks.filter(t => states.includes(t.status) && (t.title + ' ' + t.profile).toLowerCase().includes(search.toLowerCase()))
+     const tasks = b.tasks.filter((t: Task) => states.includes(t.status) && (t.title + ' ' + t.profile).toLowerCase().includes(search.toLowerCase()))
      return (
-      <div className="lane" key={i}>
+      <div className="lane" key={states.join()}>
        <h3 className="row spread">
         {['Planned', 'In progress', 'Needs attention', 'Completed'][i]} <span>{tasks.length}</span>
        </h3>
-       {tasks.map(t => {
-        const run = b.runs.find(a => a.task === t.id)
-        const blockers = b.tasks.filter(x => t.depends.includes(x.id) && x.status !== 'Succeeded')
+       {tasks.map((t: Task) => {
+        const run = b.runs.find((a: Run) => a.task === t.id)
+        const blockers = b.tasks.filter((x: Task) => t.depends.includes(x.id) && x.status !== 'Succeeded')
         return (
          <div
           key={t.id}
@@ -829,8 +876,8 @@ function Tasks() {
            }}>
            {t.title}
           </button>
-          {blockers.length > 0 && <p>Waiting for {blockers.map(x => x.title).join(', ')}</p>}
-          {t.status === 'Retrying' && <small>Next attempt {stamp(t.retryAt)}</small>}
+          {blockers.length > 0 && <p>Waiting for {blockers.map((x: Task) => x.title).join(', ')}</p>}
+          {t.status === 'Retrying' && <small>Next attempt {stamp(Number(t.retryAt))}</small>}
           {t.scope && <code>{t.scope}</code>}
           <div className="row spread">
            <span className="muted">{t.profile}</span>
@@ -884,7 +931,7 @@ function Attention() {
       Queue paused · Resume {b.auto.length} waiting tasks
      </button>
     )}
-    {list.map(r => (
+    {list.map((r: Run) => (
      <div key={r.id} className="panel stack">
       <div className="row spread">
        <h2>{titleOf(b, r)}</h2>
@@ -893,9 +940,9 @@ function Attention() {
       <p>
        {friendly(r)} · {stamp(r.finished || r.time)}
       </p>
-      {studio && r.approvalCount > 0 && <p>Open Nexus on the paired PC to review the requested permission.</p>}
+      {studio && (r.approvalCount ?? 0) > 0 && <p>Open Nexus on the paired PC to review the requested permission.</p>}
       {!studio &&
-       r.approvals?.map(req => (
+       r.approvals?.map((req: Approval) => (
         <div key={req.id} className="stack">
          <pre>{req.text}</pre>
          <div className="row">
@@ -937,7 +984,12 @@ function RoadmapView() {
   </>
  )
 }
+// Each project gets its own timeline, so switching projects always starts from that project's newest page.
 function Execution() {
+ const {b} = useOrbit()
+ return <ExecutionTimeline key={b.name} />
+}
+function ExecutionTimeline() {
  const {b, send, openRun} = useOrbit()
  const [events, setEvents] = useState<any[]>([]),
   [query, filter] = useState(''),
@@ -945,27 +997,37 @@ function Execution() {
   [playing, play] = useState(false)
  const frames = events.filter(e => e.frame).reverse(),
   frame = frames[idx]
- async function load(before?: number) {
+ async function load(before?: number, current = () => true) {
   const res = await send('history', {before})
-  if (res) {
+  if (res && current()) {
    setEvents(old => (before ? [...old, ...res.events] : res.events))
    jump(-1)
    play(false)
   }
  }
+ // Effects read the newest loader and checkpoint count, so neither change re-runs them.
+ const latest = useRef({load, last: frames.length - 1})
+ React.useLayoutEffect(() => {
+  latest.current = {load, last: frames.length - 1}
+ })
+ // The newest page loads when the timeline mounts. A page that arrives after it closed is dropped.
  useEffect(() => {
-  load()
- }, [b.name])
+  let active = true
+  void latest.current.load(undefined, () => active)
+  return () => {
+   active = false
+  }
+ }, [])
  useEffect(() => {
   if (!playing) return
-  if (idx >= frames.length - 1) {
+  if (idx >= latest.current.last) {
    play(false)
    return
   }
   const tick = setTimeout(() => jump(i => i + 1), 1100)
   return () => clearTimeout(tick)
  }, [idx, playing])
- const items = idx < 0 ? [...b.events.filter(e => e.seq > (events[0]?.seq || 0)), ...events] : events.filter(e => e.seq <= frame?.seq)
+ const items = idx < 0 ? [...b.events.filter((e: BoardEvent) => e.seq > (events[0]?.seq || 0)), ...events] : events.filter(e => e.seq <= frame?.seq)
  return (
   <>
    <Heading caption="Replay task checkpoints or follow the live event stream.">Execution timeline</Heading>
@@ -1001,7 +1063,7 @@ function Execution() {
        {stamp(frame.time)} · {frame.msg.slice(0, 120)}
       </small>
       <div className="row tools">
-       {frame.frame.map(([id, title, status]) => (
+       {frame.frame.map(([id, title, status]: FrameTask) => (
         <span key={id} className={'chip ' + hue(status)}>
          {title} / {status}
         </span>
@@ -1055,8 +1117,8 @@ function Memory() {
     </div>
    </div>
    <h2 className="section-title">Previous versions</h2>
-   {b.memoryLog.map((x, i) => (
-    <details className="trace-line" key={i}>
+   {b.memoryLog.map((x: MemoryEntry) => (
+    <details className="trace-line" key={x.time}>
      <summary>
       {stamp(x.time)} · {x.text.length} characters
      </summary>

@@ -5,6 +5,8 @@ import {useOrbit} from './client'
 import {headerSwitcher, railTarget, rovingIndex, sectionFor, sections, tabStorageKey, type Section, type View} from './sections'
 import '../styles/navigation.css'
 
+// Nexus proposals as the engine reports them. Only their status is read here.
+type Proposal = {status: string}
 const icons = {mission: Network, agents: Users, review: GitPullRequest, timeline: Activity, project: FolderGit2, settings: Settings2}
 const pinKey = 'orbit.rail.pinned'
 
@@ -56,7 +58,7 @@ function PendingCount({count}: {count: number}) {
 
 export function Rail({onSearch}: {onSearch: () => void}) {
  const {view, b, pending} = useOrbit()
- const proposals = b.nexus?.proposals?.filter(p => p.status === 'pending').length || 0
+ const proposals = b.nexus?.proposals?.filter((p: Proposal) => p.status === 'pending').length || 0
  const current = sectionFor(view)
  const navigate = useNavigate()
  const [pinned, setPinned] = useState(() => read(pinKey) === 'true')
@@ -139,7 +141,7 @@ export function Rail({onSearch}: {onSearch: () => void}) {
 // controls: the panel the tabs switch. Header switchers sit inside that panel, so they omit it.
 function TabList({section, className, label, controls}: {section: Section; className: string; label: string; controls?: string}) {
  const {view, pending, b} = useOrbit()
- const proposals = b.nexus?.proposals?.filter(p => p.status === 'pending').length || 0
+ const proposals = b.nexus?.proposals?.filter((p: Proposal) => p.status === 'pending').length || 0
  const navigate = useNavigate()
 
  function move(event: KeyboardEvent<HTMLButtonElement>, index: number) {
