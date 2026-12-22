@@ -78,6 +78,56 @@ test('fixed precedence resolves combined signals deterministically',()=>{
  assert.equal(classifyFailure({...base,status:'Failed',error:'rate limit',verification:{passed:true}})?.kind,'provider')
 })
 
+test('denial evidence takes precedence over transient and provider wording and is never automatic',()=>{
+ const cases:{name:string,input:FailureInput,summary:RegExp}[]=[
+  {name:'network timeout and Windows denial',input:{...base,status:'Failed',error:'Request timed out after a network error. Access is denied.'},summary:/sandbox or permission check/},
+  {name:'rate limit and sandbox denial',input:{...base,status:'Failed',error:'429 Too Many Requests: rate limit exceeded. Sandbox denied the write.'},summary:/sandbox or permission check/},
+  {name:'overload and EACCES',input:{...base,status:'Failed',error:'overloaded_error: Overloaded. EACCES: open failed'},summary:/sandbox or permission check/},
+  {name:'service unavailable and EPERM',input:{...base,status:'Failed',error:'HTTP 503 service unavailable; EPERM: operation not permitted'},summary:/sandbox or permission check/},
+  {name:'denied by the sandbox after a connection reset',input:{...base,status:'Failed',error:'connection reset, then blocked by the sandbox'},summary:/sandbox or permission check/},
+  {name:'approval denied with transient text',input:{...base,status:'Failed',approvalDenied:true,error:'rate limit exceeded after connection reset'},summary:/permission or approval was denied/}
+ ]
+ for(const c of cases)for(const attempts of [0,1,2]){
+  const f=classifyFailure({...c.input,attempts})!
+  assert.equal(f.kind,'permission',c.name)
+  assert.deepEqual(ids(f),['request-approval','inspect'],c.name)
+  assert.match(f.summary,c.summary,c.name)
+  assert.ok(f.recovery.every(r=>!r.automatic),c.name)
+  for(const maxAutomatic of [1,5,100]){
+   const r=nextRecovery(f,{maxAutomatic})
+   assert.equal(r?.id,'request-approval',c.name)
+   assert.equal(r?.automatic,false,c.name)
+  }
+  assert.deepEqual(classifyFailure({...c.input,attempts}),f,c.name+' is deterministic')
+ }
+ // Provider account and model access wording stays provider, including the rewritten Claude Code diagnostics.
+ const provider:[string,RegExp][]=[
+  ['authentication_error: invalid x-api-key',/^The provider rejected authentication or account access for this run\.$/],
+  ['API Error: 401',/^The provider rejected authentication/],
+  ['response {"status":403}',/^The provider rejected authentication/],
+  ['403 forbidden',/^The provider rejected authentication/],
+  ['Access denied for this API key',/^The provider rejected authentication/],
+  ['Claude Code was denied access to Claude Opus. Confirm your Claude plan or organization allows Claude Opus, sign in again with the native Claude Code CLI, then retry. Nexus never falls back to another model.',
+   /^The provider rejected authentication/],
+  ['not_found_error: model: claude-unknown',/^The selected model is unavailable to this provider account or installation\.$/],
+  ['Claude Opus is unavailable to this Claude Code installation or account. Update the native Claude Code CLI, confirm model access or choose another model in Nexus. Nexus never falls back to another model.',
+   /^The selected model is unavailable/]
+ ]
+ for(const [error,summary] of provider){
+  const f=classifyFailure({...base,status:'Failed',error,attempts:1})!
+  assert.equal(f.kind,'provider',error)
+  assert.match(f.summary,summary,error)
+  assert.deepEqual(ids(f),['inspect','retry'],error)
+  assert.deepEqual(nextRecovery(f,{maxAutomatic:5}),{id:'inspect',label:'Inspect the run output',automatic:false},error)
+ }
+ // Pure transient text is unchanged.
+ const transient=classifyFailure({...base,status:'Failed',error:'429 Too Many Requests: rate limit exceeded',attempts:1})!
+ assert.equal(transient.kind,'provider')
+ assert.deepEqual(ids(transient),['retry','inspect'])
+ assert.equal(nextRecovery(transient,{maxAutomatic:3})?.automatic,true)
+ assert.equal(classifyFailure({...base,status:'Failed',error:'Request timed out after a network error'})?.kind,'unknown')
+})
+
 test('returns null when nothing failed',()=>{
  const cases:FailureInput[]=[
   {...base},

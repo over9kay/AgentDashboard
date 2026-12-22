@@ -1,4 +1,7 @@
 import assert from 'node:assert/strict'
+import {randomUUID} from 'node:crypto'
+import {tmpdir} from 'node:os'
+import path from 'node:path'
 import test, {type TestContext} from 'node:test'
 import {setImmediate} from 'node:timers/promises'
 import {controller, RECOVERY_LIMIT} from './control.ts'
@@ -900,6 +903,100 @@ test('permission denials and failed checks are never recovered automatically', a
   jobs.at(-1)!.fail(transient)
   await setImmediate()
   assert.equal(b.tasks.find((s:any) => s.id === control).status,'Retrying')
+})
+
+test('denials mixed with transient or provider wording are never retried and stay operator-resumable', async t => {
+  const {b, c, jobs, send, add} = fixture(t)
+  b.retries = 3
+  const errors = [
+    'Request timed out after a network error. Access is denied.',
+    'rate limit exceeded; sandbox denied the write',
+    'API Error: status 503 overloaded while EPERM: operation not permitted',
+    'overloaded_error: Overloaded. EACCES: permission denied, open C:\\Users\\private-user\\repo\\x.ts'
+  ]
+  const runs:any[] = []
+  for (const [n, error] of errors.entries()) {
+    const task = await add('mixed ' + n)
+    const {id} = await send('deploy',{id:task,profile:'Researcher'})
+    jobs.at(-1)!.fail(error)
+    await setImmediate()
+    const run = b.runs.find((r:any) => r.id === id), step = b.tasks.find((s:any) => s.id === task)
+    assert.equal(run.status,'Failed',error)
+    assert.equal(run.failure.kind,'permission',error)
+    assert.deepEqual(run.failure.recovery.map((x:any) => x.id),['request-approval','inspect'],error)
+    assert.ok(manualOnly(run),error)
+    assert.doesNotMatch(run.failure.summary,/private-|Users|[\\/]/,error)
+    assert.equal(step.status,'Failed',error)
+    assert.ok(!step.retryAt && !b.auto.includes(task),error)
+    runs.push(run)
+  }
+  c.monitor()
+  assert.equal(jobs.length,errors.length)
+  // The explicit operator path still resumes a denied run, and a later success clears the failure.
+  await send('resume',{id:runs[0].id,text:'Approved locally. Continue.'})
+  assert.equal(jobs.length,errors.length + 1)
+  jobs.at(-1)!.complete('Recovered')
+  await setImmediate()
+  assert.equal(runs[0].status,'Succeeded')
+  assert.equal('failure' in runs[0],false)
+  // The same transient wording without a denial keeps its bounded automatic retry.
+  const control = await add('control')
+  await send('deploy',{id:control,profile:'Researcher'})
+  jobs.at(-1)!.fail('Request timed out after a network error.')
+  await setImmediate()
+  assert.equal(b.tasks.find((s:any) => s.id === control).status,'Retrying')
+})
+
+test('a verification check that throws is recorded as a failed check, never retried and never passes the gate', async t => {
+  const {b, db, c, send, add} = fixture(t)
+  // A nonexistent synthetic root, and verification state that throws as checks begin, so no checkout or command runs.
+  b.root = path.join(tmpdir(), 'orbit-no-checkout-' + randomUUID())
+  Object.assign(b,{mode:'verified',check:'node --version',retries:3})
+  let status = 'configured', throws = 0
+  b.verification = {selected:'',options:[]}
+  Object.defineProperty(b.verification,'status',{enumerable:true,get:() => status,set(value:string) {
+    if (value === 'checking') {
+      throws++
+      throw Error('Request timed out: network connection reset in C:\\Users\\private-user\\repo with token=private-secret')
+    }
+    status = value
+  }})
+  const {id:gate} = await send('graph',{action:'save',title:'Verify',kind:'verification',profile:'Researcher'})
+  const next = await add('after',{depends:[gate]})
+  const node = b.tasks.find((s:any) => s.id === gate)
+  await send('graph',{action:'verify',id:gate})
+  await setImmediate()
+  assert.equal(throws,1)
+  assert.equal(b.runs.length,1)
+  const run = b.runs[0]
+  assert.equal(run.role,'Verification')
+  assert.equal(run.status,'Failed')
+  assert.equal(run.checkStatus,'failed')
+  assert.equal(run.failure.kind,'verification')
+  assert.deepEqual(run.failure.recovery.map((x:any) => x.id),['rerun-checks','inspect'])
+  assert.ok(manualOnly(run))
+  // The thrown error is kept, bounded and redacted.
+  assert.match(run.result,/^Checks could not finish: Request timed out/)
+  assert.ok(run.result.length <= 240)
+  assert.doesNotMatch(run.result + '\n' + run.failure.summary,/private-|Users|secret/)
+  // Never scheduled for automatic recovery, and the gate holds for dependent work.
+  assert.equal(node.status,'Failed')
+  assert.ok(!node.retryAt && !b.auto.includes(gate))
+  assert.notEqual(b.verification.status,'passed')
+  assert.ok(blockedBy(db,b,b.tasks.find((s:any) => s.id === next)))
+  c.monitor()
+  await setImmediate()
+  assert.equal(b.runs.length,1)
+  // The operator can still rerun the checks explicitly. The rerun is recorded the same way.
+  await send('graph',{action:'verify',id:gate})
+  await setImmediate()
+  assert.equal(throws,2)
+  assert.equal(b.runs.length,2)
+  assert.notEqual(b.runs[0].id,run.id)
+  assert.equal(b.runs[0].checkStatus,'failed')
+  assert.equal(b.runs[0].failure.kind,'verification')
+  assert.ok(manualOnly(b.runs[0]))
+  assert.equal(node.status,'Failed')
 })
 
 test('a model that is no longer offered fails as a provider error and is never substituted', async t => {

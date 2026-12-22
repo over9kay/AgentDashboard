@@ -39,7 +39,9 @@ const PROVIDER:{pattern:RegExp,codes:number[],summary:string,transient:boolean}[
  {pattern:/not_found_error|model_not_found|issue with the selected model|(?:invalid|unknown|unsupported) model|model\b[^.\n]{0,80}\b(?:not found|does not exist|unavailable|not available|not supported)|is unavailable to this/i,
   codes:[],summary:'The selected model is unavailable to this provider account or installation.',transient:false}
 ]
-const PERMISSION=/denied a required permission|permission denied|permission_denials|approval (?:expired|was declined|was denied|denied)|declined the (?:request|approval)|sandbox (?:exception|denied|blocked|violation)|blocked by (?:the )?sandbox|operation not permitted|\bEACCES\b|\bEPERM\b/i
+// Local sandbox, operating-system and approval denials. Provider account wording ('access denied', 'denied access to',
+// 'forbidden', 401/403) stays in PROVIDER; 'Access is denied.' is the Windows operating-system denial.
+const PERMISSION=/denied a required permission|permission denied|permission_denials|access is denied|approval (?:expired|was declined|was denied|denied)|declined the (?:request|approval)|sandbox (?:exception|denied|denial|blocked|violation)|(?:blocked|denied) by (?:the )?sandbox|operation not permitted|\bEACCES\b|\bEPERM\b/i
 const STALL=/no agent activity|stall limit/i
 const LIVE=new Set(['','Running'])
 const FAILED=new Set(['Failed','Blocked','Stopped','Interrupted','Needs review'])
@@ -88,8 +90,9 @@ export function redactSummary(text:string):string{
  return s.length>SUMMARY_LIMIT?s.slice(0,SUMMARY_LIMIT-1).trimEnd()+'…':s
 }
 
-// Precedence is fixed: interrupted, approval denied, failed verification, provider error, permission
-// error, stall, then 'unknown' when any failure signal was observed. Returns null when nothing failed.
+// Precedence is fixed: interrupted, approval denied, failed verification, permission error, provider error,
+// stall, then 'unknown' when any failure signal was observed. Returns null when nothing failed.
+// Denial evidence wins over any transient or provider wording in the same text, so a denial is never retried.
 export function classifyFailure(input:FailureInput):Failure|null{
  const status=typeof input?.status==='string'?input.status:''
  const error=typeof input?.error==='string'?input.error:''
@@ -111,12 +114,12 @@ export function classifyFailure(input:FailureInput):Failure|null{
    [option('rerun-checks'),option('inspect')])
  }
  if(error){
-  const code=Number(STATUS_CODE.exec(error)?.[1])
-  for(const p of PROVIDER)if(p.pattern.test(error)||p.codes.includes(code))
-   return make('provider',p.summary,p.transient?[option('retry',true),option('inspect')]:[option('inspect'),option('retry')])
   if(PERMISSION.test(error))
    return make('permission','A sandbox or permission check blocked a required action',
     [option('request-approval'),option('inspect')])
+  const code=Number(STATUS_CODE.exec(error)?.[1])
+  for(const p of PROVIDER)if(p.pattern.test(error)||p.codes.includes(code))
+   return make('provider',p.summary,p.transient?[option('retry',true),option('inspect')]:[option('inspect'),option('retry')])
  }
  const stallMs=typeof input?.stallMs==='number'&&Number.isFinite(input.stallMs)&&input.stallMs>0?input.stallMs:0
  const last=typeof input?.lastEventAt==='number'&&Number.isFinite(input.lastEventAt)?input.lastEventAt:null
