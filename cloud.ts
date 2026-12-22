@@ -130,5 +130,5 @@ export function manager(store:any,advice:(b:any,info:any)=>Promise<any>,deps={de
    if(!closed&&response.error&&b.cloudPlan&&!b.cloudAlert){b.cloudAlert=response.error;flush()}
   }
  }
- return {handle,monitor,stop(){closed=true}}
+ return {handle,monitor,busy:()=>busy.size>0,stop(){closed=true}}
 }

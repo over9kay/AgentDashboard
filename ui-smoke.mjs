@@ -78,7 +78,7 @@ const button = name => page.getByRole('button',{name,exact:true})
 const click = name => button(name).click()
 const groups={
   mission:['map','tasks'],agents:['agents','active'],review:['attention','review','merged'],
-  timeline:['timeline','execution','history'],project:['files','resources','memory'],settings:['settings','appearance','help'],
+  timeline:['timeline','execution','history'],project:['files','resources','memory'],settings:['settings','backups','appearance','help'],
 }
 const rail=section=>page.locator('.rail [data-section="'+section+'"]')
 const tab=view=>page.locator('.section-tabs [data-view="'+view+'"]')

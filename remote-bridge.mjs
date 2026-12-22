@@ -134,11 +134,13 @@ function dashboard(store,allowed,selected){
   id:identifier(job.id),name:clip(job.name,80),status:identifier(job.status),error:clean(job.error,360)
  }))
  return {board:selected.name,boards,team:teamLabel(team),profiles,model,effort,models,coordinator,imports,slots:num(db.slots),
+  backups:store.backups?.remote(),
   resources:{...sample(s),total:num(s.total),history:s.history.slice(-31).map(sample)}}
 }
 
 // Exclude settings, logs, project memory and patches. Task/chat text remains private owner data.
 export async function remoteRequest(store,engine,msg){
+ if(store.maintenance)return {error:'declined'}
  if(msg?.op==='desktop'){
   if(!store.desktop?.challenges.consume(msg.challenge))return {error:'declined'}
   return {grant:store.desktop.grants.issue(msg.challenge)}

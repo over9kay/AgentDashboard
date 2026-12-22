@@ -87,6 +87,11 @@
 /* Tabs stay above the scrolling panel. The map shares its existing toolbar with them. */
 .section-shell {display:flex;flex-direction:column;min-width:0;min-height:0}
 .section-shell>main {flex:1;min-width:0;min-height:0}
+.section-shell>.backup-warning{display:flex;align-items:center;gap:10px;padding:8px 18px;font-size:13px;
+ color:var(--gold);background:color-mix(in srgb,var(--gold) 8%,var(--panel));border-bottom:1px solid var(--line)}
+.backup-warning>svg,.backup-warning button{flex:none}
+.backup-warning button{margin-left:auto;font-size:12px}
+@media(max-width:600px){.section-shell>.backup-warning{padding:6px;gap:6px;font-size:12px}}
 .section-shell>.section-switcher {
   flex:none;display:flex;align-items:center;gap:20px;
   padding:8px clamp(18px,3vw,48px);background:var(--panel);border-bottom:1px solid var(--line)
@@ -117,11 +122,14 @@
 @container(max-width:480px){
   .map-bar .section-switcher {width:100%}
 }
+@media(max-width:760px){
+  .section-switcher .section-tabs:has(#tab-backups){display:grid;grid-template-columns:repeat(3,minmax(0,1fr));width:100%}
+  .section-switcher .section-tabs:has(#tab-backups) button{padding-inline:3px}
+}
 @media(max-width:600px){
   .section-shell>.section-switcher {padding:6px 10px}
   .section-switcher>strong {display:none}
   .section-tabs {width:100%}
-  .section-tabs:has(#tab-deployments){flex-wrap:wrap}
   .section-switcher .section-tabs button {flex:auto;padding:8px 5px;font-size:12px}
 }
 @media(max-width:335px){

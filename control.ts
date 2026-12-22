@@ -70,7 +70,7 @@ export function controller(store:any,launch:any=runAgent,clone?:typeof import('.
   statsSave=setTimeout(()=>{statsSave=null;if(!closing)flush()},1000)
   statsSave.unref()
  }})
- const refreshCloud=()=>void cloud.monitor().catch(()=>{})
+ const refreshCloud=()=>{if(!store.maintenance)void cloud.monitor().catch(()=>{})}
  const cloudTimer=setInterval(refreshCloud,90000)
  cloudTimer.unref()
  let cursor=0,closing=false
@@ -92,7 +92,7 @@ export function controller(store:any,launch:any=runAgent,clone?:typeof import('.
   return {id:r.id}
  }
  function dispatch(){
-  if(closing)return
+  if(closing||store.maintenance)return
   for(let n=0;n<db.boards.length&&workerCount()<db.slots;n++){
    const b=db.boards[cursor++%db.boards.length]
    if(verification.active.has(b)||b.runs.some(r=>r.live&&r.role==='Verification'))continue
@@ -718,7 +718,12 @@ export function controller(store:any,launch:any=runAgent,clone?:typeof import('.
   dispatch()
   return {}
  }
- return {handle,monitor,active,imports:imports.active,verifications:verification.active,shutdown(){
+ let pendingRequests=0
+ return {async handle(...args:Parameters<typeof handle>){
+  check(!store.maintenance,'Waiting for the backup restore to complete.')
+  pendingRequests++
+  try{return await handle(...args)}finally{pendingRequests--}
+ },get busy(){return !!pendingRequests||cloud.busy()},monitor,active,imports:imports.active,verifications:verification.active,shutdown(){
   closing=true;clearInterval(timer);clearInterval(cloudTimer);cloud.stop();imports.stop();local.stop();verification.stop()
   stats.stop();if(statsSave)clearTimeout(statsSave)
   for(const b of db.boards)if(b.auto.length||b.runs.some(r=>r.live))b.paused=true

@@ -240,7 +240,7 @@ async function windowsKey(home){
  verify(key.length===32,'Unable to open Windows backup key')
  return key
 }
-export async function save(config,key,work,state,remote=cloud(config,work)){
+export async function save(config,key,work,state,remote=cloud(config,work),safety=false){
  const snapshot=await capture(config.source,work)
  const text=seal(snapshot,key)
  const name='nx1-'+Date.now()+'-'+hash(text).slice(0,16)+'-'+text.length+'.nxb'
@@ -255,7 +255,7 @@ export async function save(config,key,work,state,remote=cloud(config,work)){
   verify(fs.readFileSync(dest,'utf8')===text,'Local read-back failed')
   state.local={at:iso(),name}
   const files=fs.readdirSync(config.local).filter(n=>fileRE.test(n))
-  if(files.sort().at(-1)===name)for(const old of prune(files)){
+  if(!safety&&files.sort().at(-1)===name)for(const old of prune(files)){
    const oldPath=path.join(config.local,old)
    safeFile(oldPath)
    fs.unlinkSync(oldPath)
@@ -264,7 +264,7 @@ export async function save(config,key,work,state,remote=cloud(config,work)){
  try{
   await remote.put(name,text)
   state.cloud={at:iso(),name}
-  await remote.trim(name)
+  if(!safety)await remote.trim(name)
  }catch{
   failures++
   state.warning=(state.warning||'')+' Check Cloudflare KV connectivity, CLI login, read-back and retention.'
@@ -272,8 +272,19 @@ export async function save(config,key,work,state,remote=cloud(config,work)){
  verify(!failures,'Backup was incomplete')
  return name
 }
-async function run(){
- const home=import.meta.dirname
+export {fileRE,hash,windowsKey,temp}
+
+// The Windows task and the local dashboard share this lock. SQLite releases it
+// automatically even if Windows terminates a process during a backup.
+export async function locked(home,fn,timeout=0){
+ const owner=new DatabaseSync(path.join(home,'job.sqlite'),{timeout})
+ try{
+  try{owner.exec('BEGIN EXCLUSIVE')}catch{throw Error('A scheduled backup is already running. Try again shortly.')}
+  return await fn()
+ }finally{owner.close()}
+}
+
+export async function runBackup(home,interactive=false,safety=false){
  const config=JSON.parse(read(home,'host.json'))
  const statusFile=path.join(home,'status.json')
  // A missing or damaged status report must never block the next backup.
@@ -289,11 +300,11 @@ async function run(){
  try{
   const key=await windowsKey(home)
   verify(hash(key)===config.keyId,'Unexpected Windows key')
-  await temp(home,work=>save(config,key,work,state))
+  await temp(home,work=>save(config,key,work,state,undefined,safety))
   state.ok=true
  }catch{
   state.warning||='Snapshot unavailable. Check the database, disk space and Windows key.'
-  process.exitCode=1
+  if(!interactive)process.exitCode=1
  }finally{
   atomic(statusFile,JSON.stringify(state,null,2))
   const report=['Nexus backup status (UTC)',state.ok?'Verified':'ATTENTION: '+state.warning,
@@ -303,13 +314,14 @@ async function run(){
   try{folder(config.recovery);atomic(path.join(config.recovery,'Last backup.txt'),report)}catch{
    console.error('Recovery folder unavailable. See the installation status.json.')
   }
-  console.log(report)
+  if(!interactive)console.log(report)
  }
+ return state
 }
 
 async function main(){
  const [command,...args]=process.argv.slice(2)
- if(command==='run')return run()
+ if(command==='run')return locked(import.meta.dirname,()=>runBackup(import.meta.dirname),180000)
  if(command==='restore'){
   const [file,keyFile,out]=args
   verify(out,'Usage: restore <backup-file> <key-file> <new-folder>')

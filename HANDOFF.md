@@ -38,6 +38,8 @@ Invoke-RestMethod http://127.0.0.1:4782/health
 
 **Automatic backups are configured on the paired Windows PC.** See the [backup and recovery guide](backup/README.md). The scheduled task saves encrypted snapshots to a separate disk and private Cloudflare storage. The portable key and cloud configuration must be kept somewhere safe outside the PC. Git contains only the backup program and instructions. Check the latest successful backup before any recovery work.
 
+**Settings → Backups** shows all restore points and failures. Remote receives read-only metadata. This PC can verify, create and restore snapshots. The supervised engine checks for idle projects and saves a verified safety copy on both destinations before a transactional restore. Windows alerts use the installed `run-hidden.vbs`. Keep that file and the installed `nexus-backup.mjs` in sync with `backup/` when updating. To test on Windows, run `npm test`, `npm run build` and `npm run test:backups`. The browser test uses a disposable database and simulated cloud storage.
+
 Deleting an external chat leaves the checkout and Nexus database in place. A fresh chat should read this file before acting. Within Nexus, use **New conversation** to archive the previous thread. Treat permanent deletion as irreversible.
 
 | Data | Location and recovery |

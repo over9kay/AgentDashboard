@@ -19,6 +19,7 @@ import {Rail, SectionTabs} from './Navigation'
 import {useAppearance} from './Appearance'
 import Tools from './Tools'
 import './workspace.css'
+import {BackupWarning} from './BackupWarning'
 const nodeKinds={task:'Task',note:'Note',group:'Group',decision:'Decision',verification:'Verification',milestone:'Milestone'}
 const executable=t=>!t.kind||t.kind==='task'
 const passive=t=>['group','note'].includes(t.kind)
@@ -801,6 +802,7 @@ function Shell(){
     <Rail onSearch={()=>action('palette')}/>
     <AddProject/>
     <div key={b.name} className="section-shell">
+      <BackupWarning/>
       {view!=='map'&&<SectionTabs/>}
       <main id="section-panel" role="tabpanel" aria-labelledby={'tab-'+view} key={view} className={view==='map'?'workspace':'extras'}>
         {view==='map'?<Workspace edit={edit} deploy={deploy} act={act} suggestion={suggestion} suggest={suggest}/>:<Extras/>}

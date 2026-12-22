@@ -16,6 +16,7 @@ function saved(key:string,value?:string){
 }
 import CloudHealth from './CloudHealth'
 import Connections from './Connections'
+import {Backups} from './Backups'
 
 const Orbit=createContext<any>(null)
 export const useOrbit=()=>useContext(Orbit)
@@ -199,7 +200,7 @@ export function Provider({children}){
    return answer
   }catch(e){
    // These callers show the reason next to the control that failed.
-   if(['importGitHub','project','connectGitHub','preset'].includes(op))return {error:e.message}
+   if(['importGitHub','project','connectGitHub','preset','backup'].includes(op))return {error:e.message}
    notify(e.message)
    return null
   }
@@ -359,7 +360,7 @@ export function Extras(){
  const Contents=({
   tasks:Tasks,agents:Profiles,active:ActiveRuns,attention:Attention,review:Review,merged:Review,
   timeline:RoadmapView,execution:Execution,history:HistoryView,files:FilesView,resources:Resources,memory:Memory,
-  settings:Settings,deployments:Deployments,connections:Connections,appearance:Appearance,help:Tutorial,
+  settings:Settings,deployments:Deployments,backups:Backups,connections:Connections,appearance:Appearance,help:Tutorial,
  } as any)[view]
  return <div key={view==='history'?historyTarget.revision||0:view} className="views"><Suspense fallback={<p>Loading…</p>}><Contents/></Suspense></div>
 }

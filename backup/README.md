@@ -1,4 +1,4 @@
-# Recover Nexus on a replacement PC
+# Nexus backups and recovery
 
 **Do this now.** Save `Nexus-Recovery-Key.txt` and `cloud.json` from **Documents → Nexus Recovery** in your password manager or another secure place outside this computer. The whole recovery folder can also be copied to an encrypted USB drive kept separately. Anyone who has both the key and an archive can read the entire database. Keep the key out of chat, Git, screenshots and the Cloudflare namespace.
 
@@ -10,7 +10,18 @@ The recovery key is essential. The Windows copy used by scheduled backups is tie
 - Project source files and changes in worktrees live outside this database. Push committed work to its own Git remote and separately protect unfinished local files. Browser preferences, account sessions, local credentials, other apps' chats and Windows registration are outside this backup.
 - To see the last success on each destination, open **Documents → Nexus Recovery → Last backup.txt**. Check any warning or timestamps older than an hour while the PC is awake and signed in.
 
-## Get a recovery copy
+## Settings → Backups
+
+The tab covers **all projects** in the paired Nexus database. Search restore points by date or time and filter by location. Each row represents one snapshot, even when both destinations have a copy. Owner-only **Remote** shows dates, sizes, locations and alerts while the engine is online. Use **This PC** or the local dashboard for these actions.
+
+1. Select **Back up now** to save an encrypted snapshot and verify both destinations. Check the per-location timestamps if one fails.
+2. Select **Restore** to verify a copy and preview its contents. This step leaves the live database unchanged. Choose **Cancel** to stop here.
+3. Before proceeding, let runs, checks and queued work finish across every project. Type **RESTORE** within five minutes and select **Restore workspace**. Nexus requires a verified safety copy on both destinations before replacing the workspace and restarting. If it cannot make that copy, the restore stops.
+4. Review your projects after the restart. Reconnect assistants and check publishing settings before resuming work. Old queues, agent permissions and approvals are cleared. Project files and Git history stay in place. If project paths or Git sync pairings have changed, use the separate recovery procedure below.
+
+Windows sends an alert when a scheduled run fails, even with the dashboard closed. Windows notification settings can silence this alert. Nexus also displays a warning until a scheduled backup succeeds and flags a missed check after 65 minutes. Manual backups do not clear a scheduled failure. For optional browser notifications while Nexus is open, turn on **Browser alerts**. If the browser blocks permission inside Studio, open the local dashboard directly.
+
+## Get a recovery copy on a replacement PC
 
 Use a private working folder on a trusted PC. Install Node.js 26 for Windows. Put `nexus-backup.mjs`, `Nexus-Recovery-Key.txt` and `cloud.json` there. The script is also in the private AgentDashboard repository under `backup/`. The examples below use PowerShell in this recovery folder. Keep the folder out of Git and cloud sync.
 

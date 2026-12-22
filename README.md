@@ -26,7 +26,7 @@ Hover over the sidebar for labels and use the pin to keep it open. On smaller sc
 | Timeline | Roadmap shows Git and planned work. Execution shows live events and replay. History stores conversations, tasks, runs and changes. |
 | Project | Files, Resources and Memory. Select the CPU, GPU or RAM strip to open Resources. Select a changed file to locate it in the current project. |
 | Search | Ctrl+K or Cmd+K finds tabs, actions, tasks, files and conversations. |
-| Settings | General contains project controls. Deployments manages releases and health checks. Connections manages assistant access on This PC. Appearance adjusts theme, accent, spacing, text size, graph density and motion. Help & Tutorial includes illustrated, searchable lessons. |
+| Settings | General contains project controls. Deployments manages releases and health checks. [Backups](backup/README.md) shows restore points and alerts across all projects. Connections manages assistant access on This PC. Appearance adjusts theme, accent, spacing, text size, graph density and motion. Help & Tutorial includes illustrated, searchable lessons. |
 
 Appearance and sidebar preferences apply to this browser and site. Reset appearance returns to the defaults. Studio uses the same navigation with a restricted project summary. Open the local dashboard for private details, permission grants, editing shared memory, reviewing patches and manual merges.
 

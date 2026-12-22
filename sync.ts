@@ -168,7 +168,8 @@ export function startLocalSync(store:any,base=import.meta.dirname){
     return pending
   }
   store.syncLocal=async(b:any)=>b===board?run():undefined
-  const tick=setInterval(()=>{if(!closed)void run()},15000)
+  store.syncBusy=()=>!!pending
+  const tick=setInterval(()=>{if(!closed&&!store.maintenance)void run()},15000)
   tick.unref()
   void run()
   return ()=>{closed=true;clearInterval(tick)}
