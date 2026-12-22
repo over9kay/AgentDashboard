@@ -6,13 +6,14 @@ const exec=promisify(execFile)
 const branchPattern=/^[a-zA-Z0-9][a-zA-Z0-9._/-]{0,119}$/
 const hash=/^[a-f0-9]{40}$/
 const release='refs/heads/orbit-deploy'
-export const git=async(root:string,...args:string[])=>{
+type GitRunner=(root:string,...args:string[])=>Promise<string>
+export const git:GitRunner=async(root,...args)=>{
  const {stdout}=await exec(process.platform==='win32'?'C:/Program Files/Git/cmd/git.exe':'git',
   ['-c','credential.interactive=false','-c','push.followTags=false','-c','push.recurseSubmodules=no',...args],
   {cwd:root,windowsHide:true,timeout:60000,maxBuffer:4*1024*1024,env:{...process.env,GIT_TERMINAL_PROMPT:'0',GCM_INTERACTIVE:'never',GIT_NO_REPLACE_OBJECTS:'1'}})
  return stdout.replace(/\r?\n$/,'')
 }
-export async function destination(root:string,run=git){
+export async function destination(root:string,run:GitRunner=git):Promise<{url:string,branch:string}>{
  const raw=await run(root,'remote','get-url','--push','--all','origin')
  if(raw!==await run(root,'remote','get-url','origin')||raw.includes('\n'))throw Error('Multiple destinations')
  const url=parseGitHub(raw.replace(/^git@github\.com:/,'https://github.com/')).url
@@ -20,10 +21,10 @@ export async function destination(root:string,run=git){
  if(!branchPattern.test(branch)||['orbit-deploy','orbit-preview'].includes(branch)||(branch.startsWith('orbit/')&&!(branch==='orbit/kugelbrause'&&url==='https://github.com/over9kay/SuperFunkyBall')))throw Error('Unsupported branch')
  return {url,branch}
 }
-export function needsRelease(paths:string[]){
+export function needsRelease(paths:string[]):boolean{
  return paths.some(p=>!(/^(docs|tests?|__tests__)\//i.test(p)||/\.(test|spec)\.[cm]?[jt]sx?$/i.test(p)||/^(readme|changelog|contributing|license)(\.md|\.txt)?$/i.test(p)))
 }
-export async function publish(b:any,r:any,run=git){
+export async function publish(b:any,r:any,run:GitRunner=git):Promise<string|undefined>{
  const cfg=b.publishing
  if(!cfg?.enabled||b.mode!=='verified'||r.mode!=='verified'||r.role!=='Builder'||r.checkStatus!=='passed'||r.reviewStatus!=='passed'||!hash.test(r.merge))return
  const id=r.merge.slice(0,10),cmd=(...args:string[])=>run(b.root,...args)

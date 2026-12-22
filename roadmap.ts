@@ -16,7 +16,7 @@ const git=async(root:string,...args:string[])=>{
   })
  return stdout
 }
-const sha=(v:any)=>typeof v==='string'&&/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/.test(v)
+const sha=(v:unknown):v is string=>typeof v==='string'&&/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/.test(v)
 const excerpt=(s:string)=>clean(s,220).replace(/\b(?:github_pat_|gh[pousr]_|sk-)[\w-]{8,}/gi,'[redacted]')
 const safePath=(s:string)=>!/(?:^|\/)(?:\.git|\.env[^/]*|\.state[^/]*|credentials?[^/]*|secrets?[^/]*|id_rsa[^/]*)($|\/)|\.pem$|\.key$|[\x00-\x1f:\\]/i.test(s)
 export async function roadmap(b:any,d:any){
