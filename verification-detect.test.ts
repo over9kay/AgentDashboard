@@ -4,7 +4,7 @@ import {execFileSync} from 'node:child_process'
 import {mkdtempSync,realpathSync,rmSync,writeFileSync} from 'node:fs'
 import {tmpdir} from 'node:os'
 import path from 'node:path'
-import {bootstrapRecipe,detectVerification} from './verification-detect.ts'
+import {assistedCases,bootstrapRecipe,detectVerification} from './verification-detect.ts'
 
 // Commit synthetic blobs through the index. No checkout or fixture scripts run.
 function fixture(t:TestContext){
@@ -35,6 +35,22 @@ function fixture(t:TestContext){
  }
  return {root,commit,ids:async()=> (await detectVerification(root)).map(r=>r.id)}
 }
+test('coordinator Node checks distinguish a file header from executable test code',async t=>{
+ const {root,commit}=fixture(t)
+ const body="const test=require('node:test')\nconst assert=require('node:assert/strict')\ntest('add',()=>assert.equal(1+1,2))\n"
+ const accepts=(text:string)=>{
+  commit({'orbit.verify.test.cjs':text})
+  return assistedCases(root,'coordinator-node')
+ }
+ const header='\uFEFF /* Offline checks.\n No browser or subprocess. */\n// No playwright.\r\n'
+ assert.equal(await accepts(header+body),true)
+ assert.equal(await accepts('/*\n'+body+'*/'),false)
+ assert.equal(await accepts('/*\n'+body),false)
+ assert.equal(await accepts(header+"require('node:child_process')\n"+body),false)
+ assert.equal(await accepts("// description\u2028require('playwright')\n"+body),false)
+ assert.equal(await accepts("/* intro */require('node:child_process') /* end */\n"+body),false)
+})
+
 const manifest=(scripts:Record<string,string>)=>JSON.stringify({scripts})
 const nodeCase="import test from 'node:test'\ntest('adds',()=>{ if (1+1!==2) throw Error() })"
 const jsCase="it('adds',()=>expect(1+1).toBe(2))"

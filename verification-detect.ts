@@ -89,9 +89,26 @@ export function assistedRecipe(id:string):Recipe|undefined{
  if(id==='coordinator-python')return recipe(id,'Coordinator · Python tests','python -B -m unittest test_orbit_verify','Run focused checks in test_orbit_verify.py.')
 }
 export const assistedFile=(id:string)=>id==='coordinator-node'?'orbit.verify.test.cjs':'test_orbit_verify.py'
+
+// A test header can describe exclusions such as "no subprocess". Consume only
+// leading JS comments, where a delimiter cannot be part of a string or regex.
+function nodeTestBody(source:string){
+ let code=source.trimStart()
+ while(code.startsWith('//')||code.startsWith('/*')){
+  if(code.startsWith('//'))code=code.replace(/^\/\/[^\r\n\u2028\u2029]*/,'').trimStart()
+  else{
+   const end=code.indexOf('*/',2)
+   if(end<0)return ''
+   code=code.slice(end+2).trimStart()
+  }
+ }
+ return code
+}
+
 export async function assistedCases(root:string,id:string){
  const {sources}=await snapshot(root,'HEAD')
- const code=sources.get(assistedFile(id))||''
+ const source=sources.get(assistedFile(id))||''
+ const code=id==='coordinator-node'?nodeTestBody(source):source
  if(!code||launch.test(code)||/\b(?:playwright|puppeteer|selenium|webbrowser|pygame|child_process|subprocess)\b/.test(code))return false
  return id==='coordinator-node'
   ?jsCases.test(code)&&code.includes('node:test')&&code.includes('node:assert')&&/\bassert(?:\.\w+)?\s*\(/.test(code)
