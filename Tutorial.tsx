@@ -7,6 +7,7 @@ import {
   ListChecks,Network,Pause,Play,Settings2,ShieldCheck,Square,Terminal,Users,X,
   Copy,Download,Eye,Lock,RotateCcw,Sparkles,Upload,
   ChartGantt,FileStack,GripHorizontal,Hourglass,Maximize2,Monitor,MousePointer2,MoveDiagonal2,Workflow,
+  CircleAlert,Clock3,EyeOff,SlidersHorizontal,
 } from 'lucide-react'
 import {studio} from './studio'
 import {Heading} from './client'
@@ -59,7 +60,7 @@ type Chapter=Lesson&{label?:string,more?:Lesson[]}
 const navigation:Lesson={
   name:'Navigation',title:'Find your way around Nexus',
   picture:<Example label="Workspace">
-    <Line><Network/><b>Mission Control</b><Chip tone="active">Map</Chip><Chip>Task Board</Chip><Chip>Chat</Chip></Line>
+    <Line><Network/><b>Page header</b><Chip tone="active">Map</Chip><Chip>Task Board</Chip><Chip>Chat</Chip></Line>
     <Line><Users/><b>Agents</b><small>Profiles · Active Runs</small></Line>
     <Line><GitMerge/><b>Review</b><small>Attention · Changes · Merged</small></Line>
     <Line><History/><b>Timeline</b><small>Roadmap · Execution · History</small></Line>
@@ -68,7 +69,7 @@ const navigation:Lesson={
   caption:'Select a section, then choose a tab. With a tab focused, use the left and right arrow keys to switch.',
   steps:[
     <>On desktop, hover over the sidebar to read labels. Choose <b>Pin sidebar</b> to keep them visible. On a phone, tap a section in the navigation bar.</>,
-    <>In <b>Mission Control</b>, choose <b>Map</b> for the full graph, <b>Task Board</b> to organize work or <b>Chat</b> for the coordinator and task details. Nexus remembers the last tab for each section of a project.</>,
+    <>Mission Control has no separate tab row. <b>Map</b>, <b>Task Board</b> and <b>Chat</b> share a compact switcher in each page’s own header. Choose <b>Map</b> for the full graph, <b>Task Board</b> to organize work or <b>Chat</b> for the coordinator and task details. Nexus remembers the last tab for each section of a project.</>,
     <>Open <b>Agents</b> to manage profiles or check active runs. Use <b>Timeline</b> for the roadmap, execution log and history. Find files, resources and memory under <b>Project</b>.</>,
     <>Use <b>Search and bookmarks</b> to jump straight to an item. Open <b>Settings</b> for <b>General</b>, <b>Deployments</b>, <b>Appearance</b> or <b>Help &amp; Tutorial</b>.</>,
   ]
@@ -77,13 +78,15 @@ const navigation:Lesson={
 const appearance:Lesson={
   name:'Appearance',title:'Adjust colors, size and motion',
   picture:<Example label="Settings · Appearance">
+    <Line><SlidersHorizontal/><b>Density</b><Chip>Compact</Chip><Chip tone="active">Comfortable</Chip><Chip>Spacious</Chip></Line>
     <Line><Settings2/><b>Interface scale</b><Chip>Roomy</Chip></Line>
     <Line><Network/><b>Graph density</b><Chip>Sparse</Chip></Line>
     <Line><Activity/><b>Animation intensity</b><Chip tone="active">Reduced</Chip></Line>
   </Example>,
   caption:'Appearance settings stay in this browser and apply across projects.',
   steps:[
-    <>Choose <b>Settings → Appearance</b>. Select a theme and accent color. Use <b>Interface scale</b> to adjust spacing and controls or <b>Font size</b> to change text size.</>,
+    <>Choose <b>Settings → Appearance</b>. Select a theme and accent color. Use <b>Interface scale</b> to adjust control sizes and panel spacing or <b>Font size</b> to change text size.</>,
+    <>Under <b>Density</b>, choose <b>Compact</b> to fit more on screen or <b>Spacious</b> for more room between rows and controls. <b>Comfortable</b> is the default and matches the original layout.</>,
     <>Select <b>Sparse</b> for fewer background dots on the map and roadmap. <b>Reduced</b> pauses globe rotation, moving connectors and activity pulses. <b>System</b> follows your device’s reduced motion setting.</>,
     <>Choose <b>Reset appearance</b> to restore the original display settings. Your tasks, project configuration and map layout stay in place.</>,
   ]
@@ -114,7 +117,7 @@ const conversations:Lesson={
   </Example>,
   caption:'Starting or continuing a conversation saves the current chat first. Tasks stay on the board.',
   steps:[
-    <>In <b>Mission Control → Chat</b>, choose <b>New conversation</b>. You can also choose <b>Start fresh</b> in the coordinator’s map menu. Let the coordinator finish its reply before switching.</>,
+    <>Open <b>Chat</b> from the header switcher and choose <b>New conversation</b>. You can also choose <b>Start fresh</b> in the coordinator’s map menu. Let the coordinator finish its reply before switching.</>,
     <>Choose <b>History</b> in Chat or open <b>Timeline → History → Conversations</b>. Search for a phrase from a prompt or reply. Open a match to read the exchange. Use <b>Agent run</b> to see linked work when available.</>,
     <>Choose <b>Continue conversation</b> to return to the saved chat. Review the latest reply before sending a follow-up.</>,
   ]
@@ -122,16 +125,19 @@ const conversations:Lesson={
 
 const workerGuidance:Lesson={
   name:'Worker guidance',title:'Send instructions while agents work',
-  picture:<Example label="Chat · Coordinator">
+  picture:<Example label="Chat · Guidance delivery">
     <div className="lesson-input">Tell the frontend agent to keep the filter visible while scrolling.</div>
-    <Line><MessageSquare/><b>Frontend · Filter</b><Chip tone="active"><Check/>Sent</Chip></Line>
+    <Line><MessageSquare/><b>Guidance</b><small>1 of 3 sent</small></Line>
+    <Line><Check/><b>Frontend · Filter</b><Chip tone="active">Sent</Chip></Line>
+    <Line><Clock3/><b>Tester · Filter</b><small>Waiting for the next turn</small><Chip>Queued</Chip></Line>
+    <Line><CircleAlert/><b>Reviewer · Filter</b><Chip tone="warning">Failed</Chip></Line>
   </Example>,
-  caption:'Check the receipt for each worker. Sent means they received your message. Check the finished task to confirm the change.',
+  caption:'Each worker gets its own receipt. Check the finished task to confirm the change.',
   steps:[
-    <>Open <b>Mission Control → Chat</b>. You can ask the coordinator questions even when every worker slot is busy. Name the agent or task when asking it to pass on an instruction.</>,
+    <>Open <b>Chat</b> from the header switcher. You can ask the coordinator questions even when every worker slot is busy. Name the agent or task when asking it to pass on an instruction.</>,
     <>To send a message directly, choose one worker or <b>All active agents</b> in the recipient selector. Use a short instruction that makes sense on its own.</>,
-    <>Codex App Server can accept guidance live. For Claude or Codex CLI, <b>Queued</b> means the same worker will get your message on its next turn before integration.</>,
-    <>If delivery fails, read the reason and check <b>Agents → Active Runs</b> before resending. A worker may already have finished.</>,
+    <><b>Sent</b> means the active worker accepted the message. Codex App Server can accept guidance live. For Claude or Codex CLI, <b>Queued</b> means the same worker gets your message on its next turn before integration. It changes to <b>Sent</b> only when that turn starts. If the run ends first, it changes to <b>Failed</b>.</>,
+    <><b>Failed</b> and <b>Unsupported</b> show the reason, for example <b>Delivery unconfirmed. Check the run before resending.</b> Nexus never resends guidance on its own. If a permission request is waiting, resolve it in <b>Review</b> first. Check <b>Agents → Active Runs</b> before resending, because a worker may already have finished.</>,
   ]
 }
 
@@ -267,7 +273,7 @@ const archive:Lesson={
   </Example>,
   caption:'Archiving keeps the original task and its evidence. Duplicating creates a new planned assignment.',
   steps:[
-    <>Choose <b>Archive</b> in task details or <b>Archive completed</b> in <b>Mission Control → Task Board</b>. Finish active work, resolve approvals and clear any unmet prerequisites first.</>,
+    <>Choose <b>Archive</b> in task details or <b>Archive completed</b> on the <b>Task Board</b>, which you open from the header switcher. Finish active work, resolve approvals and clear any unmet prerequisites first.</>,
     <>Open <b>Timeline → History → Tasks</b>. Leave <b>Auto-archive</b> off or set it to 1, 7 or 30 days after completion. Bulk and automatic archiving skip pinned tasks.</>,
     <>Search for the original task. Choose <b>Restore task</b> to return it and any archived parents to the board. Choose <b>Duplicate as new task</b> for a fresh assignment and set its prerequisites.</>,
     <>On the PC, <b>Delete permanently</b> asks you to type DELETE for an eligible archived task or saved chat. This cannot be undone. Run evidence and timeline entries stay in the project.</>,
@@ -554,19 +560,53 @@ function FileActivity(){
 
 const openActivity:Lesson={
   name:'Open visualizers',title:'Add a visualizer to the Mission map',
-  picture:<Example label="Track geometry">
-    <Line><Chip tone="active"><Activity/>Add visualizer</Chip><small>New node</small></Line>
+  picture:<Example label="Task menu · Track geometry">
+    <Line><Activity/><b>Add visualizer</b><small>New node</small></Line>
     <Line><Focus/><b>Focus in visualizer</b><small>Reuse a node</small></Line>
     <Line><Workflow/><b>Thread flow</b><small>Relationships</small></Line>
     <Line><ChartGantt/><b>Run timeline</b><small>Parallel runs</small></Line>
     <Line><FileStack/><b>File activity</b><small>Changed files</small></Line>
   </Example>,
-  caption:'Add visualizer opens Thread flow. To start on a different chart, choose its name in the menu.',
+  caption:'Visualizers open from menus only. Add visualizer opens Thread flow. To start on a different chart, choose its name in the menu.',
   steps:[
     <>Right-click a task and choose <b>Add visualizer</b>. The new node follows that task. Thread flow also shows its parent, prerequisites and dependents for context.</>,
-    <>Right-click the thread between two tasks to follow both ends. Right-click the coordinator or empty map space to start with <b>All threads</b>.</>,
+    <>Right-click the thread between two tasks to follow both ends. Right-click empty map space to start with <b>All threads</b>. On the coordinator, <b>Add visualizer</b> creates the project’s self-updating <b>All threads</b> node, described in the next topic.</>,
     <>To reuse the visualizer you used most recently, choose <b>Focus in visualizer</b>. To compare two charts side by side, open the menu again and pick <b>Thread flow</b>, <b>Run timeline</b> or <b>File activity</b>.</>,
     <>You can also use the three dots or a long press on a card, or press <b>Shift F10</b> or the Menu key on a focused card or the map. On a focused thread, press <b>Enter</b>, <b>Space</b> or <b>Shift F10</b>.</>,
+  ]
+}
+
+const allThreads:Lesson={
+  name:'All threads',title:'Follow every thread from the coordinator',
+  picture:<Example label="Coordinator menu">
+    <Line><Activity/><b>Add visualizer</b><small>All threads</small></Line>
+    <Line><Chip><Workflow/>Thread flow</Chip><Chip><ChartGantt/>Run timeline</Chip><Chip><FileStack/>File activity</Chip></Line>
+    <Line><EyeOff/><b>3 hidden</b><small>Hidden by map filters</small></Line>
+    <Line><Chip><Eye/>3 hidden</Chip><Chip tone="active">Reveal</Chip><small>Map filter bar</small></Line>
+  </Example>,
+  caption:'Each project has one All threads node. It follows new threads as they appear and never starts work.',
+  steps:[
+    <>Right-click the coordinator, or use its three dots, a long press or <b>Shift F10</b>. Choose <b>Add visualizer</b>, marked <b>All threads</b>. The node opens beside the coordinator, linked to it, and follows every thread the map shows, including new ones. Choosing it again brings the existing node into view. Pick <b>Thread flow</b>, <b>Run timeline</b> or <b>File activity</b> in the same menu to open it on that chart.</>,
+    <>Use the scope selector at the top of the node to show only <b>Running</b>, <b>Planned</b>, <b>Succeeded</b> or <b>Attention</b> threads, or return to <b>All threads</b>. Right-click the coordinator’s link and choose <b>Show visualizer</b> to find the node again.</>,
+    <>When filters hide threads, the node shows how many are hidden and why. With a status filter, <b>Reveal</b> in the node shows all threads again and leaves the map filters as they are.</>,
+    <>When the map filter, search, focus or folding hide threads, the map’s filter bar shows the hidden count and <b>Reveal</b>. It clears those map filters. The visualizer’s own filter stays. Choosing <b>Stop following</b> on one of its threads turns the node into a fixed selection.</>,
+  ]
+}
+
+const activityDrawer:Lesson={
+  name:'Activity drawer',title:'Watch runs from the bottom of the map',
+  picture:<Example label="Map · Activity">
+    <Line><Activity/><b>Activity</b><small>2 active · 1 needs attention · 2 / 4 slots</small></Line>
+    <Line><Chip tone="active"><Bot/>Agent runs</Chip><Chip><Terminal/>Execution trace</Chip><Chip><Users/>Agents</Chip></Line>
+    <Line><Search/><b>Search</b><Chip>All statuses<ChevronDown/></Chip></Line>
+    <Line><Users/><b>Developer</b><Chip>Choose a task<ChevronDown/></Chip><Chip>Assign</Chip></Line>
+  </Example>,
+  caption:'The drawer sits below the map, so panning and zooming never cover it. It only shows activity and never starts work by itself.',
+  steps:[
+    <>On <b>Map</b>, the collapsed <b>Activity</b> bar shows active runs, how many need attention and worker slots in use. Zero counts are left out, and <b>—</b> means the board did not report slots. Select the bar to open or close the drawer. Drag the handle on its top edge, or focus the handle and use the arrow keys, to resize it. On a phone it opens as a sheet. This browser remembers its state for each project.</>,
+    <><b>Agent runs</b> lists each run with its status, phase, model, effort, elapsed time and any failure kind. <b>Execution trace</b> lists recorded commands and results. <b>Agents</b> lists the team’s worker roles with live runs and assigned tasks. With a tab focused, use the left and right arrow keys, <b>Home</b> or <b>End</b>.</>,
+    <>Type in <b>Search</b> or choose a status in the filter. A note counts rows hidden by the filter, and <b>Clear</b> resets both. Long lists show <b>Show older</b> and <b>Show newer</b>. Select a row to open its task.</>,
+    <>In <b>Agents</b>, select a role for its quick action. It assigns the role to the selected task, asks which task, or starts <b>New task for</b> that role when no task can take an agent. You can also pick a task under <b>Choose a task</b> and select <b>Assign</b>, or drag the role onto a task card on the map. Each path opens <b>Assign agent</b>. Nothing starts until you confirm there.</>,
   ]
 }
 
@@ -604,7 +644,7 @@ const followTasks:Lesson={
   picture:<VisualizerOnMap/>,
   caption:'Dotted links connect visible tasks to the visualizer. They never add a dependency or start work.',
   steps:[
-    <>Drag from the output dot on the right of a task to the visualizer. If you started with <b>All threads</b>, the chart now follows just that task. Drag another task’s output to the same node to compare both.</>,
+    <>Drag from the output dot on the right of a task to the visualizer. If you started with <b>All threads</b> from empty map space, the chart now follows just that task. The coordinator’s <b>All threads</b> node keeps following everything. Drag another task’s output to the same node to compare both.</>,
     <>Right-click a dotted link to focus on that task or stop following it. Use the selector at the top of the visualizer to switch to a single task or back to <b>All threads</b>.</>,
     <>To start with a group, Shift-click or Ctrl-click cards, or choose <b>Add to selection</b>. <b>Ctrl A</b> selects all visible cards. Open the selection menu to visualize the group.</>,
   ]
@@ -681,10 +721,57 @@ const activityLimits:Lesson={
   ]
 }
 
+const failures:Lesson={
+  name:'Failures & recovery',title:'Understand why a run stopped',
+  picture:<Example label="Active Runs · Needs attention">
+    <Line><Chip tone="warning">Provider</Chip><small>The provider rate limit was reached before the run could finish.</small></Line>
+    <Line><Chip tone="active">Inspect the run output</Chip><small>Retry the attempt · automatic</small></Line>
+    <Line><Chip tone="warning">Verification</Chip><small>Rerun the configured checks</small></Line>
+  </Example>,
+  caption:'Each stopped run gets one failure kind and a short summary with paths, keys and email addresses removed.',
+  steps:[
+    <>Open <b>Agents → Active Runs</b> and look under <b>Needs attention</b>. The <b>Agent runs</b> tab in the Activity drawer also marks the failure kind. The kinds are <b>Stalled</b>, <b>Provider</b>, <b>Permission</b>, <b>Verification</b>, <b>Interrupted</b> and <b>Unclassified</b>.</>,
+    <><b>Stalled</b> and <b>Interrupted</b> offer <b>Resume the preserved attempt</b>, <b>Retry the attempt</b> and <b>Inspect the run output</b>. <b>Provider</b> offers a retry and inspection. <b>Permission</b> offers <b>Request operator approval</b>. <b>Verification</b> offers <b>Rerun the configured checks</b>. <b>Unclassified</b> offers inspection and a retry.</>,
+    <><b>Inspect the run output</b> opens the run. On the PC, <b>Resume the preserved attempt</b> opens the run’s Resume form when one is available. Other options are listed as guidance. <b>· automatic</b> marks an option Nexus may take by itself.</>,
+    <>Only a retry or resume can happen automatically, only after a failed or stalled main run, and only within <b>Maximum retries</b>, with no more than three automatic attempts. Verification and permission failures, approvals and reruns of checks are never automatic. The one opt-in exception is <b>Return failed checks to the builder for repair</b>. After a restart, interrupted runs wait for you and their queue is paused.</>,
+  ]
+}
+
+const modelUsed:Lesson={
+  name:'Model & effort used',title:'See which model actually ran',
+  picture:<Example label="Active Runs · Developer">
+    <Line><Bot/><b>Claude Opus</b><small>High effort</small></Line>
+    <Line><Check/><b>Reported by provider</b><small>Source</small></Line>
+    <Line><Chip tone="warning">Different model reported</Chip><ArrowRight/><b>Run fails</b><small>No fallback</small></Line>
+  </Example>,
+  caption:'Nexus records the model and effort each run used and where that information came from.',
+  steps:[
+    <><b>Agents → Active Runs</b> shows each run’s model and effort with its source: <b>Reported by provider</b>, <b>Model reported · effort as requested</b> or <b>As requested</b>. The Activity drawer’s <b>Agent runs</b> tab shows the same model and effort. <b>Model unavailable</b> means nothing was recorded. Verification runs show <b>Configured check</b>.</>,
+    <>If the provider reports a model other than the one requested, the run fails as a <b>Provider</b> failure. Nexus never falls back to another model. If it reports a different effort, the run keeps the requested effort and Nexus logs a notice.</>,
+    <>Fix account access or choose a different model, then retry. Runs that are already going keep the model and effort they started with.</>,
+  ]
+}
+
+const compatibility:Lesson={
+  name:'Compatibility',title:'Check that the dashboard and engine match',
+  picture:<Example label="Settings · General">
+    <Line><ShieldCheck/><strong>Version and compatibility</strong></Line>
+    <Line><b>Dashboard (browser bundle)</b><small>Nexus · contract 1</small></Line>
+    <Line><b>Engine</b><small>Nexus · contract 1</small></Line>
+    <Line><Chip tone="active"><Check/>Dashboard and engine are compatible</Chip></Line>
+  </Example>,
+  caption:'This PC and Remote use the same check. A mismatch notice can be hidden and never blocks the dashboard.',
+  steps:[
+    <>Open <b>Settings → General</b> on This PC or in Remote and find <b>Version and compatibility</b>. It compares this browser’s dashboard with the engine on This PC and lists missing features and any models or efforts it does not recognize.</>,
+    <><b>Some features are not available</b> names what is missing. <b>Engine version not reported</b> means an older engine, and everything works as before.</>,
+    <>Only an incompatible engine shows a <b>Version mismatch</b> notice outside Settings. Follow its advice, such as <b>Reload this page to get the current dashboard.</b> or <b>Update the engine on This PC.</b>, or choose <b>Hide</b>. Unknown models and efforts are never replaced by another model or effort.</>,
+  ]
+}
+
 const lessons:Chapter[]=[
   {
     name:'Start here',label:'First plan',more:[navigation,search,appearance,conversations,workerGuidance],title:'Plan your first change',
-    picture:<Example label="Mission Control">
+    picture:<Example label="Chat · header switcher">
       <Line><Chip>Map</Chip><Chip>Task Board</Chip><Chip tone="active">Chat</Chip></Line>
       <Line><Bot/><b>Coordinator</b><small>Review before running</small></Line>
       <div className="lesson-input">Plan a filter for vegetarian recipes. Include tests.</div>
@@ -692,7 +779,7 @@ const lessons:Chapter[]=[
     caption:'The coordinator plans the work. Workers carry out individual tasks.',
     steps:[
       <>Choose a project at the top, or select <b>+ Add project</b> in the same list.</>,
-      <>Open <b>Mission Control → Chat</b>. Tell the coordinator what you want and how to check it. If chat is disabled, open <b>Settings → General</b> and check project verification.</>,
+      <>Choose <b>Chat</b> in the switcher at the top of the map. Tell the coordinator what you want and how to check it. If chat is disabled, open <b>Settings → General</b> and check project verification.</>,
       <>Leave <b>Start proposed tasks automatically</b> off for your first plan. Select any proposed step to see task details. Ask follow-up questions before you decide.</>,
       <>Open <b>Map</b> and review all planned work, including older tasks. Choose <b>Run parallel</b> or <b>Run in order</b> when ready. Your project’s merge and publishing rules still apply. Agent requests use account quota.</>,
     ],
@@ -747,7 +834,7 @@ const lessons:Chapter[]=[
     caption:'A builder edits a separate working copy. A reviewer can inspect those changes.',
     steps:[
       <>Use a researcher to investigate, a builder to edit files and a reviewer to check the result. Add conventions in <b>Project → Memory</b> on the PC so agents share context.</>,
-      <>Drag an agent onto a task, or select a task and choose <b>Assign or deploy agent</b>. Check the profile and model. <b>Deploy now</b> starts work immediately. On the PC, <b>Assign only</b> saves a choice for later.</>,
+      <>Drag a role from the <b>Agents</b> tab of the map’s <b>Activity</b> drawer onto a task, or select a task and choose <b>Assign or deploy agent</b>. Check the profile and model. <b>Deploy now</b> starts work immediately. On the PC, <b>Assign only</b> saves a choice for later.</>,
       <>Give simultaneous builders separate tasks and file scopes. One builder works on a task at a time. Review scope and acceptance criteria before starting.</>,
     ],
   },
@@ -818,9 +905,9 @@ const lessons:Chapter[]=[
     </Example>,
     caption:'Workers can run together. On Windows, npm installs take turns and temporary file locks retry automatically.',
     steps:[
-      <>Chat text alone never starts a plan. To start a new proposal automatically, check <b>Start proposed tasks automatically</b> before sending the request. Review the confirmation prompt before allowing workers to start.</>,
+      <>Chat text alone never starts a plan, and a message never starts tasks that are already planned. To start a new proposal automatically, check <b>Start proposed tasks automatically</b> before sending the request. Review the confirmation prompt before choosing <b>Send and start</b>.</>,
       <>On <b>Map</b>, check all planned and retrying tasks, including older work. <b>Run parallel</b> queues them all and starts independent steps together. <b>Run in order</b> starts one worker at a time.</>,
-      <>Higher priority numbers go first among ready tasks. On the PC, drag cards in <b>Mission Control → Task Board</b> to order equal priorities. If a decision blocks work, inspect it before choosing <b>Approve decision</b>.</>,
+      <>Higher priority numbers go first among ready tasks. On the PC, open <b>Task Board</b> from the header switcher and drag cards to order equal priorities. If a decision blocks work, inspect it before choosing <b>Approve decision</b>.</>,
       <>Use <b>Pause queue</b> to prevent new starts while current workers finish. Resume when ready. To interrupt an active worker, open its run and choose Stop.</>,
     ],
   },
@@ -839,7 +926,7 @@ const lessons:Chapter[]=[
     ],
   },
   {
-    name:'Trace & recovery',label:'Live runs',more:[evidence],title:'Follow a run and recover safely',
+    name:'Trace & recovery',label:'Live runs',more:[failures,modelUsed,evidence],title:'Follow a run and recover safely',
     picture:<Example label="Execution trace">
       <Line><Terminal/><small>09:42</small><b>Developer</b><span>Implementing</span></Line>
       <Line><Activity/><small>09:45</small><b>Check</b><span className="gold">Failed</span></Line>
@@ -847,18 +934,18 @@ const lessons:Chapter[]=[
     </Example>,
     caption:'The trace records events. The run list shows individual agents and attempts.',
     steps:[
-      <>Open <b>Agents → Active Runs</b> to see who is working. Select a run or follow the event log under <b>Timeline → Execution</b>. On the PC, inspect changes and send guidance when the live run supports it.</>,
+      <>Open <b>Agents → Active Runs</b> or the map’s <b>Activity</b> drawer to see who is working. Select a run or follow the event log under <b>Timeline → Execution</b>. On the PC, inspect changes and send guidance when the live run supports it.</>,
       <>Use the stop control for an active run. Stopping a builder keeps its working copy. On the PC, open the retained run, describe what to fix and choose <b>Resume</b> when offered.</>,
       <>If integration failed, address the reported cause first. <b>Retry integration</b> can merge automatically after success. For manual review use <b>Refresh candidate</b> and inspect the new diff.</>,
     ],
   },
   {
-    name:'Activity',label:'Task graph',more:[openActivity,followTasks,activityNodes,threadFlow,runTimeline,fileActivity,activityLimits],
+    name:'Activity',label:'Task graph',more:[activityDrawer,openActivity,allThreads,followTasks,activityNodes,threadFlow,runTimeline,fileActivity,activityLimits],
     title:'Read a task’s recent activity',
     picture:<ActivityGraphs/>,
     caption:'Each graph covers the last 60 seconds in 3-second steps. The number counts its events. These shapes are examples.',
     steps:[
-      <>Task and verification cards on <b>Mission Control → Map</b> show a compact graph. Each point counts the task’s recorded events in 3 seconds, such as state and phase changes, commands, file updates, messages and approvals. Token usage and other bookkeeping are not counted. The number shows events per minute.</>,
+      <>Task and verification cards on <b>Map</b> show a compact graph. Each point counts the task’s recorded events in 3 seconds, such as state and phase changes, commands, file updates, messages and approvals. Token usage and other bookkeeping are not counted. The number shows events per minute.</>,
       <>Each role has a color. Read the label for its status. A pulsing dot means an event arrived in about the last 15 seconds. A running task without a recent event turns <b>Quiet</b>, and its connector light stops. The coordinator globe speeds up as more agents work.</>,
       <>A dashed baseline with <b>—</b> means the history is unavailable. The recent event feed may not reach back far enough, events may lack timestamps or a finished task may have no recorded end. <b>≥</b> before the number means the start of the window is no longer in the feed, so the count is a minimum.</>,
       <>The graph freezes when work ends. Completed tasks show the successful run’s duration in minutes and seconds when available. After a retry, <b>#2</b> shows the attempt and a dotted line marks each restart in the window.</>,
@@ -891,7 +978,7 @@ const lessons:Chapter[]=[
     ],
   },
   {
-    name:'Studio & the PC',title:'Work from the owner dashboard',
+    name:'Studio & the PC',label:'Studio',more:[compatibility],title:'Work from the owner dashboard',
     picture:<Example label="Studio">
       <Line><Chip tone="active">Nexus</Chip><ArrowRight/><b>Studio navigation</b></Line>
       <Line><Settings2/><b>Settings · General</b><small>Approved test suites</small></Line>
@@ -931,6 +1018,7 @@ const lessons:Chapter[]=[
       <>If Studio shows <b>Reconnecting</b>, check the PC and its connection. After a delayed response, check recent imports or the run list before submitting again.</>,
       <>For a waiting task, check <b>Run after</b>, file overlap, a paused queue, slot limits and the token budget. Check <b>Review → Attention</b> for decisions waiting on you.</>,
       <>If tests fail, read the verification message and inspect the detailed output on the PC. Check the installed tools, dependencies and committed test files, then use <b>Test now</b>.</>,
+      <>If a run stopped, read its failure kind and recovery options in <b>Agents → Active Runs</b>. If a <b>Version mismatch</b> notice appears, check <b>Settings → General → Version and compatibility</b>.</>,
     ],
   },
 ]
@@ -959,7 +1047,7 @@ function Guide({close,start}:{close:()=>void,start:Page}){
   },[index,section])
   return <dialog id="orbit-tutorial" aria-labelledby="guide-label" ref={ref} onCancel={close}>
     <header>
-      <CircleHelp/><h2 id="guide-label">Help &amp; Tutorial <span className="guide-version">3.6</span></h2>
+      <CircleHelp/><h2 id="guide-label">Help &amp; Tutorial <span className="guide-version">3.7</span></h2>
       <small>{studio?'Studio':'Local dashboard'}</small>
       <button id="tutorial-close" aria-label="Close tutorial" onClick={close}><X/></button>
     </header>
@@ -985,9 +1073,9 @@ function Guide({close,start}:{close:()=>void,start:Page}){
         </figure>
         <ol>{topic.steps.map((step,i)=><li key={i}>{step}</li>)}</ol>
         {index===0&&section===0&&<div className="guide-jump">
-          <h3>Explore Nexus 3.6</h3>
+          <h3>Explore Nexus 3.7</h3>
           <p>Open stats.liquidbrain.games/nexus each day. This PC gives you full controls. If you see Remote on the paired computer, choose Remote → Connect this PC. If the engine is offline, use Start Nexus on this PC or double-click Start Dashboard.cmd in the AgentDashboard folder.</p>
-          <div className="guide-pages">{[navigation,appearance,openActivity,threadFlow,builtIns,manageTeams,fable,nodes,layout,templates,archive,roadmap,files].map(page=>
+          <div className="guide-pages">{[navigation,activityDrawer,allThreads,appearance,failures,modelUsed,workerGuidance,compatibility,openActivity,threadFlow,builtIns,fable,templates].map(page=>
             <button key={page.name} onClick={()=>jump(page)}>{page.name}<ChevronRight/></button>)}
           </div>
         </div>}
