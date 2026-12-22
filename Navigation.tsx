@@ -1,4 +1,5 @@
 import {Fragment, useEffect, useRef, useState, type KeyboardEvent} from 'react'
+import {createPortal} from 'react-dom'
 import {Activity, FolderGit2, GitPullRequest, Network, Pin, PinOff, Search, Settings2, Users} from 'lucide-react'
 import {useOrbit} from './client'
 import {headerSwitcher, railTarget, rovingIndex, sectionFor, sections, tabStorageKey, type Section, type View} from './sections'
@@ -23,8 +24,17 @@ function useNavigate(){
       if(view==='files')setFileFocus('')
       setView(view)
     }
-    // Map, Task Board and Chat mount their switchers in their own page headers.
-    if(focusTab)requestAnimationFrame(()=>document.getElementById('tab-'+view)?.focus({preventScroll:true}))
+    // Map, Task Board and Chat mount their switchers in their own page headers, and the Task Board
+    // switcher joins its heading a moment after the page renders, so wait a few frames for the tab.
+    if(focusTab){
+      let frames=0
+      const focus=()=>{
+        const tab=document.getElementById('tab-'+view)
+        if(tab)tab.focus({preventScroll:true})
+        else if(++frames<12)requestAnimationFrame(focus)
+      }
+      requestAnimationFrame(focus)
+    }
   }
 }
 
@@ -85,7 +95,8 @@ export function Rail({onSearch}:{onSearch:()=>void}){
   </div>
 }
 
-function TabList({section,className,label}:{section:Section,className:string,label:string}){
+// controls: the panel the tabs switch. Header switchers sit inside that panel, so they omit it.
+function TabList({section,className,label,controls}:{section:Section,className:string,label:string,controls?:string}){
   const {view,pending,b}=useOrbit()
   const proposals=b.nexus?.proposals?.filter(p=>p.status==='pending').length||0
   const navigate=useNavigate()
@@ -102,7 +113,7 @@ function TabList({section,className,label}:{section:Section,className:string,lab
       const selected=tab.view===view
       const badge=tab.view==='attention'?pending:tab.view==='connections'?proposals:0
       return <button key={tab.view} id={'tab-'+tab.view} role="tab" data-view={tab.view}
-        aria-controls="section-panel" aria-selected={selected} tabIndex={selected?0:-1}
+        aria-controls={controls} aria-selected={selected} tabIndex={selected?0:-1}
         aria-description={badge?badge+' pending':undefined}
         onClick={()=>{if(!selected)navigate(tab.view,true)}} onKeyDown={event=>move(event,index)}>
         {tab.label}<PendingCount count={badge}/>
@@ -118,7 +129,7 @@ export function SectionTabs(){
   if(headerSwitcher(section))return null
   return <div className="section-switcher">
     <strong aria-hidden="true">{section.label}</strong>
-    <TabList section={section} className="section-tabs" label={section.label}/>
+    <TabList section={section} className="section-tabs" label={section.label} controls="section-panel"/>
   </div>
 }
 
@@ -128,4 +139,31 @@ export function ViewSwitcher(){
   const section=sectionFor(view)
   if(!headerSwitcher(section))return null
   return <TabList section={section} className="section-tabs view-switcher" label={section.label+' views'}/>
+}
+
+// Places the ViewSwitcher inside the existing `.heading` of a page rendered elsewhere (the Task
+// Board heading comes from client.tsx), so the page keeps its own header and gains no extra row.
+// The slot is created and removed here; the heading's own children are never touched.
+export function HeadingSwitcher({panel}:{panel:string}){
+  const [host,setHost]=useState<HTMLElement|null>(null)
+  useEffect(()=>{
+    const root=document.getElementById(panel)
+    if(!root)return
+    let slot:HTMLElement|null=null
+    const attach=()=>{
+      const heading=root.querySelector<HTMLElement>('.views>.heading')
+      if(!heading||slot?.parentElement===heading)return
+      slot?.remove()
+      slot=document.createElement('div')
+      slot.className='heading-switcher'
+      heading.prepend(slot)
+      setHost(slot)
+    }
+    attach()
+    // The page may render after this effect (lazy views, Suspense), so wait for its heading.
+    const observer=new MutationObserver(attach)
+    observer.observe(root,{childList:true,subtree:true})
+    return ()=>{observer.disconnect();slot?.remove();setHost(null)}
+  },[panel])
+  return host?createPortal(<ViewSwitcher/>,host):null
 }

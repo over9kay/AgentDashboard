@@ -121,11 +121,9 @@
 .section-tabs.view-switcher button:focus-visible {
   outline:2px solid var(--mint);outline-offset:-2px;box-shadow:0 0 0 3px color-mix(in srgb,var(--mint) 20%,transparent)
 }
-.extras>.view-header {
-  display:flex;justify-content:flex-end;max-width:1460px;margin:0 auto;
-  padding:calc(12px * var(--ds-density-scale,1)) clamp(18px,3vw,48px) 0
-}
-.extras>.view-header+.views {padding-top:calc(6px * var(--ds-density-scale,1))}
+/* Task Board: the switcher joins the page's existing .heading and floats beside the eyebrow and
+   title, so the header keeps its height and no extra row appears. */
+.views>.heading>.heading-switcher {float:right;margin:0 0 6px 16px}
 
 .workspace .map-bar {container-type:inline-size;flex-wrap:wrap;height:auto;min-height:62px;padding-block:calc(8px * var(--ds-density-scale,1))}
 @container(max-width:825px){
@@ -149,7 +147,7 @@
   .section-switcher .section-tabs button {flex:auto;padding:calc(8px * var(--ds-density-scale,1)) 5px;font-size:12px}
   /* The header switcher spans its row on phones so all three views stay reachable without scrolling sideways. */
   .section-tabs.view-switcher button {flex:1 1 0;min-width:0;padding-inline:4px}
-  .extras>.view-header {padding-inline:10px}
+  .views>.heading>.heading-switcher {float:none;margin:0 0 8px}
 }
 @media(max-width:335px){
   .section-switcher .section-tabs button,.section-tabs.view-switcher button {font-size:11px;padding-inline:3px}

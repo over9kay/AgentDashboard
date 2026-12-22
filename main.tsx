@@ -17,7 +17,8 @@ import '@xyflow/react/dist/style.css'
 // Design tokens (spacing, density, focus) load once here, before the app styles that use them.
 import './design-system.css'
 import './ui.css'
-import {Rail, SectionTabs, ViewSwitcher} from './Navigation'
+import {HeadingSwitcher, Rail, SectionTabs, ViewSwitcher} from './Navigation'
+import {headerSwitcher, sectionFor} from './sections'
 import {useAppearance} from './Appearance'
 import Tools from './Tools'
 import './workspace.css'
@@ -288,7 +289,7 @@ function TeamChip(){
 }
 
 function MapBar(){
-  const {b,send,setView,selected}=useOrbit()
+  const {b,send,setView,selected,mission}=useOrbit()
   const work=b.tasks.filter(t=>!passive(t))
   const planned = work.some(t=>(executable(t)||t.kind==='verification')&&t.status==='Planned')
   const complete = work.filter(t=>t.status==='Succeeded').length
@@ -314,7 +315,7 @@ function MapBar(){
         <button id="queue" disabled={!planned||planningOnly(b)} onClick={()=>queue(false)}><ListOrdered/>Run in order</button>
         <button id="parallel" className="run-parallel" disabled={!planned||planningOnly(b)} onClick={()=>queue(true)}><Play/>Run parallel</button>
       </>}
-    {selected&&b.tasks.some(t=>t.id===selected)&&<button className="ghost" onClick={()=>setView('chat')}><FileText/>Task details</button>}
+    {selected&&b.tasks.some(t=>t.id===selected)&&<button className="ghost" onClick={()=>{mission.current.showDetails=true;setView('chat')}}><FileText/>Task details</button>}
   </div></>
 }
 
@@ -526,7 +527,7 @@ function Editor({draft,close}:{draft:EditState,close:()=>void}){
 }
 
 type DeployState={id:string,profile:string}
-function Deployment({draft,close,onNew}:{draft:DeployState,close:()=>void,onNew?:(profile:string)=>void}){
+function Deployment({draft,close}:{draft:DeployState,close:()=>void}){
   const {b,team,send}=useOrbit()
   const [name,setName]=useState(draft.profile)
   const [busy,setBusy]=useState(false)
@@ -558,8 +559,6 @@ function Deployment({draft,close,onNew}:{draft:DeployState,close:()=>void,onNew?
         <label>Focus for immediate deployment<textarea rows={3} value={text} onChange={e=>setText(e.target.value)} placeholder="Optional instructions for this run"/></label>
       </>}
       <div className="row end">
-        {/* The former shelf's quick create: a new task already assigned to this role. */}
-        {!task&&profile&&onNew&&<button disabled={busy} onClick={()=>onNew(name)}><CirclePlus/>New task for {name}</button>}
         {!studio&&<button disabled={!task||!profile||busy} title="Save this profile for the next queue" onClick={()=>run('assign')}>Assign only</button>}
         <button className="primary" disabled={!task||!profile||busy||planningOnly(b)} onClick={()=>run('deploy')}><Rocket/>Deploy now</button>
       </div>
@@ -664,7 +663,7 @@ function teamProfileName(team:any,name:string){
 }
 
 function Workspace({edit,deploy,act,reduced}:any){
-  const {b,team,select,selected,setView,notify,mission}=useOrbit()
+  const {b,team,select,setView,mission}=useOrbit()
   // The drawer's Agents tab lists the same effective team as the map's role shelf, including
   // older and Studio boards that only report the global team. Remote boards stay redacted upstream.
   const board=useMemo(()=>b.team===team?b:{...b,team},[b,team])
@@ -673,21 +672,16 @@ function Workspace({edit,deploy,act,reduced}:any){
     mission.current.focusChat=true
     select(null);setView('chat')
   }
-  // Quick assignment from the role shelf, a role dropped on a task and the Activity drawer's Agents
-  // tab. As on the original shelf, a project without a task that can take an agent starts a new task
-  // for that role; otherwise the given task, or the selected one, opens in the same Assign agent
-  // dialog. Nothing is sent until the person chooses there.
-  const assign=(id:string,profile:string):void=>{
-    const name=teamProfileName(team,profile)
-    if(!b.tasks.some(executable)){edit({profile:name});return}
-    if(planningOnly(b)){notify(verificationHint(b));return}
-    deploy({id:id||b.tasks.find((t:any)=>t.id===selected&&executable(t))?.id||'',profile:name})
-  }
+  // The map's role shelf keeps its own quick actions (Map.tsx): a click with no assignable task
+  // starts a new task through onNew, otherwise it and a role dropped on a task open the Assign
+  // agent dialog. The Activity drawer is an additional entry point: its Assign button and role drags
+  // open the same dialog. Nothing is sent until the person confirms there.
+  const assign=(id:string,profile:string):void=>deploy({id,profile:teamProfileName(team,profile)})
   return <div className="map-column">
     <MapBar/>
     <MissionMap onAction={act} onChat={openChat} onSettings={()=>setView('agents')}
       onNew={profile=>edit({profile})} onDeploy={assign}/>
-    {/* Docked below the graph, outside the React Flow viewport, so map transforms never move it. */}
+    {/* Docked below the graph and the role shelf, outside the React Flow viewport, so map transforms never move it. */}
     <ActivityDrawer board={board} storageKey={'orbit.activity.'+b.name} reduced={reduced}
       onOpenTask={id=>act('details',{id})} onAssign={assign}/>
   </div>
@@ -699,13 +693,14 @@ function Shell(){
   const {reducedMotion}=useAppearance()
   const [draft,edit]=useState<EditState|null>(null)
   const [deployment,deploy]=useState<DeployState|null>(null)
-  const {send,notify,showHistory,select,setView}=useOrbit()
+  const {send,notify,showHistory,select,setView,mission}=useOrbit()
   const [dialog,open]=useState<any>()
   const [suggestion,suggest]=useState('')
   const act=async(action:string,info:any={})=>{
     const t=b.tasks.find(t=>t.id===info.id)
     switch(action){
-      case 'details':select(info.id);setView('chat');return
+      // An explicit details request also opens the task panel on narrow screens.
+      case 'details':mission.current.showDetails=true;select(info.id);setView('chat');return
       case 'new':edit({...info,kind:info.kind||'task'});return
       case 'edit':edit({id:info.id});return
       case 'run':case 'deploy':case 'assign':
@@ -784,11 +779,15 @@ function Shell(){
       <BackupWarning/>
       {/* Other sections keep their tab row. Map, Task Board and Chat carry a switcher in their own header. */}
       <SectionTabs/>
-      <main id="section-panel" role="tabpanel" aria-labelledby={'tab-'+view} key={view} className={view==='map'?'workspace':'extras'}>
+      {/* With a tab row, main is that row's tabpanel. Header switchers sit inside main, so there it
+          is a plain landmark named after the current view. */}
+      <main id="section-panel" key={view} className={view==='map'?'workspace':'extras'}
+        {...(headerSwitcher(sectionFor(view))?{'aria-label':sectionFor(view).tabs.find(tab=>tab.view===view)?.label}:{role:'tabpanel','aria-labelledby':'tab-'+view})}>
         {view==='map'?<Workspace edit={edit} deploy={deploy} act={act} reduced={reducedMotion}/>:view==='chat'?
           <MissionChat key={b.sessionId||'initial'} settings={CoordinatorSettings} suggestion={suggestion} reset={suggest} act={act} confirm={ask}
            policy={policy(b)} details={task&&<Details task={task} edit={edit} deploy={deploy}/>}/>:<>
-          {view==='tasks'&&<div className="view-header"><ViewSwitcher/></div>}
+          {/* Task Board's switcher joins the board's existing page heading; no separate row. */}
+          {view==='tasks'&&<HeadingSwitcher panel="section-panel"/>}
           <Extras/>
         </>}
       </main>
@@ -798,7 +797,7 @@ function Shell(){
       <Tools dialog={dialog} act={act} close={()=>open(null)}/>
     </Modal>}
     {draft && <Editor draft={draft} close={()=>edit(null)}/>}
-    {deployment && <Deployment draft={deployment} close={()=>deploy(null)} onNew={profile=>{deploy(null);edit({profile})}}/>}
+    {deployment && <Deployment draft={deployment} close={()=>deploy(null)}/>}
   </div></MotionConfig>
 }
 startDesktop(()=>createRoot(document.getElementById('root')!).render(<Provider><Shell/></Provider>))

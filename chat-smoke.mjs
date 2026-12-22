@@ -225,6 +225,18 @@ async function check(browser,studio){
   await page.locator('.mc-top #tab-map').waitFor()
   await layout()
   await closeDetails.click()
+  // Narrow Chat starts usable: a remembered desktop "details open" choice and a selected task never
+  // hide the conversation and composer when Chat opens on a phone.
+  await page.setViewportSize({width:1440,height:1040})
+  const toggle=page.locator('.mc-top .mc-toggle')
+  await toggle.click()
+  assert.equal(await toggle.getAttribute('aria-expanded'),'true')
+  await page.setViewportSize({width:390,height:844})
+  await page.locator('#tab-map').click()
+  await page.locator('#tab-chat').click()
+  await page.locator('.mc-shell[data-panel="false"]').waitFor()
+  assert.ok(await input.isVisible())
+  await layout()
   assert.equal(sent.length,actions.length)
   assert.equal(launches.length,1)
   assert.deepEqual(errors,[])

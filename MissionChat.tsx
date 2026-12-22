@@ -14,6 +14,7 @@ import './mission-chat.css'
 type Confirm=(options:{title:string,body:ReactNode,confirmLabel:string,danger?:boolean})=>Promise<boolean>
 // Whether the task details panel is open, remembered per project. Only explicit toggles are saved.
 const panelKey=(board:string)=>'chat.details.'+board
+const wide=()=>window.innerWidth>1000
 
 const starters=[
  ['Explore this project','Summarize this project and explain where to start.',Search],
@@ -80,7 +81,17 @@ export default function MissionChat({settings:Settings,details,suggestion,reset,
  const [filter,search]=useState('')
  const [searching,toggleSearch]=useState(false)
  const [target,route]=useState('')
- const [panel,setPanel]=useState(()=>!!selected||readPref<boolean>(panelKey(b.name),window.innerWidth>1000,v=>typeof v==='boolean'))
+ // Above 1000px the panel sits beside the chat: it opens for a selected task, otherwise it follows
+ // this project's remembered preference. On narrower screens it covers the conversation, so Chat
+ // starts with the composer visible unless task details were explicitly requested (showDetails).
+ const [panel,setPanel]=useState(()=>wide()?!!selected||readPref<boolean>(panelKey(b.name),true,v=>typeof v==='boolean'):
+  !!mission.current.showDetails&&!!selected)
+ // The request is used once, including when Chat is already open.
+ useEffect(()=>{
+  if(!mission.current.showDetails)return
+  mission.current.showDetails=false
+  if(selected)setPanel(true)
+ })
  const toast=useUndoToast()
  const input=useRef<HTMLTextAreaElement>(null)
  const chat=b.runs.find(r=>r.live&&r.role==='Coordinator')
@@ -97,10 +108,11 @@ export default function MissionChat({settings:Settings,details,suggestion,reset,
  const publish=b.publishing?.enabled?(b.publishing.deploy?'Push & deploy':'Push to GitHub'):''
  const mode=b.mode==='verified'?'Verified merge':b.mode==='manual'?'Manual approval':'Automatic merge'
  function show(id:string){select(id);setPanel(true)}
- // A deliberate show or hide becomes this project's default for the details panel.
+ // A deliberate show or hide on a wide screen becomes this project's default for the details
+ // panel. Toggles on a phone never change the desktop default.
  function togglePanel(open:boolean){
   setPanel(open)
-  writePref(panelKey(b.name),open)
+  if(wide())writePref(panelKey(b.name),open)
  }
  function focus(r?:any){
   route(r?targetKey(r):'')
