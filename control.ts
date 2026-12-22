@@ -22,9 +22,8 @@ import {validWorkspaceAction} from './orbit-actions.js'
 import {roadmap} from './roadmap.ts'
 import {projectFiles} from './project-files.ts'
 import {fileStatsTracker} from './file-stats.ts'
-import {rememberPlan,approvePlan} from './plan-approval.ts'
 import {guidanceSnapshot,guidancePrompt,deliverGuidance,type GuidanceReceipt} from './guidance.ts'
-import {parseChat,requestsGuidance} from './chat-request.ts'
+import {parseChat,requestsGuidance,requestsStart} from './chat-request.ts'
 
 export function controller(store:any,launch:any=runAgent,clone?:typeof import('./import-github.ts').cloneGitHub){
  const {db,choices,log,flush}=store
@@ -369,10 +368,9 @@ export function controller(store:any,launch:any=runAgent,clone?:typeof import('.
   b.parallel=parallel
   b.auto=[...new Set([...b.auto,...ids])]
   b.supervised=[...new Set([...(b.supervised||[]),...ids])]
-  delete b.pendingPlan
  }
  async function chat(b:any,d:any){
-  const {text:input,expected,targets}=parseChat(line(d.text,13500))
+  const {text:input,targets}=parseChat(line(d.text,13500))
   line(input)
   if(targets.length){
    const messages=b.chat
@@ -382,14 +380,15 @@ export function controller(store:any,launch:any=runAgent,clone?:typeof import('.
    flush()
    return {ok:true}
   }
-  const approval=approvePlan(b,db,input,expected)
-  if(!approval)return start(b,null,profile(b,'Coordinator'),input,false,d.auto===true)
-  const {ids,parallel,reply}=approval
-  b.chat.push({who:'You',text:input,time:Date.now()},{who:'Coordinator',text:reply,time:Date.now()})
-  if(ids.length)schedulePlan(b,ids,parallel)
-  log(b,'Coordinator',reply,undefined,'queue')
-  if(ids.length)dispatch()
-  return {ok:true}
+  // A chat reply never approves an existing proposal. Keep old clients safe
+  // and avoid launching even a coordinator for a simple start request.
+  if(requestsStart(input)){
+   const reply='Use Run parallel or Run in order on the Map to start planned tasks.'
+   b.chat.push({who:'You',text:input,time:Date.now()},{who:'Coordinator',text:reply,time:Date.now()})
+   flush()
+   return {ok:true}
+  }
+  return start(b,null,profile(b,'Coordinator'),input,false,d.auto===true)
  }
  async function execute(b:any,r:any,p:any,input:string,autoplan=false){
   const t=subject(b,r)
@@ -459,8 +458,8 @@ export function controller(store:any,launch:any=runAgent,clone?:typeof import('.
     }
     const {reply,added}=createPlan(db,b,answer,choices,tm)
     for(const step of added)step.sessionId=b.sessionId
-    b.chat.push({who:'Coordinator',text:reply,time:Date.now(),run:r.id})
-    rememberPlan(b,added,r.id,db)
+    b.chat.push({who:'Coordinator',text:reply,time:Date.now(),run:r.id,
+     ...(added.length?{planIds:added.map(t=>t.id)}:{})})
     b.coordinatorThread=r.backend==='claude'?null:r.threadId
     bindThread(b,b.coordinatorThread,r.teamId)
     if(autoplan&&added.length)schedulePlan(b,added.filter(runnable).map(t=>t.id),b.auto.length?b.parallel:true)
@@ -727,7 +726,6 @@ export function controller(store:any,launch:any=runAgent,clone?:typeof import('.
    }
    case 'queue':{
     check(!exhausted(b),'Token limit reached')
-    delete b.pendingPlan
     b.parallel=d.parallel===true;b.paused=false
     b.auto=b.tasks.filter(t=>runnable(t)&&['Planned','Retrying'].includes(t.status)).map(t=>t.id)
     break

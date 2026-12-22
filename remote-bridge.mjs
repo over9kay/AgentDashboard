@@ -86,7 +86,6 @@ function dashboard(store,allowed,selected){
   board.archiveCount=b.archiveCount
   board.conversationCount=b.conversationCount
   board.sessionId=identifier(b.sessionId)
-  if(b.pendingPlan)board.pendingPlan={runId:identifier(b.pendingPlan.runId)}
   if(b.verification){
    const {status,selected:choice,options,message}=b.verification
    board.verification={status:identifier(status),taskId:identifier(b.verification.taskId),selected:identifier(choice),message:clean(message,360),

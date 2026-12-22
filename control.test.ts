@@ -293,32 +293,33 @@ const opus = {model:'claude-opus',effort:'high'}
 const route = (value:any) => ({model:value.model,effort:value.effort})
 const proposal = (...steps:object[]) => JSON.stringify({reply:'Ready',steps})
 
-test('chat approval launches only the displayed proposal in parallel and preserves its prerequisites', async t => {
-  const {b,c,jobs,send,add} = fixture(t)
+test('chat messages cannot approve work, even from a legacy tab or with auto-start checked', async t => {
+  const {b,c,jobs,send} = fixture(t)
   b.parallel=false
-  await add('Unrelated high priority work',{priority:10})
   const {id} = await send('chat',{text:'Plan two investigations and a summary',auto:false})
   jobs[0].complete(proposal(
     {title:'Design',profile:'Researcher'}, {title:'Gameplay',profile:'Architect'},
     {title:'Summary',profile:'Reviewer',depends:[1,2]}
   ))
   await setImmediate()
-  const [unrelated,a,other,summary]=b.tasks
+  const [a,other,summary]=b.tasks
   assert.deepEqual(b.chat.at(-1).planIds,[a.id,other.id,summary.id])
-  assert.equal(c.active.size,0)
-  await send('chat',{text:'/plan stale\ngo ahead and implement the plan'})
-  assert.equal(c.active.size,0)
-  assert.equal(jobs.length,1)
-  const approve={text:'/plan '+id+'\ngo ahead and implement the plan'}
-  await send('chat',approve)
-  assert.equal(b.chat.at(-2).text,'go ahead and implement the plan')
-  assert.equal(b.parallel,true)
+  assert.equal(b.pendingPlan,undefined)
+  for(const text of ['go ahead','Go ahead and implement the plan.','please implement it','run the plan in order',
+     'run parallel','proceed','do it','yes, go ahead','/plan '+id+'\nGo ahead and implement the plan.']){
+    for(const auto of [false,true]){
+      await send('chat',{text,auto})
+      assert.match(b.chat.at(-1).text,/Run parallel or Run in order/)
+      assert.equal(c.active.size,0)
+      assert.equal(jobs.length,1)
+      assert.deepEqual(b.auto,[])
+      assert.equal(b.parallel,false)
+      assert.deepEqual(b.tasks.map(t=>t.status),['Planned','Planned','Planned'])
+    }
+  }
+  await send('queue',{parallel:true})
   assert.equal(c.active.size,2)
   assert.deepEqual(b.auto,[summary.id])
-  assert.deepEqual(b.supervised,[a.id,other.id,summary.id])
-  assert.deepEqual(b.tasks.map(n=>n.status),['Planned','Running','Running','Planned'])
-  await send('chat',approve)
-  assert.equal(jobs.length,3,'repeating approval must not create another plan or assignment')
   jobs[1].complete()
   await setImmediate()
   assert.equal(summary.status,'Planned')
@@ -327,11 +328,8 @@ test('chat approval launches only the displayed proposal in parallel and preserv
   assert.equal(summary.status,'Running')
   jobs[3].complete()
   await setImmediate()
-  c.monitor()
   assert.equal(c.active.size,0)
-  assert.equal(unrelated.status,'Planned')
   assert.equal(jobs.length,4)
-  assert.match(b.chat.at(-1).text,/All 3 assigned steps completed/)
 })
 
 test('status and coordinator-routed guidance stay available when all worker slots are occupied', async t => {

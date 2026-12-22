@@ -77,10 +77,10 @@ export default function MissionChat({settings:Settings,details,suggestion,reset,
  const locked=studio&&b.canRun===false
  const step=b.tasks.find(t=>t.id===selected)
  const proposal=b.chat.findLast(m=>m.planIds?.length)
- const pending=proposal?.run&&proposal.run===b.pendingPlan?.runId&&proposal.planIds.every(id=>b.tasks.some(t=>t.id===id&&t.status==='Planned'&&!b.auto.includes(id)))
+ const pending=proposal?.planIds.some(id=>b.tasks.some(t=>t.id===id&&t.status==='Planned'&&(!t.kind||['task','verification'].includes(t.kind))&&!b.auto.includes(id)))
  const destinations=target==='all'?workers:workers.filter(r=>targetKey(r)===target)
  const unavailable=!!target&&!destinations.length
- const header=chatRequest('',proposal?.run,destinations.map(recipient))
+ const header=chatRequest('',destinations.map(recipient))
  const max=Math.min(12000,(studio?6000:13500)-header.length)
  const disabled=busy||saving||locked||!online||unavailable||!!chat&&!target
  const publish=b.publishing?.enabled?(b.publishing.deploy?'Push & deploy':'Push to GitHub'):''
@@ -151,8 +151,8 @@ export default function MissionChat({settings:Settings,details,suggestion,reset,
    <form id="chat" onSubmit={submit}>
     {locked&&<div className="row gold mc-notice"><span className="space">{verificationHint(b)}</span><button type="button" id="verification-chat" onClick={()=>setView('settings')}>Open verification settings</button></div>}
     {!locked&&pending&&!target&&!chat&&<div className="mc-notice row">
-     <ListChecks/><span className="space">To start this plan, say <b>“Go ahead and implement the plan.”</b></span>
-     <button type="button" className="ghost" onClick={()=>{draft('Go ahead and implement the plan.');focus()}}>Use reply</button>
+     <ListChecks/><span className="space">Review planned tasks on the map before starting them.</span>
+     <button type="button" className="ghost" onClick={()=>setView('map')}>Review on Map</button>
     </div>}
     <div className="mc-composer">
      <textarea id="message" rows={2} ref={input} aria-label="Message" value={text} onChange={e=>draft(e.target.value)}

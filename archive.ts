@@ -62,7 +62,6 @@ function switchConversation(db:any,b:any,id?:string){
  // provider handle together. A different model starts from the saved text.
  b.sessions=[...outgoing,...sessions.filter(s=>s!==incoming)]
  b.sessionId=incoming?.id||randomUUID()
- delete b.pendingPlan
  b.feedSince=Date.now()
  b.chat=incoming?.chat||[]
  // Team binding is checked again by threadFor before a handle is used.

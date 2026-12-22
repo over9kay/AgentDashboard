@@ -129,7 +129,7 @@ const workerGuidance:Lesson={
   caption:'Check the receipt for each worker. Sent means they received your message. Check the finished task to confirm the change.',
   steps:[
     <>Open <b>Mission Control → Chat</b>. You can ask the coordinator questions even when every worker slot is busy. Name the agent or task when asking it to pass on an instruction.</>,
-    <>To send a message directly, choose a worker or all active workers in the recipient selector. Use a short instruction that makes sense on its own.</>,
+    <>To send a message directly, choose one worker or <b>All active agents</b> in the recipient selector. Use a short instruction that makes sense on its own.</>,
     <>Codex App Server can accept guidance live. For Claude or Codex CLI, <b>Queued</b> means the same worker will get your message on its next turn before integration.</>,
     <>If delivery fails, read the reason and check <b>Agents → Active Runs</b> before resending. A worker may already have finished.</>,
   ]
@@ -694,7 +694,7 @@ const lessons:Chapter[]=[
       <>Choose a project at the top, or select <b>+ Add project</b> in the same list.</>,
       <>Open <b>Mission Control → Chat</b>. Tell the coordinator what you want and how to check it. If chat is disabled, open <b>Settings → General</b> and check project verification.</>,
       <>Leave <b>Start proposed tasks automatically</b> off for your first plan. Select any proposed step to see task details. Ask follow-up questions before you decide.</>,
-      <>When ready, send <b>“Go ahead and implement the plan.”</b> Nexus queues only the latest unchanged plan in this conversation. Your project’s merge and publishing rules still apply. Agent requests use account quota.</>,
+      <>Open <b>Map</b> and review all planned work, including older tasks. Choose <b>Run parallel</b> or <b>Run in order</b> when ready. Your project’s merge and publishing rules still apply. Agent requests use account quota.</>,
     ],
   },
   {
@@ -818,7 +818,7 @@ const lessons:Chapter[]=[
     </Example>,
     caption:'Workers can run together. On Windows, npm installs take turns and temporary file locks retry automatically.',
     steps:[
-      <>In <b>Chat</b>, say “Go ahead and implement the plan” to run just the latest proposal. If tasks or settings changed, review them on the map or request a new plan. Enable <b>Start proposed tasks automatically</b> to let workers start new proposals immediately.</>,
+      <>Chat text alone never starts a plan. To start a new proposal automatically, check <b>Start proposed tasks automatically</b> before sending the request. Review the confirmation prompt before allowing workers to start.</>,
       <>On <b>Map</b>, check all planned and retrying tasks, including older work. <b>Run parallel</b> queues them all and starts independent steps together. <b>Run in order</b> starts one worker at a time.</>,
       <>Higher priority numbers go first among ready tasks. On the PC, drag cards in <b>Mission Control → Task Board</b> to order equal priorities. If a decision blocks work, inspect it before choosing <b>Approve decision</b>.</>,
       <>Use <b>Pause queue</b> to prevent new starts while current workers finish. Resume when ready. To interrupt an active worker, open its run and choose Stop.</>,

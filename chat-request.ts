@@ -1,29 +1,36 @@
-// The Studio relay accepts only board, text and auto for owner chat. Use the same
-// restricted chat commands on both transports. Strip the routing line before
-// recording the message or sharing it with a worker. All IDs are rechecked
-// against the paired board, current proposal and live attempts on the PC.
+// Explicit recipient selection is transported over the existing Studio chat endpoint.
+// The engine validates all target IDs against the active project and run attempt.
 type Recipient={run:string,attempt:number}
-export function chatRequest(input:string,planId:string,targets:Recipient[]=[]){
+export function chatRequest(input:string,targets:Recipient[]=[]){
  if(targets.length)return '/guide '+targets.map(t=>t.run+'@'+t.attempt).join(',')+'\n'+input
- return '/plan '+(planId||'none')+'\n'+input
+ return input
 }
 export function parseChat(input:string){
  const header=/^\/(guide|plan) ([^\n]+)\n([\s\S]*)$/.exec(input)
- if(!header)return {text:input,expected:undefined,targets:[] as Recipient[]}
+ if(!header)return {text:input,targets:[] as Recipient[]}
  const [,mode,value,body]=header
  const text=body.trim()
  if(!text||value.length>1500)throw Error('Check the message and recipients.')
- if(mode==='plan'){
-  if(!/^[\w.-]{1,80}$/.test(value))throw Error('Invalid plan reference.')
-  return {text,expected:value,targets:[] as Recipient[]}
- }
+ // Older open tabs may still send the former plan reference. Ignore it.
+ if(mode==='plan')return {text,targets:[] as Recipient[]}
  const targets=value.split(',').map(s=>{
   const parts=/^([\w.-]{1,80})@([1-9]\d{0,8})$/.exec(s)
   if(!parts)throw Error('Choose an active agent.')
   return {run:parts[1],attempt:Number(parts[2])}
  })
  if(targets.length>16)throw Error('Select at most 16 active agents.')
- return {text,expected:undefined,targets}
+ return {text,targets}
+}
+
+// These shortcuts only display manual controls. They have no execution authority.
+export function requestsStart(input:string){
+ const text=input.trim().toLowerCase().replace(/\s+/g,' ').replace(/[.!]+$/,'')
+  .replace(/^(?:yes|yeah|yep|ok|okay|sure|sounds good|looks good|approved)[,.!]? /,'')
+  .replace(/^please /,'').replace(/,? please$/,'').replace(/ now$/,'')
+  .replace(/,? (?:in parallel|in order|sequentially|one at a time)$/,'')
+  .replace(/^(?:go ahead|proceed)(?:,? and |, )/,'').replace(/^please /,'')
+ return /^(?:go ahead|proceed|do it|go for it|let['’]s do it|run parallel|run in order)$/.test(text)||
+  /^(?:implement|execute|start|begin|run|start working on|go ahead with|proceed with)(?: (?:it|this|that|them|(?:(?:the|this|that|your|these|those|all) )?(?:proposed )?(?:plan|tasks|steps|implementation)))?$/.test(text)
 }
 
 // A model can choose recipients, never authorize starting a job or turn a

@@ -46,6 +46,7 @@ export function migrate(raw:any,base:string){
  const boards=saved.map(old=>{
   const root=old.root??path.resolve(base,'..',old.name)
   const b={...project(old.name,root),...old}
+  delete b.pendingPlan
   if(!old.mode)b.mode='direct'
   b.tasks=b.tasks.map(t=>({...makeTask(t.title),...t}))
   // The guidance inbox belongs to one live process and is never replayed on startup.
@@ -238,6 +239,7 @@ export function promptFor(db:any,b:any,r:any,t:any,p:any,input:string,choices:an
   gate?'ORBIT checks the combined revision using the selected suite ('+gate+'). Keep meaningful tests and preserve the verification setup.':''
  const context=testing+'\nProject knowledge:\n'+b.memory+'\nRecent handoffs:\n'+JSON.stringify(b.runs.filter(a=>a.result&&(!a.task||b.tasks.some(n=>n.id===a.task&&!n.archivedAt))&&(!a.sessionId||a.sessionId===b.sessionId||t?.depends.includes(a.task))&&(a.task===r.task||t?.depends.includes(a.task)||r.role==='Coordinator')).slice(0,8).map(a=>[a.profile,a.status,a.result.slice(-2000)]))
  if(r.role==='Coordinator')return [guard,p.prompt,context,
+ 'Chat messages never authorize starting an existing plan. If asked to implement or run existing tasks, return zero steps and point to Run parallel or Run in order on the Map. Never recreate tasks to start them.',
  'Reply to the user. For questions or status reports return no steps. For new work propose only new tasks. Return only JSON {"reply":"answer","steps":[{"title":"short","detail":"standalone instructions","profile":"Developer","depends":[],"scope":"relative file paths separated by commas","criteria":"acceptance test","priority":0}]}. If the user asks for roadmap milestones, use kind \"milestone\" for each new milestone with optional due in YYYY-MM-DD only when specified. These are human-confirmed goals, never worker jobs. Maximum 24. Use one-based integers referring to earlier new steps or existing task UUIDs in depends. Use numeric priority 0-5. Parallelize independent steps. Read-only research and review tasks cannot edit files. Available profiles:',
  team.profiles.filter(a=>a.role!=='Coordinator').map(a=>a.name+' ('+a.role+(a.model?', fixed '+a.model+' '+a.effort:'')+')').join(', '),
  team.coordinator?.mixed?[

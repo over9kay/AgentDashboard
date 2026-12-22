@@ -13,15 +13,14 @@ import {assets,html} from './.state-cloud/orbit-bundle.js'
 const dist=path.resolve(import.meta.dirname,process.env.ORBIT_TEST_DIST||'dist')
 const origin='https://nexus-chat.invalid'
 const requestPlan='Plan a faster way to search the catalog, with keyboard navigation.'
-const approve='Go ahead and implement the plan.'
+const typedStart='Go ahead and implement the plan.'
+const manualReply='Use Run parallel or Run in order on the Map to start planned tasks.'
 const relay='Tell the developer to match complete words first.'
 const single='Keep focus in the search field when results change.'
 const broadcast='Use the same labels on desktop and mobile.'
 const proposal='plan-1'
 const actions=[
- '/plan none\n'+requestPlan,
- '/plan '+proposal+'\n'+approve,
- '/plan '+proposal+'\n'+relay,
+ requestPlan,typedStart,relay,
  '/guide ui@2\n'+single,
  '/guide ui@2,index@1\n'+broadcast,
 ]
@@ -35,28 +34,31 @@ function fixture(){
  const resources={...history.at(-1),history,total:32*1024**3}
  const store={db,choices,payload:()=>ownerPayload(db,choices,resources)}
  const sent=[]
+ const launches=[]
  const push=(who,text,extra={})=>b.chat.push({who,text,time:Date.now(),...extra})
  const engine={handle:async msg=>{
-  sent.push(msg)
-  const text=msg.text.split('\n').slice(1).join('\n')
-  push('You',text)
-  if(sent.length===1){
-   b.tasks=[
-    {...makeTask('Build the search controls'),id:'controls',profile:'Frontend',detail:'Keep keyboard focus visible as the results update.'},
-    {...makeTask('Index the catalog'),id:'catalog',profile:'Developer'},
-    {...makeTask('Check keyboard navigation'),id:'checks',profile:'QA Engineer',depends:['controls','catalog']}
-   ]
-   b.pendingPlan={runId:proposal}
-   push('Coordinator','I can split this into **three steps**. The first two can run in parallel. The final check needs both.',{run:proposal,planIds:b.tasks.map(t=>t.id)})
-  }else if(sent.length===2){
-   delete b.pendingPlan
+  if(msg.op==='queue'){
+   launches.push(msg)
    b.auto=['checks']
    b.runs=b.tasks.slice(0,2).map((t,i)=>{
     t.status='Running'
     return {id:i?'index':'ui',profile:t.profile,task:t.id,attempt:i?1:2,role:'Builder',live:true,
      phase:'Implementing',status:'Running',time:Date.now(),last:Date.now(),approvals:[],model:db.model,effort:db.effort}
    })
-   push('Coordinator','Two agents are working. Keyboard checks will start once both changes are ready.')
+   return {}
+  }
+  sent.push(msg)
+  const text=msg.text.replace(/^\/guide [^\n]+\n/,'')
+  push('You',text)
+  if(text===requestPlan){
+   b.tasks=[
+    {...makeTask('Build the search controls'),id:'controls',profile:'Frontend',detail:'Keep keyboard focus visible as the results update.'},
+    {...makeTask('Index the catalog'),id:'catalog',profile:'Developer'},
+    {...makeTask('Check keyboard navigation'),id:'checks',profile:'QA Engineer',depends:['controls','catalog']}
+   ]
+   push('Coordinator','I can split this into **three steps**. The first two can run in parallel. The final check needs both.',{run:proposal,planIds:b.tasks.map(t=>t.id)})
+  }else if(text===typedStart){
+   push('Coordinator',manualReply)
   }else{
    const recipients=text===relay?[b.runs[1]]:text===single?[b.runs[0]]:b.runs
    const receipts=recipients.map((r,i)=>({
@@ -66,16 +68,25 @@ function fixture(){
   }
   return {}
  }}
- return {store,engine,sent,name}
+ return {store,engine,sent,name,launches}
 }
 
 async function check(browser,studio){
- const {store,engine,sent,name}=fixture()
+ const {store,engine,sent,name,launches}=fixture()
+ let confirmation='',confirmed=false
  const errors=[]
  const page=await browser.newPage({viewport:{width:1440,height:1040},serviceWorkers:'block',reducedMotion:'reduce'})
  page.setDefaultTimeout(7500)
  page.on('pageerror',err=>errors.push(err.message))
- page.on('dialog',async d=>{errors.push('Unexpected prompt '+d.message());await d.dismiss()})
+ page.on('dialog',async d=>{
+  const answer=confirmation
+  confirmation=''
+  if(answer&&d.type()==='confirm'&&d.message().startsWith('Run independent tasks in parallel in '+name+'?')){
+   if(answer==='accept'){confirmed=true;return d.accept()}
+   return d.dismiss()
+  }
+  errors.push('Unexpected prompt '+d.message());await d.dismiss()
+ })
  await page.routeWebSocket('**/*',ws=>ws.onMessage(()=>errors.push('Unexpected socket message')))
  if(!studio)await page.addInitScript(()=>{
   // The local client subscribes once. Emit the next owner payload after each action.
@@ -100,7 +111,8 @@ async function check(browser,studio){
   if(studio&&p==='/orbit/monitor')return route.fulfill({json:{events:[]}})
   if(p===(studio?'/orbit/action':'/api')&&req.method()==='POST'){
    const msg=req.postDataJSON()
-   if(msg.op==='chat'&&msg.board===name){
+   if(msg.board===name&&(msg.op==='chat'||msg.op==='queue'&&confirmed&&msg.parallel===true)){
+    if(msg.op==='queue')confirmed=false
     const json=studio?await remoteRequest(store,engine,msg):await engine.handle(msg)
     if(!studio)await page.evaluate(()=>window.fixtureUpdate())
     return route.fulfill({json})
@@ -115,7 +127,7 @@ async function check(browser,studio){
   await input.press('Enter')
   await page.waitForFunction(()=>document.querySelector('#message')?.value==='')
   assert.equal(sent.at(-1).text,actions[sent.length-1])
-  assert.equal(sent.at(-1).auto,false)
+  assert.equal(sent.at(-1).auto??false,false)
  }
  const snap=async label=>{
   if(!studio)await page.screenshot({path:'.state-chat-'+label+'.png',animations:'disabled'})
@@ -134,16 +146,29 @@ async function check(browser,studio){
   await send(requestPlan)
   await page.locator('.cf-plan').waitFor()
   assert.equal(await page.locator('.cf-step').count(),3)
-  await page.getByRole('button',{name:'Use reply'}).click()
-  assert.equal(await input.inputValue(),approve)
-  await page.locator('#tab-map').click()
-  await page.locator('#parallel').waitFor()
-  assert.ok(await page.locator('#parallel').isEnabled())
-  assert.equal(await page.locator('#inspector,#chat').count(),0)
+  await input.fill(typedStart)
   await page.locator('#tab-tasks').click()
   await page.locator('#tab-chat').click()
-  assert.equal(await input.inputValue(),approve)
-  await send(approve)
+  assert.equal(await input.inputValue(),typedStart)
+  await send(typedStart)
+  await page.getByText(manualReply,{exact:true}).waitFor()
+  assert.deepEqual(await page.locator('.cf-step .cf-status').allTextContents(),['Planned','Planned','Planned'])
+  assert.equal(launches.length,0)
+  await page.getByRole('button',{name:'Review on Map'}).click()
+  await page.locator('#parallel').waitFor()
+  assert.ok(await page.locator('#parallel').isEnabled())
+  assert.ok(await page.locator('#queue').isEnabled())
+  assert.equal(await page.locator('#inspector,#chat').count(),0)
+  confirmation='cancel'
+  await page.locator('#parallel').click()
+  assert.equal(confirmation,'')
+  assert.equal(launches.length,0)
+  confirmation='accept'
+  await page.locator('#parallel').click()
+  await page.locator('#parallel').waitFor({state:'detached'})
+  assert.equal(launches.length,1)
+  assert.equal(launches[0].parallel,true)
+  await page.locator('#tab-chat').click()
   await page.locator('.cf-step[data-state="active"]').first().waitFor()
   assert.equal(await page.locator('.cf-step[data-state="active"]').count(),2)
   assert.equal(await page.locator('.cf-step .cf-status').last().textContent(),'Queued')
@@ -182,8 +207,9 @@ async function check(browser,studio){
   await layout()
   await page.getByTitle('Close task details').click()
   assert.equal(sent.length,actions.length)
+  assert.equal(launches.length,1)
   assert.deepEqual(errors,[])
-  console.log('PASS',studio?'Studio':'Local','chat, draft, map, plan approval, guidance receipts, search and mobile task details')
+  console.log('PASS',studio?'Studio':'Local','chat, draft, confirmed manual Map start, guidance receipts, search and mobile task details')
  }catch(error){if(errors.length)console.error(errors);throw error}
  finally{await page.close()}
 }
