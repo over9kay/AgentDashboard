@@ -1,19 +1,22 @@
 import {
   Component, useEffect, useId, useLayoutEffect, useMemo, useRef, useState,
-  type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent, type ReactNode,
+  type CSSProperties, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent, type ReactNode,
 } from 'react'
-import {BaseEdge, Handle, Position, getBezierPath, useReactFlow, type Edge, type EdgeProps, type Node, type NodeProps, type XYPosition} from '@xyflow/react'
+import {BaseEdge, Handle, Position, getBezierPath, useReactFlow, useViewportStore, type Edge, type EdgeProps, type Node, type NodeProps, type XYPosition} from '@xyflow/react'
 import {
-  Activity, CircleAlert, ChartGantt, FileStack, GripVertical, Maximize2, Minimize2, MoveDiagonal2, Pin, Workflow, X,
+  Activity, CircleAlert, ChartGantt, EyeOff, FileStack, GripVertical, Maximize2, Minimize2, MoveDiagonal2, Pin, Workflow, X,
   type LucideIcon,
 } from 'lucide-react'
 import {descriptive, hub, sizes, type Layout} from './mapGraph'
 import {taskInk} from './task-ink'
+import {STATUS_FILTERS, isStatusFilter, resolveScope, reveal as revealNode, type StatusFilter} from './visualizer-scope'
 import './visualizer-dock.css'
 
 export type View = 'flow'|'timeline'|'files'
 type Rect = {x:number,y:number,w:number,h:number}
-type Win = {id:string,view:View,ids:string[],rect:Rect,pinned:boolean,z:number}
+// mode:'all' follows every current thread of this project. It is presentation
+// only: the board, controller and scheduler never see it.
+type Win = {id:string,view:View,ids:string[],rect:Rect,pinned:boolean,z:number,mode?:'all',status?:StatusFilter}
 type BoardProps = {
   board:any
   panel:{current:HTMLDivElement|null}
@@ -116,7 +119,9 @@ function load(project:string,anchors:Rect[]):Win[] {
       x:clamp(item.x,-MAX_COORD,MAX_COORD),y:clamp(item.y,-MAX_COORD,MAX_COORD),
       w:clamp(item.w,MIN_W,2400),h:clamp(item.h,MIN_H,1800)
     }
-    wins.push({id:nextId(),view:item.view,ids:cleanIds(item.ids),pinned:item.pinned===true,rect,z:wins.length+1})
+    const all=item.mode==='all'
+    wins.push({id:nextId(),view:item.view,ids:all?[]:cleanIds(item.ids),pinned:item.pinned===true,rect,z:wins.length+1,
+      ...(all?{mode:'all' as const}:{}),...(all&&isStatusFilter(item.status)?{status:item.status}:{})})
   }
   return wins
 }
@@ -126,6 +131,8 @@ function persist(project:string,wins:Win[]) {
   if(!key)return
   const value = wins.length?JSON.stringify({v:2,wins:[...wins].sort((a,b)=>a.z-b.z).map(w=>({
     view:w.view,ids:w.ids.slice(0,MAX_IDS),x:w.rect.x,y:w.rect.y,w:w.rect.w,h:w.rect.h,pinned:w.pinned,
+    // Additive fields. Older builds ignore them and read ids:[] as All threads.
+    ...(w.mode==='all'?{mode:'all'}:{}),...(w.mode==='all'&&w.status?{status:w.status}:{}),
   }))}):''
   if(value.length>MAX_RAW||readRaw(key)===value)return
   writeRaw(key,value)
@@ -152,15 +159,20 @@ class ChartBoundary extends Component<{reset:string,children:ReactNode},{failed:
 
 
 type Options = {id:string,title:string}[]
+// What a follow-all node currently shows. chart is the scope given to the
+// charts: [] (all threads) unless filters hide some of them.
+type Coverage = {follow:boolean,shown:number,hidden:number,chart:string[]}
 type VizData = {
   win:Win
   label:string
   options:Options
   active:boolean
   live:number
+  coverage:Coverage
   renderChart:BoardProps['renderChart']
   activate:()=>void
   patch:(change:Partial<Win>)=>void
+  reveal:()=>void
   close:()=>void
   expand:()=>void
   resizing:(busy:boolean)=>void
@@ -182,8 +194,13 @@ export function Observation(props:EdgeProps){
   </>
 }
 
+// Enlarges the hidden-thread chip as the map zooms out. Bucketed so panning
+// and small zoom steps do not re-render the node.
+const boostOf=(zoom:number)=>finite(zoom)&&zoom>0?clamp(Math.round(.9/zoom*4)/4,1,3):1
+
 export function VisualizerNode({data}:NodeProps<VisualNode>){
-  return <div className="vdock">
+  const boost=useViewportStore(s=>boostOf(s.transform[2]))
+  return <div className="vdock" style={{'--vdock-boost':boost} as CSSProperties}>
     <Handle type="target" id="watch" position={Position.Left} isConnectableStart={false}
       className="viz-input" title="Drag a task output here to follow it"/>
     <VisualizerCard data={data}/>
@@ -191,12 +208,23 @@ export function VisualizerNode({data}:NodeProps<VisualNode>){
 }
 
 function VisualizerCard({data,expanded=false}:{data:VizData,expanded?:boolean}){
-  const {win,label,options,active,live,renderChart,activate,patch,close,expand,resizing}=data
+  const {win,label,options,active,live,coverage,renderChart,activate,patch,reveal,close,expand,resizing}=data
   const {getZoom}=useReactFlow()
   const uid=useId()
   const {ids}=win
   const locked=win.pinned||expanded
-  const scopeValue=!ids.length?'*':ids.length===1?ids[0]:'~'
+  const follow=coverage.follow
+  const scopeValue=follow&&win.status?'@'+win.status:!ids.length?'*':ids.length===1?ids[0]:'~'
+  const chartIds=follow?coverage.chart:ids
+  // Every followed thread is filtered out. An empty scope would mean all threads to the charts.
+  const allHidden=follow&&!coverage.shown&&coverage.hidden>0
+  const hiddenText=coverage.hidden+' hidden'
+  const hiddenWhy=win.status?'Outside this view’s '+win.status+' filter or the map filters':'Hidden by map filters'
+  function chooseScope(value:string){
+    if(value==='*')patch({ids:[],status:undefined})
+    else if(value.startsWith('@')){if(isStatusFilter(value.slice(1)))patch({ids:[],mode:'all',status:value.slice(1) as StatusFilter})}
+    else patch({ids:cleanIds([value]),mode:undefined,status:undefined})
+  }
   const tabId=(v:View)=>uid+'-tab-'+v
   const panelId=uid+'-panel'
   const resize=useRef<{pointer:number,x:number,y:number,zoom:number,rect:Rect}|null>(null)
@@ -250,9 +278,10 @@ function VisualizerCard({data,expanded=false}:{data:VizData,expanded?:boolean}){
         title={locked?'Position locked':'Drag or use arrow keys to move · Shift for larger steps'} onKeyDown={e=>nudge(e,'move')}><GripVertical/></button>
       <span className="vdock-icon"><Activity/></span>
       <h2 className="vdock-title">Activity visualizer</h2>
-      <select className="vdock-select nodrag nowheel" aria-label="Visualizer scope" title={'Scope · '+label} value={scopeValue}
-        onChange={e=>patch({ids:e.target.value==='*'?[]:cleanIds([e.target.value])})}>
-        <option value="*">All threads</option>
+      <select className="vdock-select nodrag nowheel" aria-label="Visualizer scope" title={'Scope · '+label+(coverage.hidden?' · '+hiddenText:'')}
+        value={scopeValue} data-follow={follow?'all':undefined} onChange={e=>chooseScope(e.target.value)}>
+        <option value="*">{follow&&!win.status?label:'All threads'}</option>
+        {follow&&STATUS_FILTERS.map(s=><option key={s} value={'@'+s}>{win.status===s?label:s+' threads only'}</option>)}
         {ids.length>1&&<option value="~">{label}</option>}
         {ids.length===1&&!options.some(o=>o.id===ids[0])&&<option value={ids[0]}>{label}</option>}
         {options.map(o=><option key={o.id} value={o.id}>{o.title}</option>)}
@@ -264,6 +293,12 @@ function VisualizerCard({data,expanded=false}:{data:VizData,expanded?:boolean}){
         {expanded?<Minimize2/>:<Maximize2/>}</button>
       <button type="button" className="vdock-btn vdock-close nodrag" aria-label="Close visualizer" title="Close visualizer" onClick={close}><X/></button>
     </header>
+    {follow&&coverage.hidden>0&&<div className="vdock-scope nodrag">
+      <span className="vdock-chip" role="status" title={hiddenWhy}><EyeOff aria-hidden="true"/>{hiddenText}</span>
+      <span className="vdock-scope-note">{hiddenWhy}</span>
+      {!!win.status&&<button type="button" className="vdock-reveal" title={'Show all threads in this visualizer. Map filters stay as they are.'}
+        aria-label={'Reveal threads hidden by this visualizer’s '+win.status+' filter'} onClick={reveal}>Reveal</button>}
+    </div>}
     <div className="vdock-bar nodrag">
       <div className="vdock-tabs" role="tablist" aria-label="Visualizer views">
         {VIEWS.map(({key,icon:Icon,label})=><button type="button" key={key} role="tab" id={tabId(key)} className="vdock-tab"
@@ -275,7 +310,8 @@ function VisualizerCard({data,expanded=false}:{data:VizData,expanded?:boolean}){
       <small className="vdock-live" data-live={!!live}><Activity/>{live?live+' active':'No active runs'}</small>
     </div>
     <div className="vdock-body nodrag nowheel" role="tabpanel" id={panelId} aria-labelledby={tabId(win.view)} tabIndex={0}>
-      <ChartBoundary reset={win.view+'|'+ids.join(',')}>{renderChart(win.view,ids)}</ChartBoundary>
+      {allHidden?<div className="vdock-fallback" role="status"><EyeOff/>{'All '+coverage.hidden+' threads are hidden by filters.'}</div>:
+        <ChartBoundary reset={win.view+'|'+chartIds.join(',')}>{renderChart(win.view,chartIds)}</ChartBoundary>}
     </div>
     {!locked&&<button type="button" className="vdock-resize nodrag" aria-label="Resize window" aria-keyshortcuts="ArrowUp ArrowDown ArrowLeft ArrowRight"
         title="Drag or use arrow keys to resize · Shift for larger steps"
@@ -366,7 +402,7 @@ export function useVisualizers({board,panel,tasks,positions,moving,reduced,rende
     const byAge=[...list].sort((a,b)=>a.z-b.z)
     const current=target?list.find(w=>w.id===target):byAge.at(-1)
     if(focus&&current){
-      update(current.id,{ids,z:MAX_WINDOWS+1})
+      update(current.id,{ids,z:MAX_WINDOWS+1,...(ids.length?{mode:undefined,status:undefined}:{})})
       show(current.rect)
       return
     }
@@ -378,6 +414,21 @@ export function useVisualizers({board,panel,tasks,positions,moving,reduced,rende
     apply([...others,{id:nextId(),view,ids,pinned:false,rect,z:MAX_WINDOWS+1}])
     show(rect)
   }
+  // Creates a node that follows every current thread of this project, anchored
+  // at a graph position. Returns its id at once, or '' when every slot is pinned.
+  function openAll(position:XYPosition,view:View='flow'):string{
+    const list=latest.current
+    const byAge=[...list].sort((a,b)=>a.z-b.z)
+    const replace=list.length>=MAX_WINDOWS?byAge.find(w=>!w.pinned):undefined
+    if(list.length>=MAX_WINDOWS&&!replace){notify('All four visualizers are pinned. Unpin or close one first.');return ''}
+    const at=(n:unknown)=>finite(n)?clamp(Math.round(n),-MAX_COORD,MAX_COORD):0
+    const id=nextId()
+    apply([...list.filter(w=>w!==replace),{id,view:isView(view)?view:'flow',ids:[],mode:'all',pinned:false,
+      rect:{x:at(position?.x),y:at(position?.y),w:WIDTH,h:HEIGHT},z:MAX_WINDOWS+1}])
+    return id
+  }
+  // The map passes the tasks it currently shows. Anything else counts as hidden.
+  const coverageOf=(win:Win)=>resolveScope(board,win,tasks.map(t=>t.id))
   function move(id:string,position:XYPosition,dragging:boolean){
     const win=latest.current.find(w=>w.id===id)
     if(!win||win.pinned)return
@@ -387,6 +438,10 @@ export function useVisualizers({board,panel,tasks,positions,moving,reduced,rende
   function follow(id:string,task:string){
     const win=latest.current.find(w=>w.id===id)
     if(!win||!lookup.has(task)||win.ids.includes(task))return
+    if(win.mode==='all'){
+      if(!coverageOf(win).ids.includes(task))notify('This visualizer follows all threads. Reveal or clear filters to see this task.')
+      return
+    }
     if(win.ids.length>=MAX_IDS){notify('Choose All threads to follow more than '+MAX_IDS+' tasks.');return}
     update(id,{ids:[...win.ids,task],z:MAX_WINDOWS+1})
   }
@@ -394,6 +449,14 @@ export function useVisualizers({board,panel,tasks,positions,moving,reduced,rende
   function detach(id:string,task:string){
     const win=latest.current.find(w=>w.id===id)
     if(!win)return
+    if(win.mode==='all'){
+      // Stopping one thread turns a follow-all node into a fixed selection.
+      const ids=coverageOf(win).ids.filter(i=>i!==task)
+      if(ids.length>MAX_IDS){notify('Select up to '+MAX_IDS+' tasks to customize this scope.');return}
+      if(!ids.length){notify('This visualizer follows all threads. Choose a thread in its scope menu instead.');return}
+      update(id,{ids,mode:undefined,status:undefined})
+      return
+    }
     const ids=(win.ids.length?win.ids:board.tasks.filter(runnable).map(t=>t.id)).filter(i=>i!==task)
     if(ids.length>MAX_IDS){notify('Select up to '+MAX_IDS+' tasks to customize this scope.');return}
     if(!ids.length)notify('Last selected task removed. Showing all threads.')
@@ -410,7 +473,13 @@ export function useVisualizers({board,panel,tasks,positions,moving,reduced,rende
   const edges:Edge[]=[]
   const nodes:VisualNode[]=wins.map(win=>{
     const {id,rect,ids}=win
-    const selected=(t:any)=>ids.length?ids.includes(t.id):runnable(t)
+    const followAll=win.mode==='all'
+    // Recomputed from the board on every render, so new threads join without user action.
+    const scope=followAll?coverageOf(win):null
+    const inScope=scope&&new Set(scope.ids)
+    const coverage:Coverage=scope?{follow:true,shown:scope.total-scope.hidden,hidden:scope.hidden,chart:scope.hidden?scope.ids:[]}:
+      {follow:false,shown:ids.length,hidden:0,chart:ids}
+    const selected=(t:any)=>inScope?inScope.has(t.id):ids.length?ids.includes(t.id):runnable(t)
     const sources=tasks.filter(selected).sort((a,b)=>positions[a.id].y-positions[b.id].y)
     sources.forEach((t,i)=>{
       edges.push({
@@ -421,12 +490,18 @@ export function useVisualizers({board,panel,tasks,positions,moving,reduced,rende
           color:taskInk(t.kind==='verification'?'Verification':t.profile),live:moving.has(t.id),reduced}
       })
     })
-    const label=!ids.length?'All threads':ids.length===1?titleOf(lookup.get(ids[0])):ids.length+' threads'
+    const label=followAll?(win.status?win.status+' threads':'All threads')+' · '+coverage.shown:
+      !ids.length?'All threads':ids.length===1?titleOf(lookup.get(ids[0])):ids.length+' threads'
     const active=win.z===wins.length
     const live=board.runs.filter(r=>r.live&&lookup.has(r.task)&&selected(lookup.get(r.task))).length
-    const data:VizData={win,label,options,active,live,renderChart,
+    const data:VizData={win,label,options,active,live,coverage,renderChart,
       activate:()=>{if(!active)update(id,{z:MAX_WINDOWS+1})},
       patch:change=>update(id,change),close:()=>close(id),
+      // Clears this node's own filter only. Map filters and other nodes are untouched.
+      reveal:()=>{
+        const current=latest.current.find(w=>w.id===id)
+        if(current?.status)apply(latest.current.map(w=>w.id===id?revealNode(w):w))
+      },
       expand:()=>setExpanded(expanded?'':id),resizing:setChanging}
     const size={width:rect.w,height:rect.h}
     return {id,type:'visualizer',position:{x:rect.x,y:rect.y},...size,measured:size,
@@ -435,5 +510,5 @@ export function useVisualizers({board,panel,tasks,positions,moving,reduced,rende
   })
   const full=nodes.find(n=>n.id===expanded)
   const overlay=full&&<div className="vdock vdock-full"><VisualizerCard data={full.data} expanded/></div>
-  return {nodes,edges,overlay,has,open,move,follow,detach}
+  return {nodes,edges,overlay,has,open,openAll,move,follow,detach}
 }
