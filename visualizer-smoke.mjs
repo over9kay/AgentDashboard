@@ -231,6 +231,14 @@ async function verify(browser,remote){
   assert.equal(await area.getByRole('button',{name:/add visualizer/i}).count(),0,'no persistent Add visualizer button')
   assert.equal(await area.locator('.node-activity-spark').count(),5)
   assert.equal(await area.locator('.map-coordinator').getAttribute('data-load'),'busy')
+  // Bottom area: no role shelf, exactly one collapsed Activity bar, and no planning status while
+  // the coordinator is idle (only workers are live in this fixture).
+  const drawer=page.locator('.map-column>.activity-drawer'),bar=drawer.locator('.ad-bar')
+  assert.equal(await page.locator('.profile-strip,.profile-list').count(),0,'no role shelf on the map')
+  assert.equal(await page.locator('.activity-drawer').count(),1)
+  assert.equal(await page.locator('.activity-drawer .ad-bar').count(),1)
+  assert.equal(await bar.getAttribute('aria-expanded'),'false')
+  assert.equal(await page.locator('.planning-status').count(),0,'no planning status while the coordinator is idle')
   assert.match(await task('Track geometry').innerText(),/events\/min/i)
   if(!remote)assert.match(await task('Route layout').innerText(),/00:45\s+done/i)
   assert.equal(await task('Route layout').locator('.node-activity').getAttribute('data-frozen'),'true')
@@ -590,6 +598,102 @@ async function verify(browser,remote){
       const label=await task(kind).locator('.context-activity').getAttribute('aria-label')
       assert.match(label,kind==='note'?/Parent.*Running/:kind==='group'?/1 of 2 steps complete, 1 active/:/1 of 2 prerequisites complete/)
     }
+  }
+  const overlaps=(a,b)=>!!a&&!!b&&a.x<b.x+b.width-1&&a.x+a.width-1>b.x&&a.y<b.y+b.height-1&&a.y+a.height-1>b.y
+  if(!remote){
+    // Coordinator planning status: shown once while a planning turn is live, including before any
+    // task exists, outside the transformed graph and clear of map controls, the header switcher
+    // and the drawer bar at desktop and phone widths. It disappears when the coordinator is idle.
+    const b=store.db.boards[0],kept={tasks:b.tasks,runs:b.runs}
+    const planning=page.locator('.planning-status')
+    assert.equal(await planning.count(),0)
+    b.tasks=[]
+    b.runs=[{id:'plan-turn',role:'Coordinator',profile:'Coordinator',conversationTurn:true,live:true,status:'Running',
+      phase:'Planning',time:Date.now()-4000,created:Date.now()-4000,model:'gpt-6.3-astra',effort:'low',approvals:[],attempt:1}]
+    await push()
+    await planning.waitFor()
+    assert.equal(await page.locator('.step-body').count(),0,'no task exists yet')
+    assert.equal(await planning.count(),1,'exactly one planning status')
+    assert.equal(await page.locator('.react-flow .planning-status').count(),0,'outside the transformed graph')
+    assert.match(await planning.innerText(),/Coordinator planning/)
+    for(const size of [{width:1540,height:960},{width:360,height:842},{width:390,height:820}]){
+      await page.setViewportSize(size)
+      await settle()
+      assert(await planning.isVisible(),'planning status visible at '+size.width)
+      // The collapsed Activity bar, with its accessible summary, stays fully on screen beside it.
+      const bar=await page.locator('.map-column>.activity-drawer .ad-bar').evaluate(el=>{
+        const r=el.getBoundingClientRect()
+        return {top:r.top,bottom:r.bottom,height:r.height,view:innerHeight,label:el.getAttribute('aria-label')||''}
+      })
+      assert(bar.top>=0&&bar.bottom<=bar.view+1&&bar.height<=40&&bar.label.length>0,'Activity bar fully on screen at '+size.width+'x'+size.height+': '+JSON.stringify(bar))
+      assert.equal(await planning.count(),1)
+      const box=await planning.boundingBox()
+      const controls=await page.locator('.map-tools,.map-tools button,.map-bar .view-switcher,.map-bar button,.map-column>.activity-drawer .ad-bar,.flow-area .react-flow__panel')
+        .evaluateAll(list=>list.map(el=>{
+          const r=el.getBoundingClientRect()
+          return {x:r.x,y:r.y,width:r.width,height:r.height,name:el.className}
+        }).filter(r=>r.width&&r.height))
+      assert(controls.length>=3,'controls measured at '+size.width)
+      for(const control of controls)assert(!overlaps(box,control),'planning status overlaps '+control.name+' at '+size.width)
+      assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+2),'no page overflow at '+size.width)
+    }
+    await page.setViewportSize({width:1540,height:960})
+    b.runs=[]
+    await push()
+    await planning.waitFor({state:'detached'})
+    assert.equal(await page.locator('.map-planning:not(:empty)').count(),0,'nothing left while idle')
+    b.tasks=kept.tasks
+    b.runs=kept.runs
+    await push()
+    await page.locator('.step-body[title="Track geometry"]').waitFor()
+    assert.equal(await planning.count(),0)
+  }else{
+    // Planning-only Studio project (no verification command): every role entry point in the Agents
+    // tab (click, Enter, Space, a real pointer drag onto a task card and the drawer's Assign) shows
+    // the verification hint and never opens the Assign agent dialog. Any write would fail `errors`.
+    store.db.boards[0].check=''
+    await load()
+    const hint=(await page.locator('.planning-notice .space').innerText()).trim()
+    assert.ok(hint)
+    const deploy=page.locator('dialog#deploy')
+    const notice=async how=>{
+      const toast=page.locator('.toast2').filter({hasText:hint})
+      await toast.waitFor()
+      assert.equal(await deploy.count(),0,how+' never opens the Assign agent dialog')
+      await toast.click()
+      await toast.waitFor({state:'detached'})
+    }
+    assert.equal(await bar.getAttribute('aria-expanded'),'false')
+    await bar.click()
+    await drawer.getByRole('tab',{name:'Agents',exact:true}).click()
+    const handle=drawer.getByRole('separator',{name:'Resize activity drawer'})
+    await handle.press('PageDown')
+    await handle.press('PageDown')
+    await drawer.locator('.ad-search input').fill('Developer')
+    const row=drawer.locator('.ad-agent').filter({has:page.locator('.ad-drag b',{hasText:/^Developer$/})})
+    const role=row.locator('button.ad-drag')
+    await role.scrollIntoViewIfNeeded()
+    await role.click()
+    await notice('click')
+    for(const key of ['Enter','Space']){
+      await role.focus()
+      await role.press(key)
+      await notice(key)
+    }
+    const target=page.locator('.step-body[title="Final integration"]')
+    assert(await target.evaluate(el=>{
+      const r=el.getBoundingClientRect(),hit=document.elementFromPoint(r.left+r.width/2,r.top+r.height/2)
+      return !!hit&&el.contains(hit)
+    }),'Final integration is not covered by the open drawer')
+    await role.dragTo(target)
+    await notice('drop')
+    await row.locator('select').selectOption({label:'Final integration'})
+    await row.getByRole('button',{name:'Assign',exact:true}).click()
+    await notice('Assign')
+    await drawer.locator('.ad-search input').fill('')
+    await bar.click()
+    assert.equal(await bar.getAttribute('aria-expanded'),'false')
+    store.db.boards[0].check='fixture'
   }
   assert.deepEqual(errors,[])
   console.log('PASS',remote?'Remote':'This PC','graph visualizers, scoped edges, focus, camera, drag, pin, resize, persistence, expanded charts and small screens')

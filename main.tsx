@@ -25,7 +25,8 @@ import './workspace.css'
 import MissionChat from './MissionChat'
 import {BackupWarning} from './BackupWarning'
 import ActivityDrawer from './ActivityDrawer'
-import {boardProfiles,buildAgentRows} from './activity-drawer.ts'
+import {boardProfiles,buildAgentRows,quickAction} from './activity-drawer.ts'
+import PlanningStatus from './PlanningStatus'
 import {ConfirmDialog, StateBlock, Tooltip} from './ui-kit'
 const nodeKinds={task:'Task',note:'Note',group:'Group',decision:'Decision',verification:'Verification',milestone:'Milestone'}
 const executable=t=>!t.kind||t.kind==='task'
@@ -663,31 +664,40 @@ function teamProfileName(team:any,name:string){
 }
 
 function Workspace({edit,deploy,act,reduced}:any){
-  const {b,team,select,setView,mission,notify}=useOrbit()
-  // The drawer's Agents tab lists the same effective team as the map's role shelf, including
-  // older and Studio boards that only report the global team. Remote boards stay redacted upstream.
+  const {b,team,select,selected,setView,mission,notify}=useOrbit()
+  // The drawer's Agents tab lists the effective team's worker roles, including older and Studio
+  // boards that only report the global team. Remote boards stay redacted upstream.
   const board=useMemo(()=>b.team===team?b:{...b,team},[b,team])
   const openChat=()=>{
     if(planningOnly(b)){setView('settings');return}
     mission.current.focusChat=true
     select(null);setView('chat')
   }
-  // The map's role shelf keeps its own quick actions (Map.tsx): a click with no assignable task
-  // starts a new task through onNew, otherwise it and a role dropped on a task open the Assign
-  // agent dialog. The Activity drawer is an additional entry point: its Assign button and role drags
-  // open the same dialog. Nothing is sent until the person confirms there. Planning-only projects
-  // keep the original verification hint instead of an Assign dialog that cannot deploy.
+  // The Activity drawer's Agents tab replaces the former map role shelf with the same actions and
+  // the same handlers MissionMap uses: a role click, Enter or Space with no executable task starts a
+  // new task (onNew); otherwise it, the drawer's Assign button and a role dropped on a task card all
+  // go through assign, which opens the Assign agent dialog. Nothing is sent until the person
+  // confirms there. Planning-only projects keep the verification hint instead of that dialog.
   const assign=(id:string,profile:string):void=>{
     if(planningOnly(b)){notify(verificationHint(b));return}
     deploy({id,profile:teamProfileName(team,profile)})
   }
+  const newTask=(profile?:string)=>edit({profile})
+  const role=(name:string)=>{
+    const quick=quickAction(b,selected,name)
+    if(quick.mode==='new')newTask(teamProfileName(team,name))
+    else assign(quick.taskId,name)
+  }
   return <div className="map-column">
     <MapBar/>
+    {/* Coordinator planning status: in the column's flow, outside the transformed graph, so it never
+        covers map controls, the header switcher or the drawer bar. Empty (and hidden) while idle. */}
+    <div className="map-planning"><PlanningStatus board={b}/></div>
     <MissionMap onAction={act} onChat={openChat} onSettings={()=>setView('agents')}
-      onNew={profile=>edit({profile})} onDeploy={assign}/>
-    {/* Docked below the graph and the role shelf, outside the React Flow viewport, so map transforms never move it. */}
+      onNew={newTask} onDeploy={assign}/>
+    {/* Docked below the graph, outside the React Flow viewport, so map transforms never move it. */}
     <ActivityDrawer board={board} storageKey={'orbit.activity.'+b.name} reduced={reduced}
-      onOpenTask={id=>act('details',{id})} onAssign={assign}/>
+      onOpenTask={id=>act('details',{id})} onAssign={assign} selected={selected} onRole={role}/>
   </div>
 }
 

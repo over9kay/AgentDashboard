@@ -12,11 +12,11 @@ export const KEY_STEP=16
 export const KEY_STEP_LARGE=64
 export const ALL='All'
 
-// Same MIME type and payload the Mission Map already accepts. Map.tsx:80 declares
-// `const profileType = 'application/x-orbit-profile'`. Map.tsx:145-149 accepts the drop on an
-// executable task when `e.dataTransfer.types.includes(profileType)` and reads
-// `e.dataTransfer.getData(profileType)` as the profile name. The map's agent shelf sets it at
-// Map.tsx:933-936 with `effectAllowed='copy'` and `setData(profileType, profile.name)`.
+// Same MIME type and payload the Mission Map already accepts. Map.tsx declares
+// `const profileType = 'application/x-orbit-profile'`, and its task card (Step) accepts the drop on
+// an executable task when `e.dataTransfer.types.includes(profileType)`, reading
+// `e.dataTransfer.getData(profileType)` as the profile name. The former role shelf set it with
+// `effectAllowed='copy'` and `setData(profileType, profile.name)`; the Agents tab does the same.
 export const PROFILE_DRAG_TYPE='application/x-orbit-profile'
 
 export type Tab='runs'|'trace'|'agents'
@@ -91,6 +91,9 @@ export function summarize(board:any):Summary{
   const live=runs.filter(r=>r.live)
   const issues=attentionRuns(board)
   const total=num(board.slots)
+  // Each run is counted once, by the engine's own rule (control.ts limit, ActiveRuns.tsx): a reviewer
+  // child (parentRun) shares its builder's slot and a conversation turn takes none. A standalone
+  // reviewer run occupies one slot like any other worker.
   return {
     known:true,active:live.length,attention:issues.length,
     approvals:issues.filter(r=>pendingApprovals(r)>0).length,
@@ -102,6 +105,40 @@ export function summarize(board:any):Summary{
 }
 export const formatCount=(value:number|null|undefined)=>value==null||!Number.isFinite(value)?'—':String(value)
 export const slotsLabel=(s:Summary)=>s.slotsUsed==null&&s.slotsTotal==null?'—':formatCount(s.slotsUsed)+' / '+formatCount(s.slotsTotal)
+
+const plural=(n:number,one:string,many:string)=>n+' '+(n===1?one:many)
+/** Only the non-zero attention reasons, e.g. "1 approval · 2 failed". Empty when none are known. */
+export function attentionDetail(s:Summary){
+  if(!s.known)return ''
+  return [s.approvals?plural(s.approvals,'approval','approvals'):'',s.failures?s.failures+' failed':'',
+    s.blocked?s.blocked+' blocked':''].filter(Boolean).join(' · ')
+}
+export type BarSegment={key:'active'|'attention'|'slots',value:string,label:string,detail:string,spoken:string,title:string}
+/**
+ * Segments of the collapsed one-line bar. Zero counts are left out instead of shown as "0".
+ * Counts the board does not report are left out too, except worker slots, which show an em dash
+ * when they are genuinely unknown. A known board with nothing running yields no segments.
+ */
+export function barSegments(s:Summary):BarSegment[]{
+  const out:BarSegment[]=[]
+  if(s.active)out.push({key:'active',value:String(s.active),label:'active',detail:'',
+    spoken:plural(s.active,'active run','active runs'),title:'Active runs'})
+  if(s.attention){
+    const detail=attentionDetail(s)
+    out.push({key:'attention',value:String(s.attention),label:s.attention===1?'needs attention':'need attention',detail,
+      spoken:s.attention+(s.attention===1?' needs attention':' need attention')+(detail?' ('+detail+')':''),title:detail||'Needs attention'})
+  }
+  if(s.slotsUsed==null)out.push({key:'slots',value:'—',label:'slots',detail:'',spoken:'worker slots not reported',title:'Worker slots used / total'})
+  else if(s.slotsUsed>0)out.push({key:'slots',value:slotsLabel(s),label:'slots',detail:'',
+    spoken:slotsLabel(s)+' worker slots used',title:'Worker slots used / total'})
+  return out
+}
+/** Accessible name of the collapsed bar, built from the same segments that are shown. */
+export function barLabel(s:Summary,loading:boolean){
+  if(loading)return 'Activity · loading'
+  const parts=barSegments(s)
+  return 'Activity · '+(parts.length?parts.map(p=>p.spoken).join(' · '):'no active runs')
+}
 
 /** Same format as ActiveRuns.tsx:8 `elapsed`. */
 export function elapsedLabel(start:any,end:any,now:number){
@@ -134,8 +171,11 @@ export type RunRow=Searchable&{
 export type TraceRow=Searchable&{
   kind:'trace',seq:number|null,time:number|null,type:string,title:string,msg:string,taskId:string
 }
+/** Routing the former role shelf showed in its tooltip: the profile's own override, else the team default. */
+export type AgentRoute={model:string,effort:string,source:'override'|'team'|'mixed'}
 export type AgentRow=Searchable&{
-  kind:'agent',name:string,role:string,load:number,assigned:number,currentTaskId:string,currentTitle:string
+  kind:'agent',name:string,role:string,load:number,assigned:number,currentTaskId:string,currentTitle:string,
+  route:AgentRoute
 }
 export type TaskChoice={id:string,title:string}
 
@@ -204,6 +244,8 @@ export function buildAgentRows(board:any):AgentRow[]{
   const profiles=boardProfiles(board)||[]
   const runs=records(board?.runs)||[]
   const tasks=records(board?.tasks)||[]
+  const team=board?.team&&typeof board.team==='object'?board.team:null
+  const mixed=!!team?.coordinator&&typeof team.coordinator==='object'&&team.coordinator.mixed===true
   return profiles.map((p,index):AgentRow=>{
     const name=str(p.name).trim()
     const live=runs.filter(r=>r.live&&(r.profile||r.role)===name)
@@ -212,10 +254,28 @@ export function buildAgentRows(board:any):AgentRow[]{
     const role=scrub(p.role,40)
     const label=scrub(name,80)
     const group=live.length?'Busy':'Idle'
+    // Same choice as the former shelf: `profile.model ? override : team default (or Mixed)`.
+    const route:AgentRoute=str(p.model)?{model:scrub(p.model,80),effort:scrub(p.effort,24),source:'override'}:
+      {model:scrub(team?.model,80),effort:scrub(team?.effort,24),source:mixed?'mixed':'team'}
     return {kind:'agent',key:'agent:'+label+':'+index,name:label,role,load:live.length,assigned,
       currentTaskId:current?str(current.task):'',currentTitle:current?scrub(taskTitle(board,current.task),200):'',
-      group,search:words(label,role,group)}
+      route,group,search:words(label,role,group)}
   })
+}
+
+export type QuickAction={mode:'new'|'assign',taskId:string,taskTitle:string,label:string}
+/**
+ * What a click or Enter/Space on a role in the Agents tab does, with the former shelf's rule:
+ * no executable task on the board starts a new task for the role; otherwise the role is assigned
+ * to the selected executable task, or the Assign agent dialog asks for the task ('' id).
+ */
+export function quickAction(board:any,selected:string|null|undefined,name:string):QuickAction{
+  const tasks=records(board?.tasks)||[]
+  if(!tasks.some(executable))return {mode:'new',taskId:'',taskTitle:'',label:'New task for '+name}
+  const chosen=selected?tasks.find(t=>t.id===selected&&executable(t)):null
+  if(!chosen)return {mode:'assign',taskId:'',taskTitle:'',label:'Assign '+name+' to a task'}
+  const taskTitle=scrub(chosen.title,200)||'Untitled task'
+  return {mode:'assign',taskId:str(chosen.id),taskTitle,label:'Assign '+name+' to '+taskTitle}
 }
 
 // mapGraph.ts:15 `executable`: plain tasks are the only nodes an agent profile can be dropped on.

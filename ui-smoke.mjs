@@ -190,6 +190,11 @@ async function switcherChecks(){
   assert.equal(await drawer.locator('.ad-bar').getAttribute('aria-expanded'),'false')
   assert.equal(await drawer.locator('.ad-body').count(),0)
   assert.equal(await page.locator('.react-flow .activity-drawer').count(),0)
+  // The bottom area is one collapsed Activity line: no role shelf, a single drawer bar.
+  assert.equal(await page.locator('.profile-strip,.profile-list').count(),0,'No role shelf on the map')
+  assert.equal(await page.locator('.activity-drawer').count(),1)
+  assert.equal(await page.locator('.activity-drawer .ad-bar').count(),1)
+  await oneLine(drawer.locator('.ad-bar'))
   // Other sections keep their own tab row.
   await rail('timeline').click()
   await page.locator('.section-shell>.section-switcher .section-tabs[role=tablist]').waitFor()
@@ -207,7 +212,38 @@ async function switcherChecks(){
   }
   await tab('map').click()
   await page.locator('#tab-map[aria-selected="true"]').waitFor()
+  assert.equal(await page.locator('.profile-strip,.profile-list').count(),0,'No role shelf at 360px')
+  await oneLine(page.locator('.map-column>.activity-drawer .ad-bar'))
+  // Phones in portrait: the whole collapsed bar is on screen without scrolling the workspace.
+  for(const size of [{width:360,height:740},{width:390,height:820}]){
+    await page.setViewportSize(size)
+    const bar=page.locator('.map-column>.activity-drawer .ad-bar')
+    const fit=await bar.evaluate(el=>{
+      const box=el.getBoundingClientRect(),work=el.closest('.workspace')
+      return {top:box.top,bottom:box.bottom,height:innerHeight,scroll:work.scrollTop}
+    })
+    assert(fit.scroll===0&&fit.top>=0&&fit.bottom<=fit.height+1,'Activity bar fully on screen at '+size.width+'x'+size.height+': '+JSON.stringify(fit))
+    await oneLine(bar)
+  }
+  // Very short landscape screens keep a usable map height and scroll the workspace to the bar.
+  await page.setViewportSize({width:844,height:390})
+  const short=await page.locator('.workspace').evaluate(el=>({column:el.querySelector('.map-column').getBoundingClientRect().height,scrolls:el.scrollHeight>el.clientHeight+1}))
+  assert(short.column>=439&&short.scrolls,'Short landscape keeps a minimum map height and scrolls: '+JSON.stringify(short))
   await page.setViewportSize({width:1440,height:940})
+}
+// The collapsed Activity bar is a single line: every visible part sits inside its height, and
+// zero counts are left out rather than shown.
+async function oneLine(bar){
+  assert.equal(await bar.getAttribute('aria-expanded'),'false')
+  const state=await bar.evaluate(el=>{
+    const box=el.getBoundingClientRect()
+    const parts=[...el.querySelectorAll(':scope>*')].map(child=>child.getBoundingClientRect()).filter(r=>r.width&&r.height)
+    return {height:box.height,inside:parts.every(r=>r.top>=box.top-1&&r.bottom<=box.bottom+1),text:el.innerText,label:el.getAttribute('aria-label')}
+  })
+  assert(state.height<=40,'Activity bar height '+state.height)
+  assert(state.inside,'Activity bar content stays on one line')
+  assert.doesNotMatch(state.text,/(^|\s)0 (active|needs? attention|slots)/,'No zero-count segments: '+state.text)
+  assert.doesNotMatch(state.label,/(^|\s)0 /,'No zero counts in the bar label: '+state.label)
 }
 
 // Density scales spacing through html[data-density] and persists. Comfortable keeps the original spacing.
@@ -481,54 +517,63 @@ async function agentChecks() {
     const hit=document.elementFromPoint(box.left+box.width/2,box.top+box.height/2)
     return !!hit&&el.contains(hit)
   })
-  // Original role quick actions on the map's role shelf, still rendered by Map.tsx. A real drag
-  // onto a task and a click both open the Assign agent dialog for that role; nothing is sent
-  // until the dialog is confirmed.
+  // The map's former role shelf is gone. The Activity drawer's Agents tab carries its actions: it
+  // lists every worker role of the working team (never the Coordinator), each role is a button
+  // (click, Enter or Space) and a drag source, and its task picker with Assign is the non-drag
+  // alternative. Every path opens the Assign agent dialog; nothing is sent until it is confirmed.
+  assert.equal(await page.locator('.profile-strip,.profile-list').count(),0,'No role shelf on the map')
   const drawer=page.locator('.map-column>.activity-drawer')
   const bar=drawer.locator('.ad-bar')
   assert.equal(await bar.getAttribute('aria-expanded'),'false')
-  const shelfRole=page.locator('.profile-list button').filter({hasText:'Inspector'})
-  await shelfRole.waitFor()
-  assert.equal(await page.locator('.profile-list button').filter({hasText:/^Coordinator$/}).count(),0)
-  assert(await uncovered(task('Build interface')),'Build interface is reachable for a shelf drop')
-  await shelfRole.dragTo(task('Build interface'))
-  await deployDialog.waitFor()
-  assert.notEqual(await deployDialog.locator('select').first().inputValue(),'')
-  assert.equal(await deployDialog.locator('select').last().inputValue(),'Inspector')
-  await act('assign',()=>click('Assign only'))
-  await task('Build interface').filter({hasText:'Inspector'}).waitFor()
-  await shelfRole.click()
-  await deployDialog.waitFor()
-  assert.equal(await deployDialog.locator('select').last().inputValue(),'Inspector')
-  await closeDeploy()
-  // The Activity drawer's Agents tab is an additional entry point next to the shelf. It lists every
-  // worker role of the working team (never the Coordinator); its Assign button and a dragged role
-  // open the same Assign agent dialog.
   await bar.click()
   await drawer.getByRole('tab',{name:'Agents',exact:true}).click()
   const inspector=drawer.locator('.ad-agent').filter({hasText:'Inspector'})
   await inspector.waitFor()
   assert.equal(await drawer.locator('.ad-agent').filter({hasText:/^Coordinator/}).count(),0)
-  assert.equal(await inspector.locator('.ad-drag').getAttribute('draggable'),'true')
+  const inspectorRole=inspector.locator('button.ad-drag')
+  assert.equal(await inspectorRole.getAttribute('draggable'),'true')
+  assert.match(await inspectorRole.getAttribute('aria-label'),/^Assign Inspector to /)
+  // The same model and effort the shelf showed, as tooltip and as accessible description.
+  assert.match(await inspectorRole.getAttribute('title'),/^Reviewer · Claude Opus · Medium override · Assign Inspector to .+ · Drag onto a task to assign$/)
+  const description=await inspectorRole.evaluate(el=>document.getElementById(el.getAttribute('aria-describedby'))?.textContent||'')
+  assert.match(description,/^Reviewer · Claude Opus · Medium override\. /)
   await inspector.locator('select').selectOption({label:'Design'})
   await inspector.getByRole('button',{name:'Assign',exact:true}).click()
   await deployDialog.waitFor()
   assert.equal(await deployDialog.locator('select').last().inputValue(),'Inspector')
   await closeDeploy()
-  // A real drag from the open drawer onto a map task, with no synthetic events. The drawer is first
-  // lowered with its keyboard resize handle so the task stays visible above it.
+  // Click, Enter and Space run the role's quick action: the Assign agent dialog for Inspector.
+  await inspectorRole.click()
+  await deployDialog.waitFor()
+  assert.equal(await deployDialog.locator('select').last().inputValue(),'Inspector')
+  await closeDeploy()
+  for(const key of ['Enter','Space']){
+    await inspectorRole.focus()
+    await inspectorRole.press(key)
+    await deployDialog.waitFor()
+    assert.equal(await deployDialog.locator('select').last().inputValue(),'Inspector',key)
+    await closeDeploy()
+  }
+  // A real pointer drag (Playwright dragTo, no synthetic events) from the open drawer onto a map
+  // task. The drawer is first lowered with its keyboard resize handle so the task stays visible.
   const handle=drawer.getByRole('separator',{name:'Resize activity drawer'})
   await handle.press('PageDown')
   await handle.press('PageDown')
   await drawer.locator('.ad-search input').fill('Inspector')
-  await inspector.locator('.ad-drag').scrollIntoViewIfNeeded()
-  for(const title of ['Design','Build interface']){
-    assert(await uncovered(task(title)),title+' is not covered by the open drawer')
-    await inspector.locator('.ad-drag').dragTo(task(title))
-    await deployDialog.waitFor()
-    assert.equal(await deployDialog.locator('select').last().inputValue(),'Inspector')
-    await closeDeploy()
-  }
+  await inspectorRole.scrollIntoViewIfNeeded()
+  assert(await uncovered(task('Build interface')),'Build interface is not covered by the open drawer')
+  await inspectorRole.dragTo(task('Build interface'))
+  await deployDialog.waitFor()
+  assert.notEqual(await deployDialog.locator('select').first().inputValue(),'')
+  assert.equal(await deployDialog.locator('select').last().inputValue(),'Inspector')
+  await act('assign',()=>click('Assign only'))
+  await deployDialog.waitFor({state:'detached'})
+  await task('Build interface').filter({hasText:'Inspector'}).waitFor()
+  assert(await uncovered(task('Design')),'Design is not covered by the open drawer')
+  await inspectorRole.dragTo(task('Design'))
+  await deployDialog.waitFor()
+  assert.equal(await deployDialog.locator('select').last().inputValue(),'Inspector')
+  await closeDeploy()
   await drawer.locator('.ad-search input').fill('')
   await bar.click()
   assert.equal(await bar.getAttribute('aria-expanded'),'false')
@@ -805,10 +850,11 @@ async function api(body){
   },body)
 }
 // Worker roles listed in the Activity drawer's Agents tab, compared with the working team's roles.
+// The map has no role shelf any more. In a project without executable tasks, a role's click, Enter
+// and Space start a new task for that role, as the shelf did. `routes` checks role tooltips.
 // The drawer is closed again afterwards so it never covers map controls in later steps.
-// The map's role shelf and the Activity drawer's Agents tab both list this project's worker roles.
-async function drawerRoles(expected){
-  await until(()=>page.locator('.profile-list button').allTextContents(),expected,'Role shelf')
+async function drawerRoles(expected,routes={}){
+  assert.equal(await page.locator('.profile-strip,.profile-list').count(),0,'No role shelf on the map')
   const drawer=page.locator('.map-column>.activity-drawer')
   const bar=drawer.locator('.ad-bar')
   if(await bar.getAttribute('aria-expanded')==='false')await bar.click()
@@ -816,7 +862,24 @@ async function drawerRoles(expected){
   const names=()=>drawer.locator('.ad-agent .ad-drag b').allTextContents()
   await until(names,expected,'Agents tab roles')
   assert.equal(await drawer.locator('.ad-agent .ad-drag[draggable=true]').count(),expected.length)
+  assert.equal(await drawer.locator('.ad-agent button.ad-drag').count(),expected.length)
   assert.equal(await drawer.locator('.ad-agent button:text-is("Assign")').count(),expected.length)
+  const role=name=>drawer.locator('.ad-agent').filter({has:page.locator('.ad-drag b',{hasText:new RegExp('^'+name+'$')})}).locator('button.ad-drag')
+  for(const [name,pattern] of Object.entries(routes))assert.match(await role(name).getAttribute('title'),pattern,name+' routing')
+  const editor=page.locator('dialog#modal')
+  for(const [index,how] of [[0,'click'],[1,'Enter'],[2,'Space']]){
+    const name=expected[index],button=role(name)
+    assert.equal(await button.getAttribute('aria-label'),'New task for '+name)
+    if(how==='click')await button.click()
+    else{
+      await button.focus()
+      await button.press(how)
+    }
+    await editor.waitFor()
+    assert.equal(await editor.locator('select[name=profile]').inputValue(),name,how+' starts a task for '+name)
+    await editor.getByRole('button',{name:'Cancel',exact:true}).click()
+    await editor.waitFor({state:'detached'})
+  }
   await bar.click()
   assert.equal(await bar.getAttribute('aria-expanded'),'false')
 }
@@ -836,9 +899,8 @@ async function teamChecks(){
   assert.deepEqual(await chipState(),[])
   assert.match(await chip().getAttribute('title'),/Active team for Linked/)
   assert(await inViewport(chip()))
-  // The map's role shelf and the Activity drawer's Agents tab offer this project's worker roles
-  // and follow team switches below.
-  await drawerRoles(defaultProfiles.slice(1))
+  // The Activity drawer's Agents tab offers this project's worker roles and follows team switches below.
+  await drawerRoles(defaultProfiles.slice(1),{Developer:/^Builder · .+ team default · New task for Developer · Drag onto a task to assign$/})
   await chip().click()
   await page.locator('#tab-agents[aria-selected="true"]').waitFor()
   await until(presetNames,builtinPresets,'ten built-in presets')
@@ -910,7 +972,11 @@ async function teamChecks(){
   await chip().filter({hasText:'Game development'}).waitFor()
   await until(chipState,['Mixed'])
   // Presets derive from Default, so the applied team keeps the same worker roles in the same order.
-  await drawerRoles(defaultProfiles.slice(1))
+  // Role tooltips show the same routing as the agent settings above.
+  await drawerRoles(defaultProfiles.slice(1),{
+    Reviewer:/^Reviewer · Claude Opus · High override · New task for Reviewer · /,
+    'QA Engineer':/^Reviewer · .+ team default or Mixed · New task for QA Engineer · /,
+  })
   await view('chat')
   await until(()=>page.inputValue('#coordinator-model'),'claude-fable')
   assert.equal(await page.inputValue('#coordinator-effort'),'max')

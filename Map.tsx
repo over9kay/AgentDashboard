@@ -15,14 +15,14 @@ import {ACTIVE_MS,activityIndex,liveClock,scrub,summarizeActivity} from './node-
 
 import {
   Activity as ActivityIcon, Archive, ArrowLeft, ArrowRight, ArrowUpRight, Boxes, ChartGantt, FileStack, Workflow, ChartNoAxesColumn, CheckCheck, ChevronDown,
-  ChevronLeft, ChevronRight, CircleCheck, CircleDashed, CircleAlert, ClipboardPaste, Copy, CopyPlus,
+  ChevronRight, CircleCheck, CircleDashed, CircleAlert, ClipboardPaste, Copy, CopyPlus,
   CornerDownRight, Ellipsis, Eye, FileText, Flag, Focus, GitFork, GitPullRequest, Group, History,
   Layers, LayoutGrid, Link2, ListFilter, ListTree, LoaderCircle, MessageSquare, Minus, MousePointer2,
   Network, PanelsTopLeft, PencilLine, Pin, PinOff, Play, Plus, Redo2, Rocket, Route, Save, Scan,
   ShieldCheck, SlidersHorizontal, SquareCheck, StickyNote, Trash2, Undo2, Unlink, UserRound, X,
   type LucideIcon,
 } from 'lucide-react'
-import { effortName, modelName, useOrbit } from './client'
+import { useOrbit } from './client'
 import { MapMenu, menuPoint, type Choice, type MenuPoint } from './MapMenu'
 import {
   descendants, descriptive, executable, freePosition, hub, linkProblem, offset, placeNodes, shortcuts, sizes,
@@ -1018,49 +1018,9 @@ function Canvas({onChat,onNew,onDeploy,onSettings,onAction}:Controller) {
   </div>
 }
 
-const routeLabel=(model:string,effort:string)=>model?modelName(model)+' · '+effortName(model,effort):'Not set'
-
+// Role quick actions (click, keyboard and drag onto a task) live in the Activity drawer's Agents
+// tab, wired to this map's onNew and onDeploy handlers in main.tsx. Task cards keep their drop target.
 export default function MissionMap(props:Controller){
-  const {selected,team,b}=useOrbit()
-  const workers=team.profiles.filter((p:any)=>p.role!=='Coordinator')
-  const shelf=useRef<HTMLDivElement>(null)
-  const [offset,setOffset]=useState(0)
-  function scrollProfiles(){
-    const el=shelf.current
-    if(!el)return
-    setOffset(el.scrollWidth<=el.clientWidth+1 ? 0 : el.scrollWidth-el.scrollLeft<=el.clientWidth+1 ? -1 : 1)
-  }
-  useEffect(()=>{
-    const el=shelf.current
-    if(!el)return
-    const observer=new ResizeObserver(scrollProfiles)
-    observer.observe(el)
-    return ()=>observer.disconnect()
-  },[workers.length])
-  return <>
-    <ReactFlowProvider key={b.name}><Canvas {...props}/></ReactFlowProvider>
-    <div className="profile-strip row" role="group" aria-label={'Agents in the '+team.name+' team'}>
-      <span className="row label" title={'Drag an agent onto a task to assign. Team · '+team.name}><UserRound/>Agents</span>
-      <div className="row profile-list" ref={shelf} onScroll={scrollProfiles}>
-        {workers.map((profile:any)=><button key={profile.name} draggable
-          className="row"
-          title={profile.role+' · '+(profile.model?routeLabel(profile.model,profile.effort)+' override':routeLabel(team.model,team.effort)+(team.coordinator.mixed?' team default or Mixed':' team default'))+' · Drag onto a task to assign'}
-          onDragStart={e=>{
-            e.dataTransfer.effectAllowed='copy'
-            e.dataTransfer.setData(profileType,profile.name)
-          }}
-          onClick={()=>{
-            if(!b.tasks.some(executable))props.onNew(profile.name)
-            else props.onDeploy(b.tasks.find(t=>t.id===selected&&executable(t))?.id||'',profile.name)
-          }}>
-          <GitFork size={14} color={profile.role==='Builder'?'var(--mint)':profile.role==='Reviewer'?'var(--gold)':'var(--blue)'}/>
-          {profile.name}
-        </button>)}
-      </div>
-      {offset!==0 && <button className="icon" title={offset<0?'First agent':'More agents'} onClick={()=>{
-        const el=shelf.current!
-        el.scrollLeft=offset<0?0:el.scrollLeft+el.clientWidth*.8
-      }}>{offset<0?<ChevronLeft/>:<ChevronRight/>}</button>}
-    </div>
-  </>
+  const {b}=useOrbit()
+  return <ReactFlowProvider key={b.name}><Canvas {...props}/></ReactFlowProvider>
 }
