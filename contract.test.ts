@@ -90,6 +90,21 @@ test('a peer two versions older is incompatible',()=>{
  assert.match(result.reasons[0],/more than one version older/)
 })
 
+test('a peer without a descriptor stays degraded with legacy features after future version bumps',()=>{
+ for(const bump of [1,2,5]){
+  const future={...local,contract:CONTRACT_VERSION+bump,features:[...local.features,'futureFeature'+bump]}
+  for(const remote of [undefined,null]){
+   const result=compatible(future,remote)
+   assert.deepEqual([result.ok,result.level],[true,'degraded'],String(bump))
+   assert.deepEqual(result.missingFeatures,future.features.filter(f=>!featuresAt(LEGACY_CONTRACT).includes(f)))
+   for(const f of featuresAt(LEGACY_CONTRACT))assert.equal(supports(result,f),true,f)
+   assert.equal(supports(result,'futureFeature'+bump),false)
+  }
+  // An explicit descriptor that old is still incompatible.
+  assert.equal(compatible(future,{...local,contract:LEGACY_CONTRACT,features:featuresAt(LEGACY_CONTRACT)}).level,'incompatible')
+ }
+})
+
 test('unknown models and efforts are reported and never substituted',()=>{
  const remote={...local,models:[...local.models,'gpt-9-mystery'],efforts:[...local.efforts,'turbo']}
  const parsed=validateDescriptor(remote)

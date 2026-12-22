@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import {remoteRequest,handshake} from './remote-bridge.mjs'
-import {CONTRACT_VERSION,describeLocal,featuresAt} from './contract.ts'
+import {remoteRequest,handshake,remoteSession} from './remote-bridge.mjs'
+import {CONTRACT_VERSION,LEGACY_CONTRACT,describeLocal,featuresAt} from './contract.ts'
 import {controller} from './control.ts'
 import {project,makeTask} from './core.ts'
 import {teamFor} from './team-presets.ts'
@@ -389,7 +389,8 @@ test('real controller updates only in-memory queue state and redacts refusals',a
 })
 
 const local=describeLocal()
-const newFeatures=featuresAt(CONTRACT_VERSION).filter(f=>!featuresAt(CONTRACT_VERSION-1).includes(f))
+// A peer without a descriptor always supports exactly the legacy features.
+const newFeatures=featuresAt(CONTRACT_VERSION).filter(f=>!featuresAt(LEGACY_CONTRACT).includes(f))
 const peers={
  match:handshake({op:'hello',capabilities:local}).status,
  legacy:handshake({op:'hello'}).status,
@@ -421,7 +422,7 @@ test('hello handshake exchanges path-free capabilities and reports a match',()=>
 test('a legacy peer without capabilities is degraded and keeps every existing operation',async()=>{
  const {status,reply}=handshake({op:'hello'})
  assert.deepEqual(reply.compatibility,{level:'degraded',legacy:true,missingFeatures:newFeatures})
- assert.deepEqual([status.ok,status.peerContract],[true,CONTRACT_VERSION-1])
+ assert.deepEqual([status.ok,status.peerContract],[true,LEGACY_CONTRACT])
  assert.ok(status.reasons.length>0)
  const {b,calls,peerSend}=seeded()
  const {id,profile}=makeTask('Example')
@@ -442,16 +443,19 @@ test('an incompatible or malformed peer keeps read access but cannot run operati
   b.runs.push({id:'run',live:true})
   assert.deepEqual(await peerSend({op:'state'},peer),await send({op:'state'}))
   assert.deepEqual(await peerSend({op:'dashboard'},peer),await send({op:'dashboard'}))
-  const view={op:'files',board,action:'view'}
-  assert.equal((await peerSend(view,peer)).ok,true)
+  // Every read-only action passes through unchanged.
+  const readOnly=[{op:'files',board,action:'view'},{op:'publishing',board,action:'inspect'},{op:'cloud',board,action:'detect'},
+   {op:'cloud',board,action:'advice'},{op:'cloud',board,action:'history'},
+   {op:'cloud',board,action:'inspect',worker:'site',domain:'',private:false,existing:false,preview:false,template:'auto',autoRollback:false}]
+  for(const msg of readOnly)assert.equal((await peerSend(msg,peer)).ok,true,msg.op+' '+msg.action)
   for(const msg of [{op:'chat',text:'Plan'},{op:'add',title:'Example',profile:'Developer'},{op:'deploy',id:task.id,profile:'Developer'},
    {op:'queue'},{op:'pause'},{op:'resumeQueue'},{op:'stop',id:'run'},{op:'coordinator',model:'fixture',effort:'low',mixed:false},
-   {op:'workerModel',profile:'Developer',model:'',effort:''},{op:'verification',action:'detect'},{op:'publishing',action:'inspect'},
-   {op:'importGitHub',url:'https://github.com/example/project'},{op:'archive',action:'fresh'},{op:'preset',action:'reset'},
-   {op:'nexusMcp',client:'claude',rpc:{}},{op:'desktop',challenge:'x'}]){
+   {op:'workerModel',profile:'Developer',model:'',effort:''},{op:'verification',action:'scan'},{op:'publishing',action:'off'},
+   {op:'cloud',action:'redeploy'},{op:'importGitHub',url:'https://github.com/example/project'},{op:'archive',action:'fresh'},
+   {op:'preset',action:'reset'},{op:'nexusMcp',client:'claude',rpc:{}},{op:'desktop',challenge:'x'}]){
    assert.deepEqual(await peerSend({board,...msg},peer),{error:'unsupported'},msg.op)
   }
-  assert.deepEqual(calls,[view])
+  assert.deepEqual(calls,readOnly)
  }
 })
 
@@ -459,21 +463,75 @@ test('a peer that lacks a feature is refused only that feature',async()=>{
  const {status}=handshake({op:'hello',capabilities:{...local,features:local.features.filter(f=>f!=='publishing')}})
  assert.deepEqual(status.missingFeatures,['publishing'])
  const {calls,peerSend}=seeded()
- assert.deepEqual(await peerSend({op:'publishing',board,action:'inspect'},status),{error:'unsupported'})
+ assert.deepEqual(await peerSend({op:'publishing',board,action:'off'},status),{error:'unsupported'})
+ assert.deepEqual(await peerSend({op:'publishing',board,action:'inspect'},status),{ok:true,data:undefined})
  assert.deepEqual(await peerSend({op:'add',board,title:'Example',profile:'Developer'},status),{ok:true})
- assert.equal(calls.length,1)
+ assert.deepEqual(calls.map(c=>c.op+':'+(c.action||'')),['publishing:inspect','add:'])
 })
 
 test('unknown peer models are reported and never routed or substituted',async()=>{
+ const advertised=[{name:'claude-opus',levels:['low','high']},{name:'gpt-6.3-astra',levels:['low']}]
  const {status}=handshake({op:'hello',capabilities:{...local,models:[...local.models,'gpt-9-mystery']}})
  assert.equal(status.level,'match')
  assert.ok(status.reasons.some(r=>r.includes('gpt-9-mystery')))
- const {calls,peerSend}=seeded()
+ const {store,calls,peerSend}=seeded()
+ ;(store as any).choices=structuredClone(advertised)
+ // The peer's advertised model never extends this side's choices and is never replaced by one of them.
  for(const op of ['workerModel','coordinator']){
   const msg={op,board,profile:'Developer',model:'gpt-9-mystery',effort:'low',mixed:false}
   assert.deepEqual(await peerSend(msg,status),{error:'invalid'})
  }
+ assert.deepEqual((store as any).choices,advertised)
  assert.deepEqual(calls,[])
+ // A supported pair is forwarded verbatim, so a refused one is not a routing gap.
+ assert.deepEqual(await peerSend({op:'workerModel',board,profile:'Developer',model:'claude-opus',effort:'high'},status),{ok:true})
+ assert.deepEqual(await peerSend({op:'coordinator',board,model:'claude-opus',effort:'low',mixed:false},status),{ok:true})
+ assert.deepEqual(calls,[{op:'workerModel',board,profile:'Developer',model:'claude-opus',effort:'high'},
+  {op:'coordinator',board,mixed:false,model:'claude-opus',effort:'low'}])
+ // The contract check itself refuses the same advertised pair to a peer without model routing.
+ const limited=handshake({op:'hello',capabilities:{...local,features:local.features.filter(f=>f!=='modelRouting')}}).status
+ assert.deepEqual(await peerSend({op:'workerModel',board,profile:'Developer',model:'claude-opus',effort:'high'},limited),{error:'unsupported'})
+ assert.equal(calls.length,2)
+})
+
+test('a relay session tracks its own handshake and exposes a path-free UI status',async()=>{
+ const {store,calls,send}=seeded()
+ const engine={async handle(d:any){calls.push(d)}}
+ const first:any=remoteSession(store,engine)
+ // Before hello, requests behave exactly as without a contract.
+ assert.equal(first.contract(),null)
+ assert.deepEqual(await first.handle({op:'pause',board}),{ok:true})
+ const reply:any=await first.handle({op:'hello',capabilities:{...local,contract:CONTRACT_VERSION+1}})
+ assert.deepEqual(reply,{ok:true,capabilities:local,compatibility:{level:'incompatible',legacy:false,missingFeatures:[]}})
+ const status:any=first.contract()
+ assert.deepEqual([status.ok,status.level,status.legacy,status.peerContract],[false,'incompatible',false,CONTRACT_VERSION+1])
+ assert.deepEqual(Object.keys(status).sort(),['legacy','level','missingFeatures','ok','peerContract','reasons'])
+ assert.doesNotMatch(JSON.stringify(status),/[\\/]|AIProjects|Kugelbrause|private-/)
+ // The status is a copy that callers cannot change.
+ status.level='match'
+ assert.equal(first.contract().level,'incompatible')
+ assert.deepEqual(await first.handle({op:'resumeQueue',board}),{error:'unsupported'})
+ assert.deepEqual(await first.handle({op:'state'}),await send({op:'state'}))
+ // A reconnect starts a new session without the previous peer's status.
+ const second:any=remoteSession(store,engine)
+ assert.equal(second.contract(),null)
+ assert.deepEqual(await second.handle({op:'resumeQueue',board}),{ok:true})
+ await second.handle({op:'hello'})
+ assert.deepEqual([second.contract().level,second.contract().legacy,second.contract().missingFeatures],['degraded',true,newFeatures])
+ assert.deepEqual(await second.handle({op:'pause',board}),{ok:true})
+ assert.equal(first.contract().level,'incompatible')
+ assert.deepEqual(calls.map(c=>c.op),['pause','resumeQueue','pause'])
+})
+
+test('a contract status inside local sync never reaches the remote dashboard',async()=>{
+ const {b,send}=seeded()
+ const before:any=await send({op:'dashboard'})
+ for(const peer of Object.values(peers)){
+  const host:any=b
+  host.localSync={...host.localSync,contract:structuredClone(peer)}
+  assert.deepEqual(await send({op:'dashboard'}),before,peer.level)
+ }
+ assert.deepEqual(Object.keys(before.dashboard.boards[0].localSync).sort(),['checked','head','message','peerHead','state'])
 })
 
 test('redaction output is unchanged for every peer status',async()=>{

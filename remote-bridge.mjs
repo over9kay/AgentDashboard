@@ -155,9 +155,10 @@ const opFeatures=new Map(Object.entries({
  cloud:'workspace',graph:'workspace',files:'workspace',roadmap:'workspace',archive:'workspace',
  importGitHub:'importGitHub',nexusMcp:'nexusMcp',desktop:'desktopProof'
 }))
-// Read access never depends on the peer's contract.
+// Read access never depends on the peer's contract. Cloud detect/advice/inspect and publishing
+// inspect only read (inspect configures nothing). Verification actions all change its state.
 const readActions=new Map([['archive',['list','detail']],['roadmap',['page','tasks','commit']],['files',['view','search']],
- ['graph',['templates']],['cloud',['history','logs','health']]])
+ ['graph',['templates']],['cloud',['history','logs','health','detect','advice','inspect']],['publishing',['inspect']]])
 const reads=msg=>msg.op==='state'||msg.op==='dashboard'||!!readActions.get(msg.op)?.includes(msg.action)
 // Requests without a handshake keep their existing behavior. Otherwise refuse only what the peer cannot support.
 function unsupported(peer,msg){
@@ -172,6 +173,21 @@ export function handshake(request){
  const status=peerStatus(request?.capabilities)
  return {status,reply:{ok:true,capabilities:describeLocal(),
   compatibility:{level:status.level,legacy:status.legacy,missingFeatures:status.missingFeatures}}}
+}
+
+// One relay connection. Its handshake status starts empty, so requests before hello keep their
+// existing behavior. contract() is the small UI status of the peer, or null before its handshake.
+export function remoteSession(store,engine){
+ let peer
+ return {
+  async handle(request){
+   if(request?.op!=='hello')return remoteRequest(store,engine,request,peer)
+   const shake=handshake(request)
+   peer=shake.status
+   return shake.reply
+  },
+  contract:()=>peer?structuredClone(peer):null
+ }
 }
 
 // Exclude settings, logs, project memory and patches. Task/chat text remains private owner data.
@@ -339,9 +355,12 @@ export function startRemote(store,engine){
   })
   return res.ok&&(await res.json()).ok===true
  }
- let socket,timer,pulse,stopped=false,delay=1500,lastPong=0,connected=false,peer
+ let socket,timer,pulse,stopped=false,delay=1500,lastPong=0,connected=false,session
+ // Like registerMonitor, this hook lets This PC read the current relay's contract status.
+ const contract=()=>session?.contract()??null
+ store.remoteContract=contract
  function connect(){
-  peer=undefined
+  const current=session=remoteSession(store,engine)
   const ws=socket=new WebSocket(endpoint,{headers:{Authorization:'Bearer '+key},followRedirects:false,
    perMessageDeflate:false,handshakeTimeout:10000,maxPayload:48000})
   const seen=new Set()
@@ -362,22 +381,17 @@ export function startRemote(store,engine){
     if(seen.size>512)seen.delete(seen.values().next().value)
     seen.add(id)
     if(request?.op==='ready'){connected=true;delay=1500;return}
-    let result
-    if(request?.op==='hello'){
-     const shake=handshake(request)
-     if(ws===socket)peer=shake.status
-     result=shake.reply
-    }else result=await remoteRequest(store,engine,request,ws===socket?peer:undefined)
+    const result=await current.handle(request)
     if(ws.readyState===WebSocket.OPEN)ws.send(JSON.stringify({id,result}))
    }catch{/* Drop malformed requests without exposing local error details. */}
   })
   ws.on('close',()=>{
    clearInterval(pulse);connected=false
-   if(ws===socket)peer=undefined
+   if(session===current)session=undefined
    if(!stopped){timer=setTimeout(connect,delay);delay=Math.min(60000,delay*2)}
   })
  }
  connect()
  // contract() is the UI status of the current peer, or null before its handshake.
- return {online:()=>connected&&Date.now()-lastPong<65000,contract:()=>peer?structuredClone(peer):null,stop(){stopped=true;clearTimeout(timer);clearInterval(pulse);socket.terminate()}}
+ return {online:()=>connected&&Date.now()-lastPong<65000,contract,stop(){stopped=true;clearTimeout(timer);clearInterval(pulse);socket.terminate()}}
 }

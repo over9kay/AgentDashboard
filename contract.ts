@@ -4,7 +4,9 @@
 // project names, account data or secrets, and validation rejects anything that could hold them.
 
 export const CONTRACT_VERSION=1
-// Peers that predate capability descriptors send none and are treated as contract 0.
+// Peers that predate capability descriptors send none. Policy: such a peer is always a degraded
+// legacy peer that supports exactly the contract 0 features, whatever CONTRACT_VERSION becomes.
+// The one-version window applies only to peers that send a descriptor.
 export const LEGACY_CONTRACT=0
 export const APP='nexus'
 
@@ -84,23 +86,25 @@ export function validateDescriptor(value:unknown):Validation{
  }
 }
 
-// Compares this side with a peer. A missing peer descriptor (undefined or null) is a legacy peer.
-// Unknown models and efforts are reported by name and never mapped to another model.
+// Compares this side with a peer. A missing peer descriptor (undefined or null) is a legacy peer,
+// which is degraded at every contract version. Unknown models and efforts are reported by name and
+// never mapped to another model.
 export function compatible(local:unknown,remote:unknown):Compatibility{
  const incompatible=(reasons:string[],missingFeatures:string[]=[]):Compatibility=>({ok:false,level:'incompatible',reasons,missingFeatures})
  const mine=validateDescriptor(local)
  if(mine.ok===false)return incompatible(['This side has an invalid capability descriptor: '+mine.reason+'.'])
  const l=mine.descriptor
  const reasons:string[]=[]
- let r:Descriptor
  if(remote===undefined||remote===null){
-  r={contract:LEGACY_CONTRACT,app:l.app,models:[],efforts:[],features:featuresAt(LEGACY_CONTRACT)}
-  reasons.push('The peer sent no capability descriptor and is treated as a legacy contract '+LEGACY_CONTRACT+' peer.')
- }else{
-  const theirs=validateDescriptor(remote)
-  if(theirs.ok===false)return incompatible(['The peer sent an invalid capability descriptor: '+theirs.reason+'.'])
-  r=theirs.descriptor
+  const legacy=featuresAt(LEGACY_CONTRACT)
+  const missingFeatures=l.features.filter(f=>!legacy.includes(f))
+  reasons.push('The peer sent no capability descriptor and is treated as a legacy peer.')
+  if(missingFeatures.length)reasons.push('The peer does not support: '+missingFeatures.join(', ')+'.')
+  return {ok:true,level:'degraded',reasons,missingFeatures}
  }
+ const theirs=validateDescriptor(remote)
+ if(theirs.ok===false)return incompatible(['The peer sent an invalid capability descriptor: '+theirs.reason+'.'])
+ const r=theirs.descriptor
  if(r.app!==l.app)return incompatible(['The peer is '+r.app+', not '+l.app+'.'])
  for(const m of r.models)if(!l.models.includes(m))reasons.push('Unknown model '+m+' is not supported here and is never replaced by another model.')
  for(const e of r.efforts)if(!l.efforts.includes(e))reasons.push('Unknown effort '+e+' is not supported here and is never replaced by another effort.')

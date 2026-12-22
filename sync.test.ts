@@ -5,7 +5,7 @@ import {tmpdir} from 'node:os'
 import path from 'node:path'
 import {test, type TestContext} from 'node:test'
 import {syncPair,installPair,startLocalSync} from './sync.ts'
-import {CONTRACT_VERSION,describeLocal} from './contract.ts'
+import {CONTRACT_VERSION,LEGACY_CONTRACT,describeLocal,featuresAt} from './contract.ts'
 
 function git(cwd:string,...args:string[]) {
   return execFileSync('git',args,{cwd,windowsHide:true,encoding:'utf8',stdio:['ignore','pipe','pipe']}).trim()
@@ -191,8 +191,10 @@ test('a legacy install without a descriptor is degraded and keeps fast-forwardin
   assert.equal(result.state,'synced',result.message)
   assert.equal(head(pair.root),next)
   const status=board.localSync.contract
-  assert.deepEqual([status.ok,status.level,status.legacy],[true,'degraded',true])
-  assert.deepEqual(status.missingFeatures,['capabilityContract'])
+  assert.deepEqual([status.ok,status.level,status.legacy,status.peerContract],[true,'degraded',true,LEGACY_CONTRACT])
+  // A legacy install supports exactly the legacy features, which include fast-forwarding, at any contract version.
+  assert.deepEqual(status.missingFeatures,describeLocal().features.filter(f=>!featuresAt(LEGACY_CONTRACT).includes(f)))
+  assert.ok(featuresAt(LEGACY_CONTRACT).includes('localSync'))
 })
 
 for(const [name,capabilities] of [['newer',{...describeLocal(),contract:CONTRACT_VERSION+1}],['malformed',{contract:'x'}]] as const){
