@@ -6,7 +6,14 @@ import {ConversationFeed} from './ConversationFeed'
 import {chatRequest} from './chat-request'
 import Orb from './Globe'
 import {useAppearance} from './Appearance'
+import {ViewSwitcher} from './Navigation'
+import {StateBlock,Tooltip,useUndoToast} from './ui-kit'
+import {readPref,writePref} from './ui-prefs'
 import './mission-chat.css'
+
+type Confirm=(options:{title:string,body:ReactNode,confirmLabel:string,danger?:boolean})=>Promise<boolean>
+// Whether the task details panel is open, remembered per project. Only explicit toggles are saved.
+const panelKey=(board:string)=>'chat.details.'+board
 
 const starters=[
  ['Explore this project','Summarize this project and explain where to start.',Search],
@@ -42,7 +49,7 @@ function WorkList({show,focus}:any){
    <h3 className="row"><Activity/>Active agents<span className="space"/>{active.length}</h3>
    {active.map(r=><div key={r.id} className="row">
     <button className="ghost space" onClick={()=>openRun(r.id)}><i className="mc-pulse"/><span className="truncate">{r.profile}</span><small className="truncate">{r.phase}</small></button>
-    <button className="icon" title={'Message '+r.profile} onClick={()=>focus(r)}><MessageSquarePlus/></button>
+    <Tooltip content={'Message '+r.profile} align="end"><button className="icon" aria-label={'Message '+r.profile} onClick={()=>focus(r)}><MessageSquarePlus/></button></Tooltip>
    </div>)}
    {!active.length&&<small>Agents appear here as work starts.</small>}
   </div>
@@ -52,13 +59,16 @@ function WorkList({show,focus}:any){
     {t.status==='Succeeded'?<CheckCircle2 className="green"/>:t.status==='Running'?<Activity className="blue"/>:<CircleDashed className={review(t)?'gold':''}/>}
     <span><b>{t.title}</b><small>{stage(t,b)}{t.profile?' · '+t.profile:''}</small></span><ChevronRight/>
    </button>)}
-   {!visible.length&&<p>{filter?'No matching tasks.':'Ask for a plan to see its steps here.'}</p>}
+   {!visible.length&&(filter?
+    <StateBlock kind="empty" className="mc-state" title="No matching tasks." detail="Try another title or agent name."
+     action={{label:'Clear search',run:()=>search('')}}/>:
+    <StateBlock kind="empty" className="mc-state" title="No tasks yet" detail="Ask for a plan to see its steps here."/>)}
   </div>
  </div>
 }
 
-export default function MissionChat({settings:Settings,details,suggestion,reset,act,policy}:{
- settings:any,details:ReactNode,suggestion:string,reset:(s:string)=>void,act:(action:string,info?:any)=>void,policy:string
+export default function MissionChat({settings:Settings,details,suggestion,reset,act,policy,confirm}:{
+ settings:any,details:ReactNode,suggestion:string,reset:(s:string)=>void,act:(action:string,info?:any)=>void,policy:string,confirm:Confirm
 }){
  const {b,online,send,mission,selected,select,setView,openRun}=useOrbit()
  const {reducedMotion}=useAppearance()
@@ -70,7 +80,8 @@ export default function MissionChat({settings:Settings,details,suggestion,reset,
  const [filter,search]=useState('')
  const [searching,toggleSearch]=useState(false)
  const [target,route]=useState('')
- const [panel,setPanel]=useState(!!selected||window.innerWidth>1000)
+ const [panel,setPanel]=useState(()=>!!selected||readPref<boolean>(panelKey(b.name),window.innerWidth>1000,v=>typeof v==='boolean'))
+ const toast=useUndoToast()
  const input=useRef<HTMLTextAreaElement>(null)
  const chat=b.runs.find(r=>r.live&&r.role==='Coordinator')
  const workers=b.runs.filter(worker)
@@ -86,6 +97,11 @@ export default function MissionChat({settings:Settings,details,suggestion,reset,
  const publish=b.publishing?.enabled?(b.publishing.deploy?'Push & deploy':'Push to GitHub'):''
  const mode=b.mode==='verified'?'Verified merge':b.mode==='manual'?'Manual approval':'Automatic merge'
  function show(id:string){select(id);setPanel(true)}
+ // A deliberate show or hide becomes this project's default for the details panel.
+ function togglePanel(open:boolean){
+  setPanel(open)
+  writePref(panelKey(b.name),open)
+ }
  function focus(r?:any){
   route(r?targetKey(r):'')
   if(window.innerWidth<=1000)setPanel(false)
@@ -96,11 +112,16 @@ export default function MissionChat({settings:Settings,details,suggestion,reset,
   mission.current.drafts??={}
   mission.current.drafts[key]=value
  }
+ // A suggested request replaces the draft right away. The previous draft stays on this
+ // device, so the toast can restore it without asking first.
  useEffect(()=>{
   if(!suggestion)return
-  if(!text||confirm('Replace your current draft with a milestone request?')){
-   setAuto(false);draft(suggestion);focus()
-  }
+  const previous=text
+  setAuto(false);draft(suggestion);focus()
+  if(previous.trim()&&previous!==suggestion)toast.show({
+   message:'Draft replaced with a milestone request.',
+   undo:()=>{draft(previous);focus()},
+  })
   reset('')
  },[suggestion])
  useLayoutEffect(()=>{
@@ -113,8 +134,14 @@ export default function MissionChat({settings:Settings,details,suggestion,reset,
  async function submit(e:FormEvent<HTMLFormElement>){
   e.preventDefault()
   if(disabled||!text.trim()||text.length>max)return
+  // Only a new proposal from this message can start, and only after this confirmation.
+  // Existing plans are never started from chat; they run from the Map.
   const start=auto&&!target
-  if(start&&!confirm('Start the proposed plan automatically in '+b.name+'? '+policy))return
+  if(start&&!await confirm({
+   title:'Start the proposed plan automatically?',
+   body:'Start the proposed plan automatically in '+b.name+'? '+policy,
+   confirmLabel:'Send and start',
+  }))return
   working(true)
   try{
    if(await send('chat',{text:header+text.trim(),auto:!!start})){
@@ -127,17 +154,18 @@ export default function MissionChat({settings:Settings,details,suggestion,reset,
    <div className="mc-top row">
     <span className="mc-logo"><Orbit/></span>
     <h1 className="truncate">Coordinator</h1>
+    <ViewSwitcher/>
     <div className="space"/>
-    <button className="icon" title="Search conversation" aria-pressed={searching} onClick={()=>{toggleSearch(!searching);search('')}}><Search/></button>
+    <Tooltip content="Search conversation" side="bottom"><button className="icon" aria-label="Search conversation" aria-pressed={searching} onClick={()=>{toggleSearch(!searching);search('')}}><Search/></button></Tooltip>
     <button className="ghost" title="History" onClick={()=>act('history')}><History/><span>History</span></button>
     <button className="ghost" title="New conversation" onClick={()=>act('fresh')} disabled={busy||!!chat}><MessageSquarePlus/><span>New conversation</span></button>
-    <button className="mc-toggle" title={panel?'Hide task details':'Show task details'} aria-expanded={panel} onClick={()=>setPanel(!panel)}>
+    <button className="mc-toggle" title={panel?'Hide task details':'Show task details'} aria-expanded={panel} onClick={()=>togglePanel(!panel)}>
       {panel?<PanelRightClose/>:<PanelRight/>}<span>Task details</span>
     </button>
    </div>
    {searching&&<div className="mc-find row"><Search/><input autoFocus className="space" value={filter} onChange={e=>search(e.target.value)}
     onKeyDown={e=>{if(e.key==='Escape'){search('');toggleSearch(false)}}} type="search" placeholder="Search this conversation" aria-label="Search this conversation"/>
-    <button className="icon" title="Close search" onClick={()=>{search('');toggleSearch(false)}}><X/></button></div>}
+    <Tooltip content="Close search" side="bottom" align="end"><button className="icon" aria-label="Close search" onClick={()=>{search('');toggleSearch(false)}}><X/></button></Tooltip></div>}
    {b.chat.length||chat||searching?<ConversationFeed b={b} onTask={show} query={filter} onRun={openRun}/>:<div className="mc-intro">
     <div>
      <Orb planning={false} workers={workers.length} reduced={reducedMotion}/>
@@ -170,7 +198,7 @@ export default function MissionChat({settings:Settings,details,suggestion,reset,
       <div className="space"/>
       {!target&&<Settings locked={busy||locked||!!chat} onPending={setSaving}/>}
       {target&&<small>{unavailable?'Choose another recipient.':'Guidance only'}</small>}
-      <button className="primary icon" title="Send message" aria-label="Send message" disabled={disabled||!text.trim()||text.length>max}><ArrowUp/></button>
+      <Tooltip content="Send message" align="end"><button className="primary icon" aria-label="Send message" disabled={disabled||!text.trim()||text.length>max}><ArrowUp/></button></Tooltip>
      </div>
     </div>
     <div className="mc-foot row">
@@ -188,9 +216,10 @@ export default function MissionChat({settings:Settings,details,suggestion,reset,
     {step?<button className="ghost" onClick={()=>select(null)}><ArrowLeft/>All tasks</button>:<h2 className="row"><FileText/>Task details</h2>}
     <span className="space"/>
     {step&&workers.some(r=>r.task===step.id)&&<button className="ghost" onClick={()=>focus(workers.find(r=>r.task===step.id))}><MessageSquarePlus/>Guide</button>}
-    <button className="icon" title="Close task details" onClick={()=>setPanel(false)}><X/></button>
+    <Tooltip content="Close task details" side="bottom" align="end"><button className="icon" aria-label="Close task details" onClick={()=>togglePanel(false)}><X/></button></Tooltip>
    </div>
    {step?details:<WorkList show={show} focus={focus}/>}
   </aside>}
+  {toast.region}
  </div>
 }

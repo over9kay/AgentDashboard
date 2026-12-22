@@ -1,7 +1,7 @@
 import {Fragment, useEffect, useRef, useState, type KeyboardEvent} from 'react'
 import {Activity, FolderGit2, GitPullRequest, Network, Pin, PinOff, Search, Settings2, Users} from 'lucide-react'
 import {useOrbit} from './client'
-import {railTarget, sectionFor, sections, tabStorageKey, type Section, type View} from './sections'
+import {headerSwitcher, railTarget, rovingIndex, sectionFor, sections, tabStorageKey, type Section, type View} from './sections'
 import './navigation.css'
 
 const icons={mission:Network,agents:Users,review:GitPullRequest,timeline:Activity,project:FolderGit2,settings:Settings2}
@@ -23,7 +23,7 @@ function useNavigate(){
       if(view==='files')setFileFocus('')
       setView(view)
     }
-    // The map and task board mount their tab strips in different toolbars.
+    // Map, Task Board and Chat mount their switchers in their own page headers.
     if(focusTab)requestAnimationFrame(()=>document.getElementById('tab-'+view)?.focus({preventScroll:true}))
   }
 }
@@ -85,39 +85,47 @@ export function Rail({onSearch}:{onSearch:()=>void}){
   </div>
 }
 
-export function SectionTabs(){
+function TabList({section,className,label}:{section:Section,className:string,label:string}){
   const {view,pending,b}=useOrbit()
   const proposals=b.nexus?.proposals?.filter(p=>p.status==='pending').length||0
-  const section=sectionFor(view)
   const navigate=useNavigate()
 
   function move(event:KeyboardEvent<HTMLButtonElement>,index:number){
-    const count=section.tabs.length
-    let next:number
-    switch(event.key){
-      case 'ArrowLeft':next=(index+count-1)%count;break
-      case 'ArrowRight':next=(index+1)%count;break
-      case 'Home':next=0;break
-      case 'End':next=count-1;break
-      default:return
-    }
+    const next=rovingIndex(event.key,index,section.tabs.length)
+    if(next===null)return
     event.preventDefault()
     if(next!==index)navigate(section.tabs[next].view,true)
   }
 
+  return <div className={className} role="tablist" aria-label={label}>
+    {section.tabs.map((tab,index)=>{
+      const selected=tab.view===view
+      const badge=tab.view==='attention'?pending:tab.view==='connections'?proposals:0
+      return <button key={tab.view} id={'tab-'+tab.view} role="tab" data-view={tab.view}
+        aria-controls="section-panel" aria-selected={selected} tabIndex={selected?0:-1}
+        aria-description={badge?badge+' pending':undefined}
+        onClick={()=>{if(!selected)navigate(tab.view,true)}} onKeyDown={event=>move(event,index)}>
+        {tab.label}<PendingCount count={badge}/>
+      </button>
+    })}
+  </div>
+}
+
+// The tab row above a section's panel. Mission Control has none: its views use ViewSwitcher.
+export function SectionTabs(){
+  const {view}=useOrbit()
+  const section=sectionFor(view)
+  if(headerSwitcher(section))return null
   return <div className="section-switcher">
     <strong aria-hidden="true">{section.label}</strong>
-    <div className="section-tabs" role="tablist" aria-label={section.label}>
-      {section.tabs.map((tab,index)=>{
-        const selected=tab.view===view
-        const badge=tab.view==='attention'?pending:tab.view==='connections'?proposals:0
-        return <button key={tab.view} id={'tab-'+tab.view} role="tab" data-view={tab.view}
-          aria-controls="section-panel" aria-selected={selected} tabIndex={selected?0:-1}
-          aria-description={badge?badge+' pending':undefined}
-          onClick={()=>{if(!selected)navigate(tab.view,true)}} onKeyDown={event=>move(event,index)}>
-          {tab.label}<PendingCount count={badge}/>
-        </button>
-      })}
-    </div>
+    <TabList section={section} className="section-tabs" label={section.label}/>
   </div>
+}
+
+// Compact Map / Task Board / Chat switcher, rendered inside each of those page headers.
+export function ViewSwitcher(){
+  const {view}=useOrbit()
+  const section=sectionFor(view)
+  if(!headerSwitcher(section))return null
+  return <TabList section={section} className="section-tabs view-switcher" label={section.label+' views'}/>
 }

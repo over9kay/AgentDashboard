@@ -111,6 +111,7 @@ async function navigationChecks(){
   await page.locator('html[data-orbit-theme=dusk][data-orbit-accent=Iris][data-orbit-font=large][data-orbit-scale=roomy][data-orbit-grid=sparse][data-orbit-motion=reduced]').waitFor()
   await click('Reset appearance')
   await page.locator('html[data-orbit-theme=orbit][data-orbit-accent=Mint][data-orbit-grid=default]').waitFor()
+  await densityChecks()
   await pin.click()
   await rail('agents').click()
   await page.locator('#tab-active[aria-selected="true"]').waitFor()
@@ -120,6 +121,7 @@ async function navigationChecks(){
   await box.locator('.tool-choice').filter({hasText:'Resources'}).click()
   await page.locator('#tab-resources[aria-selected="true"]').waitFor()
   await view('map')
+  await switcherChecks()
   await tab('map').press('ArrowRight')
   await page.locator('#tab-tasks:focus').waitFor()
   await tab('tasks').press('ArrowRight')
@@ -128,7 +130,80 @@ async function navigationChecks(){
   await page.locator('#tab-tasks:focus').waitFor()
   await tab('tasks').press('ArrowLeft')
   await page.locator('#tab-map:focus').waitFor()
+  await tab('map').press('End')
+  await page.locator('#tab-chat:focus').waitFor()
+  await page.locator('#tab-chat[aria-selected="true"]').waitFor()
+  await tab('chat').press('ArrowRight')
+  await page.locator('#tab-map:focus').waitFor()
+  await tab('map').press('ArrowLeft')
+  await page.locator('#tab-chat:focus').waitFor()
+  await tab('chat').press('Home')
+  await page.locator('#tab-map:focus').waitFor()
+  await page.locator('#tab-map[aria-selected="true"]').waitFor()
+  // Keyboard focus on the switcher is visible.
+  assert.equal(await tab('map').evaluate(el=>el.matches(':focus-visible')&&getComputedStyle(el).outlineStyle),'solid')
+  await page.mouse.move(650,140)
   console.log('PASS grouped sidebar, pinning, remembered tabs, appearance persistence, keyboard and search')
+}
+
+// Mission Control has no separate tab row. Map, Task Board and Chat each carry a compact
+// Map / Task Board / Chat switcher in their own header; other sections keep their tab row.
+const headers={map:'.map-bar',tasks:'.extras>.view-header',chat:'.mc-top'}
+async function switcherChecks(){
+  for(const key of ['tasks','chat','map']){
+    await tab(key).click()
+    await page.locator('#tab-'+key+'[aria-selected="true"]').waitFor()
+    assert.equal(await page.locator('.section-shell>.section-switcher').count(),0,'No Mission Control row on '+key)
+    const switcher=page.locator(headers[key]+' .view-switcher[role=tablist]')
+    assert.equal(await switcher.getAttribute('aria-label'),'Mission Control views')
+    assert.deepEqual(await switcher.locator('[role=tab]').allTextContents(),['Map','Task Board','Chat'])
+    assert.deepEqual(await switcher.locator('[role=tab]').evaluateAll(tabs=>tabs.map(t=>t.tabIndex)),
+      ['map','tasks','chat'].map(view=>view===key?0:-1),'Roving tabindex on '+key)
+    assert.equal(await page.locator('.section-tabs [role=tab][aria-selected="true"]').count(),1)
+  }
+  // Activity drawer: Map only, docked outside the graph and collapsed by default.
+  const drawer=page.locator('.map-column>.activity-drawer')
+  await drawer.waitFor()
+  assert.equal(await drawer.locator('.ad-bar').getAttribute('aria-expanded'),'false')
+  assert.equal(await drawer.locator('.ad-body').count(),0)
+  assert.equal(await page.locator('.react-flow .activity-drawer').count(),0)
+  // Other sections keep their own tab row.
+  await rail('timeline').click()
+  await page.locator('.section-shell>.section-switcher .section-tabs[role=tablist]').waitFor()
+  assert.equal(await page.locator('.view-switcher,.activity-drawer').count(),0)
+  await view('map')
+  // Phones: the switcher stays in each header, fully visible, without sideways scrolling.
+  await page.setViewportSize({width:360,height:740})
+  for(const key of ['map','tasks','chat']){
+    await tab(key).click()
+    await page.locator('#tab-'+key+'[aria-selected="true"]').waitFor()
+    const header=page.locator(headers[key])
+    assert(await header.evaluate(el=>el.scrollWidth<=el.clientWidth+1),'Header fits at 360px on '+key)
+    for(const view of ['map','tasks','chat'])assert(await inViewport(header.locator('#tab-'+view)),view+' reachable on '+key)
+    assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),'No page overflow on '+key)
+  }
+  await tab('map').click()
+  await page.locator('#tab-map[aria-selected="true"]').waitFor()
+  await page.setViewportSize({width:1440,height:940})
+}
+
+// Density scales spacing through html[data-density] and persists. Comfortable keeps the original spacing.
+async function densityChecks(){
+  const padding=()=>page.locator('#tab-appearance').evaluate(el=>getComputedStyle(el).paddingLeft)
+  const density=page.getByRole('group',{name:'Density',exact:true})
+  await page.locator('html[data-density=comfortable]').waitFor()
+  assert.equal(await padding(),'12px')
+  await density.getByRole('button',{name:'Compact',exact:true}).click()
+  await page.locator('html[data-density=compact]').waitFor()
+  assert.equal(await padding(),'9.6px')
+  await page.reload()
+  await page.locator('html[data-density=compact]').waitFor()
+  await view('appearance')
+  assert.equal(await padding(),'9.6px')
+  assert.equal(await density.getByRole('button',{name:'Compact',exact:true}).getAttribute('aria-pressed'),'true')
+  await density.getByRole('button',{name:'Comfortable',exact:true}).click()
+  await page.locator('html[data-density=comfortable]').waitFor()
+  assert.equal(await padding(),'12px')
 }
 const task = title => page.locator('.step-body').filter({hasText:title})
 const status = text => page.locator('#stats').filter({hasText:text})
@@ -147,14 +222,26 @@ async function act(op, action, error) {
   }
   return result
 }
+// Answers a confirmation: the shared in-app ConfirmDialog (Map, task and chat actions) or a
+// native prompt from screens that still use one. Cancel is always the first action.
 async function confirmAction(pattern, action, accept=true) {
   let message
-  page.once('dialog', async d=>{
+  const answer=async d=>{
     message=d.message()
     if (accept && pattern.test(message)) await d.accept()
     else await d.dismiss()
-  })
+  }
+  page.once('dialog', answer)
   await action()
+  if(message===undefined){
+    page.off('dialog', answer)
+    const dialog=page.locator('dialog.ds-dialog[open]')
+    await dialog.waitFor()
+    message=await dialog.innerText()
+    const choices=dialog.locator('.ds-dialog-actions button')
+    await (accept && pattern.test(message) ? choices.last() : choices.first()).click()
+    await dialog.waitFor({state:'detached'})
+  }
   assert.match(message,pattern)
 }
 async function saveTask(title, op='add') {
@@ -203,7 +290,7 @@ async function taskChecks() {
   await page.locator('#inspector').waitFor({state:'detached'})
   await page.getByTitle('Show task details').click()
   await page.locator('#inspector .mc-work').waitFor()
-  await page.getByTitle('Search conversation').click()
+  await button('Search conversation').click()
   await page.getByLabel('Search this conversation').fill('Missing message')
   await page.getByText('No matching messages in this conversation.').waitFor()
   await page.getByLabel('Search this conversation').press('Escape')
@@ -228,7 +315,8 @@ async function taskChecks() {
   assert.equal(await page.inputValue('#coordinator-model'),'gpt-6.3-astra')
   await act('coordinator',()=>confirmAction(/Anthropic/,sonnet))
   await act('coordinator',()=>page.selectOption('#coordinator-effort','high'))
-  await act('coordinator',()=>confirmAction(/Anthropic/,()=>page.check('#coordinator-mixed')))
+  // The box stays unchecked until the in-app confirmation is accepted, so click rather than check.
+  await act('coordinator',()=>confirmAction(/Anthropic/,()=>page.click('#coordinator-mixed')))
   assert.equal(await page.inputValue('#model'),'gpt-6.3-astra')
   assert.equal(await page.inputValue('#effort'),'medium')
   await act('settings',()=>confirmAction(/Anthropic/,()=>page.selectOption('#model','claude-opus')))
@@ -288,8 +376,8 @@ async function taskChecks() {
   await page.selectOption('[name=parent]',second)
   await act('edit',()=>page.click('#editor .primary'),/Circular/)
   await click('Cancel')
-  await act('remove',()=>confirmAction(/Remove this task/,()=>page.getByTitle('Remove task').click()),/references/)
-  await act('move',()=>page.getByTitle('Move later').click())
+  await act('remove',()=>confirmAction(/Remove this task/,()=>click('Remove task')),/references/)
+  await act('move',()=>click('Move later'))
   await view('tasks')
   const cards = page.locator('.lane .panel')
   await cards.first().filter({hasText:'Build interface'}).waitFor()
@@ -336,7 +424,7 @@ async function taskChecks() {
   await saveTask('Discard')
   await view('chat')
   await details('Discard')
-  await act('remove',()=>confirmAction(/Remove this task/,()=>page.getByTitle('Remove task').click()))
+  await act('remove',()=>confirmAction(/Remove this task/,()=>click('Remove task')))
   await view('map')
   await task('Discard').waitFor({state:'hidden'})
   await confirmAction(/Run independent/,()=>click('Run parallel'),false)
@@ -359,10 +447,58 @@ async function agentChecks() {
   await page.fill('[name=prompt]','Check for accessibility regressions')
   await act('profile',()=>click('Save to working team'))
   await view('map')
-  await page.locator('.profile-list button').filter({hasText:'Inspector'}).dragTo(task('Build interface'))
-  assert.equal(await page.locator('#deploy select').last().inputValue(),'Inspector')
+  // The Activity drawer's Agents tab replaces the map's former role shelf. It lists every worker
+  // role of the working team (never the Coordinator), and Assign and a dragged role both open the
+  // same Assign agent dialog. Nothing is sent until that dialog is confirmed.
+  const drawer=page.locator('.map-column>.activity-drawer')
+  const bar=drawer.locator('.ad-bar')
+  const deployDialog=page.locator('dialog#deploy')
+  const closeDeploy=async()=>{
+    await deployDialog.locator('.modal-bar').getByRole('button',{name:'Close',exact:true}).click()
+    await deployDialog.waitFor({state:'detached'})
+  }
+  // Drags a drawer role onto a map task. The open drawer overlays the bottom of the map, so when it
+  // (or the map viewport edge) covers the task, the same HTML5 drag events the browser would fire are
+  // dispatched on the drawer's drag source and the task instead, with one shared DataTransfer.
+  const dragRole=async(source,target)=>{
+    await source.waitFor()
+    await target.waitFor()
+    const clear=await target.evaluate(el=>{
+      const box=el.getBoundingClientRect()
+      const hit=document.elementFromPoint(box.left+box.width/2,box.top+box.height/2)
+      return !!hit&&el.contains(hit)
+    })
+    if(clear){await source.dragTo(target);return}
+    const data=await page.evaluateHandle(()=>new DataTransfer())
+    await source.dispatchEvent('dragstart',{dataTransfer:data})
+    assert.equal(await data.evaluate(d=>d.getData('application/x-orbit-profile')!==''),true)
+    for(const type of ['dragenter','dragover','drop'])await target.dispatchEvent(type,{dataTransfer:data})
+    await source.dispatchEvent('dragend',{dataTransfer:data})
+    await data.dispose()
+  }
+  assert.equal(await bar.getAttribute('aria-expanded'),'false')
+  await bar.click()
+  await drawer.getByRole('tab',{name:'Agents',exact:true}).click()
+  const inspector=drawer.locator('.ad-agent').filter({hasText:'Inspector'})
+  await inspector.waitFor()
+  assert.equal(await drawer.locator('.ad-agent').filter({hasText:/^Coordinator/}).count(),0)
+  assert.equal(await inspector.locator('.ad-drag').getAttribute('draggable'),'true')
+  await dragRole(inspector.locator('.ad-drag'),task('Build interface'))
+  await deployDialog.waitFor()
+  assert.equal(await deployDialog.locator('select').last().inputValue(),'Inspector')
   await act('assign',()=>click('Assign only'))
   await task('Build interface').filter({hasText:'Inspector'}).waitFor()
+  await inspector.locator('select').selectOption({label:'Design'})
+  await inspector.getByRole('button',{name:'Assign',exact:true}).click()
+  await deployDialog.waitFor()
+  assert.equal(await deployDialog.locator('select').last().inputValue(),'Inspector')
+  await closeDeploy()
+  await dragRole(inspector.locator('.ad-drag'),task('Design'))
+  await deployDialog.waitFor()
+  assert.equal(await deployDialog.locator('select').last().inputValue(),'Inspector')
+  await closeDeploy()
+  await bar.click()
+  assert.equal(await bar.getAttribute('aria-expanded'),'false')
   await view('memory')
   for (const note of ['First note','Revised note']) {
     await page.fill('.views textarea',note)
@@ -635,6 +771,20 @@ async function api(body){
     return {status:res.status,body:await res.json()}
   },body)
 }
+// Worker roles listed in the Activity drawer's Agents tab, compared with the working team's roles.
+// The drawer is closed again afterwards so it never covers map controls in later steps.
+async function drawerRoles(expected){
+  const drawer=page.locator('.map-column>.activity-drawer')
+  const bar=drawer.locator('.ad-bar')
+  if(await bar.getAttribute('aria-expanded')==='false')await bar.click()
+  await drawer.getByRole('tab',{name:'Agents',exact:true}).click()
+  const names=()=>drawer.locator('.ad-agent .ad-drag b').allTextContents()
+  await until(names,expected,'Agents tab roles')
+  assert.equal(await drawer.locator('.ad-agent .ad-drag[draggable=true]').count(),expected.length)
+  assert.equal(await drawer.locator('.ad-agent button:text-is("Assign")').count(),expected.length)
+  await bar.click()
+  assert.equal(await bar.getAttribute('aria-expanded'),'false')
+}
 async function switchProject(name,tasks){
   await page.selectOption('#project',name)
   await page.waitForFunction(n=>document.querySelector('#project')?.value===n,name)
@@ -651,6 +801,9 @@ async function teamChecks(){
   assert.deepEqual(await chipState(),[])
   assert.match(await chip().getAttribute('title'),/Active team for Linked/)
   assert(await inViewport(chip()))
+  // The Activity drawer's Agents tab, which replaces the map's role shelf, offers this project's
+  // worker roles and follows team switches below.
+  await drawerRoles(defaultProfiles.slice(1))
   await chip().click()
   await page.locator('#tab-agents[aria-selected="true"]').waitFor()
   await until(presetNames,builtinPresets,'ten built-in presets')
@@ -721,6 +874,8 @@ async function teamChecks(){
   await view('map')
   await chip().filter({hasText:'Game development'}).waitFor()
   await until(chipState,['Mixed'])
+  // Presets derive from Default, so the applied team keeps the same worker roles in the same order.
+  await drawerRoles(defaultProfiles.slice(1))
   await view('chat')
   await until(()=>page.inputValue('#coordinator-model'),'claude-fable')
   assert.equal(await page.inputValue('#coordinator-effort'),'max')

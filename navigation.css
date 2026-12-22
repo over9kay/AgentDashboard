@@ -5,10 +5,10 @@
 }
 .workspace-sidebar .rail {
   z-index:auto;background:transparent;border:0;align-items:stretch;overflow:visible;
-  min-height:auto;flex:1;padding:0;gap:6px;
+  min-height:auto;flex:1;padding:0;gap:calc(6px * var(--ds-density-scale,1));
 }
 .workspace-sidebar .rail button,.workspace-sidebar .rail-pin {
-  width:100%;height:42px;flex:none;position:relative;justify-content:flex-start;
+  width:100%;height:calc(42px * var(--ds-density-scale,1));flex:none;position:relative;justify-content:flex-start;
   padding:0 10px;gap:12px;border-radius:10px;
 }
 .workspace-sidebar .rail button:is(:hover,:focus-visible)::after {display:none}
@@ -84,7 +84,7 @@
   .workspace-sidebar button small {display:none}
 }
 
-/* Tabs stay above the scrolling panel. The map shares its existing toolbar with them. */
+/* Section tab rows stay above the scrolling panel. Map, Task Board and Chat use a header switcher instead. */
 .section-shell {display:flex;flex-direction:column;min-width:0;min-height:0}
 .section-shell>main {flex:1;min-width:0;min-height:0}
 .section-shell>.backup-warning{display:flex;align-items:center;gap:10px;padding:8px 18px;font-size:13px;
@@ -92,27 +92,42 @@
 .backup-warning>svg,.backup-warning button{flex:none}
 .backup-warning button{margin-left:auto;font-size:12px}
 @media(max-width:600px){.section-shell>.backup-warning{padding:6px;gap:6px;font-size:12px}}
+/* Spacing follows html[data-density]. At the default scale of 1 every value matches the original layout. */
 .section-shell>.section-switcher {
-  flex:none;display:flex;align-items:center;gap:20px;
-  padding:8px clamp(18px,3vw,48px);background:var(--panel);border-bottom:1px solid var(--line)
+  flex:none;display:flex;align-items:center;gap:calc(20px * var(--ds-density-scale,1));
+  padding:calc(8px * var(--ds-density-scale,1)) clamp(18px,3vw,48px);background:var(--panel);border-bottom:1px solid var(--line)
 }
 .section-switcher>strong {font-size:15px;letter-spacing:-.015em;font-weight:600}
 .section-tabs {
   display:flex;gap:2px;padding:3px;border:1px solid var(--line);border-radius:10px;
   width:fit-content;background:var(--bg);max-width:100%;
 }
-.section-switcher .section-tabs button {
-  border-radius:6px;padding:6px 12px;gap:6px;color:var(--dim);font-size:13px;
+.section-switcher .section-tabs button,.section-tabs.view-switcher button {
+  border-radius:6px;padding:calc(6px * var(--ds-density-scale,1)) calc(12px * var(--ds-density-scale,1));gap:6px;color:var(--dim);font-size:13px;
   font-weight:550;background:transparent;border:0;
 }
-.section-switcher .section-tabs button:hover {background:var(--surface);color:var(--text)}
-.section-switcher .section-tabs button[aria-selected=true] {
+.section-switcher .section-tabs button:hover,.section-tabs.view-switcher button:not(:disabled):hover {background:var(--surface);color:var(--text)}
+.section-switcher .section-tabs button[aria-selected=true],.section-tabs.view-switcher button[aria-selected=true] {
   color:var(--mint);background:color-mix(in srgb,var(--mint) 13%,var(--panel));
   box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--mint) 23%,transparent)
 }
 .section-tabs button:focus-visible {outline-offset:0}
-.workspace .map-bar {container-type:inline-size;flex-wrap:wrap;height:auto;min-height:62px;padding-block:8px}
-.map-bar .section-switcher>strong {display:none}
+
+/* Map / Task Board / Chat: a compact switcher inside each page header, replacing the Mission Control row. */
+.section-tabs.view-switcher {flex:none;flex-wrap:nowrap;padding:2px;border-radius:9px}
+.section-tabs.view-switcher button {
+  min-height:28px;padding:calc(4px * var(--ds-density-scale,1)) calc(10px * var(--ds-density-scale,1));font-size:12px;line-height:18px
+}
+.section-tabs.view-switcher button:focus-visible {
+  outline:2px solid var(--mint);outline-offset:-2px;box-shadow:0 0 0 3px color-mix(in srgb,var(--mint) 20%,transparent)
+}
+.extras>.view-header {
+  display:flex;justify-content:flex-end;max-width:1460px;margin:0 auto;
+  padding:calc(12px * var(--ds-density-scale,1)) clamp(18px,3vw,48px) 0
+}
+.extras>.view-header+.views {padding-top:calc(6px * var(--ds-density-scale,1))}
+
+.workspace .map-bar {container-type:inline-size;flex-wrap:wrap;height:auto;min-height:62px;padding-block:calc(8px * var(--ds-density-scale,1))}
 @container(max-width:825px){
   .map-bar .mode {display:none}
 }
@@ -120,20 +135,24 @@
   .map-bar #stats {display:none}
 }
 @container(max-width:480px){
-  .map-bar .section-switcher {width:100%}
+  .map-bar .view-switcher {width:100%}
+  .map-bar .view-switcher button {flex:1 1 0;min-width:0}
 }
 @media(max-width:760px){
   .section-switcher .section-tabs:has(#tab-backups){display:grid;grid-template-columns:repeat(3,minmax(0,1fr));width:100%}
   .section-switcher .section-tabs:has(#tab-backups) button{padding-inline:3px}
 }
 @media(max-width:600px){
-  .section-shell>.section-switcher {padding:6px 10px}
+  .section-shell>.section-switcher {padding:calc(6px * var(--ds-density-scale,1)) 10px}
   .section-switcher>strong {display:none}
   .section-tabs {width:100%}
-  .section-switcher .section-tabs button {flex:auto;padding:8px 5px;font-size:12px}
+  .section-switcher .section-tabs button {flex:auto;padding:calc(8px * var(--ds-density-scale,1)) 5px;font-size:12px}
+  /* The header switcher spans its row on phones so all three views stay reachable without scrolling sideways. */
+  .section-tabs.view-switcher button {flex:1 1 0;min-width:0;padding-inline:4px}
+  .extras>.view-header {padding-inline:10px}
 }
 @media(max-width:335px){
-  .section-switcher .section-tabs button {font-size:11px;padding-inline:3px}
+  .section-switcher .section-tabs button,.section-tabs.view-switcher button {font-size:11px;padding-inline:3px}
 }
 
 @media(min-width:771px) and (max-width:980px){
