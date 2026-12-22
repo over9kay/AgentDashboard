@@ -46,6 +46,9 @@ const lines=parallels(), start=meridians(0)
 
 // The globe follows the user and system motion setting. A caller can also ask
 // it to hold still; it then shows the static frame and starts no animation loop.
+// It also holds still, keeping its current pose, while nothing is running
+// (no planning and no workers), while it is off screen and while the tab is
+// hidden. No frame is requested in any of those states.
 export default memo(function Orb({planning,workers,reduced=false}:{planning:boolean,workers:number,reduced?:boolean}){
   const {reducedMotion:preferred}=useAppearanceSettings()
   const reducedMotion=preferred||reduced
@@ -55,13 +58,16 @@ export default memo(function Orb({planning,workers,reduced=false}:{planning:bool
   const outer=useRef<SVGGElement>(null), inner=useRef<SVGGElement>(null)
   const gold=useRef<SVGCircleElement>(null), mint=useRef<SVGCircleElement>(null)
   const activity=(planning?1:0)+workers
+  const idle=activity===0
   const speed=.17+1.15*activity/(activity+4)
   const target=useRef(speed)
+  // Pose and speed survive pauses, so resuming continues from the same frame.
+  const pose=useRef({angle:0,rate:speed})
 
   // Ease between speeds without resetting the orbit on live updates.
   useEffect(()=>{target.current=speed},[speed])
   useEffect(()=>{
-    let angle=0, rate=target.current
+    const state=pose.current
     let visible=false, previous=0, frame=0, stopped=false
     function paint(angle:number){
       const grid=meridians(angle*.4)
@@ -81,16 +87,17 @@ export default memo(function Orb({planning,workers,reduced=false}:{planning:bool
       if(now-previous>=1000/30-1){
         const dt=previous?Math.min(.1,(now-previous)/1000):0
         previous=now
-        rate+=(target.current-rate)*(1-Math.exp(-dt*3))
-        angle=(angle+rate*dt)%(tau*10)
-        paint(angle)
+        state.rate+=(target.current-state.rate)*(1-Math.exp(-dt*3))
+        state.angle=(state.angle+state.rate*dt)%(tau*10)
+        paint(state.angle)
       }
       frame=requestAnimationFrame(tick)
     }
     function refresh(){
       cancelAnimationFrame(frame)
+      frame=0
       previous=0
-      if(!stopped&&visible&&!document.hidden&&!reducedMotion)frame=requestAnimationFrame(tick)
+      if(!stopped&&visible&&!document.hidden&&!reducedMotion&&!idle)frame=requestAnimationFrame(tick)
     }
     const observer=new IntersectionObserver(([entry])=>{visible=entry.isIntersecting;refresh()})
     observer.observe(globe.current)
@@ -101,7 +108,7 @@ export default memo(function Orb({planning,workers,reduced=false}:{planning:bool
       observer.disconnect()
       document.removeEventListener('visibilitychange',refresh)
     }
-  },[reducedMotion])
+  },[reducedMotion,idle])
 
   return <svg ref={globe} className="orb" viewBox="-150 -150 300 300" fill="none" aria-hidden="true"
     pointerEvents="none" data-workers={workers} data-planning={planning}>

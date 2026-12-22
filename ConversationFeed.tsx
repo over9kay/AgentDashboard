@@ -129,6 +129,11 @@ function Receipts({items,tasks,onTask}:{items:GuidanceReceipt[],tasks:Map<string
  </section>
 }
 
+// Long conversations render only their newest messages. "Show earlier" adds
+// older ones in steps while keeping the reader's place.
+export const FEED_WINDOW=120
+export const FEED_STEP=100
+
 export function ConversationFeed({b,onTask,onRun,query}:Props){
  const feed=useRef<HTMLDivElement>(null)
  const follow=useRef(true)
@@ -141,6 +146,39 @@ export function ConversationFeed({b,onTask,onRun,query}:Props){
  const messages=b.chat.filter(m=>!needle||m.text.toLowerCase().includes(needle)||
   m.planIds?.some(id=>tasks.get(id)?.title.toLowerCase().includes(needle)))
  const last=messages.at(-1)
+ // The window resets with the project, conversation and search.
+ const scope=b.name+'\u0000'+(b.sessionId||'')+'\u0000'+needle
+ const [windowed,setWindowed]=useState({scope,limit:FEED_WINDOW})
+ const limit=windowed.scope===scope?windowed.limit:FEED_WINDOW
+ const start=Math.max(0,messages.length-limit)
+ const earlier=useRef<HTMLButtonElement>(null)
+ const anchor=useRef<{height:number,top:number,focus:boolean}|null>(null)
+ const counted=useRef({scope,length:messages.length})
+ // While the reader is scrolled up, new messages extend the window instead of
+ // sliding it, so nothing above the reader's place disappears.
+ useLayoutEffect(()=>{
+  const prev=counted.current
+  counted.current={scope,length:messages.length}
+  const grew=messages.length-prev.length
+  if(prev.scope===scope&&grew>0&&!follow.current&&messages.length>limit)setWindowed({scope,limit:limit+grew})
+ },[scope,messages.length])
+ // Keep the first previously visible message where it was after earlier ones are added.
+ useLayoutEffect(()=>{
+  const el=feed.current,saved=anchor.current
+  if(!el||!saved)return
+  anchor.current=null
+  el.scrollTop=saved.top+el.scrollHeight-saved.height
+  lastTop.current=el.scrollTop
+  if(saved.focus&&!earlier.current)el.focus({preventScroll:true})
+ },[limit])
+ function showEarlier(){
+  const el=feed.current
+  if(!el)return
+  // Stay with the older messages instead of following the newest one.
+  follow.current=false
+  anchor.current={height:el.scrollHeight,top:el.scrollTop,focus:document.activeElement===earlier.current}
+  setWindowed({scope,limit:limit+FEED_STEP})
+ }
  const jump=(instant=false)=>{
   const el=feed.current
   if(!el)return
@@ -178,7 +216,12 @@ export function ConversationFeed({b,onTask,onRun,query}:Props){
   <div className="cf-stream" ref={feed} onScroll={scroll} role="log" aria-label="Conversation" tabIndex={0}>
    <div className="cf-transcript">
     {needle&&!messages.length&&<p className="cf-empty">No matching messages in this conversation.</p>}
-    {messages.map((m,i)=>{
+    {start>0&&<button type="button" ref={earlier} className="cf-earlier ghost" onClick={showEarlier}>
+     Show earlier{' '}<span>({start.toLocaleString()} more)</span>
+    </button>}
+    {messages.slice(start).map((m,j)=>{
+     // Keys and date dividers use the message's position in the whole conversation.
+     const i=start+j
      const owner=m.who==='You'
      const at=Number(m.time),day=dateLabel(at)
      return <article key={m.time?m.time+'-'+i:i} className={owner?'cf-message cf-owner':'cf-message'}>

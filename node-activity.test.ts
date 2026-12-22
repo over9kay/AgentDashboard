@@ -420,19 +420,29 @@ test('one shared ticker runs only while listened to and never outlives its last 
   // One visibility watcher serves every listener.
   assert.equal(watchers.size,1)
   assert.equal(ticker.watching,true)
-  // A hidden document keeps the edge but does no work.
+  // An edge that lands while hidden does no work and leaves no timer behind.
   hidden=true
   advance()
   assert.deepEqual(calls,['a','b'])
-  // Becoming visible redraws at once, without waiting for the next edge or adding a timer.
+  assert.equal(pending.size,0)
+  assert.equal(ticker.armed,false)
+  // Becoming visible redraws at once and re-arms exactly one timer.
   show()
   assert.deepEqual(calls,['a','b','a','b'])
   assert.equal(pending.size,1)
-  // A visibility event while still hidden does nothing.
+  // Hiding the document cancels the pending timer at once and runs nothing.
   hidden=true
   for(const fn of [...watchers])fn()
   assert.equal(calls.length,4)
-  hidden=false
+  assert.equal(pending.size,0)
+  assert.equal(ticker.armed,false)
+  // Another hidden notification neither runs nor arms anything.
+  for(const fn of [...watchers])fn()
+  assert.equal(calls.length,4)
+  assert.equal(pending.size,0)
+  show()
+  assert.equal(calls.length,6)
+  assert.equal(pending.size,1)
   offA()
   assert.equal(ticker.armed,true)
   assert.equal(ticker.watching,true)
@@ -466,4 +476,64 @@ test('one shared ticker runs only while listened to and never outlives its last 
   assert.equal(pending.size,0)
   assert.equal(ticker.armed,false)
   assert.equal(watchers.size,0)
+})
+
+test('a hidden tab holds no ticker timer, and leaving while hidden removes the watcher',()=>{
+  const now=T+1000
+  let hidden=true,seq=0
+  const pending=new Map<number,()=>void>()
+  const watchers=new Set<()=>void>()
+  const ticker=createTicker({
+    now:()=>now,
+    set:fn=>{pending.set(++seq,fn);return seq},
+    clear:id=>{pending.delete(id)},
+    hidden:()=>hidden,
+    watch:fn=>{watchers.add(fn);return ()=>{watchers.delete(fn)}},
+  })
+  const calls:string[]=[]
+  // Nodes mounted in a hidden tab wait for it to be shown and start no timer.
+  const offA=ticker.subscribe(()=>calls.push('a'))
+  const offB=ticker.subscribe(()=>calls.push('b'))
+  assert.equal(pending.size,0)
+  assert.equal(ticker.armed,false)
+  assert.equal(watchers.size,1)
+  // Showing the tab redraws once and arms one shared timer.
+  hidden=false
+  for(const fn of [...watchers])fn()
+  assert.deepEqual(calls,['a','b'])
+  assert.equal(pending.size,1)
+  // Hiding it again cancels that timer; unmounting while hidden leaves nothing behind.
+  hidden=true
+  for(const fn of [...watchers])fn()
+  assert.equal(pending.size,0)
+  offA();offB()
+  assert.equal(ticker.listeners,0)
+  assert.equal(ticker.watching,false)
+  assert.equal(watchers.size,0)
+  assert.equal(pending.size,0)
+  assert.equal(seq,1)
+})
+
+test('without a visibility watcher the ticker keeps its edge while hidden but does no work',()=>{
+  let now=T+1000,seq=0
+  const pending=new Map<number,()=>void>()
+  const ticker=createTicker({
+    now:()=>now,
+    set:fn=>{pending.set(++seq,fn);return seq},
+    clear:id=>{pending.delete(id)},
+    hidden:()=>true,
+  })
+  let calls=0
+  const off=ticker.subscribe(()=>calls++)
+  assert.equal(pending.size,1)
+  const [id,fn]=[...pending][0]
+  pending.delete(id)
+  now+=BUCKET_MS
+  fn()
+  // It cannot learn when the tab is shown again, so it must keep checking.
+  assert.equal(calls,0)
+  assert.equal(pending.size,1)
+  off()
+  assert.equal(pending.size,0)
+  assert.equal(ticker.armed,false)
 })

@@ -64,6 +64,8 @@
 .conversation-feed .cf-jump {position:absolute;bottom:10px;left:50%;transform:translateX(-50%);border-radius:99px;background:var(--surface);
  box-shadow:0 4px 18px #0005;border:1px solid var(--line);padding:8px 14px}
 .cf-empty {align-self:center;color:var(--dim);font-size:1rem}
+.cf-earlier.ghost {align-self:center;gap:6px;padding:6px 12px;border:1px solid var(--line);border-radius:99px;font-size:.9rem}
+.cf-earlier span {color:var(--dim);font-variant-numeric:tabular-nums}
 @container transcript (max-width:495px){
  .cf-transcript {gap:19px}
  .cf-message .cf-bubble {max-width:96%}

@@ -98,6 +98,151 @@ function settleCards(placed:Layout){
   }
 }
 
+// Automatic layout input. ELK keeps the model order inside each layer
+// (forceNodeModelOrder), so this order decides how edges cross. Nodes are
+// ranked by their longest incoming chain (dependencies and parents), then each
+// rank is sorted by the mean position of its already placed predecessors, so
+// siblings stay together under their parent. Ties fall back to the original
+// board order. Every step is deterministic and independent of link order.
+// Saved manual positions never pass through here; placeNodes applies them first.
+type Arc={source:string,target:string}
+export function layoutOrder(ids:string[],links:Arc[]):string[]{
+  const index=new Map<string,number>()
+  for(const id of ids)if(!index.has(id))index.set(id,index.size)
+  const unique=[...index.keys()]
+  const preds=new Map<string,string[]>(unique.map(id=>[id,[]]))
+  const succs=new Map<string,string[]>(unique.map(id=>[id,[]]))
+  for(const {source,target} of links){
+    if(source===target||!index.has(source)||!index.has(target))continue
+    preds.get(target)!.push(source)
+    succs.get(source)!.push(target)
+  }
+  // Longest-path ranks (Kahn). The value of a rank does not depend on queue order.
+  const waiting=new Map(unique.map(id=>[id,preds.get(id)!.length]))
+  const rank=new Map<string,number>()
+  const queue=unique.filter(id=>!waiting.get(id))
+  const done=new Set(queue)
+  for(const id of queue)rank.set(id,0)
+  for(let i=0;i<queue.length;i++){
+    const id=queue[i],next=rank.get(id)!+1
+    for(const s of succs.get(id)!){
+      if(next>(rank.get(s)??0))rank.set(s,next)
+      const left=waiting.get(s)!-1
+      waiting.set(s,left)
+      if(!left){queue.push(s);done.add(s)}
+    }
+  }
+  // Cycles should not exist; if they do, rank the remaining nodes in board order.
+  for(const id of unique)if(!done.has(id)){
+    let r=0
+    for(const p of preds.get(id)!)if(rank.has(p))r=Math.max(r,rank.get(p)!+1)
+    rank.set(id,r)
+    done.add(id)
+  }
+  const layers:string[][]=[]
+  for(const id of unique)(layers[rank.get(id)!]??=[]).push(id)
+  const at=new Map<string,number>()
+  const order:string[]=[]
+  for(const layer of layers){
+    if(!layer)continue
+    const keys=new Map(layer.map(id=>{
+      const placed=preds.get(id)!.filter(p=>at.has(p)).map(p=>at.get(p)!)
+      const mean=placed.length?placed.reduce((sum,p)=>sum+p,0)/placed.length:Infinity
+      return [id,{mean,first:placed.length?Math.min(...placed):Infinity,index:index.get(id)!}]
+    }))
+    const sorted=[...layer].sort((a,b)=>{
+      const x=keys.get(a)!,y=keys.get(b)!
+      return x.mean!==y.mean?(x.mean<y.mean?-1:1):x.first!==y.first?(x.first<y.first?-1:1):x.index-y.index
+    })
+    for(const id of sorted){at.set(id,order.length);order.push(id)}
+  }
+  return order
+}
+
+/** Node ids and edges in layout order. Edges follow their source, then their target. */
+export function layoutInput<E extends Arc>(ids:string[],edges:E[]):{ids:string[],edges:E[]}{
+  const order=layoutOrder(ids,edges)
+  const at=new Map(order.map((id,i)=>[id,i]))
+  const of=(id:string)=>at.get(id)??order.length
+  const sorted=edges.map((edge,i)=>({edge,i}))
+    .sort((a,b)=>of(a.edge.source)-of(b.edge.source)||of(a.edge.target)-of(b.edge.target)||a.i-b.i)
+    .map(({edge})=>edge)
+  return {ids:order,edges:sorted}
+}
+
+// Fit-to-view padding. The Activity drawer overlays the bottom of the map
+// when expanded, so its covered height joins the bottom padding. Collapsed,
+// the drawer sits below the map and the padding equals the previous default.
+export function fitPadding(covered=0,height=0){
+  const limit=Math.max(0,height*.6)
+  const extra=Number.isFinite(covered)&&covered>0?Math.round(Math.min(covered,limit)):0
+  return {top:55,bottom:55+extra,left:'4%',right:'4%'} as const
+}
+
+const plain=(value:any)=>!!value&&typeof value==='object'&&
+  (Array.isArray(value)||Object.getPrototypeOf(value)===Object.prototype)
+const keyOf=(item:any)=>{
+  const k=plain(item)&&!Array.isArray(item)?(item.id??item.seq):undefined
+  return typeof k==='string'||typeof k==='number'?k:undefined
+}
+function keyed(list:any[]){
+  const map=new Map<string|number,any>()
+  for(const item of list){
+    const k=keyOf(item)
+    if(k===undefined||map.has(k))return null
+    map.set(k,item)
+  }
+  return map
+}
+
+/**
+ * Structural sharing for JSON board snapshots: returns `prev` (or its parts)
+ * wherever `next` has the same content, so unchanged tasks, runs and events
+ * keep their identity across board updates. Arrays of records with unique
+ * `id` (or `seq`) match by that key, otherwise by position. Never mutates
+ * either argument. Content of the result always equals `next`.
+ */
+export function share<T>(prev:any,next:T,depth=0):T{
+  if(Object.is(prev,next))return prev
+  if(depth>8||!plain(prev)||!plain(next)||Array.isArray(prev)!==Array.isArray(next))return next
+  if(Array.isArray(next)){
+    const old=prev as any[]
+    const byKey=old.length&&next.length?keyed(old):null
+    const fresh=byKey&&keyed(next)?byKey:null
+    let same=old.length===next.length,reused=false
+    const out=next.map((item,i)=>{
+      const k=fresh?keyOf(item):undefined
+      const before=fresh?(k===undefined?undefined:fresh.get(k)):old[i]
+      const value=before===undefined?item:share(before,item,depth+1)
+      if(value!==old[i])same=false
+      if(value!==item)reused=true
+      return value
+    })
+    return (same?prev:reused?out:next) as T
+  }
+  const keys=Object.keys(next)
+  if(keys.includes('__proto__'))return next
+  let same=keys.length===Object.keys(prev).length,reused=false
+  const out:any={}
+  for(const key of keys){
+    const value=Object.hasOwn(prev,key)?share(prev[key],(next as any)[key],depth+1):(next as any)[key]
+    if(!Object.hasOwn(prev,key)||value!==prev[key])same=false
+    if(value!==(next as any)[key])reused=true
+    out[key]=value
+  }
+  return (same?prev:reused?out:next) as T
+}
+
+/** Equal records: same own keys with Object.is values, comparing nested plain values `depth` levels deep. */
+export function sameRecord(a:any,b:any,depth=1):boolean{
+  if(Object.is(a,b))return true
+  if(depth<=0||!plain(a)||!plain(b)||Array.isArray(a)!==Array.isArray(b))return false
+  const keys=Object.keys(a)
+  if(keys.length!==Object.keys(b).length)return false
+  for(const key of keys)if(!Object.hasOwn(b,key)||!sameRecord(a[key],b[key],depth-1))return false
+  return true
+}
+
 export function placeNodes(nodes:{id:string,position:XYPosition}[],saved:Layout,automatic:Layout):Layout{
   const placed:Layout={}
   for(const node of nodes)if(saved[node.id])placed[node.id]=saved[node.id]

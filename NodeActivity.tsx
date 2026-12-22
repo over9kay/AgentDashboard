@@ -15,8 +15,9 @@ export function ProfileIcon({name}:{name:string}){
 }
 
 // One timer for every node. It runs only while some node shows a live,
-// changing window, fires on bucket edges and stops with the last subscriber.
-// Its visibility listener redraws at once when a hidden tab is shown again.
+// changing window and the tab is visible, fires on bucket edges and stops
+// with the last subscriber. Hiding the tab cancels it; its visibility
+// listener redraws at once and re-arms when the tab is shown again.
 const ticker=createTicker({
   now:()=>Date.now(),
   set:(fn,ms)=>setTimeout(fn,ms),

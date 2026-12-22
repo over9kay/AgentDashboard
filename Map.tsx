@@ -25,7 +25,8 @@ import {
 import { useOrbit } from './client'
 import { MapMenu, menuPoint, type Choice, type MenuPoint } from './MapMenu'
 import {
-  descendants, descriptive, executable, freePosition, hub, linkProblem, offset, placeNodes, shortcuts, sizes,
+  descendants, descriptive, executable, fitPadding, freePosition, hub, layoutInput, linkProblem, offset, placeNodes,
+  sameRecord, share, shortcuts, sizes,
   type Layout, type Link, type Relation,
 } from './mapGraph'
 import {resolveScope} from './visualizer-scope'
@@ -209,9 +210,26 @@ function Thread(props:EdgeProps) {
 const nodeTypes={hub:Hub,step:Step,action:Action,visualizer:VisualizerNode}
 const edgeTypes={thread:Thread,observe:Observation}
 const fit={padding:{x:'4%',y:55},maxZoom:1.15,minZoom:.12} as const
-function Controls({reset,arrange,undo,redo,menu,canUndo,canRedo,hasNodes}:{
+type FitOptions=ReturnType<typeof fitFor>
+// Measured at call time. An expanded Activity drawer overlays the bottom of
+// the map, so fitting leaves that strip free. Every node, including
+// visualizers, is part of the fitted bounds.
+function fitFor(panel:HTMLElement|null){
+  let covered=0,height=0
+  const drawer=panel?.closest('.map-column')?.querySelector('.activity-drawer')
+  if(panel&&drawer){
+    const area=panel.getBoundingClientRect(),over=drawer.getBoundingClientRect()
+    height=area.height
+    covered=Math.max(0,Math.min(area.bottom,over.bottom)-Math.max(area.top,over.top))
+  }
+  return {...fit,padding:fitPadding(covered,height)}
+}
+// Shared by every flow node, so unchanged nodes keep equal props.
+const passThrough={pointerEvents:'all'} as const
+const NONE:any[]=[]
+function Controls({reset,arrange,undo,redo,menu,canUndo,canRedo,hasNodes,fitOptions}:{
   reset:()=>void,arrange:()=>void,undo:()=>void,redo:()=>void,menu:(p:MenuPoint)=>void,
-  canUndo:boolean,canRedo:boolean,hasNodes:boolean
+  canUndo:boolean,canRedo:boolean,hasNodes:boolean,fitOptions:()=>FitOptions
 }) {
   const {zoomIn,zoomOut,fitView}=useReactFlow()
   const {zoom}=useViewport()
@@ -221,7 +239,7 @@ function Controls({reset,arrange,undo,redo,menu,canUndo,canRedo,hasNodes}:{
     <button title="Zoom out" onClick={()=>zoomOut()}><Minus/></button>
     <span className="mono">{Math.round(zoom*100)}%</span>
     <button title="Zoom in" onClick={()=>zoomIn()}><Plus/></button>
-    <button title="Fit map" onClick={()=>fitView(fit)}><Focus/></button>
+    <button title="Fit map" onClick={()=>fitView(fitOptions())}><Focus/></button>
     {hasNodes&&<button title="Auto-arrange" onClick={arrange}><Network/></button>}
     <button className="map-reset" title="Reset node positions" onClick={reset}><Layers/></button>
     <button title="Undo layout (Ctrl+Z)" disabled={!canUndo} onClick={undo}><Undo2/></button>
@@ -254,6 +272,8 @@ const allEdgePrefix='coordinator-all-'
 let engine:InstanceType<typeof ELK>|undefined
 async function arrange(ids:string[],edges:Edge[]) {
   engine ??= new (await import('elkjs/lib/elk.bundled.js')).default()
+  // ELK keeps the model order within layers, so order the input by rank and parent first.
+  const input=layoutInput(ids,edges)
   const graph=await engine.layout({
     id:'orbit',
     layoutOptions:{
@@ -262,15 +282,15 @@ async function arrange(ids:string[],edges:Edge[]) {
       'elk.layered.considerModelOrder.strategy':'NODES_AND_EDGES',
       'elk.layered.crossingMinimization.forceNodeModelOrder':'true',
     },
-    children:ids.map(id=>({id,...(id===hub?sizes.hub:sizes.step)})),
-    edges:edges.map(e=>({id:e.id,sources:[e.source],targets:[e.target]})),
+    children:input.ids.map(id=>({id,...(id===hub?sizes.hub:sizes.step)})),
+    edges:input.edges.map(e=>({id:e.id,sources:[e.source],targets:[e.target]})),
   })
   return Object.fromEntries(graph.children!.map(n=>[n.id,{x:n.x!,y:n.y!}]))
 }
 
 // Keep only settled moves in the history. The server receives one layout per
 // gesture in order, even while streaming status updates or rapidly undoing.
-function useMapLayout(nodes:Item[],edges:Edge[],tasks:any[]) {
+function useMapLayout(nodes:Item[],edges:Edge[],tasks:any[],fitOptions:()=>FitOptions) {
   const {b,send,notify,mission}=useOrbit()
   const {fitView}=useReactFlow()
   const [automatic,setAutomatic]=useState<Layout>({})
@@ -318,7 +338,7 @@ function useMapLayout(nodes:Item[],edges:Edge[],tasks:any[]) {
     setHistory({past:[...history.past.slice(-39),saved],future:[]})
     save(layout)
   }
-  const fitMap=()=>requestAnimationFrame(()=>fitView(fit))
+  const fitMap=()=>requestAnimationFrame(()=>fitView(fitOptions()))
   function undo(){
     if(!history.past.length)return
     setHistory({past:history.past.slice(0,-1),future:[saved,...history.future]})
@@ -407,19 +427,45 @@ function Canvas({onChat,onNew,onDeploy,onSettings,onAction}:Controller) {
     <Charts board={b} scope={ids} view={view} reduced={reducedMotion}/>,[b,reducedMotion])
   const {fitView,screenToFlowPosition}=useReactFlow()
   const panel=useRef<HTMLDivElement>(null)
-  const tasks:any[]=b.tasks
-  const lookup=new Map(tasks.map(t=>[t.id,t]))
-  const children=new Map<string,number>()
-  for(const t of tasks)if(t.parent)children.set(t.parent,(children.get(t.parent)||0)+1)
-  const pinned=(id:string)=>b.pins?.some(p=>p.kind==='task'&&p.id===id)
-  const label=t=>t.status==='Running'&&b.runs.some(r=>r.task===t.id&&r.live&&(r.role==='Reviewer'||r.checkStatus==='running'))?'Reviewing':
+  const fitOptions=useCallback(()=>fitFor(panel.current),[])
+  // Board snapshots arrive as fresh JSON. Unchanged tasks keep their previous
+  // objects, and the activity feed (events and runs) is kept as a pair while
+  // its content is unchanged, so the shared activity index cache still hits.
+  // Cards and edges built from unchanged inputs then keep their identity.
+  const snapshot=useRef<{tasks:any[],runs:any[],events:any}|null>(null)
+  const shared=useMemo(()=>{
+    const prev=snapshot.current
+    const tasks=share(prev?.tasks,b.tasks)
+    const quiet=!!prev&&sameRecord(prev.events,b.events,4)&&sameRecord(prev.runs,b.runs,4)
+    const next=quiet?{tasks,runs:prev.runs,events:prev.events}:{tasks,runs:b.runs,events:b.events}
+    return snapshot.current=prev&&sameRecord(prev,next)?prev:next
+  },[b.tasks,b.runs,b.events])
+  const tasks:any[]=shared.tasks
+  const lookup=useMemo(()=>new Map(tasks.map(t=>[t.id,t])),[tasks])
+  // One pass per board update instead of one scan of every run per card.
+  const derived=useMemo(()=>{
+    const children=new Map<string,number>()
+    for(const t of tasks)if(t.parent)children.set(t.parent,(children.get(t.parent)||0)+1)
+    const live=new Map<string,any[]>(),reviewing=new Set<string>()
+    for(const r of shared.runs)if(r.live){
+      const list=live.get(r.task)
+      if(list)list.push(r)
+      else live.set(r.task,[r])
+      if(r.role==='Reviewer'||r.checkStatus==='running')reviewing.add(r.task)
+    }
+    return {children,live,reviewing,order:new Map(tasks.map((t,i)=>[t,i+1]))}
+  },[shared])
+  const {children}=derived
+  const pins=useMemo(()=>new Set((b.pins||[]).filter(p=>p.kind==='task').map(p=>p.id)),[b.pins])
+  const pinned=(id:string)=>pins.has(id)
+  const label=t=>t.status==='Running'&&derived.reviewing.has(t.id)?'Reviewing':
     t.status==='Planned'&&t.depends?.some(id=>lookup.get(id)?.status!=='Succeeded')?'Waiting':t.status
   const center=lookup.get(focus)
   const visible=tasks.filter(t=>{
     if(center&&t.id!==focus&&t.parent!==focus&&t.id!==center.parent&&
       !center.depends?.includes(t.id)&&!t.depends?.includes(focus))return false
     if(filter!=='All' && category(label(t))!==filter)return false
-    if(query&&![t.title,t.profile,t.scope,t.kind,t.detail,...b.runs.filter(r=>r.task===t.id&&r.live).map(r=>r.profile)].join(' ').toLowerCase().includes(query.toLowerCase()))return false
+    if(query&&![t.title,t.profile,t.scope,t.kind,t.detail,...(derived.live.get(t.id)||NONE).map(r=>r.profile)].join(' ').toLowerCase().includes(query.toLowerCase()))return false
     const seen=new Set()
     let p=t.parent
     while(p && !seen.has(p)){
@@ -432,16 +478,42 @@ function Canvas({onChat,onNew,onDeploy,onSettings,onAction}:Controller) {
   const shown=new Set(visible.map(t=>t.id))
   const selection=picked.filter(id=>shown.has(id))
   const copied=clipboard.filter(id=>lookup.has(id))
-  const plan=b.runs.some((r:any)=>r.live && r.role==='Coordinator')
-  const workers=b.runs.filter(r=>r.live&&r.role!=='Coordinator').length
-  const openNode=(id:string,point:MenuPoint)=>setMenu({id,point,page:'node'})
-  const nodes:Item[]=[{id:hub,type:'hub',position:{x:0,y:0},draggable:true,selectable:false,
+  const plan=shared.runs.some((r:any)=>r.live && r.role==='Coordinator')
+  const workers=shared.runs.filter(r=>r.live&&r.role!=='Coordinator').length
+  const openNode=useCallback((id:string,point:MenuPoint)=>setMenu({id,point,page:'node'}),[])
+  // Node callbacks are created once per id and call the latest handlers, so
+  // they never make an otherwise unchanged card look different.
+  const latest=useRef({select,onDeploy,onChat})
+  latest.current={select,onDeploy,onChat}
+  const handlers=useRef(new Map<string,{open:()=>void,menu:(p:MenuPoint)=>void,onProfile:(name:string)=>void,toggle:()=>void}>())
+  const handlersFor=(id:string)=>{
+    let h=handlers.current.get(id)
+    if(!h)handlers.current.set(id,h={
+      open:()=>{if(id===hub)latest.current.onChat();else latest.current.select(id)},
+      menu:point=>openNode(id,point),
+      onProfile:name=>latest.current.onDeploy(id,name),
+      toggle:()=>setFolded(ids=>ids.includes(id)?ids.filter(x=>x!==id):[...ids,id]),
+    })
+    return h
+  }
+  // Previous render's nodes and edges. An equal rebuild returns the previous
+  // object, so React Flow and the cards skip unchanged elements.
+  const cache=useRef({items:new Map<string,Item>(),edges:new Map<string,Edge>(),flow:new Map<string,{base:Item,node:Item}>()})
+  const items=new Map<string,Item>(),threads=new Map<string,Edge>()
+  const keep=(item:Item)=>{
+    const prev=cache.current.items.get(item.id)
+    const kept=prev&&sameRecord(prev,item,3)?prev:item
+    items.set(item.id,kept)
+    return kept
+  }
+  const hubHandlers=handlersFor(hub)
+  const nodes:Item[]=[keep({id:hub,type:'hub',position:{x:0,y:0},draggable:true,selectable:false,
     data:{title:'Coordinator',count:workers,description:plan?'Planning':workers?workers+' active':'Standby',
       tone:plan||workers?'var(--gold)':'var(--mint)',reduced:reducedMotion,
-      open:onChat,menu:point=>openNode(hub,point)}}]
+      open:hubHandlers.open,menu:hubHandlers.menu}})]
   const edges:Edge[]=[]
   // Shared, cached per board update. Only live targets are summarized.
-  const activity=activityIndex(b)
+  const activity=activityIndex(shared)
   const now=Date.now()
   const clock=liveClock(now)
   const quiet=new Set<string>()
@@ -451,12 +523,16 @@ function Canvas({onChat,onNew,onDeploy,onSettings,onAction}:Controller) {
   function connect(source:string,target:Item,relation?:Relation){
     const hierarchy=relation==='parent'
     const live=!!target.data.live?.length
-    edges.push({id:[source,target.id,relation||'root'].join('-'),source,target:target.id,
+    const edge:Edge={id:[source,target.id,relation||'root'].join('-'),source,target:target.id,
       type:'thread',selectable:false,focusable:target.type==='step',sourceHandle:relation,
       className:hierarchy?'map-edge-parent':undefined,
       ariaLabel:(hierarchy?'Parent link':relation?'Dependency':'Link')+' from '+(lookup.get(source)?.title || 'Coordinator')+' to '+target.data.title,
       data:{relation,hierarchy,reducedMotion,tone:hierarchy?'var(--mint)':target.data.task&&runnable(target.data.task)?taskInk(target.data.task.kind==='verification'?'Verification':target.data.task.profile):target.data.tone,live,
-        moving:live&&!quiet.has(target.id)}})
+        moving:live&&!quiet.has(target.id)}}
+    const prev=cache.current.edges.get(edge.id)
+    const kept=prev&&sameRecord(prev,edge,2)?prev:edge
+    threads.set(edge.id,kept)
+    edges.push(kept)
   }
   if(!tasks.length){
     const choices=[
@@ -473,7 +549,7 @@ function Canvas({onChat,onNew,onDeploy,onSettings,onAction}:Controller) {
   }
   visible.forEach((task,i)=>{
     const {id,parent,title}=task
-    const live=b.runs.filter((r:any)=>r.live && r.task===id)
+    const live=derived.live.get(id)||NONE
     const description=label(task)
     // Observed silence of at least 15 seconds stills the thread's light.
     if(live.length){
@@ -496,23 +572,27 @@ function Canvas({onChat,onNew,onDeploy,onSettings,onAction}:Controller) {
         if(at>now&&at<wake)wake=at
       }
     }
-    const item:Item={id,type:'step',position:{x:395,y:62+(i-(visible.length-1)/2)*(sizes.step.height+32)},
+    const h=handlersFor(id)
+    const item=keep({id,type:'step',position:{x:395,y:62+(i-(visible.length-1)/2)*(sizes.step.height+32)},
       selected:selection.includes(id),
-      data:{title,task,live,index:tasks.indexOf(task)+1,description,chosen:selected===id,pinned:pinned(id),
-        board:b,reduced:reducedMotion,
+      data:{title,task,live,index:derived.order.get(task),description,chosen:selected===id,pinned:pinned(id),
+        // Only the activity feed and tasks: cards and strips read nothing else.
+        board:shared,reduced:reducedMotion,
         tone:executable(task)||live.length||task.status==='Succeeded'?tone(description):kinds[task.kind]?.color||tone(description),
-        count:children.get(id),collapsed:folded.includes(id),open:()=>select(id),
-        onProfile:(name:string)=>onDeploy(id,name),
-        menu:point=>openNode(id,point),
-        toggle:()=>setFolded(ids=>ids.includes(id)?ids.filter(x=>x!==id):[...ids,id]),
-      }}
+        count:children.get(id),collapsed:folded.includes(id),open:h.open,
+        onProfile:h.onProfile,
+        menu:h.menu,
+        toggle:h.toggle,
+      }})
     nodes.push(item)
     const deps=(task.depends||[]).filter((d:string)=>shown.has(d))
     deps.forEach((d:string)=>connect(d,item,'depends'))
     if(shown.has(parent))connect(parent,item,'parent')
     if(!shown.has(parent) && !deps.length)connect(hub,item)
   })
-  const {positions,drag,move,all,actions,viewport}=useMapLayout(nodes,edges,tasks)
+  cache.current.items=items
+  cache.current.edges=threads
+  const {positions,drag,move,all,actions,viewport}=useMapLayout(nodes,edges,tasks,fitOptions)
   const viz=useVisualizers({board:b,panel,tasks:visible,positions:{...positions,...drag},
     moving:new Set(edges.filter(e=>e.data?.moving).map(e=>e.target)),reduced:reducedMotion,renderChart,notify})
   // Follow-all visualizers are local to this project's map. The coordinator
@@ -537,23 +617,35 @@ function Canvas({onChat,onNew,onDeploy,onSettings,onAction}:Controller) {
   const mapHidden=allWin&&resolveScope(b,allWin,shown).hidden>resolveScope(b,allWin).hidden?
     allThreadsNode.data.coverage.hidden:0
   // A single timer while some live edge still moves. Board updates recompute
-  // the deadline and replace it; unmounting or reduced motion cancels it.
+  // the deadline and replace it; unmounting or reduced motion cancels it. In a
+  // hidden tab the redraw waits for the tab to be shown instead of running in
+  // the background.
   useEffect(()=>{
     if(!Number.isFinite(wake))return
-    const timer=setTimeout(()=>recheck(n=>n+1),Math.max(0,wake-Date.now())+25)
-    return ()=>clearTimeout(timer)
+    let unwatch=()=>{}
+    const timer=setTimeout(()=>{
+      if(!document.hidden){recheck(n=>n+1);return}
+      const shown=()=>{
+        if(document.hidden)return
+        unwatch()
+        recheck(n=>n+1)
+      }
+      document.addEventListener('visibilitychange',shown)
+      unwatch=()=>document.removeEventListener('visibilitychange',shown)
+    },Math.max(0,wake-Date.now())+25)
+    return ()=>{clearTimeout(timer);unwatch()}
   },[wake])
   useEffect(()=>{
     const observer=new ResizeObserver(([entry])=>{
       const {width,height}=entry.contentRect
       if(!width||!height)return
       const size=width+'x'+height
-      if(saved.size!==size)void fitView(fit)
+      if(saved.size!==size)void fitView(fitOptions())
       saved.size=size
     })
     observer.observe(panel.current!)
     return ()=>observer.disconnect()
-  },[fitView])
+  },[fitView,fitOptions])
   function clear(){
     setFilter('All')
     search('')
@@ -707,7 +799,7 @@ function Canvas({onChat,onNew,onDeploy,onSettings,onAction}:Controller) {
       add(MousePointer2,'Select all',()=>setPicked([...shown]),{group:'edit',hint:'Ctrl+A',disabled:!shown.size})
       addSelection(selection)
       add(Network,'Auto-arrange',actions.arrange,{group:'layout',disabled:!shown.size})
-      add(Focus,'Fit map',()=>fitView(fit),{group:'layout'})
+      add(Focus,'Fit map',()=>fitView(fitOptions()),{group:'layout'})
       add(Layers,'Reset node positions',actions.reset,{group:'layout'})
       add(ListTree,'Manage nodes',()=>onAction('manage'),{group:'board'})
     }else if(page==='create'){
@@ -880,6 +972,17 @@ function Canvas({onChat,onNew,onDeploy,onSettings,onAction}:Controller) {
   }
   const link=({source,target,sourceHandle}:{source:string,target:string,sourceHandle?:string}):Link=>
     ({source,target,relation:sourceHandle==='parent'?'parent':'depends'})
+  // While dragging, only moved nodes get new objects; the rest keep theirs.
+  const placedNodes=new Map<string,{base:Item,node:Item}>()
+  const flowNodes=nodes.map(n=>{
+    const position=drag[n.id]||positions[n.id]
+    const prev=cache.current.flow.get(n.id)
+    const node=prev&&prev.base===n&&sameRecord(prev.node.position,position)?prev.node:
+      {...n,position,measured:sizes[n.type],style:passThrough}
+    placedNodes.set(n.id,{base:n,node})
+    return node
+  })
+  cache.current.flow=placedNodes
 
   return <div className="flow-area orbit-map" ref={panel} tabIndex={0} role="region"
     aria-label="Mission map. Shift and click to select multiple nodes. Shift and F10 opens actions."
@@ -921,10 +1024,7 @@ function Canvas({onChat,onNew,onDeploy,onSettings,onAction}:Controller) {
         e.stopPropagation()
       }
     }}>
-    <ReactFlow<Item|VisualNode> nodes={[...nodes.map(n=>({
-      ...n,position:drag[n.id]||positions[n.id],
-      measured:sizes[n.type],style:{pointerEvents:'all' as const},
-    })),...viz.nodes]}
+    <ReactFlow<Item|VisualNode> nodes={[...flowNodes,...viz.nodes]}
       edges={[...edges,...coordinatorEdges,...viz.edges]} nodeTypes={nodeTypes} edgeTypes={edgeTypes}
       // Anchor at pointer-down. With a positive threshold XYDrag takes the first
       // movement as its origin, losing the entire drag on coalesced input.
@@ -988,7 +1088,7 @@ function Canvas({onChat,onNew,onDeploy,onSettings,onAction}:Controller) {
       defaultViewport={viewport||undefined} onMoveEnd={(_,value)=>{saved.viewport=value}}
       fitView={!viewport} fitViewOptions={fit} minZoom={.12} maxZoom={2.25} className="dark">
       <Background variant={BackgroundVariant.Dots} gap={gridGap} size={1.35} color="#2a373f"/>
-      <Controls {...actions} menu={mapMenu} hasNodes={!!tasks.length}/>
+      <Controls {...actions} menu={mapMenu} hasNodes={!!tasks.length} fitOptions={fitOptions}/>
       {!!tasks.length && <Panel position="top-left" className="filters row">
         <label className="row"><ListFilter/>
           <select aria-label="Filter map by status" value={filter} onChange={e=>setFilter(e.target.value)}>

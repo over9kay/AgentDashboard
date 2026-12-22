@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type ReactNode, type FormEvent } from 'react'
+import { Component, Suspense, lazy, useEffect, useMemo, useRef, useState, type ComponentType, type ReactNode, type FormEvent } from 'react'
 import { createRoot } from 'react-dom/client'
 import { MotionConfig, motion } from 'motion/react'
 import {
@@ -20,7 +20,6 @@ import './ui.css'
 import {HeadingSwitcher, Rail, SectionTabs, ViewSwitcher} from './Navigation'
 import {headerSwitcher, sectionFor} from './sections'
 import {useAppearance} from './Appearance'
-import Tools from './Tools'
 import './workspace.css'
 import MissionChat from './MissionChat'
 import {BackupWarning} from './BackupWarning'
@@ -32,6 +31,36 @@ const nodeKinds={task:'Task',note:'Note',group:'Group',decision:'Decision',verif
 const executable=t=>!t.kind||t.kind==='task'
 const passive=t=>['group','note'].includes(t.kind)
 function action(name:string,info:any={}){window.dispatchEvent(new CustomEvent('orbit-action',{detail:{action:name,...info}}))}
+
+// Views outside the default Map, Task Board and Chat path load on first use, in
+// their own chunk. Retry creates a fresh lazy component, because React keeps a
+// failed import's error for the lifetime of the lazy component.
+function lazyView<P>(load:()=>Promise<{default:ComponentType<P>}>){
+  let current=lazy(load)
+  return {get:()=>current,retry:()=>{current=lazy(load)}}
+}
+// view() is called on every render, so after Retry it picks up the fresh lazy component.
+type BoundaryProps={name:string,retry:()=>void,view:()=>ReactNode}
+class ViewBoundary extends Component<BoundaryProps,{failed:boolean,error:unknown,attempt:number}>{
+  state={failed:false,error:null as unknown,attempt:0}
+  static getDerivedStateFromError(error:unknown){return {failed:true,error}}
+  render(){
+    const {failed,error,attempt}=this.state
+    if(failed)return <StateBlock kind="error" title={'Couldn’t load '+this.props.name}
+      detail="Check the connection to Nexus, then try again." error={error||'Unknown error'}
+      action={{label:'Retry',run:()=>{this.props.retry();this.setState({failed:false,error:null,attempt:attempt+1})}}}/>
+    return <Suspense key={attempt} fallback={<StateBlock kind="loading" title={'Loading '+this.props.name+'…'}/>}>
+      {this.props.view()}
+    </Suspense>
+  }
+}
+const tools=lazyView(()=>import('./Tools'))
+function LazyTools(props:{dialog:any,act:any,close:()=>void}){
+  return <ViewBoundary name="tools" retry={tools.retry} view={()=>{
+    const View=tools.get()
+    return <View {...props}/>
+  }}/>
+}
 
 // In-app confirmations. ask() resolves true only when the person presses the confirm button;
 // Escape, Cancel, a newer request or an unmounted host all resolve false.
@@ -808,7 +837,7 @@ function Shell(){
     </div>
     <ConfirmHost/>
     {dialog?.action==='coordinatorSettings'?<CoordinatorDialog key={b.name} close={()=>open(null)}/>:dialog&&<Modal id="workspace-tools" title={{palette:'Search and bookmarks',templateSave:'Save workflow',templates:'Workflow templates',manage:'Manage nodes'}[dialog.action]} close={()=>open(null)}>
-      <Tools dialog={dialog} act={act} close={()=>open(null)}/>
+      <LazyTools dialog={dialog} act={act} close={()=>open(null)}/>
     </Modal>}
     {draft && <Editor draft={draft} close={()=>edit(null)}/>}
     {deployment && <Deployment draft={deployment} close={()=>deploy(null)}/>}
