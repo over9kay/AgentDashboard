@@ -48,8 +48,12 @@ function validTarget(item:any){
 
 // The only message text comes from the owner's request. Neither profiles nor
 // task IDs nor instructions returned by the coordinator select an agent.
+// Each receipt reports what actually happened to its target: 'sent' once the worker accepted it,
+// 'queued' until the worker's next turn (the caller later marks it sent or failed), or
+// 'failed'/'unsupported' with the reason it could not be delivered. defer returns true when it queued
+// the message, false when the worker cannot take queued guidance, or a reason it was not deliverable.
 export async function deliverGuidance(snapshot:Snapshot,input:string,targets:unknown,
- defer?:(r:any,text:string)=>boolean):Promise<GuidanceReceipt[]>{
+ defer?:(r:any,text:string)=>boolean|string):Promise<GuidanceReceipt[]>{
  if(targets===undefined||Array.isArray(targets)&&!targets.length)return []
  if(typeof input!=='string'||!input.trim()||input.length>12000||!Array.isArray(targets)||
     targets.length>16||!targets.every(validTarget))return [failure('Invalid guidance. Choose active workers and try again.')]
@@ -76,7 +80,9 @@ export async function deliverGuidance(snapshot:Snapshot,input:string,targets:unk
   if(!starting&&r.phase!==(r.role==='Builder'?'Implementing':'Inspecting'))return receipt('failed',stale)
   if(starting||r.backend==='claude'||r.backend==='cli'||r.model?.startsWith('claude-')){
    try{
-    if(defer?.(r,input))return receipt('queued','Will run before the assignment finishes.')
+    const queued=defer?.(r,input)
+    if(queued===true)return receipt('queued','Queued until this worker’s next turn.')
+    if(typeof queued==='string'&&queued.trim())return receipt('failed',queued.trim().slice(0,160))
    }catch{return receipt('failed','Could not queue guidance. Check the run.')}
    return starting?receipt('failed','The worker is still starting. Try again shortly.'):
     receipt('unsupported','This worker does not support live guidance.')

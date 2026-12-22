@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import test, {type TestContext} from 'node:test'
 import {setImmediate} from 'node:timers/promises'
-import {controller} from './control.ts'
+import {controller, RECOVERY_LIMIT} from './control.ts'
 import {blockedBy, createPlan, migrate, project, scopeOverlap} from './core.ts'
 import {teamFor} from './team-presets.ts'
 import type {RuntimeOptions, RuntimeResult} from './runtime.ts'
@@ -698,4 +698,279 @@ test('team presets are owner-only, flushed when they succeed and persist through
   assert.deepEqual(reloaded.presets,db.presets)
   assert.deepEqual(reloaded.boards[0].team,team)
   assert.notEqual(reloaded.boards[0].team.profiles,reloaded.presets[8].profiles)
+})
+
+const manualOnly = (run:any) => run.failure.recovery.every((x:any) => x.automatic === false)
+
+test('each abnormal end records its failure kind with a safe summary and a later success clears it', async t => {
+  const {b, c, jobs, send, add} = fixture(t)
+  b.retries = 0
+  const start = async (title:string) => {
+    const task = await add(title)
+    const {id} = await send('deploy',{id:task,profile:'Researcher'})
+    return {run:b.runs.find((r:any) => r.id === id), job:jobs.at(-1)!}
+  }
+  const provider = await start('provider')
+  provider.job.fail('API Error: status 401 authentication_error for C:\\Users\\private-user\\repo\\file.ts')
+  await setImmediate()
+  assert.equal(provider.run.status,'Failed')
+  assert.equal(provider.run.failure.kind,'provider')
+  assert.deepEqual(Object.keys(provider.run.failure).sort(),['at','attempts','kind','recovery','summary'])
+  assert.doesNotMatch(provider.run.failure.summary,/private-|Users|[\\/]/)
+  assert.equal(provider.run.failure.attempts,1)
+
+  const denied = await start('denied')
+  denied.job.fail('Claude Code was denied a required permission. Review the assignment locally.')
+  await setImmediate()
+  assert.equal(denied.run.failure.kind,'permission')
+
+  const stalled = await start('stalled')
+  stalled.run.last -= 60_000 * (b.stall + 1)
+  c.monitor()
+  await setImmediate()
+  assert.equal(stalled.run.status,'Stopped')
+  assert.equal(stalled.run.failure.kind,'stall')
+  assert.equal(stalled.run.failure.recovery[0].id,'resume')
+
+  const unknown = await start('unknown')
+  unknown.job.fail('Agent returned no report')
+  await setImmediate()
+  assert.equal(unknown.run.failure.kind,'unknown')
+
+  const verification = await start('verification')
+  verification.run.checkStatus = 'failed'
+  verification.job.fail('Agent returned no report')
+  await setImmediate()
+  assert.equal(verification.run.failure.kind,'verification')
+
+  for (const {run} of [provider,denied,stalled,unknown,verification]) assert.ok(manualOnly(run), run.failure.kind)
+  // An owner stop is not a failure.
+  const stopped = await start('stopped')
+  await send('stop',{id:stopped.run.id})
+  await setImmediate()
+  assert.equal(stopped.run.status,'Stopped')
+  assert.equal('failure' in stopped.run,false)
+
+  await send('resume',{id:provider.run.id,text:'Try again'})
+  jobs.at(-1)!.complete('Recovered')
+  await setImmediate()
+  assert.equal(provider.run.status,'Succeeded')
+  assert.equal('failure' in provider.run,false)
+})
+
+test('a restart-interrupted run is classified once, keeps its work and is never resumed automatically', t => {
+  const b:any = project('restored', process.cwd())
+  const db = migrate({boards:[b]}, process.cwd())
+  const board = db.boards[0]
+  board.tasks = [{id:'task',title:'Inspect',status:'Interrupted',depends:[],profile:'Researcher',attempts:1}]
+  board.runs = [{id:'old',task:'task',role:'Researcher',profile:'Researcher',main:true,status:'Interrupted',live:false,
+    attempt:1,finished:5,message:'partial findings',dir:'retained-worktree',approvals:[]}]
+  const launches:any[] = []
+  const c = controller({db,log(){},flush(){},choices:[{name:db.model,levels:[db.effort]}]},(options:any) => {
+    launches.push(options)
+    return {result:new Promise(() => {}),stop(){}}
+  })
+  t.after(() => c.shutdown())
+  const run = board.runs[0]
+  assert.equal(run.failure.kind,'interrupted')
+  assert.equal(run.failure.at,5)
+  assert.deepEqual(run.failure.recovery.map((x:any) => x.id),['resume','retry','inspect'])
+  assert.ok(manualOnly(run))
+  assert.deepEqual([run.message,run.dir,run.status,run.live],['partial findings','retained-worktree','Interrupted',false])
+  c.monitor()
+  assert.equal(launches.length,0)
+  assert.equal(board.tasks[0].status,'Interrupted')
+})
+
+test('a failed run resumed and then interrupted by a restart drops the stale prior failure', async t => {
+  const {b, db, jobs, send, add} = fixture(t)
+  db.backend = 'cli'
+  b.retries = 1
+  await add('stale')
+  await send('queue')
+  const run = b.runs[0]
+  jobs[0].fail('API Error: status 503 overloaded')
+  await setImmediate()
+  assert.equal(b.tasks[0].status,'Retrying')
+  assert.equal(run.failure.kind,'provider')
+  assert.ok(run.failure.recovery.some((x:any) => x.automatic === true))
+  await send('resume',{id:run.id,text:'Try again'})
+  assert.equal(run.live,true)
+  assert.equal(run.failure.kind,'provider')
+  const restored = migrate(structuredClone(db),process.cwd())
+  const launches:any[] = []
+  const start = () => {
+    const c = controller({db:restored,log(){},flush(){},choices:[{name:restored.model,levels:[restored.effort]}]},(options:any) => {
+      launches.push(options)
+      return {result:new Promise(() => {}),stop(){}}
+    })
+    t.after(() => c.shutdown())
+    return c
+  }
+  start()
+  const again = restored.boards[0].runs.find((r:any) => r.id === run.id)
+  assert.equal(again.status,'Interrupted')
+  assert.equal(again.failure.kind,'interrupted')
+  assert.ok(again.failure.at >= again.time)
+  assert.ok(manualOnly(again))
+  assert.equal(restored.boards[0].paused,true)
+  // A second restart keeps the current classification instead of re-deriving it.
+  const first = again.failure
+  start().monitor()
+  assert.equal(again.failure,first)
+  assert.equal(launches.length,0)
+})
+
+test('automatic recovery reuses the same attempt and stops at the fixed limit with manual options left', async t => {
+  const {b, db, c, jobs, send, add} = fixture(t)
+  db.backend = 'cli'
+  b.retries = 5
+  await add('recover')
+  await send('queue')
+  const task = b.tasks[0], run = b.runs[0]
+  jobs[0].emit({type:'thread',text:'session'})
+  jobs[0].emit({type:'message',text:'partial findings'})
+  const overloaded = 'API Error: status 503 overloaded'
+  assert.ok(RECOVERY_LIMIT < 5)
+  for (let n = 0; n < RECOVERY_LIMIT; n++) {
+    jobs[n].fail(overloaded)
+    await setImmediate()
+    assert.equal(task.status,'Retrying')
+    assert.equal(run.failure.kind,'provider')
+    assert.deepEqual(run.failure.recovery.filter((x:any) => x.automatic).map((x:any) => x.id),['retry'])
+    task.retryAt = Date.now() - 1
+    c.monitor()
+    assert.equal(jobs.length,n + 2)
+    assert.equal(jobs[n + 1].options.threadId,'session')
+    assert.equal(jobs[n + 1].options.cwd,jobs[0].options.cwd)
+    assert.deepEqual(route(jobs[n + 1].options),route(jobs[0].options))
+  }
+  jobs.at(-1)!.fail(overloaded)
+  await setImmediate()
+  assert.equal(task.status,'Failed')
+  assert.equal(run.status,'Failed')
+  assert.equal(run.failure.kind,'provider')
+  assert.equal(run.failure.attempts,RECOVERY_LIMIT + 1)
+  assert.deepEqual(run.failure.recovery.map((x:any) => x.id),['retry','inspect'])
+  assert.ok(manualOnly(run))
+  assert.ok(!b.auto.includes(task.id))
+  // The same run record keeps its earlier output. Nothing is recreated.
+  assert.equal(b.runs.length,1)
+  assert.equal(run.message,'partial findings')
+  task.retryAt = Date.now() - 1
+  c.monitor()
+  assert.equal(jobs.length,RECOVERY_LIMIT + 1)
+  assert.equal(c.active.size,0)
+})
+
+test('permission denials and failed checks are never recovered automatically', async t => {
+  const {b, c, jobs, send, add} = fixture(t)
+  b.retries = 3
+  const transient = 'temporary connection failure'
+  const cases:[string,(id:string,job:any) => unknown][] = [
+    ['denied', async (id, job) => {
+      job.emit({type:'approval',text:'action',data:{id:'ticket',expiresAt:Date.now()+1000}})
+      await send('permit',{id,key:'ticket',allow:false})
+    }],
+    ['expired', (_id, job) => {
+      job.emit({type:'approval',text:'action',data:{id:'late',expiresAt:Date.now()+1000}})
+      job.emit({type:'resolved',text:'Approval expired and was declined',data:{id:'late'}})
+    }],
+    ['checks', id => { b.runs.find((r:any) => r.id === id).checkStatus = 'failed' }]
+  ]
+  for (const [name, signal] of cases) {
+    const task = await add(name)
+    const {id} = await send('deploy',{id:task,profile:'Researcher'})
+    const job = jobs.at(-1)!
+    await signal(id, job)
+    job.fail(transient)
+    await setImmediate()
+    const run = b.runs.find((r:any) => r.id === id), step = b.tasks.find((s:any) => s.id === task)
+    assert.equal(run.failure.kind, name === 'checks' ? 'verification' : 'permission', name)
+    assert.equal(step.status,'Failed',name)
+    assert.ok(!step.retryAt && !b.auto.includes(task),name)
+    assert.ok(manualOnly(run),name)
+    if (name !== 'checks') assert.equal(run.failure.recovery[0].id,'request-approval')
+  }
+  c.monitor()
+  assert.equal(jobs.length,3)
+  // The same transient error without a denial keeps its bounded automatic retry.
+  const control = await add('control')
+  await send('deploy',{id:control,profile:'Researcher'})
+  jobs.at(-1)!.fail(transient)
+  await setImmediate()
+  assert.equal(b.tasks.find((s:any) => s.id === control).status,'Retrying')
+})
+
+test('a model that is no longer offered fails as a provider error and is never substituted', async t => {
+  const {b, jobs, send, add, choices} = fixture(t)
+  await send('workerModel',{profile:'Researcher',...opus})
+  const task = await add('inspect')
+  const {id} = await send('deploy',{id:task,profile:'Researcher'})
+  assert.deepEqual(route(jobs[0].options),opus)
+  jobs[0].fail('Agent returned no report')
+  await setImmediate()
+  const run = b.runs.find((r:any) => r.id === id)
+  assert.equal(run.failure.kind,'unknown')
+  choices.splice(choices.findIndex(m => m.name === opus.model),1)
+  await send('resume',{id,text:'Continue'})
+  await setImmediate()
+  assert.equal(jobs.length,1,'no other model is launched')
+  assert.equal(run.status,'Failed')
+  assert.deepEqual(route(run),opus)
+  assert.equal(run.failure.kind,'provider')
+  assert.match(run.failure.summary,/model is unavailable/)
+  assert.match(run.result,/never substitutes/)
+  assert.ok(manualOnly(run))
+  assert.equal(b.tasks[0].status,'Failed')
+})
+
+test('the recorded model and effort come from the provider when reported, otherwise from the request', async t => {
+  const {b, jobs, send, add} = fixture(t)
+  await send('workerModel',{profile:'Researcher',...opus})
+  const task = await add('inspect')
+  const {id} = await send('deploy',{id:task,profile:'Researcher'})
+  const run = b.runs.find((r:any) => r.id === id)
+  const requested = {model:'claude-opus',effort:'high',modelSource:'requested',effortSource:'requested'}
+  assert.deepEqual(run.actual,requested)
+  jobs[0].emit({type:'model',text:'Claude Code model',data:{model:'C:\\private\\model'}})
+  assert.deepEqual(run.actual,requested)
+  jobs[0].emit({type:'model',text:'Claude Code model',data:{model:'claude-opus-5-5'}})
+  assert.deepEqual(run.actual,{...requested,model:'claude-opus-5-5',modelSource:'provider'})
+  jobs[0].emit({type:'model',text:'Codex model',data:{model:'claude-opus-5-5',effort:'high'}})
+  assert.deepEqual(run.actual,{model:'claude-opus-5-5',effort:'high',modelSource:'provider',effortSource:'provider'})
+  // Contradictory effort evidence is surfaced and never attributed to the run.
+  jobs[0].emit({type:'model',text:'Codex model',data:{model:'claude-opus-5-5',effort:'low'}})
+  assert.deepEqual(run.actual,{model:'claude-opus-5-5',effort:'high',modelSource:'provider',effortSource:'requested'})
+  assert.ok(b.events.some((e:any) => /different effort than requested/.test(e.text)))
+  assert.ok(!b.events.some((e:any) => /Claude Code model|Codex model/.test(e.text)))
+  jobs[0].complete('Findings')
+  await setImmediate()
+  assert.equal(run.status,'Succeeded')
+  assert.equal(run.actual.model,'claude-opus-5-5')
+  assert.deepEqual(route(run),opus,'the resolved route is unchanged')
+})
+
+test('guidance receipts report queueing, delivery and undeliverable reasons from the real outcome', async t => {
+  const {b, db, jobs, send, add, choices} = fixture(t)
+  db.backend = 'cli'
+  const task = await add('Inspect')
+  const {id} = await send('deploy',{id:task,profile:'Researcher'})
+  jobs[0].emit({type:'backend',text:'cli'})
+  const receipts:any[] = []
+  for (let n = 0; n < 9; n++) {
+    await send('chat',{text:'/guide '+id+'@1\nCheck item '+n+'.'})
+    receipts.push(b.chat.at(-1).receipts[0])
+  }
+  assert.deepEqual(receipts.map(r => r.status),[...Array(8).fill('queued'),'failed'])
+  assert.match(receipts[0].reason,/next turn/)
+  assert.match(receipts[8].reason,/maximum queued/)
+  // The follow-up turn cannot start, so nothing queued is reported as delivered.
+  choices.splice(choices.findIndex(m => m.name === db.model),1)
+  jobs[0].complete('Initial findings')
+  await setImmediate()
+  assert.equal(jobs.length,1)
+  assert.ok(receipts.slice(0,8).every(r => r.status === 'failed' && /did not start/.test(r.reason)))
+  assert.equal(b.runs[0].status,'Failed')
+  assert.equal(b.runs[0].failure.kind,'provider')
 })

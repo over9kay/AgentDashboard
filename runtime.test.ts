@@ -4,9 +4,10 @@ import {PassThrough} from 'node:stream'
 import test from 'node:test'
 import {setImmediate} from 'node:timers/promises'
 import {runAgent, type RuntimeEvent, type RuntimeOptions} from './runtime.ts'
+import {classifyFailure} from './failure-class.ts'
 
 // Simulate the two line protocols without launching processes or spending quota.
-function fixture(settings: Partial<RuntimeOptions> = {}, badInit = false, busy = false) {
+function fixture(settings: Partial<RuntimeOptions> = {}, badInit = false, busy = false, reported: object = {}) {
   const events: RuntimeEvent[] = [], launches: string[][] = [], requests: any[] = []
   const opts: RuntimeOptions = {cwd:process.cwd(), model:'test-model', prompt:'test', write:true,
     backend:'auto', effort:'low', onEvent:e => events.push(e), ...settings}
@@ -30,7 +31,7 @@ function fixture(settings: Partial<RuntimeOptions> = {}, badInit = false, busy =
           if (method === 'thread/resume' && busy) return push({id,error:{message:'thread '+params.threadId+' already has an active writer'}})
           if (method === 'thread/resume') push({method:'thread/tokenUsage/updated', params:{threadId:'thread', turnId:'old',
             tokenUsage:{total:{totalTokens:100}, last:{totalTokens:30}}}})
-          return push({id, result:{...params, thread:{id:'thread'}, sandbox:opts.write ?
+          return push({id, result:{...params, ...reported, thread:{id:'thread'}, sandbox:opts.write ?
             {type:'workspaceWrite', networkAccess:false, writableRoots:[], excludeTmpdirEnvVar:true, excludeSlashTmp:true} :
             {type:'readOnly', networkAccess:false}}})
         case 'turn/start': return push({id, result:{turn:{id:'turn'}}})
@@ -147,6 +148,55 @@ test('a disconnect after starting a turn never replays work through the CLI', as
   end()
   await assert.rejects(agent.result, /disconnected/)
   assert.equal(launches.length, 1)
+})
+
+test('the app server reported model is passed on, a thread default effort is never attributed to the turn', async () => {
+  const {agent, requests, events, notify, done} = fixture({write:false}, false, false, {reasoningEffort:'medium'})
+  await setImmediate()
+  // Only the model is provider evidence. The requested effort stays the run's effort.
+  assert.deepEqual(events.filter(e => e.type === 'model'),
+    [{type:'model', text:'Codex model', data:{model:'test-model'}}])
+  assert.ok(!events.some(e => e.type === 'model' && (e.data as any)?.effort !== undefined))
+  // The contradiction is surfaced rather than silently accepted, and the turn still requests the configured effort.
+  assert.ok(events.some(e => e.type === 'info' && /default effort differs/.test(e.text)))
+  assert.equal(requests.find(r => r.method === 'turn/start').params.effort, 'low')
+  notify('item/completed', {item:{type:'agentMessage', text:'ok'}})
+  done()
+  assert.equal((await agent.result).text, 'ok')
+})
+
+test('a matching thread default effort raises no notice', async () => {
+  const {agent, events, notify, done} = fixture({write:false}, false, false, {reasoningEffort:'low'})
+  await setImmediate()
+  assert.ok(!events.some(e => e.type === 'info' && /default effort/.test(e.text)))
+  assert.deepEqual(events.filter(e => e.type === 'model').map(e => e.data), [{model:'test-model'}])
+  notify('item/completed', {item:{type:'agentMessage', text:'ok'}})
+  done()
+  assert.equal((await agent.result).text, 'ok')
+})
+
+test('a different reported model fails before any turn and never falls back to the CLI', async () => {
+  const {agent, requests, launches, events} = fixture({}, false, false, {model:'other-model'})
+  const error = await agent.result.then(() => assert.fail('resolved'), (e: Error) => e)
+  assert.match(error.message, /never falls back to another model/)
+  assert.ok(!requests.some(r => r.method === 'turn/start'))
+  assert.equal(launches.length, 1)
+  assert.ok(!events.some(e => e.type === 'model'))
+  // The mismatch is a provider failure that is never retried automatically.
+  const failure = classifyFailure({status:'Failed', error:error.message, now:1, stallMs:0, attempts:1})
+  assert.equal(failure?.kind, 'provider')
+  assert.match(failure!.summary, /model is unavailable/)
+  assert.ok(failure!.recovery.every(x => !x.automatic))
+})
+
+test('the CLI reports no model, so nothing claims a provider-reported value', async () => {
+  const {agent, events, push, end} = fixture({backend:'cli'})
+  await setImmediate()
+  push({type:'thread.started', thread_id:'thread'})
+  push({type:'item.completed', item:{type:'agent_message', text:'ok'}})
+  end()
+  assert.equal((await agent.result).backend, 'cli')
+  assert.ok(!events.some(e => e.type === 'model'))
 })
 
 test('an unfinished commentary message cannot pass as a final answer', async () => {

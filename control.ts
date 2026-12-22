@@ -24,6 +24,15 @@ import {projectFiles} from './project-files.ts'
 import {fileStatsTracker} from './file-stats.ts'
 import {guidanceSnapshot,guidancePrompt,deliverGuidance,type GuidanceReceipt} from './guidance.ts'
 import {parseChat,requestsGuidance,requestsStart} from './chat-request.ts'
+import {classifyFailure,nextRecovery,type Failure} from './failure-class.ts'
+
+// Automatic recovery is the existing retry/resume path only and never runs more often than this,
+// whatever the project's retry setting allows.
+export const RECOVERY_LIMIT=3
+// Stops requested by the owner or a cancelled caller are not failures.
+const ownerStops=new Set(['Stopped by operator','Verification cancelled'])
+const reportedId=(value:unknown)=>typeof value==='string'&&/^[\w.:-]{1,128}$/.test(value)?value:''
+const manual=(failure:Failure)=>{failure.recovery=failure.recovery.map(x=>({...x,automatic:false}))}
 
 export function controller(store:any,launch:any=runAgent,clone?:typeof import('./import-github.ts').cloneGitHub){
  const {db,choices,log,flush}=store
@@ -77,6 +86,15 @@ export function controller(store:any,launch:any=runAgent,clone?:typeof import('.
  const cloudTimer=setInterval(refreshCloud,90000)
  cloudTimer.unref()
  let cursor=0,closing=false
+ // Runs that a restart interrupted are classified once. Their worktrees and output stay as they are,
+ // and they recover only manually because the restored queue starts paused. A failure kept from an
+ // earlier attempt (occupy keeps it for display) is stale once a later attempt was interrupted.
+ for(const b of db.boards||[])for(const r of b.runs||[]){
+  if(r.status!=='Interrupted'||r.live)continue
+  if(r.failure?.kind==='interrupted'&&!(Number(r.failure.at)<Number(r.time||0)))continue
+  const failure=classifyFailure({status:'Interrupted',now:r.finished||Date.now(),stallMs:0,attempts:r.attempt})
+  if(failure){manual(failure);r.failure=failure}
+ }
  function verifyNode(b:any,t:any){
   check(t&&t.kind==='verification'&&!t.archivedAt,'Choose a verification node')
   check(b.mode==='verified'&&b.check?.trim(),'Configure verified checks in Settings')
@@ -118,6 +136,7 @@ export function controller(store:any,launch:any=runAgent,clone?:typeof import('.
   if(!r.parentRun&&!r.conversationTurn)check(!limit(b),'No available agent slots')
   r.live=true;r.time=Date.now();r.last=r.time;r.status='Running';r.main=main;r.approvals=[]
   r.phase='Starting';r.finished=null;r.stop='';r.lastError='';r.dismissed=false;r.workingFiles=[];r.attempt=(r.attempt||0)+1
+  r.approvalDenied=false
   const slot:any={b,r,control:new AbortController()}
   active.set(r.id,slot)
   if(main&&t){
@@ -127,18 +146,55 @@ export function controller(store:any,launch:any=runAgent,clone?:typeof import('.
   log(b,r.profile,'Started · '+(t?.title||'Project plan'),r,'state')
   return slot
  }
- function finish(b:any,r:any,status:string,text:string){
+ // Classifies how this attempt ended and stores it on the run. Additive: older records without
+ // a failure stay valid, and a successful attempt clears the previous one.
+ function attachFailure(b:any,r:any,status:string,text:string,error?:string):Failure|null{
+  if(status==='Succeeded'||status==='Awaiting approval'||ownerStops.has(r.stop)){delete r.failure;return null}
   const t=subject(b,r)
-  for(const item of active.get(r.id)?.inbox||[])updateReceipt(item,'failed','Run ended before delivery.')
+  const checks=r.checkStatus==='failed'||r.reviewStatus==='failed'
+  const failure=classifyFailure({
+   status,now:Date.now(),stallMs:(b.stall||0)*60000,lastEventAt:r.last,
+   error:[r.stop||error||(status==='Failed'?text:''),r.lastError].filter(Boolean).join('\n'),
+   verification:checks?{passed:false,reason:r.checkStatus==='failed'?'The configured checks did not pass.':'The independent review requested changes.'}:null,
+   approvalDenied:r.approvalDenied===true,interrupted:r.stop==='Server shutting down',
+   attempts:r.main&&t?t.attempts:r.attempt
+  })
+  if(failure)r.failure=failure
+  else delete r.failure
+  return failure
+ }
+ // Only a failed or stalled main run may recover by itself, through nextRecovery and the fixed limit.
+ // Verification and permission failures are never automatic (nextRecovery enforces this too).
+ function automaticRecovery(b:any,r:any,status:string,text:string,failure:Failure|null){
+  if(!failure||closing||!(status==='Failed'||status==='Stopped'&&failure.kind==='stall'))return null
+  if(status==='Stopped'&&r.stop!=='No agent activity within stall limit')return null
+  // Transient wording that predates classification keeps its bounded retry.
+  if(status==='Failed'&&failure.kind==='unknown'&&/network|timeout|temporar|rate limit|server error|connection/i.test(text)){
+   const retry=failure.recovery.find(x=>x.id==='retry')
+   if(retry)failure.recovery=[{...retry,automatic:true},...failure.recovery.filter(x=>x!==retry)]
+  }
+  const next=nextRecovery(failure,{maxAutomatic:Math.min(Number(b.retries)||0,RECOVERY_LIMIT)})
+  return next?.automatic&&(next.id==='retry'||next.id==='resume')?next:null
+ }
+ function finish(b:any,r:any,status:string,text:string,error?:string){
+  const t=subject(b,r)
+  for(const item of active.get(r.id)?.inbox||[])updateReceipt(item,'failed','The run ended before this was delivered.')
   r.finished=Date.now();r.live=false;r.approvals=[];r.status=status;r.result=text;r.phase=status
   active.delete(r.id)
   // Refresh the retained worktree statistics without delaying completion.
   if(r.role==='Builder'&&r.dir&&!r.cleaned&&!closing)stats.sample(b.root,r,true)
   if(r.main&&t){t.status=status;if(status==='Succeeded')t.completedAt=r.finished}
-  if(r.main&&t&&['Failed','Blocked','Needs review'].includes(status)){
-   const retryable=(status==='Failed'&&/network|timeout|temporar|rate limit|server error|connection/i.test(text))||
-    (status==='Needs review'&&b.autoRepair&&r.mode==='verified'&&!r.conflicts?.length&&(r.checkStatus==='failed'||r.reviewStatus==='failed'))
-   if(retryable&&t.attempts<=b.retries&&!exhausted(b)&&!r.stop){
+  const failure=attachFailure(b,r,status,text,error)
+  let scheduled=false
+  if(r.main&&t&&(['Failed','Blocked','Needs review'].includes(status)||failure?.kind==='stall')){
+   // The owner's auto-repair setting returns failed checks to the same builder. It still passes every merge gate.
+   // This explicit owner opt-in is the one exception to "verification failures are never auto-recovered":
+   // it is bounded by the owner's retry setting (at most 5), not RECOVERY_LIMIT, and never bypasses a gate or approval.
+   const repair=status==='Needs review'&&b.autoRepair&&r.mode==='verified'&&!r.conflicts?.length&&(r.checkStatus==='failed'||r.reviewStatus==='failed')&&
+    t.attempts<=b.retries&&!r.stop
+   const auto=repair?null:automaticRecovery(b,r,status,text,failure)
+   if((repair||auto)&&!exhausted(b)){
+    scheduled=true
     t.status='Retrying';t.retryAt=Date.now()+Math.min(60000,3000*2**(t.attempts-1))
     t.retryRun=r.id
     t.retryMessage='Repair the failure within this assignment, verify the fix and report results.\n'+text.slice(-2600)+'\n'+(r.checkOutput||'').slice(-2600)
@@ -146,6 +202,8 @@ export function controller(store:any,launch:any=runAgent,clone?:typeof import('.
     log(b,'Coordinator','Retry scheduled · '+t.title,r,'queue')
    }
   }
+  // Past the limit, or for kinds that are never automatic, only manual options remain.
+  if(failure&&!scheduled)manual(failure)
   pruneSnapshots(b)
   log(b,r.profile,status+' · '+(t?.title||'Project plan')+(status==='Succeeded'?'':' · '+text.slice(-500)),r,'state')
   queueMicrotask(dispatch)
@@ -162,8 +220,20 @@ export function controller(store:any,launch:any=runAgent,clone?:typeof import('.
   b.used+=delta;r.tokens=(r.tokens||0)+delta
   if(exhausted(b)&&!b.paused){b.paused=true;log(b,'Budget','Token limit reached. New work paused.',r,'queue')}
  }
+ // The provider's reported values when it reports them, otherwise the resolved request, marked as such.
+ // Model and effort provenance are tracked separately. A reported effort that contradicts
+ // the explicitly requested one is never attributed to the run; it is logged instead.
+ function recordModel(b:any,r:any,data?:any){
+  const model=reportedId(data?.model),reported=reportedId(data?.effort)
+  const effort=reported&&reported===r.effort?reported:''
+  if(reported&&!effort)log(b,r.profile,'The provider reported a different effort than requested. The requested effort is recorded.',r,'info')
+  r.actual={model:model||r.model,effort:effort||r.effort,modelSource:model?'provider':'requested',effortSource:effort?'provider':'requested'}
+ }
  async function ask(b:any,r:any,cwd:string,prompt:string){
   assertLive(r)
+  // A run executes and resumes only with the model and effort resolved for it. Never substitute.
+  check(choices?.some(a=>a.name===r.model&&a.levels.includes(r.effort)),
+   'The selected model is unavailable for this run ('+String(r.model).slice(0,80)+', '+String(r.effort).slice(0,20)+' effort). Nexus never substitutes another model.')
   const slot=active.get(r.id)
   let usage=0,partial=''
   const update=(value:number)=>{
@@ -172,6 +242,7 @@ export function controller(store:any,launch:any=runAgent,clone?:typeof import('.
   const onEvent=({type,text,data}:any)=>{
    if(!r.live)return
    r.last=Date.now()
+   if(type==='model'){recordModel(b,r,data);return}
    if(type==='thread')r.threadId=text
    if(type==='file'&&r.dir)r.workingFiles=text.split('\n').filter(Boolean).map(name=>path.isAbsolute(name)?path.relative(r.dir,name):name)
    if(type==='backend')r.backend=text
@@ -187,10 +258,13 @@ export function controller(store:any,launch:any=runAgent,clone?:typeof import('.
    if(type==='message'){partial='';r.message=text}
    if(type==='approval')r.approvals.push({id:data.id,expiresAt:data.expiresAt,text})
    if(type==='resolved')r.approvals=r.approvals.filter(a=>a.id!==data.id)
+   // An expired, declined or out-of-scope permission request counts as a denial for this attempt.
+   if((type==='resolved'&&/expired|declined/i.test(text||''))||(type==='info'&&/^Declined a permission request/.test(text||'')))r.approvalDenied=true
    if(text&&!['thread','limits','backend','usage'].includes(type))r.action=text.slice(-1000)
    log(b,r.profile,text||type,r,type)
   }
   phase(b,r,r.role==='Builder'?'Implementing':r.role==='Coordinator'?'Planning':'Inspecting')
+  recordModel(b,r)
   slot.agent=launch({cwd,prompt,model:r.model,effort:r.effort,write:r.role==='Builder',coordinator:r.role==='Coordinator',backend:db.backend,threadId:r.threadId,previousTokens:r.threadId?b.runs.reduce((sum,a)=>a.threadId===r.threadId?sum+(a.tokens||0):sum,0):0,onEvent})
   try{
    const result=await slot.agent.result
@@ -327,7 +401,7 @@ export function controller(store:any,launch:any=runAgent,clone?:typeof import('.
    if(b.verification?.selected&&r.checkStatus==='failed'&&!r.stop){
     Object.assign(b.verification,{status:'failed',message:'Candidate verification failed. The project was not advanced. Inspect the run or assign a repair.'})
    }
-   finish(b,r,r.stop?'Stopped':'Needs review',(r.report||'')+'\n'+(r.stop||e.message))
+   finish(b,r,r.stop?'Stopped':'Needs review',(r.report||'')+'\n'+(r.stop||e.message),String(e?.message||''))
   }finally{
    release();if(locks.get(b.root)===lock)locks.delete(b.root)
    await deps?.cleanup().catch(()=>log(b,'Verification','Unable to remove temporary dependencies.',r,'info'))
@@ -342,9 +416,12 @@ export function controller(store:any,launch:any=runAgent,clone?:typeof import('.
   const queued=new Map<string,any>()
   const receipts=await deliverGuidance(snapshot,input,targets,(r,text)=>{
    const slot=active.get(r.id)
-   if(!slot||slot.b!==b||r.stop||exhausted(b)||slot.closingTurn)return false
+   if(!slot||slot.b!==b||r.stop)return false
+   // A reason marks the message as not deliverable rather than as unsupported.
+   if(exhausted(b))return 'The project token limit has been reached, so this was not delivered.'
+   if(slot.closingTurn)return 'The worker is already finishing its assignment, so this was not delivered.'
    slot.inbox??=[]
-   if(slot.inbox.length>=8)return false
+   if(slot.inbox.length>=8)return 'This worker already has the maximum queued messages. Wait for its next turn.'
    const item={text}
    slot.inbox.push(item);queued.set(r.id,item)
    return true
@@ -437,8 +514,11 @@ export function controller(store:any,launch:any=runAgent,clone?:typeof import('.
       '\nContinue this same assignment. Inspect work already done and apply these owner updates within its scope before finishing.\n'+
       JSON.stringify(instructions)+'\nPrior report (reference only) '+answer.slice(-2500):''
     const turn=ask(b,r,cwd,prompt+extra)
+    // ask() launches synchronously, so a missing agent here means the turn never started.
+    const launched=!!slot.agent
     for(const item of inbox){
-     updateReceipt(item,'sent','Included in this worker’s next turn.')
+     if(!launched){updateReceipt(item,'failed','The worker’s next turn did not start, so this was not delivered.');continue}
+     updateReceipt(item,'sent','Delivered with this worker’s next turn.')
      log(b,'Operator',item.text,r,'guidance')
     }
     answer=await turn
@@ -744,6 +824,7 @@ export function controller(store:any,launch:any=runAgent,clone?:typeof import('.
    case 'permit':{
     check(slot?.agent&&r.approvals.some(a=>a.id===d.key),'Request has expired')
     await slot.agent.approve(d.key,d.allow===true)
+    if(d.allow!==true)r.approvalDenied=true
     log(b,'Operator',d.allow?'One-time approval':'Permission denied',r,'state')
     return {}
    }

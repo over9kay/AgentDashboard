@@ -4,6 +4,7 @@ import {PassThrough} from 'node:stream'
 import {EventEmitter} from 'node:events'
 import {setImmediate} from 'node:timers/promises'
 import {claudeModels,runClaude} from './claude.ts'
+import {classifyFailure} from './failure-class.ts'
 import type {RuntimeEvent,RuntimeOptions} from './runtime.ts'
 
 const help='--restricted --safe-mode --strict-mcp-config --disable-slash-commands --no-session-persistence --permission-prompts --permission-mode --tools --effort'
@@ -53,7 +54,7 @@ test('read-only runs fence tools and return only the final text and usage',async
  f.push(result)
  f.end()
  assert.deepEqual(await f.agent.result,{text:'Done',backend:'claude',tokens:38})
- assert.deepEqual(f.events.map(e=>e.type),['backend','info','usage'])
+ assert.deepEqual(f.events.map(e=>e.type),['backend','model','info','usage'])
  assert.doesNotMatch(JSON.stringify(f.events),/private-/)
 })
 
@@ -177,7 +178,8 @@ test('mismatched and misleading model reports fail closed without fallback for e
      else f.push({...result,modelUsage:{[family.id]:{},[id]:{}}})
     }
     await assert.rejects(f.agent.result,(error:Error)=>error.message.includes('outside the requested '+family.label+' family')&&
-     error.message.includes('never falls back')&&!/private-|evil/.test(error.message))
+     error.message.includes('never falls back')&&!/private-|evil/.test(error.message)&&
+     classifyFailure({status:'Failed',error:error.message,now:1,stallMs:0,attempts:1})?.kind==='provider')
     assert.equal(f.kills(),1)
     assert.equal(f.calls.length,2)
    }
@@ -242,6 +244,44 @@ test('missing, malformed and failed results do not leak diagnostics or retry',as
   }
   await assert.rejects(f.agent.result,(error:Error)=>/Claude Code/.test(error.message)&&!error.message.includes('private-'))
   assert.equal(f.calls.length,2)
+ }
+})
+
+test('the CLI-reported versioned model is passed on and effort is left to the resolved request',async()=>{
+ for(const family of families){
+  const f=fixture({model:family.model,effort:'high'})
+  await setImmediate()
+  f.push({...init,model:family.id})
+  f.push(result)
+  f.end()
+  await f.agent.result
+  assert.deepEqual(f.events.filter(e=>e.type==='model'),[{type:'model',text:'Claude Code model',data:{model:family.id}}])
+ }
+})
+
+test('unavailable models fail as provider errors after one launch of the requested alias and never substitute',async()=>{
+ for(const family of families){
+  const f=fixture({model:family.model})
+  await setImmediate()
+  f.push({...init,model:family.id})
+  f.push({...result,is_error:true,result:'not_found_error: private-model'})
+  const error=await f.agent.result.then(()=>assert.fail('resolved'),(e:Error)=>e)
+  const failure=classifyFailure({status:'Failed',error:error.message,now:1,stallMs:0,attempts:1})
+  assert.equal(failure?.kind,'provider')
+  assert.match(failure!.summary,/model is unavailable/)
+  assert.doesNotMatch(failure!.summary,/private-/)
+  assert.ok(failure!.recovery.every(x=>!x.automatic))
+  assert.equal(f.calls.length,2)
+  assert.equal(f.calls[1][f.calls[1].indexOf('--model')+1],family.alias)
+ }
+ for(const options of [{model:'claude-other'},{model:'claude-fable',effort:'ultra'}]){
+  const f=fixture(options)
+  const error=await f.agent.result.then(()=>assert.fail('resolved'),(e:Error)=>e)
+  assert.match(error.message,/Unsupported/)
+  assert.match(error.message,/never substitutes/)
+  assert.equal(classifyFailure({status:'Failed',error:error.message,now:1,stallMs:0})?.kind,'provider')
+  assert.deepEqual(f.calls,[])
+  assert.ok(!f.events.some(e=>e.type==='model'))
  }
 })
 

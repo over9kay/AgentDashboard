@@ -112,6 +112,25 @@ test('only known unsupported runtimes or preparing assignments can use a same-ru
  assert.deepEqual(rejected.map(r=>r.status),['unsupported','failed'])
 })
 
+test('receipts report delivered, queued until the next turn, or not deliverable with the caller’s reason',async()=>{
+ const {worker,sent,snap}=fixture()
+ worker('live')
+ worker('queued',{backend:'cli'})
+ worker('full',{backend:'claude',model:'claude-opus'})
+ worker('closing',{backend:'cli'})
+ const reasons:Record<string,boolean|string>={queued:true,full:'  This worker already has the maximum queued messages.  ',closing:'x'.repeat(400)}
+ const receipts=await deliverGuidance(snap(),'owner',['live','queued','full','closing'].map(run=>({run})),r=>reasons[r.id])
+ assert.deepEqual(receipts.map(r=>[r.run,r.status]),[['live','sent'],['queued','queued'],['full','failed'],['closing','failed']])
+ assert.match(receipts[0].reason,/accepted/)
+ assert.match(receipts[1].reason,/next turn/)
+ assert.equal(receipts[2].reason,'This worker already has the maximum queued messages.')
+ assert.equal(receipts[3].reason.length,160)
+ assert.deepEqual(sent,[['live','owner']])
+ // Without a reason the old outcome is unchanged: the runtime cannot take queued guidance.
+ const plain=await deliverGuidance(snap(),'owner',[{run:'queued'}],()=>false)
+ assert.deepEqual(plain.map(r=>r.status),['unsupported'])
+})
+
 test('a late acknowledgement never triggers a second delivery',async t=>{
  t.mock.timers.enable({apis:['setTimeout']})
  const {worker,snap}=fixture()

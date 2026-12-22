@@ -82,7 +82,8 @@ export function runClaude(opts:RuntimeOptions,launch:Launch=launchCli):AgentRun{
  }
  async function run():Promise<RuntimeResult>{
   const model=claudeModels().find(m=>m.name===opts.model),family=families.get(opts.model)
-  if(!model||!family||!model.levels.includes(opts.effort))throw Error('Unsupported Claude model or effort')
+  if(!model||!family||!model.levels.includes(opts.effort))
+   throw Error('Unsupported Claude model or effort. The selected model or effort is not available to this runtime, and Nexus never substitutes another model.')
   const tools=['Read','Glob','Grep']
   if(opts.write===true&&!opts.coordinator)tools.push('Edit','Write')
   const mode=tools.includes('Edit')?'acceptEdits':'dontAsk'
@@ -102,7 +103,7 @@ export function runClaude(opts:RuntimeOptions,launch:Launch=launchCli):AgentRun{
    if(!problem){problem=reason;current?.kill()}
   }
   const restricted='Claude Code did not confirm the requested tool and permission restrictions'
-  const mismatch='Claude Code reported a model outside the requested '+family.label+' family. Nexus never falls back to another model.'
+  const mismatch='Claude Code reported a model outside the requested '+family.label+' family, so the requested model is unavailable. Nexus never falls back to another model.'
   // Optional identifiers are validated whenever the CLI reports them.
   const matches=(id:unknown)=>id===undefined||reportedModel(model.name,id)
   const note=(value:unknown)=>{
@@ -125,6 +126,8 @@ export function runClaude(opts:RuntimeOptions,launch:Launch=launchCli):AgentRun{
       return rejectRun(restricted)
      }
      initialized=true
+     // The CLI reports the versioned model it runs. It does not report effort, so the caller records the request.
+     opts.onEvent({type:'model',text:'Claude Code model',data:{model:packet.model}})
     }else if(packet.type==='assistant'){
      if(!initialized)return rejectRun('Claude Code did not confirm restricted initialization')
      // Claude Code marks locally generated error notices as <synthetic>. They may explain

@@ -534,6 +534,38 @@ test('a contract status inside local sync never reaches the remote dashboard',as
  assert.deepEqual(Object.keys(before.dashboard.boards[0].localSync).sort(),['checked','head','message','peerHead','state'])
 })
 
+test('Remote receives only the failure kind and a path-free summary, plus the recorded model',async()=>{
+ const {b,send}=fixture()
+ const t=makeTask('Fixture')
+ b.tasks.push(t)
+ const recovery=[{id:'inspect',label:'Inspect the run output',automatic:false}]
+ b.runs.push(
+  {id:'provider',task:t.id,role:'Builder',profile:'Developer',status:'Failed',live:false,model:'claude-opus',effort:'high',
+   actual:{model:'claude-opus-5-5',effort:'high',modelSource:'provider',effortSource:'requested',extra:'private-extra'},
+   failure:{kind:'provider',at:5,attempts:2,recovery,
+    summary:'Failed in C:\\Users\\private-user\\repo\\x.ts and /home/private-user/x.ts with token=private-token'}},
+  {id:'odd',task:t.id,role:'Reviewer',profile:'Reviewer',status:'Blocked',live:false,parentRun:'provider',
+   actual:{model:'C:\\private-model',effort:'/private-effort',modelSource:'sneaky'},
+   failure:{kind:'private-kind',summary:{text:'private-object'},recovery:'private-recovery'}},
+  {id:'old',task:t.id,role:'Researcher',profile:'Researcher',status:'Failed',live:false})
+ const {dashboard}=await send({op:'dashboard'})
+ const runs=new Map(dashboard.boards[0].runs.map((r:any)=>[r.id,r]))
+ const provider:any=runs.get('provider'),odd:any=runs.get('odd'),old:any=runs.get('old')
+ assert.deepEqual(Object.keys(provider.failure).sort(),['kind','summary'])
+ assert.equal(provider.failure.kind,'provider')
+ assert.match(provider.failure.summary,/^Failed in /)
+ assert.deepEqual(provider.actual,{model:'claude-opus-5-5',effort:'high',modelSource:'provider',effortSource:'requested'})
+ assert.deepEqual(odd.failure,{kind:'unknown',summary:''})
+ assert.deepEqual(odd.actual,{model:'',effort:'',modelSource:'requested',effortSource:'requested'})
+ assert.equal('failure' in old,false)
+ assert.equal('actual' in old,false)
+ const text=JSON.stringify(dashboard.boards[0].runs)
+ assert.doesNotMatch(text,/private-|Users|home|[\\]|"(?:recovery|attempts|at|label)"/)
+ for(const r of [provider,odd])assert.doesNotMatch(JSON.stringify(r.failure),/[\\/]/)
+ const {state}=await send({op:'state'})
+ assert.doesNotMatch(JSON.stringify(state),/private-|failure/)
+})
+
 test('redaction output is unchanged for every peer status',async()=>{
  const {send,peerSend}=seeded()
  const before={state:await send({op:'state'}),dashboard:await send({op:'dashboard'})}
