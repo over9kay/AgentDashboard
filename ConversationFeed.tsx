@@ -149,6 +149,7 @@ export function ConversationFeed({b,onTask,onRun,query}:Props){
  // The window resets with the project, conversation and search.
  const scope=b.name+'\u0000'+(b.sessionId||'')+'\u0000'+needle
  const [windowed,setWindowed]=useState({scope,limit:FEED_WINDOW})
+ if(windowed.scope!==scope)setWindowed({scope,limit:FEED_WINDOW})
  const limit=windowed.scope===scope?windowed.limit:FEED_WINDOW
  const start=Math.max(0,messages.length-limit)
  const earlier=useRef<HTMLButtonElement>(null)
@@ -159,6 +160,8 @@ export function ConversationFeed({b,onTask,onRun,query}:Props){
  useLayoutEffect(()=>{
   const prev=counted.current
   counted.current={scope,length:messages.length}
+  // An anchor saved in the previous scope does not belong to this list.
+  if(prev.scope!==scope)anchor.current=null
   const grew=messages.length-prev.length
   if(prev.scope===scope&&grew>0&&!follow.current&&messages.length>limit)setWindowed({scope,limit:limit+grew})
  },[scope,messages.length])
