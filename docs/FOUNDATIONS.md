@@ -1,48 +1,76 @@
 # Nexus 3.7 foundations
 
-This document describes how AgentDashboard currently builds, type checks and tests. It also proposes a folder layout for a later bulk move run by the operator. Everything here is derived from files in the repository. Items marked **to confirm by operator** are inferences that nobody has run or checked yet.
+This document describes how AgentDashboard builds, type checks and tests. It also proposes a folder layout for a later bulk move run by the operator. Items marked **to confirm by operator** are inferences that nobody has run or checked yet.
 
 This change adds `tsconfig.strict.json`, `.github/workflows/ci.yml` and `.editorconfig`. The author could not run any command, so **no check, test, build or CI run has been executed for this change**.
 
-## 1. Entry points
+### Sources
+
+This document combines two sources:
+
+- **Baseline:** files read directly from the retained worktree at commit `f6e7ce2`. The source map, import graph and code-level findings come from this.
+- **Integrated state:** facts the operator confirmed after other changes were merged. These files are **not visible in the retained worktree**, so their contents were not read for this document: `scripts/checks.mjs`, the updated `package.json` and `tsconfig.json`, `biome.json`, `.github/dependabot.yml`, and the new root modules listed in section 3. Where the two sources disagree, the integrated state wins.
+
+The operator finalizes the move table and import graph against the merged tree after migration.
+
+## 1. Entry points (integrated state)
 
 ### Scripts (`package.json`)
 
 | Script | Command | What it does |
 | --- | --- | --- |
 | `check` | `tsc --noEmit` | Type checks with `tsconfig.json`. |
-| `test` | `node --test *.test.ts monitor/*.test.mjs backup/*.test.mjs` | Unit tests. See discovery below. |
-| `build` | `vite build` | Local UI build into `dist/`, which `server.mjs` serves. |
+| `test` | `node scripts/checks.mjs` | Unit tests. See discovery below. |
+| `test:list` | `node scripts/checks.mjs --list` | Lists the discovered test files without running them. |
+| `build` | `vite build` (run with `--logLevel error`) | Local UI build into `dist/`, which `server.mjs` serves. |
+| `lint` | Biome | Lint. |
+| `format` / `format:check` | Biome | Formats the code, or checks formatting without writing. |
 | `start` | `node server.mjs` | Engine and local UI server on `127.0.0.1:4782`. |
-| `test:backups` | `node studio-build.mjs --worker && node backup-smoke.mjs` | Browser smoke test with a disposable database. |
-| `test:ui` | `node ui-smoke.mjs` | Browser smoke test against a temporary copy of the engine. |
-| `test:chat` | `node studio-build.mjs --worker && node chat-smoke.mjs` | Chat smoke test. |
-| `test:visualizers` | `node visualizer-smoke.mjs` | Visualizer smoke test. |
+| `test:backups`, `test:ui`, `test:chat`, `test:visualizers` | `*-smoke.mjs` (some after `studio-build.mjs --worker`) | Browser smoke tests. These are not part of `npm test`. |
 | `test:live` / `test:workflow` | `node integration.mjs [--workflow]` | Live agent tests. These spend account quota. |
 | `remote` | `node remote.mjs` | SSH tunnel helper for a second machine. |
 
+`package.json` declares `engines.node: ^26.13.1`. The operator will pin `@biomejs/biome` at `2.6.11`. The exact Biome arguments for each script are in `package.json`.
+
 ### Type checking
 
-- `tsconfig.json` sets `target: ES2024`, `module: ESNext`, `moduleResolution: bundler`, `jsx: react-jsx`, `strict: false`, `allowJs: true`, `checkJs: false`, `allowImportingTsExtensions: true`, `noEmit: true`, `skipLibCheck: true` and `types: ["node", "vite/client"]`.
-- `include` is `["*.ts", "*.tsx"]`, which covers root files only. `monitor/` and `backup/` are not type checked. Root `.mjs` and `.js` files are loaded only when a TypeScript file imports them. Because `checkJs` is false, they are never reported.
+- In the baseline, `tsconfig.json` sets `target: ES2024`, `module: ESNext`, `moduleResolution: bundler`, `jsx: react-jsx`, `strict: false`, `allowJs: true`, `checkJs: false`, `allowImportingTsExtensions: true`, `noEmit: true`, `skipLibCheck: true`, `esModuleInterop: true` and `types: ["node", "vite/client"]`.
+- In the integrated state, `include` covers:
+  - root `*.ts` and `*.tsx` files
+  - every `.ts` and `.tsx` file under `src/`, `engine/`, `integrations/` and `tests/`
+  - `.ts` files under `scripts/`
+
+  There is also an `exclude` list.
+- `monitor/` and `backup/` contain only `.mjs` files. Because `checkJs` is `false`, type errors in them are not reported.
 - The compiler is `typescript` 7.1.2. Its executable comes from a platform package such as `@typescript/typescript-win32-x64`.
 - New in this change: `tsconfig.strict.json` (see section 5).
 
-### Tests and how they are discovered
+### Test discovery
 
-- The runner is `node --test`. The arguments are glob patterns that Node expands itself, because `cmd.exe` does not expand globs when npm runs a script on Windows. Each matching file runs in its own child process.
-- `*.test.ts` matches only test files at the root. It does not look in subfolders. TypeScript tests run directly in Node with no loader flag and no build step. The test runner therefore depends on Node's built-in type stripping.
-- `monitor/*.test.mjs` (guard, probes, watch) and `backup/*.test.mjs` (backup, launcher, restore) are plain ES modules.
-- `*-smoke.mjs`, `integration.mjs`, `sandbox-test.mjs` and `desktop-proof.mjs` do not match any test glob. They run only through their own scripts or directly.
-- Some suites are skipped unless `process.platform === 'win32'`:
-  - Whole files: `git2.test.ts`, `import-github.test.ts`, `dependencies-npm.test.ts`, `npm-recovery.test.ts`, `backup/launcher.test.mjs`.
-  - Individual tests: `verification-advice.test.ts`, `verification-gate.test.ts`, and the Python 3.12 test in `dependencies-python.test.ts`. That Python test also needs Python at `%LOCALAPPDATA%\Programs\Python\Python312`.
-  - In `file-stats.test.ts`, the symlink test skips itself when the account cannot create links.
+- `npm test` runs `node scripts/checks.mjs`. The script collects `*.test.ts` and `*.test.mjs` files from:
+  - the repository root
+  - recursively, from `backup/`, `monitor/`, `scripts/`, `src/`, `engine/`, `integrations/` and `tests/`
+
+  It then runs them with Node's test runner. `npm run test:list` (`--list`) prints the discovered set, which makes it a cheap way to check discovery before and after the move.
+- TypeScript tests run directly in Node with no loader flag and no build step. The test runner therefore depends on Node's built-in type stripping.
+- `*-smoke.mjs`, `integration.mjs`, `sandbox-test.mjs` and `desktop-proof.mjs` do not match `*.test.*`, so they are never discovered.
+- Some suites are skipped unless `process.platform === 'win32'` (baseline):
+  - Whole files: `git2.test.ts`, `import-github.test.ts`, `dependencies-npm.test.ts`, `npm-recovery.test.ts` and `backup/launcher.test.mjs`.
+  - Individual tests in `verification-advice.test.ts` and `verification-gate.test.ts`.
+  - The Python 3.12 test in `dependencies-python.test.ts`. It also needs Python at `%LOCALAPPDATA%\Programs\Python\Python312`.
+  - The symlink test in `file-stats.test.ts` skips itself when the account cannot create links.
 
 ### Build
 
-- `vite build` runs with no `vite.config.*`. Vite uses its defaults with the root `index.html` as the entry. That file loads `<script type="module" src="/main.tsx">`. Output goes to `dist/`.
-- `studio-build.mjs` runs Vite programmatically with `root: import.meta.dirname`, `mode: 'studio'`, `base: '/orbit/'`, `publicDir: false` and no source maps. It writes gzip+base64 assets to `orbit-bundle.js`. The output goes to `../liquidbrain-start` by default, or to `.state-cloud/` with `--worker`. With `--worker` it then imports `./orbit-worker.mjs` to check the bundle.
+- `vite build` has no `vite.config.*`. Vite therefore uses the root `index.html` as its entry. That file loads `<script type="module" src="/main.tsx">`. Output goes to `dist/`.
+- `studio-build.mjs` runs Vite programmatically with these settings:
+  - `root: import.meta.dirname`
+  - `mode: 'studio'`
+  - `base: '/orbit/'`
+  - `publicDir: false`
+  - no source maps
+
+  It writes gzip+base64 assets to `orbit-bundle.js`. Output goes to `../liquidbrain-start` by default, or to `.state-cloud/` with `--worker`. With `--worker` it then imports `./orbit-worker.mjs` to check the bundle.
 - `wrangler.jsonc` deploys `orbit-worker.mjs`. `monitor/wrangler.jsonc` deploys `monitor/worker.mjs`.
 
 ### Runtime entry points
@@ -55,27 +83,47 @@ This change adds `tsconfig.strict.json`, `.github/workflows/ci.yml` and `.editor
 
 ## 2. Root test entry files that must stay
 
-`control.test.ts`, `github.test.ts` and `runtime.test.ts` must stay root entry files. Nexus verified checks call them by these root paths. That configuration lives in Nexus, not in this repository. Keep all three at the root. Only change their imports to point at the moved modules.
+`control.test.ts`, `github.test.ts` and `runtime.test.ts` must stay root entry files. Nexus verified checks call them by these root paths. That configuration lives in Nexus, not in this repository.
 
-If one of them must move anyway, leave a thin shim at the root, for example `import './src/features/engine/control.test.ts'`. Also keep the moved copy out of the `src/**` test glob, so the suite does not run twice.
+**Recommended:** keep all three as real test files at the root, and change only their imports so they point at the moved modules.
+
+If one of them must move anyway, leave a thin shim at the root, for example `import './src/features/engine/control.suite.ts'`. Give the moved file a name that does **not** end in `.test.ts` or `.test.mjs`. `scripts/checks.mjs` scans `src/` recursively, so a moved `*.test.ts` would run once through the shim and again on its own.
 
 ## 3. Proposed layout
 
 ### Layering
 
 - **`src/`** is the composition root. It holds `main.tsx`, `client.tsx` and the global styles.
-  - `client.tsx` is both the API client and the app shell: it lazily imports History, Files, ProjectRoadmap, Resources and Deployments. Nearly every UI file imports it.
+  - `client.tsx` is both the API client and the app shell. Nearly every UI file imports it.
   - Until a follow-up splits the API hooks into `src/shared/`, `src/client.tsx` stays the one module that features import upward.
-- **`src/shared/`** holds modules used by more than one feature, or by both the browser and the engine: `chat-request.ts`, `guidance.ts`, `cloud-types.ts`, `mapGraph.ts` and `task-ink.ts`. It also holds the navigation shell. Nothing in shared imports a feature.
-- **`src/features/engine/`** holds every Node-side module reachable from `control.ts` and `store.ts`. `control.ts` imports almost all of them. If they were split by UI feature instead, folder-level cycles would appear, for example `core.ts`↔`team-presets.ts` and `control.ts`↔`graph.ts`.
+- **`src/shared/`** holds modules used by more than one feature, or by both the browser and the engine:
+  - `chat-request.ts`, `guidance.ts`, `cloud-types.ts`, `mapGraph.ts` and `task-ink.ts`
+  - the navigation shell
+  - the new UI kit and preferences
+
+  Nothing in shared imports a feature.
+- **`src/features/engine/`** holds every Node-side module reachable from `control.ts` and `store.ts`. `control.ts` imports almost all of them. Splitting them by UI feature instead would create folder-level cycles, for example `core.ts`↔`team-presets.ts` and `control.ts`↔`graph.ts`.
+  - The integrated tree already has a top-level `engine/` folder. It is a separate location, and this proposal does not change it. The operator decides whether to merge `src/features/engine/` into `engine/` at migration time. Both are already covered by the test and type-check discovery.
 - **`src/features/remote/`** depends on engine. Engine does not import remote.
 - **UI features** (`map`, `visualizers`, `chat`, `review`, `settings`, `backup`) import `src/client.tsx`, `src/shared/` and their own files. `Map.tsx` also imports from `visualizers`.
-- **Stays at root:** process entry points, files whose paths are configured outside the code, the three Nexus test entry files, and smoke or integration scripts that `package.json` calls by name.
-- **Unchanged:** `backup/` and `monitor/` keep their paths. The installed backup and monitor files are provisioned from those folders.
+- **Stays at root:**
+  - process entry points
+  - files whose paths are configured outside the code
+  - the three Nexus test entry files
+  - smoke and integration scripts that `package.json` calls by name
+- **Unchanged directories:** `backup/`, `monitor/`, `scripts/`, `engine/`, `integrations/` and `tests/` keep their paths. Installed backup and monitor files are provisioned from `backup/` and `monitor/`.
 
 ### Move table: every root source file exactly once
 
-There are 153 files: 30 `.tsx`, 82 `.ts`, 17 `.mjs`, 1 `.js` and 23 `.css`. A new path equal to the old path means the file stays.
+This is the baseline at `f6e7ce2` plus the new root modules from the integrated state. If the new path equals the old path, the file stays.
+
+Counts:
+
+- **Baseline:** 153 files: 30 `.tsx`, 82 `.ts`, 17 `.mjs`, 1 `.js` and 23 `.css`.
+- **New modules confirmed by the operator:** 16 files, marked †. They were not readable in the retained worktree. Their placement is proposed from their names and their neighbours.
+- **Assumed test files:** 2, marked ‡. The operator confirmed that `contract.ts` and `failure-class.ts` have tests, but did not give the file names.
+
+The operator finalizes this table against `npm run test:list` and a root directory listing after merging.
 
 | Old path | New path |
 | --- | --- |
@@ -103,6 +151,7 @@ There are 153 files: 30 `.tsx`, 82 `.ts`, 17 `.mjs`, 1 `.js` and 23 `.css`. A ne
 | `ui.css` | `src/ui.css` |
 | `workspace.css` | `src/workspace.css` |
 | `extras.css` | `src/extras.css` |
+| `design-system.css` † | `src/design-system.css` |
 | **Shared** | |
 | `Appearance.tsx` | `src/shared/Appearance.tsx` |
 | `appearance.css` | `src/shared/appearance.css` |
@@ -124,6 +173,9 @@ There are 153 files: 30 `.tsx`, 82 `.ts`, 17 `.mjs`, 1 `.js` and 23 `.css`. A ne
 | `guidance.ts` | `src/shared/guidance.ts` |
 | `guidance.test.ts` | `src/shared/guidance.test.ts` |
 | `cloud-types.ts` | `src/shared/cloud-types.ts` |
+| `ui-kit.tsx` † | `src/shared/ui-kit.tsx` |
+| `ui-prefs.ts` † | `src/shared/ui-prefs.ts` |
+| `ui-prefs.test.ts` † | `src/shared/ui-prefs.test.ts` |
 | **map** | |
 | `Map.tsx` | `src/features/map/Map.tsx` |
 | `MapMenu.tsx` | `src/features/map/MapMenu.tsx` |
@@ -140,11 +192,21 @@ There are 153 files: 30 `.tsx`, 82 `.ts`, 17 `.mjs`, 1 `.js` and 23 `.css`. A ne
 | `node-activity.test.ts` | `src/features/visualizers/node-activity.test.ts` |
 | `activity.ts` | `src/features/visualizers/activity.ts` |
 | `activity.test.ts` | `src/features/visualizers/activity.test.ts` |
+| `visualizer-scope.ts` † | `src/features/visualizers/visualizer-scope.ts` |
+| `visualizer-scope.test.ts` † | `src/features/visualizers/visualizer-scope.test.ts` |
+| `ActivityDrawer.tsx` † | `src/features/visualizers/ActivityDrawer.tsx` |
+| `activity-drawer.ts` † | `src/features/visualizers/activity-drawer.ts` |
+| `activity-drawer.test.ts` † | `src/features/visualizers/activity-drawer.test.ts` |
+| `activity-drawer.css` † | `src/features/visualizers/activity-drawer.css` |
 | **chat** | |
 | `MissionChat.tsx` | `src/features/chat/MissionChat.tsx` |
 | `mission-chat.css` | `src/features/chat/mission-chat.css` |
 | `ConversationFeed.tsx` | `src/features/chat/ConversationFeed.tsx` |
 | `conversation-feed.css` | `src/features/chat/conversation-feed.css` |
+| `PlanningStatus.tsx` † | `src/features/chat/PlanningStatus.tsx` |
+| `planning-status.ts` † | `src/features/chat/planning-status.ts` |
+| `planning-status.test.ts` † | `src/features/chat/planning-status.test.ts` |
+| `planning-status.css` † | `src/features/chat/planning-status.css` |
 | **review** | |
 | `Review.tsx` | `src/features/review/Review.tsx` |
 | `review.css` | `src/features/review/review.css` |
@@ -243,195 +305,233 @@ There are 153 files: 30 `.tsx`, 82 `.ts`, 17 `.mjs`, 1 `.js` and 23 `.css`. A ne
 | `cf-ops.test.ts` | `src/features/engine/cf-ops.test.ts` |
 | `cf-cli-ops.ts` | `src/features/engine/cf-cli-ops.ts` |
 | `orbit-actions.js` | `src/features/engine/orbit-actions.js` |
+| `contract.ts` † | `src/features/engine/contract.ts` |
+| `contract.test.ts` ‡ | `src/features/engine/contract.test.ts` |
+| `failure-class.ts` † | `src/features/engine/failure-class.ts` |
+| `failure-class.test.ts` ‡ | `src/features/engine/failure-class.test.ts` |
 
-Other root files are not source and stay where they are: `index.html`, `package.json`, `package-lock.json`, `tsconfig.json`, `tsconfig.strict.json`, `wrangler.jsonc`, `Start Dashboard.cmd`, `Start Engine.vbs`, `desktop-setup.ps1`, `pair-stats.ps1`, `README.md`, `HANDOFF.md`, `AGENTS.md` and `.gitignore`.
+Placement of the † modules is provisional, because the author could not read their imports:
 
-### Import graph summary (current root imports)
+- `ui-kit.tsx`, `ui-prefs.ts` and `design-system.css` are shared UI foundations.
+- `ActivityDrawer`, `activity-drawer.*` and `visualizer-scope.*` sit next to `activity.ts` and the visualizers.
+- `PlanningStatus` and `planning-status.*` relate to the coordinator's planning state shown in chat.
+- `contract.ts` and `failure-class.ts` are assumed to be engine-side.
 
-UI files import the API client as `./client`, without an extension. That client is `client.tsx`.
+If a module's imports contradict this placement, move it to the feature it imports, or to `src/shared/` if more than one feature uses it.
+
+The following root files are not source files and stay where they are:
+
+- `index.html`
+- `package.json` and `package-lock.json`
+- `tsconfig.json` and `tsconfig.strict.json`
+- `biome.json`
+- `wrangler.jsonc`
+- `Start Dashboard.cmd` and `Start Engine.vbs`
+- `desktop-setup.ps1` and `pair-stats.ps1`
+- `README.md`, `HANDOFF.md` and `AGENTS.md`
+- `.gitignore` and `.editorconfig`
+
+### Import graph summary
+
+This graph comes from the baseline at `f6e7ce2`. UI files import the API client as `./client`, with no extension. That module is `client.tsx`.
 
 - **App shell:**
-  - `main.tsx` → `client`, `studio`, `desktop`, `MonitorStrip`, `AddProject`, `Map`, `Navigation`, `Appearance`, `Tools`, `MissionChat`, `BackupWarning`.
-  - `client.tsx` → `Review`, `Tutorial`, `Appearance`, `ActiveRuns`, `Settings`, `studio`, `desktop`, `CloudHealth`, `Connections`, `Backups`. It also lazily imports `History`, `Files`, `ProjectRoadmap`, `Resources` and `Deployments`.
-- **map:** `Map.tsx` → `Globe`, `Appearance`, `VisualizerDock`, `VisualizerCharts`, `NodeActivity`, `node-activity`, `client`, `MapMenu`, `mapGraph`, `task-ink`.
+  - `main.tsx` imports `client`, `studio`, `desktop`, `MonitorStrip`, `AddProject`, `Map`, `Navigation`, `Appearance`, `Tools`, `MissionChat` and `BackupWarning`.
+  - `client.tsx` imports `Review`, `Tutorial`, `Appearance`, `ActiveRuns`, `Settings`, `studio`, `desktop`, `CloudHealth`, `Connections` and `Backups`. It lazy-imports `History`, `Files`, `ProjectRoadmap`, `Resources` and `Deployments`.
+- **map:** `Map.tsx` imports `Globe`, `Appearance`, `VisualizerDock`, `VisualizerCharts`, `NodeActivity`, `node-activity`, `client`, `MapMenu`, `mapGraph` and `task-ink`.
 - **visualizers:**
-  - `VisualizerCharts.tsx` → `NodeActivity`, `task-ink`, `studio`, `activity.ts`.
-  - `VisualizerDock.tsx` → `mapGraph`, `task-ink`.
-  - `NodeActivity.tsx` → `node-activity`, `mapGraph`.
+  - `VisualizerCharts.tsx` imports `NodeActivity`, `task-ink`, `studio` and `activity.ts`.
+  - `VisualizerDock.tsx` imports `mapGraph` and `task-ink`.
+  - `NodeActivity.tsx` imports `node-activity` and `mapGraph`.
 - **chat:**
-  - `MissionChat.tsx` → `client`, `studio`, `ConversationFeed`, `chat-request`, `Globe`, `Appearance`.
-  - `ConversationFeed.tsx` → `guidance`.
+  - `MissionChat.tsx` imports `client`, `studio`, `ConversationFeed`, `chat-request`, `Globe` and `Appearance`.
+  - `ConversationFeed.tsx` imports `guidance`.
 - **review:**
-  - `ActiveRuns.tsx` → `client`, `Review`, `studio`.
-  - `ProjectRoadmap.tsx` → `client`, `roadmapViewport`.
-  - `History`, `Files` and `Review` → `client` (and `studio`).
+  - `ActiveRuns.tsx` imports `client`, `Review` and `studio`.
+  - `ProjectRoadmap.tsx` imports `client` and `roadmapViewport`.
+  - `History`, `Files` and `Review` import `client`, and some of them also import `studio`.
 - **settings:**
-  - `Settings.tsx` → `client`, `GitHub.tsx`, `TeamPresets`.
-  - `Deployments.tsx` → `client`, `Settings`, `cloud-types`, `CloudHealth`, `studio`.
-  - `CloudHealth.tsx` → `desktop`.
-  - `AddProject.tsx` → `client`, `studio`, `GitHub.tsx`.
+  - `Settings.tsx` imports `client`, `GitHub.tsx` and `TeamPresets`.
+  - `Deployments.tsx` imports `client`, `Settings`, `cloud-types`, `CloudHealth` and `studio`.
+  - `CloudHealth.tsx` imports `desktop`.
+  - `AddProject.tsx` imports `client`, `studio` and `GitHub.tsx`.
 - **remote:**
-  - `remote-bridge.mjs` → `import-github`, `projects`, `graph`, `orbit-actions.js`, `verification`, `team-presets`, `nexus-mcp`.
-  - `Connections.tsx` → `client`, `studio`.
-- **backup:** `Backups.tsx` and `BackupWarning.tsx` → `client`, `studio`.
+  - `remote-bridge.mjs` imports `import-github`, `projects`, `graph`, `orbit-actions.js`, `verification`, `team-presets` and `nexus-mcp`.
+  - `Connections.tsx` imports `client` and `studio`.
+- **backup:** `Backups.tsx` and `BackupWarning.tsx` import `client` and `studio`.
 - **engine:**
-  - `control.ts` → `publishing`, `cloud`, `dependencies`, `core`, `team-presets`, `git2`, `projects`, `local-project`, `verification`, `github`, `runtime`, `archive`, `graph`, `orbit-actions.js`, `roadmap`, `project-files`, `file-stats`, `guidance`, `chat-request`, plus `import-github` (dynamic).
-  - `core.ts` → `claude`, `team-presets`.
-  - `team-presets.ts` → `core`.
-  - `store.ts` → `graph`, `core`, `performance`.
-  - `runtime.ts` → `codex.mjs`, `claude`.
-  - `claude.ts` → `runtime`.
-  - `verification.ts` → `core`, `dependencies`, `verification-detect`, `git2`.
-  - `dependencies.ts` → `verification-detect`, `dependencies-npm`, `dependencies-python`, `git2`.
-  - `cloud.ts` → `publishing`, `cloud-client`, `cf-setup`, `cf-cli-setup`, `cf-ops`, `cloud-detect`, `cloud-types`, `orbit-actions.js`.
-  - `projects.ts`, `publishing.ts` and `cf-setup.ts` → `import-github`.
-  - `local-project.ts` → `core`, `projects`, `import-github`.
-  - `graph.ts` → `core`, `orbit-actions.js`.
-  - `roadmap.ts` → `core`, `archive`, `orbit-actions.js`.
-  - `archive.ts` → `core`.
-  - `git2.ts` → `codex.mjs`.
-  - `github.ts` → `git2`.
+  - `control.ts` imports `publishing`, `cloud`, `dependencies`, `core`, `team-presets`, `git2`, `projects`, `local-project`, `verification`, `github`, `runtime`, `archive`, `graph`, `orbit-actions.js`, `roadmap`, `project-files`, `file-stats`, `guidance` and `chat-request`, plus `import-github` dynamically.
+  - `core.ts` imports `claude` and `team-presets`.
+  - `team-presets.ts` imports `core`.
+  - `store.ts` imports `graph`, `core` and `performance`.
+  - `runtime.ts` imports `codex.mjs` and `claude`.
+  - `claude.ts` imports `runtime`.
+  - `verification.ts` imports `core`, `dependencies`, `verification-detect` and `git2`.
+  - `dependencies.ts` imports `verification-detect`, `dependencies-npm`, `dependencies-python` and `git2`.
+  - `cloud.ts` imports `publishing`, `cloud-client`, `cf-setup`, `cf-cli-setup`, `cf-ops`, `cloud-detect`, `cloud-types` and `orbit-actions.js`.
+  - `projects.ts`, `publishing.ts` and `cf-setup.ts` import `import-github`.
+  - `local-project.ts` imports `core`, `projects` and `import-github`.
+  - `graph.ts` imports `core` and `orbit-actions.js`.
+  - `roadmap.ts` imports `core`, `archive` and `orbit-actions.js`.
+  - `archive.ts` imports `core`.
+  - `git2.ts` imports `codex.mjs`.
+  - `github.ts` imports `git2`.
 - **Shared:**
-  - `studio.ts` → `desktop`.
-  - `Globe.tsx` → `Appearance`.
-  - `Navigation.tsx` and `Tools.tsx` → `client`, `sections` (plus `studio` for Tools).
+  - `studio.ts` imports `desktop`.
+  - `Globe.tsx` imports `Appearance`.
+  - `Navigation.tsx` imports `client` and `sections`. `Tools.tsx` imports the same two, plus `studio`.
   - `chat-request.ts`, `task-ink.ts`, `mapGraph.ts`, `guidance.ts` and `cloud-types.ts` have no local imports.
-- **Module cycles that already exist** (not caused by the move): `core.ts`↔`team-presets.ts` and `runtime.ts`↔`claude.ts`. Both stay inside engine.
+- **New modules (†):** their imports were not readable in the retained worktree. These are the edges to record at migration time:
+  - `ui-kit.tsx`, `ui-prefs.ts` and `design-system.css`, and which components import them
+  - `ActivityDrawer.tsx` → `activity-drawer.ts` and `activity-drawer.css`, and who mounts the drawer
+  - `visualizer-scope.ts` and the visualizers that import it
+  - `PlanningStatus.tsx` → `planning-status.ts` and `planning-status.css`, and who mounts the component
+  - `contract.ts` and `failure-class.ts`, and the engine modules that import them
+
+  If any of these modules imports from more than one feature, it belongs in `src/shared/`.
+- **Module cycles that already exist:** `core.ts`↔`team-presets.ts` and `runtime.ts`↔`claude.ts`. The move does not create them, and both stay inside engine.
 
 ## 4. What must change with the move
 
-The bulk move is not only a rename. Apply all of the following in the same commit.
+The bulk move is not just a rename. Apply all of the following in the same commit.
 
-1. **`package.json` test glob.** Add the quoted glob `"src/**/*.test.ts"` and keep `*.test.ts` for the three root entry files:
-
-   ```
-   node --test *.test.ts "src/**/*.test.ts" monitor/*.test.mjs backup/*.test.mjs
-   ```
-
-   With the quotes, Node expands `**` itself, so the glob also works under a POSIX shell that lacks globstar.
-2. **`tsconfig.json` include.** Use `["*.ts", "*.tsx", "src/**/*.ts", "src/**/*.tsx"]`.
-3. **`tsconfig.strict.json` include.** Use `src/shared/task-ink.ts`, `src/shared/chat-request.ts` and `src/features/engine/publishing.ts`.
-4. **`index.html` entry.** Change `src="/main.tsx"` to `src="/src/main.tsx"`. `index.html` stays at the root because Vite and `studio-build.mjs` both use the repository root as the Vite root.
-5. **`studio-build.mjs`.** No change is needed, provided `index.html` and `orbit-worker.mjs` stay at the root. Its `root: import.meta.dirname` and `import('./orbit-worker.mjs')` keep working. Recheck the `assets/` filename assertion after the first build.
-6. **`ui-smoke.mjs` copy list.** Lines 29–33 copy a flat list of engine files into a temporary app folder and start `server.mjs` there. Line 929 loads `control.ts`, `core.ts`, `team-presets.ts` and `claude.ts` from that copy. After the move:
-   - Copy `server.mjs` plus each listed module to its new relative path, creating directories as needed. Alternatively, copy `src/` recursively.
+1. **Test discovery: no change.** `scripts/checks.mjs` already scans the root and recurses into `src/`, so tests moved under `src/` are discovered automatically.
+   - `scripts/` stays at the root, and `scripts/checks.mjs` needs no edit.
+   - Do **not** edit the `package.json` `test` script.
+   - Compare `npm run test:list` before and after the move. The output should list the same tests under their new paths, with no file listed twice. Read section 2 before adding any shim.
+2. **`tsconfig.json`: no change.** `include` already covers `src/**/*.ts` and `src/**/*.tsx`. Check that the existing `exclude` list does not match any of the new `src/features/*` or `src/shared` paths. **To confirm by operator.**
+3. **`tsconfig.strict.json` include.** This is the only TypeScript config that lists root paths. Change it to `src/shared/task-ink.ts`, `src/shared/chat-request.ts` and `src/features/engine/publishing.ts`.
+4. **`index.html` entry.** Change `src="/main.tsx"` to `src="/src/main.tsx"`. `index.html` stays at the root, because Vite and `studio-build.mjs` both use the repository root as the Vite root.
+5. **`studio-build.mjs`: no change**, as long as `index.html` and `orbit-worker.mjs` stay at the root. `root: import.meta.dirname` and `import('./orbit-worker.mjs')` keep working. Recheck the `assets/` filename assertion after the first build.
+6. **`ui-smoke.mjs` copy list.** In the baseline, lines 29–33 copy a flat list of engine files into a temporary app folder and start `server.mjs` from it. Line 929 loads `control.ts`, `core.ts`, `team-presets.ts` and `claude.ts` from that copy. After the move:
+   - Copy `server.mjs` and each listed module to its new relative path, creating directories as needed. Alternatively, copy `src/` recursively.
    - Update the `load()` paths to match.
 7. **Relative imports.**
    - **Root scripts:**
-     - `server.mjs` imports `store`, `control`, `sync` and `nexus-mcp` from `./src/features/engine/` and `remote-bridge` and `desktop-proof` from `./src/features/remote/`.
+     - In `server.mjs`, import `store`, `control`, `sync` and `nexus-mcp` from `./src/features/engine/`, and `remote-bridge` and `desktop-proof` from `./src/features/remote/`.
      - Also update every import in `backup-smoke.mjs`, `chat-smoke.mjs`, `deployments-smoke.mjs`, `desktop-smoke.mjs`, `visualizer-smoke.mjs`, `integration.mjs`, `sandbox-test.mjs` and the three root tests.
-   - **Subfolders:** `backup/restore.mjs` changes `../store.ts` to `../src/features/engine/store.ts`. `monitor/studio-smoke.mjs` keeps `../orbit-worker.mjs`.
-   - **Moved modules:** every `./x` import becomes `../<feature>/x`, `../../shared/x` or `../../client`. Extensionless UI imports must stay extensionless, and `.ts`/`.mjs`/`.js` extensions must be kept for engine imports. Node needs those extensions to run the files directly.
-   - **CSS:** CSS side-effect imports move with their component and are unchanged.
-8. **Module-relative paths (`import.meta.dirname`)** in moved engine files currently resolve to the repository root. After the move they would point inside `src/features/engine/`. Replace each one with a single root constant, for example `export const appRoot = path.resolve(import.meta.dirname, '../../..')` in the engine. Affected files:
-   - `projects.ts`: `path.resolve(import.meta.dirname, '..', 'GitHub')`, the default GitHub import folder. Without the fix this would silently change where imports clone.
-   - `store.ts`: `import.meta.dirname + '/nexus-stdio.mjs'`, the MCP command path shown to assistant clients. It must keep pointing at the root `nexus-stdio.mjs`.
-   - `cloud-client.ts`: `node_modules/cf/bin/cf`, `node_modules/wrangler/bin/wrangler.js` and its `cwd`.
-   - `codex.mjs`: `node_modules/@openai/codex-win32-x64/.../codex.exe`.
-   - `cf-setup.ts` and `github.ts`: the `cwd` for child processes.
-   - `sync.ts`: the `base` default and `orbit-local-sync.json`, which is read from the module folder. `import.meta.filename`, which `sync.ts` copies into a pair, still works.
-   - `dependencies-npm.ts`: `createRequire(import.meta.url)` walks up to the root `node_modules`, and `import.meta.filename` re-runs the file itself, so it likely needs no change. **To confirm by operator.**
-9. **Outside the code.** These references depend only on root files that do not move: `wrangler.jsonc` (`main: orbit-worker.mjs`), `supervisor.mjs` (`server.mjs`), `Start Engine.vbs`, `Start Dashboard.cmd`, the installed backup task and existing MCP registrations of `nexus-stdio.mjs`. Recheck them after the move.
-10. **Documentation and release rules.**
+   - **Other folders:**
+     - In `backup/restore.mjs`, change `../store.ts` to `../src/features/engine/store.ts`.
+     - `monitor/studio-smoke.mjs` keeps `../orbit-worker.mjs`.
+     - Grep `scripts/`, `engine/`, `integrations/` and `tests/` for `../<root module>` imports and update them.
+   - **Moved modules:** each `./x` import becomes `../<feature>/x`, `../../shared/x` or `../../client`.
+     - UI imports that have no extension must stay without one.
+     - Engine imports must keep their `.ts`, `.mjs` or `.js` extensions. Node needs them to run the files directly.
+   - **CSS:** CSS side-effect imports move with their component, so they do not change.
+8. **Module-relative paths (`import.meta.dirname`).** In engine files, these paths currently resolve to the repository root. After the move they would point inside `src/features/engine/`.
+
+   Replace each one with a single root constant, for example `export const appRoot = path.resolve(import.meta.dirname, '../../..')` in the engine. Affected files:
+   - **`projects.ts`:** `path.resolve(import.meta.dirname, '..', 'GitHub')` is the default GitHub import folder. Without the fix, imports would silently clone to a different folder.
+   - **`store.ts`:** `import.meta.dirname + '/nexus-stdio.mjs'` is the MCP command path shown to assistant clients. It must keep pointing at the root `nexus-stdio.mjs`.
+   - **`cloud-client.ts`:** `node_modules/cf/bin/cf`, `node_modules/wrangler/bin/wrangler.js` and its `cwd`.
+   - **`codex.mjs`:** `node_modules/@openai/codex-win32-x64/.../codex.exe`.
+   - **`cf-setup.ts` and `github.ts`:** the `cwd` for child processes.
+   - **`sync.ts`:** the `base` default and `orbit-local-sync.json`, which it reads from the module folder. `sync.ts` also copies `import.meta.filename` into a pair. That use still works after the move.
+   - **`dependencies-npm.ts`:** probably needs no change. `createRequire(import.meta.url)` walks up to the root `node_modules`, and `import.meta.filename` re-runs the file itself. **To confirm by operator.**
+   - **New modules (†):** grep them for `import.meta.dirname`, `import.meta.filename` and `import.meta.url` as well.
+9. **`biome.json`.** If its file includes or ignores list root paths, update them. Then run `npm run lint` and `npm run format:check` once to confirm the moved files are still covered. **To confirm by operator**, because the author could not read `biome.json`.
+10. **Outside the code.** These depend only on root files that do not move:
+    - `wrangler.jsonc` (`main: orbit-worker.mjs`)
+    - `supervisor.mjs` (`server.mjs`)
+    - `Start Engine.vbs` and `Start Dashboard.cmd`
+    - the installed backup task
+    - existing MCP registrations of `nexus-stdio.mjs`
+
+    Recheck them after the move.
+11. **Documentation and release rules.**
     - Update the development map in `HANDOFF.md` and the file references in `README.md`.
-    - `publishing.ts` `needsRelease` treats `docs/`, tests and README as non-release paths. A bulk move of `src/` is a release change and updates `orbit-deploy` when deployment is enabled.
-    - `.github/workflows/ci.yml` calls only npm scripts and `tsconfig.strict.json`, so it needs no change.
+    - In `publishing.ts`, `needsRelease` treats `docs/`, tests and the README as non-release paths. Moving files into `src/` counts as a release change, and it updates `orbit-deploy` when deployment is enabled.
+12. **CI.** `.github/workflows/ci.yml` calls only npm scripts and `tsconfig.strict.json`, so it needs no change.
 
 ## 5. Strict type-check subset
 
-`tsconfig.strict.json` extends `tsconfig.json` with `strict: true` and an explicit `include` list: `task-ink.ts`, `chat-request.ts` and `publishing.ts`. TypeScript also checks every file those three import. That means `import-github.ts`, which `publishing.ts` imports, is checked too. Reading it, the author found no strict-only errors.
+`tsconfig.strict.json` extends `tsconfig.json` with `strict: true`. It has its own explicit `include`: `task-ink.ts`, `chat-request.ts` and `publishing.ts`. TypeScript also checks every file those three import, which brings in `import-github.ts` through `publishing.ts`. Reading `import-github.ts`, the author found no strict-only errors. The strict project overrides `include` but inherits the base `exclude`.
 
-`roadmap.ts`, `store.ts` and `projects.ts` were tightened as well. They are **not yet in the strict project** because strict mode would also check their imports. Those imports are outside this change's scope and fail strict mode today. Examples from reading the code:
+`roadmap.ts`, `store.ts` and `projects.ts` were tightened too, but they are **not yet in the strict project**. Strict mode would also check their imports, which are outside this change's scope and fail strict mode today. Examples found by reading the code:
 
-- `core.ts` (imported by all three): `createPlan` declares `added=[]` and reads it inside the `ref` closure. With `noImplicitAny` that is TS7034/TS7005. `core.ts` also imports `claude.ts` and `team-presets.ts`, which have not been reviewed for strict mode.
-- `performance.ts` (imported by `store.ts`): `sample.at<=history.at(-1)?.at` compares with a possibly-undefined value under `strictNullChecks`.
-- `graph.ts` and `archive.ts` (imported by `store.ts` and `roadmap.ts`) have not been reviewed for strict mode.
+- **`core.ts`** (imported by all three):
+  - `createPlan` declares `added=[]` and reads it inside the `ref` closure. With `noImplicitAny`, that is TS7034 and TS7005.
+  - It also imports `claude.ts` and `team-presets.ts`, which have not been reviewed for strict mode.
+- **`performance.ts`** (imported by `store.ts`): `sample.at<=history.at(-1)?.at` compares against a value that may be `undefined` under `strictNullChecks`.
+- **`graph.ts` and `archive.ts`** (imported by `store.ts` and `roadmap.ts`) have not been reviewed for strict mode.
 
-Next step: make `core.ts`, `performance.ts`, `graph.ts`, `archive.ts`, `claude.ts` and `team-presets.ts` strict-clean, then add `roadmap.ts`, `store.ts` and `projects.ts` to the include list.
+Next step: make `core.ts`, `performance.ts`, `graph.ts`, `archive.ts`, `claude.ts` and `team-presets.ts` strict-clean. Then add `roadmap.ts`, `store.ts` and `projects.ts` to the include list.
 
 Type changes in this change. None of them changes runtime behavior, adds an `any` or changes an exported signature.
 
-- **`task-ink.ts`:** typed `Map<string,string>`, a `readonly string[]` fallback and a `string` return.
-- **`chat-request.ts`:** added a `ParsedChat` return type, which replaces two `as Recipient[]` assertions. Added `string`/`boolean` return types.
-- **`publishing.ts`:** added a `GitRunner` type for `git` and the `run` parameters. It is identical to the former `typeof git`. Added explicit `Promise<{url,branch}>`, `boolean` and `Promise<string|undefined>` return types.
+- **`task-ink.ts`:** typed `Map<string,string>`, a `readonly string[]` fallback and a `string` return type.
+- **`chat-request.ts`:** a new `ParsedChat` return type replaces two `as Recipient[]` assertions. Also added `string` and `boolean` return types.
+- **`publishing.ts`:** a new `GitRunner` type for `git` and the `run` parameters. It is identical to the previous `typeof git`. Also added explicit return types: `Promise<{url,branch}>`, `boolean` and `Promise<string|undefined>`.
 - **`roadmap.ts`:** `sha` is now a type guard, `(v:unknown):v is string`, instead of `(v:any)`.
-- **`store.ts`:** the debounce timer is `NodeJS.Timeout|null` instead of `any`, matching `control.ts`. Added `string` return types on `serialize` and `ownerPayload`.
-- **`projects.ts`:** added an `ImportJob` type with a `'cloning'|'failed'|'ready'` status union. Added a `string` return type on `displayName`.
+- **`store.ts`:** the debounce timer is `NodeJS.Timeout|null` instead of `any`, which matches `control.ts`. Also added `string` return types on `serialize` and `ownerPayload`.
+- **`projects.ts`:** a new `ImportJob` type with a `'cloning'|'failed'|'ready'` status union. Also added a `string` return type on `displayName`.
 
-Run locally: `npx tsc -p tsconfig.strict.json --noEmit`. **Not run for this change. To confirm by operator.**
+To check locally, run `npx tsc -p tsconfig.strict.json --noEmit`. **It was not run for this change. To confirm by operator.**
 
 ## 6. Supported runtimes (to confirm by operator)
 
-These are derived only from repository evidence:
+- **Node.js:** `package.json` declares `engines.node: ^26.13.1`. That range is the source of truth. The operator reports Node 26.13.1 installed. The code requires:
+  - built-in type stripping, because tests run `.ts` files directly
+  - `node:sqlite` (`DatabaseSync`), used by `store.ts`
+  - `import.meta.dirname` and `import.meta.filename`
 
-- **Operating system:** Windows x64.
+  Dependency `engines` ranges read from `node_modules/*/package.json` all allow 26.13.1:
+  - `cf`: `^22.23.0 || ^24.22.0 || ^26.12.0`
+  - `wrangler`: `>=22.19.0`
+  - `vite`: `^20.19.0 || >=22.12.0`
+
+  None of them is narrower than the project's own range.
+- **npm:** the operator reports npm 11.20.0 installed. `package-lock.json` is `lockfileVersion: 3`, which needs npm 7 or later. Dependencies are pinned to exact versions.
+- **Operating system:** Windows x64. The evidence:
   - Git is hard-coded at `C:/Program Files/Git/cmd/git.exe` in `roadmap.ts`, `publishing.ts`, `import-github.ts` and `verification-detect.ts`.
   - `codex.mjs` loads `@openai/codex-win32-x64`.
   - The launchers are `.vbs`, `.cmd` and `.ps1` files.
-  - The installed compiler platform package is `@typescript/typescript-win32-x64`.
-  - Several tests are Windows-only (section 1).
-  - Other platforms are not supported targets. **To confirm by operator.**
-- **Node.js:**
-  - Requirements visible in the code: tests run `.ts` files directly through `node --test` with no loader, so the runtime must strip types by default. `store.ts` needs `node:sqlite` (`DatabaseSync`), and `import.meta.dirname`/`import.meta.filename` are used throughout.
-  - `engines` fields read from the lockfile and `node_modules/*/package.json`:
-    - `cf`: `^22.23.0 || ^24.22.0 || ^26.12.0` (the narrowest)
-    - `wrangler` and `@cloudflare/workers-utils`: `>=22.19.0`
-    - `@cloudflare/kv-asset-handler`: `>=22.0.0`
-    - `vite`: `^20.19.0 || >=22.12.0`
-    - `playwright-core`: `>=20`
-    - `typescript`: `>=16.20.0`
-    - `@openai/codex`: `>=16`
-    - `ws`: `>=10.0.0`
-  - The intersection is Node `^22.23.0 || ^24.22.0 || ^26.12.0`. `@types/node` is pinned at 26.6.12, so the development machine probably runs Node 26. CI uses Node 26. **To confirm by operator**, and consider recording it in a `.nvmrc` or an `engines` field.
-- **TypeScript:** 7.1.2. The compiler targets `ES2024` with `module: ESNext`, `moduleResolution: bundler` and `jsx: react-jsx`.
-- **Browser:** Vite 8 produces the bundle with its default browser targets, since there is no `vite.config.*`. It runs as the local UI and inside Studio. **To confirm by operator.**
-- **npm:** `package-lock.json` is `lockfileVersion: 3`, which needs npm 7 or later. Dependencies are pinned to exact versions in `package.json`.
+  - The installed compiler package is `@typescript/typescript-win32-x64`.
+  - Several tests run only on Windows (section 1).
 
-## 7. Recommendations (not installed)
+  Other platforms are not supported targets.
+- **TypeScript:** 7.1.2. The compiler targets `ES2024`, with `module: ESNext`, `moduleResolution: bundler` and `jsx: react-jsx`.
+- **Browser:** Vite 8 builds with its default browser targets, because there is no `vite.config.*`. The bundle runs as the local UI and inside Studio.
 
-**None of the following tools or configuration exist in the repository.** The operator decides whether to add them and installs them. That would update `package.json` and `package-lock.json`.
+## 7. Lint, format and dependency review
 
-### Lint
+These tools already exist in the integrated tree:
 
-- Add ESLint with a flat `eslint.config.js`, `typescript-eslint` and `eslint-plugin-react-hooks`. Enable correctness rules only: `no-unused-vars`, `react-hooks/rules-of-hooks`, `react-hooks/exhaustive-deps` (as a warning), `no-floating-promises` (typed lint on `src/features/engine` only) and `eqeqeq` (smart).
-- Do not enable stylistic rules. The codebase uses a deliberately compact style, and a stylistic rule set would rewrite most lines.
-- Add a `lint` script and a CI step only after the first run is clean or has a recorded baseline.
+- **Biome** is configured in `biome.json` and runs through the `lint`, `format` and `format:check` scripts. The operator is pinning `@biomejs/biome` at `2.6.11`.
+- **Dependabot** is configured in `.github/dependabot.yml` and opens grouped weekly pull requests for `npm` and `github-actions`.
 
-### Format
+Do not add ESLint or Prettier. They would duplicate Biome.
 
-- Do not adopt a reformatting tool such as Prettier or Biome format across the whole tree. It would produce whole-file diffs, make `git blame` less useful and conflict with retained worktrees.
-- Rely on `.editorconfig` for charset, final newline, trailing whitespace and indentation style.
-- If a formatter is wanted later, run it only on new files or behind an ignore list.
+The following are recommendations only. The operator decides whether to apply them, and nothing below exists yet.
 
-### Dependency review
-
-- **Pull request review:** on pull requests, add `actions/dependency-review-action` (pinned major, `contents: read`). It needs the repository dependency graph. Private repositories may need GitHub Advanced Security or Code Security. **To confirm by operator.**
+- **Lint and format in CI:** add `npm run lint` and `npm run format:check` steps after `npm run check`. Wait until the Biome pin has landed in `package-lock.json` and both commands pass on the main branch. They are left out of `ci.yml` for now, because this retained worktree's `package.json` does not have those scripts yet.
+- **`.editorconfig` and Biome:** `.editorconfig` covers only charset, final newline, trailing whitespace and the indent style (spaces). It deliberately leaves indent width per file. If `biome.json` sets a fixed `indentWidth` or `lineEnding`, align `.editorconfig` with it so editors and Biome agree. **To confirm by operator.**
+- **Dependency review on pull requests:** add `actions/dependency-review-action` with a pinned major version and `contents: read` permission. It reviews the lockfile diff in Dependabot pull requests and other pull requests. It needs the repository dependency graph, and private repositories may need GitHub Code Security. **To confirm by operator.**
 - **Registry signatures:** add `npm audit signatures` after `npm ci` in CI. It verifies registry signatures and provenance for the installed tree.
-- **Known vulnerabilities:** run `npm audit --omit=dev` as a non-blocking report until a baseline is triaged.
-- **Update proposals:** add a Dependabot `version-updates` config for `npm` and `github-actions`, grouped and weekly. Review each lockfile change by hand. Nexus's npm cache checks in `dependencies-npm.ts` still apply to worker installs.
-- **Action pinning:** consider pinning actions to full commit SHAs, with the major version in a comment, once Dependabot keeps them current.
+- **Known vulnerabilities:** run `npm audit --omit=dev` as a non-blocking report until a baseline has been triaged.
+- **Action pinning:** Dependabot already updates `github-actions`. Consider pinning actions to full commit SHAs, with the major version in a comment.
 
 ## 8. Continuous integration
 
-`.github/workflows/ci.yml` runs on `push` and `pull_request`.
+`.github/workflows/ci.yml` runs on `push` and `pull_request`. It has no secrets, no deployment, and no live, integration or smoke jobs.
 
-**Permissions:** `contents: read` only, with `persist-credentials: false`. There are no secrets, no deployment, and no live, integration or smoke jobs.
+**Permissions:** `contents: read` only. Checkout uses `persist-credentials: false`.
 
-**Runner:** `windows-latest`. Nexus targets Windows, and the Windows-only suites listed in section 1 would only be skipped on Linux. GitHub's Windows image provides Git for Windows at `C:\Program Files\Git`.
+**Runner:** `windows-latest`. Nexus targets Windows. On Linux, the Windows-only suites listed in section 1 would be reported as skipped, not as passed. GitHub's Windows image provides Git for Windows at `C:\Program Files\Git`.
 
-**Setup:** Node 26 via `actions/setup-node@v5` with the npm cache, and `actions/checkout@v5`.
+**Setup:** `actions/checkout@v5`, then `actions/setup-node@v5` with the npm cache and Node `26`. Node `26` resolves to the latest 26.x release, which satisfies `package.json` `engines.node: ^26.13.1`.
 
 **Steps:**
 
 1. `npm ci`, using the committed lockfile
 2. `npm run check`
 3. `npx --no -- tsc -p tsconfig.strict.json --noEmit`, which uses only the locally installed compiler
-4. `npm test`
+4. `npm test`, which runs `scripts/checks.mjs` in the integrated tree
 5. `npm run build`
 
 **Risks.** These are untested and **to confirm by operator** on the first run:
 
-- `git2.test.ts` and `verification-gate.test.ts` exercise the real Codex Windows sandbox and Git merge path under `%LOCALAPPDATA%`. They may behave differently on a hosted runner than on the paired PC.
-- `dependencies-npm.ts` hard-codes `C:\Program Files\nodejs\node.exe` and npm's modules under `C:\Program Files\nodejs\node_modules\npm`. The test's check of the node path uses a mocked `execFile`. Code that loads npm's internal modules depends on a Node installation at `C:\Program Files\nodejs` on the runner image. That installation is separate from the Node that `setup-node` installs, and its version may differ.
+- `git2.test.ts` and `verification-gate.test.ts` exercise the real Codex Windows sandbox and the Git merge path under `%LOCALAPPDATA%`. They may behave differently on a hosted runner than on the paired PC.
+- `dependencies-npm.ts` hard-codes `C:\Program Files\nodejs\node.exe` and npm's modules under `C:\Program Files\nodejs\node_modules\npm`. The test's check of the node path uses a mocked `execFile`. However, code that loads npm's internal modules depends on a Node installation at `C:\Program Files\nodejs` on the runner image. That installation is separate from the Node that `setup-node` installs, and its version may differ.
 
-If these suites cannot pass on hosted runners, split them into a separate job that is allowed to fail, or move them to a self-hosted runner. Do not weaken the tests.
+If these suites cannot pass on hosted runners, move them to a separate job that is allowed to fail, or to a self-hosted runner. Do not weaken the tests.
