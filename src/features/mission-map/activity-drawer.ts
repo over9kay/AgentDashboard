@@ -222,7 +222,19 @@ export type AgentRow = Searchable & {
 }
 export type TaskChoice = {id: string; title: string}
 
-const words = (...parts: string[]) => parts.filter(Boolean).join(' ').toLowerCase()
+const words = (...parts: (string | undefined)[]) => parts.filter(Boolean).join(' ').toLowerCase()
+/**
+ * Stable row keys: each row's own identity (run id, event seq, profile name), never its position, so
+ * new runs, new events and paging do not remount existing rows. A repeated identity gets a count.
+ */
+function keyer() {
+ const seen = new Map<string, number>()
+ return (identity: string) => {
+  const count = seen.get(identity) ?? 0
+  seen.set(identity, count + 1)
+  return count ? identity + '#' + count : identity
+ }
+}
 const taskIds = (board: any) => new Set((records(board?.tasks) || []).map(t => str(t.id)).filter(Boolean))
 const taskTitle = (board: any, id: string) => (records(board?.tasks) || []).find(t => t.id === id)?.title
 // Review.tsx:13 `titleOf`.
@@ -233,6 +245,7 @@ export function buildRunRows(board: any): RunRow[] {
  const runs = records(board?.runs) || []
  const ids = taskIds(board)
  const flagged = new Set(attentionRuns(board))
+ const key = keyer()
  const rows = runs.map((r, index): RunRow => {
   const live = !!r.live
   const pending = pendingApprovals(r)
@@ -247,10 +260,12 @@ export function buildRunRows(board: any): RunRow[] {
    effort = scrub(r.effort, 24)
   const title = runTitle(board, r)
   const group = live ? 'Live' : flagged.has(r) || failure ? 'Needs attention' : 'Recent'
-  const id = scrub(r.id, 80) || 'run-' + index
+  const own = scrub(r.id, 80)
+  const id = own || 'run-' + index
   return {
    kind: 'run',
-   key: 'run:' + id + ':' + index,
+   // A run without an id is identified by its start time, task and profile instead of its position.
+   key: key('run:' + (own || '~' + (num(r.time) ?? '') + ':' + scrub(r.task, 80) + ':' + profile)),
    id,
    taskId: ids.has(str(r.task)) ? str(r.task) : '',
    title,
@@ -281,21 +296,24 @@ export function buildTraceRows(board: any): TraceRow[] {
  const ids = taskIds(board)
  const runTask = new Map((records(board?.runs) || []).map(r => [str(r.id), str(r.task)]))
  const since = num(board?.feedSince) || 0
+ const key = keyer()
  return events
   .map((ev, index) => ({ev, index}))
   .filter(({ev}) => (num(ev.time) ?? 0) >= since && (!ev.task || ids.has(str(ev.task))))
   .sort((a, b) => (num(b.ev.time) ?? 0) - (num(a.ev.time) ?? 0) || (num(b.ev.seq) ?? 0) - (num(a.ev.seq) ?? 0) || a.index - b.index)
-  .map(({ev, index}): TraceRow => {
+  .map(({ev}): TraceRow => {
    const task = str(ev.task) || runTask.get(str(ev.run)) || ''
    const type = scrub(ev.type, 24).toLowerCase()
    const title = scrub(ev.title, 160)
    const msg = scrub(ev.msg, 400)
    const seq = num(ev.seq)
+   const time = num(ev.time)
    return {
     kind: 'trace',
-    key: 'ev:' + (seq ?? 'i' + index),
+    // An event without a seq is identified by its own time, type, title and message instead of its position.
+    key: key('ev:' + (seq ?? '~' + (time ?? '') + ':' + type + ':' + title + ':' + msg)),
     seq,
-    time: num(ev.time),
+    time,
     type,
     title,
     msg,
@@ -319,7 +337,8 @@ export function buildAgentRows(board: any): AgentRow[] {
  const tasks = records(board?.tasks) || []
  const team = board?.team && typeof board.team === 'object' ? board.team : null
  const mixed = !!team?.coordinator && typeof team.coordinator === 'object' && team.coordinator.mixed === true
- return profiles.map((p, index): AgentRow => {
+ const key = keyer()
+ return profiles.map((p): AgentRow => {
   const name = str(p.name).trim()
   const live = runs.filter(r => r.live && (r.profile || r.role) === name)
   const current = live.find(r => tasks.some(t => t.id === r.task))
@@ -333,7 +352,7 @@ export function buildAgentRows(board: any): AgentRow[] {
    : {model: scrub(team?.model, 80), effort: scrub(team?.effort, 24), source: mixed ? 'mixed' : 'team'}
   return {
    kind: 'agent',
-   key: 'agent:' + label + ':' + index,
+   key: key('agent:' + label),
    name: label,
    role,
    load: live.length,

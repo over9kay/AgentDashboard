@@ -44,8 +44,9 @@ export function descendants(ids: string[], tasks: any[]) {
  const children = new Map<string, string[]>()
  for (const t of tasks)
   if (t.parent) {
-   if (!children.has(t.parent)) children.set(t.parent, [])
-   children.get(t.parent).push(t.id)
+   const siblings = children.get(t.parent)
+   if (siblings) siblings.push(t.id)
+   else children.set(t.parent, [t.id])
   }
  const all = new Set(ids)
  for (const id of all) for (const child of children.get(id) || []) all.add(child)
@@ -155,7 +156,11 @@ export function layoutOrder(ids: string[], links: Arc[]): string[] {
    done.add(id)
   }
  const layers: string[][] = []
- for (const id of unique) (layers[rank.get(id)!] ??= []).push(id)
+ for (const id of unique) {
+  const r = rank.get(id)!
+  layers[r] ??= []
+  layers[r].push(id)
+ }
  const at = new Map<string, number>()
  const order: string[] = []
  for (const layer of layers) {
@@ -204,7 +209,9 @@ export function fitPadding(covered = 0, height = 0) {
  return {top: 55, bottom: 55 + extra, left: '4%', right: '4%'} as const
 }
 
-const plain = (value: any) => !!value && typeof value === 'object' && (Array.isArray(value) || Object.getPrototypeOf(value) === Object.prototype)
+// A plain record or array. As a guard it keeps `any` as `any` and narrows anything else to an object.
+const plain = <V>(value: V): value is V & object =>
+ !!value && typeof value === 'object' && (Array.isArray(value) || Object.getPrototypeOf(value) === Object.prototype)
 const keyOf = (item: any) => {
  const k = plain(item) && !Array.isArray(item) ? (item.id ?? item.seq) : undefined
  return typeof k === 'string' || typeof k === 'number' ? k : undefined
