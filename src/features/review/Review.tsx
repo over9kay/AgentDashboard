@@ -50,11 +50,26 @@ export function runFiles(r: any): string[] {
  return r.files?.split('\n').filter(Boolean) || []
 }
 
+// A colon, a double quote or a control character (U+0000 to U+001F) keeps a path inert.
+const reserved = (name: string) => [...name].some(c => c === ':' || c === '"' || c.charCodeAt(0) < 0x20)
+
+// List keys for values without IDs: each value's own text, numbered when it repeats, so equal
+// values never share a key.
+function keyed<T>(items: T[], text: (item: T) => string): [string, T][] {
+ const seen = new Map<string, number>()
+ return items.map((item): [string, T] => {
+  const id = text(item)
+  const n = (seen.get(id) ?? 0) + 1
+  seen.set(id, n)
+  return [n > 1 ? id + '\u0000' + n : id, item]
+ })
+}
+
 function FileLink({path, close, compact = false}: {path: string; close?: () => void; compact?: boolean}) {
  const {showFile} = useOrbit()
  if (studio) return null
  const name = path.replaceAll('\\', '/').replace(/^\.\//, '')
- if (name.length > 512 || /[:\x00-\x1f"]/.test(name) || name.split('/').some(part => !part || part === '.' || part === '..' || part.toLowerCase() === '.git')) {
+ if (name.length > 512 || reserved(name) || name.split('/').some(part => !part || part === '.' || part === '..' || part.toLowerCase() === '.git')) {
   return compact ? null : <code>{path}</code>
  }
  return (
@@ -81,8 +96,8 @@ export function ChangedFiles({files, close}: {files: string[]; close?: () => voi
     {files.length} changed {files.length === 1 ? 'file' : 'files'}
    </summary>
    <div className="stack">
-    {files.map((file, i) => (
-     <FileLink key={i} path={file} close={close} />
+    {keyed(files, file => file).map(([key, file]) => (
+     <FileLink key={key} path={file} close={close} />
     ))}
    </div>
   </details>
@@ -100,11 +115,19 @@ function State({run: r}: {run: any}) {
 
 type MergeSummary = {id: string; title: string; status: string; meta: string; at: number}
 type MergePage = {key: string; rows: MergeSummary[]; next: number | null; error?: boolean}
+// What the list orders by: builder runs from the board, and merged changes outside it that History
+// supplies, which have no start time and finished when they merged.
+type ListedRun = {id: string; time: number; finished?: number; entry?: undefined}
+type MergedEntry = {id: string; finished: number; time?: undefined; entry: MergeSummary}
 
 // The live board deliberately excludes archived tasks, and Studio limits older
 // runs. Use History's existing redacted projection for everything outside it.
 function useMergeIndex(enabled: boolean, query: string) {
  const {b, online, send} = useOrbit()
+ // send changes identity with every update of the app, so the effect reads it from a ref instead
+ // of re-running. Each request still uses the send of the render that started it.
+ const api = useRef(send)
+ api.current = send
  const key = JSON.stringify([b.name, b.archiveCount, query])
  const [page, setPage] = useState<MergePage>()
  const [request, load] = useState({key, offset: 0})
@@ -116,9 +139,10 @@ function useMergeIndex(enabled: boolean, query: string) {
    return
   }
   let stale = false
+  const list = api.current
   const timer = setTimeout(
    async () => {
-    const reply = await send('archive', {action: 'list', tab: 'changes', q: query || 'Merged', offset})
+    const reply = await list('archive', {action: 'list', tab: 'changes', q: query || 'Merged', offset})
     if (stale) return
     setPage(old => {
      const prior = offset && old?.key === key ? old.rows : []
@@ -133,8 +157,9 @@ function useMergeIndex(enabled: boolean, query: string) {
    stale = true
    clearTimeout(timer)
   }
- }, [enabled, key, online, request])
+ }, [enabled, key, online, request, query, offset])
  const data = page?.key === key ? page : null
+ const next = data?.next
  const loading = enabled && online && (!data || (data.next === offset && !data.error))
  return {
   rows: data?.rows || [],
@@ -142,11 +167,11 @@ function useMergeIndex(enabled: boolean, query: string) {
    <p role="status">Reconnect to load merge history.</p>
   ) : loading ? (
    <p role="status">Loading merge history…</p>
-  ) : data?.next != null ? (
+  ) : data && next != null ? (
    <button
     onClick={() => {
      setPage({...data, error: false})
-     load({key, offset: data.next})
+     load({key, offset: next})
     }}>
     {data.error ? 'Retry merge history' : 'Load older changes'}
    </button>
@@ -159,15 +184,16 @@ export function Review() {
  const merged = view === 'merged'
  const [filter, setFilter] = useState('All')
  const [query, setQuery] = useState('')
- const runs = b.runs.filter((r: any) => r.role === 'Builder' && !!r.merge === merged)
+ const runs: ListedRun[] = b.runs.filter((r: any) => r.role === 'Builder' && !!r.merge === merged)
  const history = useMergeIndex(merged, query.trim())
- const groups = {
+ // filter holds the name of one of these groups.
+ const groups: Record<string, ListedRun[]> = {
   All: runs,
   'Needs review': runs.filter(needsReview),
   Running: runs.filter((r: any) => r.live)
  }
  const term = query.trim().toLowerCase()
- const visible = (merged ? runs : groups[filter]).filter((r: any) => {
+ const visible: (ListedRun | MergedEntry)[] = (merged ? runs : groups[filter]).filter((r: any) => {
   if (!term) return true
   const fields = [titleOf(b, r), r.profile, r.merge, r.status, r.phase, r.mode, r.checkStatus, r.reviewStatus]
   if (!studio) fields.push(r.branch, r.files, r.workingFiles, r.target, r.commit, r.candidate)
@@ -180,7 +206,8 @@ export function Review() {
    known.add(entry.id)
    visible.push({id: entry.id, finished: entry.at, entry})
   }
-  visible.sort((a, b) => (b.finished || b.time) - (a.finished || a.time))
+  // Number() makes the subtraction's coercion explicit: a missing time still compares as NaN.
+  visible.sort((a, b) => Number(b.finished || b.time) - Number(a.finished || a.time))
  }
  const filtered = !!term || filter !== 'All'
  const caption = studio
@@ -299,7 +326,8 @@ export function Review() {
  )
 }
 
-type Row = {text: string; kind: string; old?: number; next?: number; path?: string}
+// id is the row's position in its file's diff, which identifies it within the parsed patch.
+type Row = {id: number; text: string; kind: string; old?: number; next?: number; path?: string}
 type FilePatch = {path: string; rows: Row[]; add: number; remove: number}
 
 // Git hunk ranges track two independent counters. A deletion belongs to the old
@@ -323,23 +351,23 @@ function parsePatch(patch: string): FilePatch[] {
    old = Number(range[1])
    next = Number(range[2])
    inHunk = true
-   file.rows.push({text, kind: 'header'})
+   file.rows.push({id: file.rows.length, text, kind: 'header'})
   } else if (!inHunk) {
    if (text.startsWith('--- ')) before = text.slice(4).replace(/^a\//, '').trimEnd()
    if (text.startsWith('+++ ')) {
     after = text.slice(4).replace(/^b\//, '').trimEnd()
     file.path = after === '/dev/null' ? before : after
    }
-   file.rows.push({text, kind: 'meta'})
+   file.rows.push({id: file.rows.length, text, kind: 'meta'})
   } else if (text.startsWith('+')) {
    file.add++
-   file.rows.push({text, kind: 'plus', path: after, next: next++})
+   file.rows.push({id: file.rows.length, text, kind: 'plus', path: after, next: next++})
   } else if (text.startsWith('-')) {
    file.remove++
-   file.rows.push({text, kind: 'minus', path: before, old: old++})
+   file.rows.push({id: file.rows.length, text, kind: 'minus', path: before, old: old++})
   } else if (text.startsWith(' ')) {
-   file.rows.push({text, kind: 'context', path: after, old: old++, next: next++})
-  } else file.rows.push({text, kind: 'meta'})
+   file.rows.push({id: file.rows.length, text, kind: 'context', path: after, old: old++, next: next++})
+  } else file.rows.push({id: file.rows.length, text, kind: 'meta'})
  }
  return files
 }
@@ -377,8 +405,8 @@ function Patch({
         setSelection(files[Number(e.target.value)].path)
         setLimit(600)
        }}>
-       {files.map((f, i) => (
-        <option key={i} value={i}>
+       {keyed(files, f => f.path).map(([key, f], i) => (
+        <option key={key} value={i}>
          {i + 1} / {files.length} · {f.path}
         </option>
        ))}
@@ -404,7 +432,7 @@ function Patch({
       </small>
      )}
      <div className="rv-code" key={file.path}>
-      {file.rows.slice(0, limit).map((row, i) => {
+      {file.rows.slice(0, limit).map(row => {
        const gutter = (
         <>
          <span>{row.old}</span>
@@ -412,7 +440,7 @@ function Patch({
         </>
        )
        return (
-        <div key={i} className={'rv-line rv-' + row.kind}>
+        <div key={row.id} className={'rv-line rv-' + row.kind}>
          {comment && row.path ? (
           <button className="rv-gutter" title={'Comment on ' + row.path + ' line ' + (row.next ?? row.old)} onClick={() => comment(row)}>
            {gutter}
@@ -470,6 +498,8 @@ function Trace({id}: {id: string}) {
  )
 }
 
+type PlanItem = {step?: string; text?: string; status?: string}
+
 function RunOverview({r, task, close}: {r: any; task: any; close: () => void}) {
  const {b, openRun, notify} = useOrbit()
  const related = b.runs.filter((a: any) => a.parentRun === r.id || a.id === r.parentRun || a.id === r.reading)
@@ -486,10 +516,10 @@ function RunOverview({r, task, close}: {r: any; task: any; close: () => void}) {
    {!!r.plan?.length && (
     <section className="stack">
      <h3>Agent plan</h3>
-     {r.plan.map((item: any, i: number) => {
+     {keyed<PlanItem>(r.plan, item => String(item.step || item.text)).map(([key, item]) => {
       const Icon = item.status === 'completed' ? CircleCheck : item.status === 'inProgress' || item.status === 'in_progress' ? CircleDashed : Circle
       return (
-       <p className="row" key={i}>
+       <p className="row" key={key}>
         <Icon className={Icon === CircleCheck ? 'green' : Icon === Circle ? 'muted' : 'gold'} />
         {item.step || item.text}
        </p>
@@ -621,24 +651,33 @@ function Detail({summary: s, close}: {summary: any; close: () => void}) {
  const api = useRef(send)
  api.current = send
  const onDiff = tab === 'Changes'
+ // The evidence request. Another run, live state or tab, a new attempt, finish, candidate or check
+ // result, or a manual reload replaces it while rendering, so the load below restarts in that commit.
+ const revision = [s.id, s.live, onDiff, s.attempt, s.finished, s.candidate, s.checkStatus, refresh]
+ const [request, setRequest] = useState({revision, id: s.id, live: s.live, diff: onDiff})
+ if (revision.some((value, i) => !Object.is(value, request.revision[i]))) setRequest({revision, id: s.id, live: s.live, diff: onDiff})
  useEffect(() => {
   let cancelled = false,
    timer: ReturnType<typeof setTimeout>
   async function read() {
    if (!cancelled) setLoading(true)
-   const data = await api.current('evidence', {id: s.id, diff: onDiff})
+   const data = await api.current('evidence', {id: request.id, diff: request.diff})
    if (cancelled) return
-   if (data) setInfo({...data, withDiff: onDiff})
+   if (data) setInfo({...data, withDiff: request.diff})
    setLoading(false)
-   if (s.live && onDiff) timer = setTimeout(read, 5000)
+   if (request.live && request.diff) timer = setTimeout(read, 5000)
   }
   void read()
   return () => {
    cancelled = true
    clearTimeout(timer)
   }
- }, [s.id, s.live, s.attempt, s.finished, s.candidate, s.checkStatus, onDiff, refresh])
+ }, [request])
+ // Each tab opens at its top.
+ const topped = useRef<string | null>(null)
  useEffect(() => {
+  if (topped.current === tab) return
+  topped.current = tab
   scroll.current?.scrollTo(0, 0)
  }, [tab])
  const evidence = info?.run
@@ -849,20 +888,27 @@ function Detail({summary: s, close}: {summary: any; close: () => void}) {
  )
 }
 
+// The run record of an evidence reply, read only from an object that has one.
+const replyRun = (reply: unknown) => (reply && typeof reply === 'object' && 'run' in reply ? reply.run : undefined)
+
 export function RunDetail({id, close}: {id: string; close: () => void}) {
  const {b, send} = useOrbit()
  const [saved, save] = useState<any>()
  const live = b.runs.find((r: any) => r.id === id)
+ // Only the run leaving or rejoining the board reloads the saved copy, not each board update.
+ const present = !!live
+ const api = useRef(send)
+ api.current = send
  useEffect(() => {
   let cancelled = false
-  if (!live)
-   send('evidence', {id}).then(data => {
-    if (!cancelled) save(data?.run || null)
+  if (!present)
+   api.current('evidence', {id}).then((data: unknown) => {
+    if (!cancelled) save(replyRun(data) || null)
    })
   return () => {
    cancelled = true
   }
- }, [id, !!live])
+ }, [id, present])
  const run = live || saved
  return run ? (
   <Detail key={id} summary={run} close={close} />

@@ -1,4 +1,4 @@
-import {memo, useEffect, useLayoutEffect, useRef, useState, type ReactNode} from 'react'
+import {memo, useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode} from 'react'
 import {
  ArrowDown,
  Check,
@@ -36,7 +36,13 @@ const dateLabel = (at = 0) => (at > 0 && Number.isFinite(new Date(at).getTime())
 function highlight(value: string, query: string) {
  if (!query) return value
  const escaped = query.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
- return value.split(new RegExp('(' + escaped + ')', 'ig')).map((s, i) => (i % 2 ? <mark key={i}>{s}</mark> : s))
+ // Matches are never empty, so where each one starts in the text identifies it.
+ let offset = 0
+ return value.split(new RegExp('(' + escaped + ')', 'ig')).map((s, i) => {
+  const at = offset
+  offset += s.length
+  return i % 2 ? <mark key={at}>{s}</mark> : s
+ })
 }
 
 // Keep file paths, URLs and HTML inert. The only interactive links open local
@@ -129,7 +135,8 @@ function CopyMessage({text}: {text: string}) {
  )
 }
 
-function Plan({steps, queue, onTask, query}: {steps: (Step | undefined)[]; queue: Set<string>; onTask: Props['onTask']; query: string}) {
+// ids[index] is the plan ID behind steps[index], including steps whose task is unavailable.
+function Plan({ids, steps, queue, onTask, query}: {ids: string[]; steps: (Step | undefined)[]; queue: Set<string>; onTask: Props['onTask']; query: string}) {
  const complete = steps.filter(t => t?.status === 'Succeeded').length
  return (
   <section className="cf-plan" aria-label="Plan progress">
@@ -143,7 +150,7 @@ function Plan({steps, queue, onTask, query}: {steps: (Step | undefined)[]; queue
    {steps.map((t, index) => {
     if (!t)
      return (
-      <div key={index} className="cf-step">
+      <div key={ids[index]} className="cf-step">
        <Circle />
        Step {index + 1} unavailable
       </div>
@@ -197,12 +204,12 @@ function Receipts({items, tasks, onTask}: {items: GuidanceReceipt[]; tasks: Map<
      {delivered} of {items.length} sent
     </span>
    </div>
-   {items.map((r, i) => {
+   {items.map(r => {
     const sent = r.status === 'sent',
      queued = r.status === 'queued',
      task = tasks.get(r.task)
     return (
-     <div className="cf-receipt" key={i} data-state={sent ? 'done' : queued ? 'active' : 'attention'}>
+     <div className="cf-receipt" key={r.run} data-state={sent ? 'done' : queued ? 'active' : 'attention'}>
       {sent ? <CircleCheck /> : queued ? <Clock3 /> : <CircleAlert />}
       <div className="cf-task">
        {task ? (
@@ -227,6 +234,14 @@ function Receipts({items, tasks, onTask}: {items: GuidanceReceipt[]; tasks: Map<
 export const FEED_WINDOW = 120
 export const FEED_STEP = 100
 
+// Whether any value differs from the previous call's, compared the way React compares hook
+// dependencies, so an effect acts on exactly the values that trigger it.
+function changed(previous: {current: unknown[] | null}, next: unknown[]) {
+ const prev = previous.current
+ previous.current = next
+ return !prev || next.some((value, i) => !Object.is(value, prev[i]))
+}
+
 export function ConversationFeed({b, onTask, onRun, query}: Props) {
  const feed = useRef<HTMLDivElement>(null)
  const follow = useRef(true)
@@ -247,8 +262,14 @@ export function ConversationFeed({b, onTask, onRun, query}: Props) {
  const limit = windowed.scope === scope ? windowed.limit : FEED_WINDOW
  const start = Math.max(0, messages.length - limit)
  const earlier = useRef<HTMLButtonElement>(null)
- const anchor = useRef<{height: number; top: number; focus: boolean} | null>(null)
+ const anchor = useRef<{height: number; top: number; focus: boolean; limit: number} | null>(null)
  const counted = useRef({scope, length: messages.length})
+ // The limit of the latest commit. The growth below reads it without re-running when it
+ // changes; declared first, it is already current when both change in one commit.
+ const shown = useRef(limit)
+ useLayoutEffect(() => {
+  shown.current = limit
+ }, [limit])
  // While the reader is scrolled up, new messages extend the window instead of
  // sliding it, so nothing above the reader's place disappears.
  useLayoutEffect(() => {
@@ -257,7 +278,7 @@ export function ConversationFeed({b, onTask, onRun, query}: Props) {
   // An anchor saved in the previous scope does not belong to this list.
   if (prev.scope !== scope) anchor.current = null
   const grew = messages.length - prev.length
-  if (prev.scope === scope && grew > 0 && !follow.current && messages.length > limit) setWindowed({scope, limit: limit + grew})
+  if (prev.scope === scope && grew > 0 && !follow.current && messages.length > shown.current) setWindowed({scope, limit: shown.current + grew})
  }, [scope, messages.length])
  // Keep the first previously visible message where it was after earlier ones are added.
  useLayoutEffect(() => {
@@ -265,6 +286,8 @@ export function ConversationFeed({b, onTask, onRun, query}: Props) {
    saved = anchor.current
   if (!el || !saved) return
   anchor.current = null
+  // An anchor only fits the window it was saved for.
+  if (saved.limit !== limit) return
   el.scrollTop = saved.top + el.scrollHeight - saved.height
   lastTop.current = el.scrollTop
   if (saved.focus && !earlier.current) el.focus({preventScroll: true})
@@ -274,10 +297,12 @@ export function ConversationFeed({b, onTask, onRun, query}: Props) {
   if (!el) return
   // Stay with the older messages instead of following the newest one.
   follow.current = false
-  anchor.current = {height: el.scrollHeight, top: el.scrollTop, focus: document.activeElement === earlier.current}
-  setWindowed({scope, limit: limit + FEED_STEP})
+  const next = limit + FEED_STEP
+  anchor.current = {height: el.scrollHeight, top: el.scrollTop, focus: document.activeElement === earlier.current, limit: next}
+  setWindowed({scope, limit: next})
  }
- const jump = (instant = false) => {
+ // Reads only refs and the state setter, so it keeps one identity for the feed's lifetime.
+ const jump = useCallback((instant = false) => {
   const el = feed.current
   if (!el) return
   follow.current = true
@@ -285,8 +310,12 @@ export function ConversationFeed({b, onTask, onRun, query}: Props) {
   const reduced = document.documentElement.dataset.orbitMotion === 'reduced' || matchMedia('(prefers-reduced-motion: reduce)').matches
   el.scrollTo({top: el.scrollHeight, behavior: instant || reduced ? 'instant' : 'smooth'})
   lastTop.current = el.scrollTop
- }
- useLayoutEffect(() => jump(true), [b.name, b.sessionId, needle])
+ }, [])
+ // A new project, conversation or search opens at its newest message.
+ const opened = useRef<unknown[] | null>(null)
+ useLayoutEffect(() => {
+  if (changed(opened, [b.name, b.sessionId, needle])) jump(true)
+ }, [b.name, b.sessionId, needle, jump])
  useLayoutEffect(() => {
   // The composer and task inspector can both resize the scrollable pane.
   if (!feed.current) return
@@ -294,12 +323,15 @@ export function ConversationFeed({b, onTask, onRun, query}: Props) {
    if (follow.current) jump(entries.some(e => e.target === feed.current))
   })
   observer.observe(feed.current)
-  observer.observe(feed.current.firstElementChild!)
+  const transcript = feed.current.firstElementChild
+  if (transcript) observer.observe(transcript)
   return () => observer.disconnect()
- }, [])
+ }, [jump])
+ // Follow a new message, a reply that is still streaming and the coordinator activity row.
+ const followed = useRef<unknown[] | null>(null)
  useLayoutEffect(() => {
-  if (follow.current) jump()
- }, [messages.length, last?.time, last?.text, coordinator?.id])
+  if (changed(followed, [messages.length, last?.time, last?.text, coordinator?.id]) && follow.current) jump()
+ }, [messages.length, last?.time, last?.text, coordinator?.id, jump])
  function scroll() {
   const el = feed.current
   if (!el) return
@@ -340,7 +372,7 @@ export function ConversationFeed({b, onTask, onRun, query}: Props) {
          <CopyMessage text={m.text} />
         </div>
         <Body owner={owner} text={m.text} query={needle} />
-        {!!m.planIds?.length && <Plan steps={m.planIds.map(id => tasks.get(id))} queue={queue} onTask={onTask} query={needle} />}
+        {!!m.planIds?.length && <Plan ids={m.planIds} steps={m.planIds.map(id => tasks.get(id))} queue={queue} onTask={onTask} query={needle} />}
         {!!m.receipts?.length && <Receipts items={m.receipts} tasks={tasks} onTask={onTask} />}
        </article>
       )
