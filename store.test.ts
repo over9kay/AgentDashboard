@@ -3,6 +3,7 @@ import test from 'node:test'
 import {migrate,migrateTeams,pinTeam,profiles,project} from './core.ts'
 import {presetAction,teamFor} from './team-presets.ts'
 import {ownerPayload,restore,serialize} from './store.ts'
+import {CONTRACT_VERSION,compatibilityStatus,describeLocal,validateDescriptor} from './contract.ts'
 
 // These checks exercise the exact document and payload formats used by the store without
 // opening a database, so no workspace state or system sampler is touched.
@@ -66,4 +67,27 @@ test('the owner payload carries presets and effective teams but omits internal e
   assert.equal(payload.boards[0].runs[0].prompt,undefined)
   assert.equal(payload.boards[0].runs[0].result.length,600)
   assert.deepEqual(payload.models,choices)
+})
+
+test('the owner payload carries one path-free engine descriptor built from the models the engine offers',()=>{
+  const db:any=workspace()
+  db.boards[0].root='C:\\Users\\owner\\AIProjects\\Alpha'
+  const payload=JSON.parse(ownerPayload(db,choices,{total:1}))
+  const d=payload.engineContract
+  assert.deepEqual(validateDescriptor(d),{ok:true,descriptor:d})
+  assert.deepEqual(Object.keys(d),['contract','app','models','efforts','features'])
+  assert.equal(d.contract,CONTRACT_VERSION)
+  // Exactly the ids and efforts passed as the engine's runtime choices (openStore passes core.ts models()).
+  assert.deepEqual(d.models,choices.map(m=>m.name))
+  assert.deepEqual(d.efforts,[...new Set(choices.flatMap(m=>m.levels))])
+  assert.doesNotMatch(JSON.stringify(d),/[\\/@]|Users|owner|AIProjects|Alpha|Beta|in-memory|nexus-stdio/)
+  // A wider runtime offer, such as a cached Codex model, is reported in full and still matches this bundle.
+  const wider=[{name:'gpt-6.4-sol',levels:['low','high','ultra']},...choices]
+  const offered=JSON.parse(ownerPayload(db,wider,{total:1})).engineContract
+  assert.deepEqual(offered.models,wider.map(m=>m.name))
+  const status=compatibilityStatus(describeLocal(),offered)
+  assert.deepEqual([status.level,status.unknownModels,status.unknownEfforts],['match',[],[]])
+  // The descriptor is the only addition; every other field is what it was.
+  const {engineContract,...rest}=payload
+  assert.deepEqual(Object.keys(rest),Object.keys(JSON.parse(JSON.stringify({...db,boards:[],models:choices,resources:{total:1},nexusPath:''}))))
 })

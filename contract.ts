@@ -132,3 +132,79 @@ export function peerStatus(remote:unknown):PeerStatus{
 export function supports(status:Pick<Compatibility,'level'|'missingFeatures'>,feature:string){
  return status.level!=='incompatible'&&!status.missingFeatures.includes(feature)
 }
+
+// The engine's own descriptor, built from the model choices it actually offers at runtime
+// ({name,levels}[] as core.ts models() returns them, or the redacted list Remote receives).
+// Entries that cannot appear in a descriptor are left out, never renamed. Output is always valid.
+export function describeEngine(choices:unknown):Descriptor{
+ const models:string[]=[],efforts:string[]=[]
+ const add=(out:string[],value:unknown)=>{
+  if(typeof value==='string'&&value.length<=MAX_TEXT&&ID.test(value)&&!out.includes(value)&&out.length<MAX_ITEMS)out.push(value)
+ }
+ try{
+  for(const choice of Array.isArray(choices)?choices.slice(0,MAX_ITEMS):[]){
+   if(!choice||typeof choice!=='object')continue
+   add(models,choice.name)
+   if(Array.isArray(choice.levels))for(const level of choice.levels.slice(0,MAX_ITEMS))add(efforts,level)
+  }
+ }catch{/* A hostile entry ends the list; what was read so far stays. */}
+ const descriptor={contract:CONTRACT_VERSION,app:APP,models,efforts,features:[...FEATURES]}
+ while(JSON.stringify(descriptor).length>MAX_CHARS&&models.length)models.pop()
+ return descriptor
+}
+
+// Model ids this bundle can name besides its canonical list: Codex slugs core.ts models() accepts
+// from the Codex cache, and numeric snapshots of a known Claude family (claude.ts reportedModel).
+// Only used to report unknown ids. Nothing is routed, hidden, disabled or replaced by it.
+export const CODEX_MODEL=/^gpt-[\d.]+-(astra|sol|luna|terra)$/
+function knownModel(id:string,models:string[]){
+ return models.includes(id)||CODEX_MODEL.test(id)||
+  models.some(m=>m.startsWith('claude-')&&id.startsWith(m+'-')&&/^[0-9]+(?:-[0-9]+)*$/.test(id.slice(m.length+1)))
+}
+
+export type StatusLevel='match'|'degraded'|'legacy'|'incompatible'
+export type CompatibilityStatus={level:StatusLevel,bundleVersion:number,engineVersion:number|null,title:string,detail:string,
+ action:string|null,missingFeatures:string[],unknownModels:string[],unknownEfforts:string[]}
+const MAX_LISTED=16,MAX_DETAIL=480
+const named=(items:string[])=>items.slice(0,MAX_LISTED).join(', ')+(items.length>MAX_LISTED?' and '+(items.length-MAX_LISTED)+' more':'')
+
+// The browser's view of the engine. bundle is the running bundle's descriptor (describeLocal());
+// engine is the untrusted value from the payload. A missing or unreadable report is 'legacy' and
+// leaves everything usable. Never throws; lists hold at most 16 entries and detail 480 characters.
+export function compatibilityStatus(bundle:unknown,engine:unknown):CompatibilityStatus{
+ const own=validateDescriptor(bundle)
+ const mine=own.ok===true?own.descriptor:describeLocal()
+ const result=(level:StatusLevel,title:string,detail:string,extra:Partial<CompatibilityStatus>={}):CompatibilityStatus=>({
+  level,bundleVersion:mine.contract,engineVersion:null,title,detail:detail.slice(0,MAX_DETAIL),action:null,
+  missingFeatures:[],unknownModels:[],unknownEfforts:[],...extra})
+ const unread=()=>result('legacy','Engine version not reported',"The engine's version report could not be read. Everything works as before.")
+ try{
+  if(engine===undefined||engine===null)return result('legacy','Engine version not reported','The engine on This PC does not report its version. Everything works as before.')
+  const parsed=validateDescriptor(engine)
+  if(parsed.ok===false)return unread()
+  const theirs=parsed.descriptor
+  const check=compatible(mine,theirs)
+  const extra={engineVersion:theirs.contract,missingFeatures:check.missingFeatures.slice(0,MAX_LISTED),
+   unknownModels:theirs.models.filter(m=>!knownModel(m,mine.models)).slice(0,MAX_LISTED),
+   unknownEfforts:theirs.efforts.filter(e=>!mine.efforts.includes(e)).slice(0,MAX_LISTED)}
+  if(check.level==='incompatible'){
+   if(theirs.app!==mine.app)return result('incompatible','Engine not recognized',
+    'The engine on This PC reports itself as '+theirs.app+', not '+mine.app+'.',{...extra,action:'Update the engine on This PC.'})
+   const newer=theirs.contract>mine.contract
+   return newer?result('incompatible','This dashboard is older than the engine',
+     'The engine on This PC uses contract '+theirs.contract+'; this dashboard supports only contract '+mine.contract+'.',
+     {...extra,action:'Reload this page to get the current dashboard.'})
+    :result('incompatible','The engine is older than this dashboard',
+     'The engine on This PC uses contract '+theirs.contract+'; this dashboard needs contract '+Math.max(0,mine.contract-1)+' or later.',
+     {...extra,action:'Update the engine on This PC.'})
+  }
+  if(check.level==='degraded'||check.missingFeatures.length){
+   const version=theirs.contract===mine.contract?'':'The engine on This PC uses contract '+theirs.contract+'; this dashboard uses '+mine.contract+'. '
+   const missing=check.missingFeatures.length?'Not available: '+named(check.missingFeatures)+'.':'Everything else works as before.'
+   return result('degraded','Some features are not available',version+missing,extra)
+  }
+  return result('match','Dashboard and engine are compatible','Both use contract '+mine.contract+'.',extra)
+ }catch{
+  return unread()
+ }
+}
