@@ -150,11 +150,26 @@ test('a disconnect after starting a turn never replays work through the CLI', as
   assert.equal(launches.length, 1)
 })
 
-test('the app server reported model and effort are passed on for recording', async () => {
-  const {agent, events, notify, done} = fixture({write:false}, false, false, {reasoningEffort:'medium'})
+test('the app server reported model is passed on, a thread default effort is never attributed to the turn', async () => {
+  const {agent, requests, events, notify, done} = fixture({write:false}, false, false, {reasoningEffort:'medium'})
   await setImmediate()
+  // Only the model is provider evidence. The requested effort stays the run's effort.
   assert.deepEqual(events.filter(e => e.type === 'model'),
-    [{type:'model', text:'Codex model', data:{model:'test-model', effort:'medium'}}])
+    [{type:'model', text:'Codex model', data:{model:'test-model'}}])
+  assert.ok(!events.some(e => e.type === 'model' && (e.data as any)?.effort !== undefined))
+  // The contradiction is surfaced rather than silently accepted, and the turn still requests the configured effort.
+  assert.ok(events.some(e => e.type === 'info' && /default effort differs/.test(e.text)))
+  assert.equal(requests.find(r => r.method === 'turn/start').params.effort, 'low')
+  notify('item/completed', {item:{type:'agentMessage', text:'ok'}})
+  done()
+  assert.equal((await agent.result).text, 'ok')
+})
+
+test('a matching thread default effort raises no notice', async () => {
+  const {agent, events, notify, done} = fixture({write:false}, false, false, {reasoningEffort:'low'})
+  await setImmediate()
+  assert.ok(!events.some(e => e.type === 'info' && /default effort/.test(e.text)))
+  assert.deepEqual(events.filter(e => e.type === 'model').map(e => e.data), [{model:'test-model'}])
   notify('item/completed', {item:{type:'agentMessage', text:'ok'}})
   done()
   assert.equal((await agent.result).text, 'ok')

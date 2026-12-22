@@ -29,19 +29,24 @@ function RunModel({r}:{r:any}){
   </div>
 }
 
-// Failure kind, safe summary and recovery options. Only options with an existing action are buttons.
+// Failure kind, safe summary and recovery options. Only options with an existing action are buttons:
+// inspect opens the run, resume opens the run's existing Resume form when that form is available.
+// A finished run has no pending approval to act on, so request-approval stays text.
 function FailureNote({r}:{r:any}){
-  const {inspectRun,setView}=useOrbit()
+  const {b,inspectRun,openRun}=useOrbit()
   const f=r.failure
   if(!f || typeof f!=='object')return null
   const kind=Object.hasOwn(failureKinds,f.kind)?f.kind:'unknown'
   const recovery=Array.isArray(f.recovery)?f.recovery.filter(x=>x && typeof x.label==='string'):[]
+  // Mirrors the run view's resume conditions so the button never promises a missing form.
+  const resumable=!studio && !r.live && !r.parentRun && !r.merge && !r.cleaned && r.role!=='Coordinator' &&
+    b.tasks.some((t:any)=>t.id===r.task)
   return <div className="active-failure stack">
     <span className="row"><span className={'failure-chip '+kind}>{failureKinds[kind]}</span>
       {typeof f.summary==='string' && <span>{f.summary}</span>}</span>
     {recovery.length>0 && <div className="row active-recovery" aria-label="Recovery options">
       {recovery.map(x=>x.id==='inspect'?<button key={x.id} onClick={()=>inspectRun(r)}>{x.label}</button>:
-        x.id==='request-approval' && !studio?<button key={x.id} onClick={()=>setView('attention')}>{x.label}</button>:
+        x.id==='resume' && resumable?<button key={x.id} onClick={()=>openRun(r.id)}>{x.label}</button>:
         <small key={x.id}>{x.label}{x.automatic?' · automatic':''}</small>)}
     </div>}
   </div>

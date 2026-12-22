@@ -340,11 +340,15 @@ export function runAgent(options: RuntimeOptions, launch: Launch = launchCodex):
           path.relative(cwd, info.cwd) !== '') throw Error('Codex did not apply the requested sandbox and approval settings')
       // Record what the server reports. A different model is never accepted as a fallback.
       const reportedModel = typeof info.model === 'string' && info.model ? info.model : ''
-      const reportedEffort = typeof info.reasoningEffort === 'string' && info.reasoningEffort ? info.reasoningEffort : ''
       if (reportedModel && reportedModel !== model)
         throw Error('The requested model is unavailable from Codex, which reported a different model. Nexus never falls back to another model.')
-      if (reportedModel || reportedEffort) emit('model', 'Codex model', {
-        ...(reportedModel ? {model:reportedModel} : {}), ...(reportedEffort ? {effort:reportedEffort} : {})})
+      // The thread's reasoningEffort is only a session default. turn/start below sets
+      // the configured effort explicitly and reports no per-turn effort, so the run
+      // records the requested effort. A differing default is surfaced, never attributed.
+      const threadEffort = typeof info.reasoningEffort === 'string' ? info.reasoningEffort : ''
+      if (threadEffort && threadEffort !== effort)
+        emit('info', 'Codex thread default effort differs from the configured effort. The turn explicitly requests the configured effort.')
+      if (reportedModel) emit('model', 'Codex model', {model:reportedModel})
       setThread(info.thread.id)
       if (stopped || finished) return
       const result = await call('turn/start', {threadId, input:textInput(prompt), cwd, model, effort,

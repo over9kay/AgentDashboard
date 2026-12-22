@@ -939,6 +939,10 @@ test('the recorded model and effort come from the provider when reported, otherw
   assert.deepEqual(run.actual,{...requested,model:'claude-opus-5-5',modelSource:'provider'})
   jobs[0].emit({type:'model',text:'Codex model',data:{model:'claude-opus-5-5',effort:'high'}})
   assert.deepEqual(run.actual,{model:'claude-opus-5-5',effort:'high',modelSource:'provider',effortSource:'provider'})
+  // Contradictory effort evidence is surfaced and never attributed to the run.
+  jobs[0].emit({type:'model',text:'Codex model',data:{model:'claude-opus-5-5',effort:'low'}})
+  assert.deepEqual(run.actual,{model:'claude-opus-5-5',effort:'high',modelSource:'provider',effortSource:'requested'})
+  assert.ok(b.events.some((e:any) => /different effort than requested/.test(e.text)))
   assert.ok(!b.events.some((e:any) => /Claude Code model|Codex model/.test(e.text)))
   jobs[0].complete('Findings')
   await setImmediate()

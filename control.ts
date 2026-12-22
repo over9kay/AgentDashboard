@@ -188,6 +188,8 @@ export function controller(store:any,launch:any=runAgent,clone?:typeof import('.
   let scheduled=false
   if(r.main&&t&&(['Failed','Blocked','Needs review'].includes(status)||failure?.kind==='stall')){
    // The owner's auto-repair setting returns failed checks to the same builder. It still passes every merge gate.
+   // This explicit owner opt-in is the one exception to "verification failures are never auto-recovered":
+   // it is bounded by the owner's retry setting (at most 5), not RECOVERY_LIMIT, and never bypasses a gate or approval.
    const repair=status==='Needs review'&&b.autoRepair&&r.mode==='verified'&&!r.conflicts?.length&&(r.checkStatus==='failed'||r.reviewStatus==='failed')&&
     t.attempts<=b.retries&&!r.stop
    const auto=repair?null:automaticRecovery(b,r,status,text,failure)
@@ -219,8 +221,12 @@ export function controller(store:any,launch:any=runAgent,clone?:typeof import('.
   if(exhausted(b)&&!b.paused){b.paused=true;log(b,'Budget','Token limit reached. New work paused.',r,'queue')}
  }
  // The provider's reported values when it reports them, otherwise the resolved request, marked as such.
- function recordModel(r:any,data?:any){
-  const model=reportedId(data?.model),effort=reportedId(data?.effort)
+ // Model and effort provenance are tracked separately. A reported effort that contradicts
+ // the explicitly requested one is never attributed to the run; it is logged instead.
+ function recordModel(b:any,r:any,data?:any){
+  const model=reportedId(data?.model),reported=reportedId(data?.effort)
+  const effort=reported&&reported===r.effort?reported:''
+  if(reported&&!effort)log(b,r.profile,'The provider reported a different effort than requested. The requested effort is recorded.',r,'info')
   r.actual={model:model||r.model,effort:effort||r.effort,modelSource:model?'provider':'requested',effortSource:effort?'provider':'requested'}
  }
  async function ask(b:any,r:any,cwd:string,prompt:string){
@@ -236,7 +242,7 @@ export function controller(store:any,launch:any=runAgent,clone?:typeof import('.
   const onEvent=({type,text,data}:any)=>{
    if(!r.live)return
    r.last=Date.now()
-   if(type==='model'){recordModel(r,data);return}
+   if(type==='model'){recordModel(b,r,data);return}
    if(type==='thread')r.threadId=text
    if(type==='file'&&r.dir)r.workingFiles=text.split('\n').filter(Boolean).map(name=>path.isAbsolute(name)?path.relative(r.dir,name):name)
    if(type==='backend')r.backend=text
@@ -258,7 +264,7 @@ export function controller(store:any,launch:any=runAgent,clone?:typeof import('.
    log(b,r.profile,text||type,r,type)
   }
   phase(b,r,r.role==='Builder'?'Implementing':r.role==='Coordinator'?'Planning':'Inspecting')
-  recordModel(r)
+  recordModel(b,r)
   slot.agent=launch({cwd,prompt,model:r.model,effort:r.effort,write:r.role==='Builder',coordinator:r.role==='Coordinator',backend:db.backend,threadId:r.threadId,previousTokens:r.threadId?b.runs.reduce((sum,a)=>a.threadId===r.threadId?sum+(a.tokens||0):sum,0):0,onEvent})
   try{
    const result=await slot.agent.result
