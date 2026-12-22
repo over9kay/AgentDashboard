@@ -586,7 +586,7 @@ function Canvas({onChat,onNew,onDeploy,onSettings,onAction}:Controller) {
       }})
     nodes.push(item)
     const deps=(task.depends||[]).filter((d:string)=>shown.has(d))
-    deps.forEach((d:string)=>connect(d,item,'depends'))
+    deps.forEach((d:string)=>{connect(d,item,'depends')})
     if(shown.has(parent))connect(parent,item,'parent')
     if(!shown.has(parent) && !deps.length)connect(hub,item)
   })

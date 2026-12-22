@@ -359,14 +359,14 @@ export function useVisualizers({board,panel,tasks,positions,moving,reduced,rende
     const map=panel.current?.querySelector<HTMLElement>('.react-flow')
     if(map)map.inert=true
     panel.current?.querySelector<HTMLElement>('.vdock-full .vdock-win')?.focus({preventScroll:true})
-    const escape=(event:KeyboardEvent)=>{
+    const onEscape=(event:KeyboardEvent)=>{
       if(event.key!=='Escape')return
       event.stopPropagation()
       setExpanded('')
     }
-    window.addEventListener('keydown',escape,true)
+    window.addEventListener('keydown',onEscape,true)
     return ()=>{
-      window.removeEventListener('keydown',escape,true)
+      window.removeEventListener('keydown',onEscape,true)
       if(map)map.inert=false
       panel.current?.querySelector<HTMLElement>('.react-flow [data-vdock-window="'+expanded+'"]')?.focus({preventScroll:true})
     }

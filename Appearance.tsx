@@ -41,7 +41,7 @@ let current=read()
 const subscribers=new Set<()=>void>()
 function publish(next:typeof current){
   current=next
-  subscribers.forEach(update=>update())
+  subscribers.forEach(update=>{update()})
 }
 function subscribe(update:()=>void){
   subscribers.add(update)

@@ -108,7 +108,7 @@ function ProjectRoadmap(){
   const entries=new Map<string,any>()
   const allowed=(item:any)=>{
    const workers=[item.profile,...(item.runs||[]).map(r=>r.profile)].filter(Boolean)
-   workers.forEach(a=>agents.add(a))
+   workers.forEach(a=>{agents.add(a)})
    return (!agent||workers.includes(agent))&&[item.title,item.subject,item.id,...(item.refs||[])].join(' ').toLowerCase().includes(query.toLowerCase())
   }
   for(const t of tasks)entries.set(t.id,t)
