@@ -1,23 +1,31 @@
 import {randomUUID} from 'node:crypto'
-import {editTask, requireThat as check} from '../coordinator/core.ts'
+import {editTask, requireThat} from '../coordinator/core.ts'
+import type {Board, Message, Run, Session, Task} from './graph.ts'
 
+// Global settings, read only as the coordinator fallback for projects without a working team.
+type Settings = {model?: string; coordinator?: {model?: string}}
+type HistoryStore = {log(b: Board, title: string, msg: string, r: Run | undefined, type: string, task?: string): void}
+// requireThat throws unless ok is truthy. This signature lets the checker narrow after each call.
+const check: (ok: unknown, message?: string) => asserts ok = requireThat
+const isRecord = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object'
 const days = [0, 1, 7, 30]
 const tabs = ['conversations', 'tasks', 'runs', 'changes']
-const identifier = (s: any) => (typeof s === 'string' && /^[\w.-]{1,80}$/.test(s) ? s : '')
-const num = (n: any) => (Number.isFinite(n) ? n : 0)
-const hash = (s: any) => (typeof s === 'string' && /^[\da-f]{7,64}$/i.test(s) ? s : '')
-const firstPrompt = (chat: any[]) => chat.find(m => m.who === 'You')?.text || chat[0]?.text || 'Conversation'
+const identifier = (s: unknown) => (typeof s === 'string' && /^[\w.-]{1,80}$/.test(s) ? s : '')
+const num = (n: unknown) => (typeof n === 'number' && Number.isFinite(n) ? n : 0)
+const hash = (s: unknown) => (typeof s === 'string' && /^[\da-f]{7,64}$/i.test(s) ? s : '')
+const firstPrompt = (chat: Message[]) => chat.find(m => m.who === 'You')?.text || chat[0]?.text || 'Conversation'
 
-export function validArchive(d: any): boolean {
- if (!d || typeof d !== 'object') return false
+export function validArchive(d: unknown): boolean {
+ if (!isRecord(d)) return false
  switch (d.action) {
   case 'list':
   case 'detail':
    return (
+    typeof d.tab === 'string' &&
     tabs.includes(d.tab) &&
     (d.action === 'list' || !!identifier(d.id)) &&
     (d.q === undefined || (typeof d.q === 'string' && d.q.length <= 200)) &&
-    (d.offset === undefined || (Number.isSafeInteger(d.offset) && d.offset >= 0))
+    (d.offset === undefined || (typeof d.offset === 'number' && Number.isSafeInteger(d.offset) && d.offset >= 0))
    )
   case 'fresh':
   case 'completed':
@@ -28,9 +36,9 @@ export function validArchive(d: any): boolean {
   case 'continue':
    return !!identifier(d.id)
   case 'auto':
-   return days.includes(d.days)
+   return typeof d.days === 'number' && days.includes(d.days)
   case 'delete':
-   return !!identifier(d.id) && ['tasks', 'conversations'].includes(d.tab) && d.confirm === 'DELETE'
+   return !!identifier(d.id) && typeof d.tab === 'string' && ['tasks', 'conversations'].includes(d.tab) && d.confirm === 'DELETE'
   default:
    return false
  }
@@ -38,7 +46,7 @@ export function validArchive(d: any): boolean {
 
 // Studio can inspect task and conversation text. Never forward worker output,
 // credentials, local paths, command arguments, provider handles or event logs.
-export function cleanHistoryText(value: any, n = 100) {
+export function cleanHistoryText(value: unknown, n = 100) {
  return typeof value === 'string'
   ? value
      .slice(0, n)
@@ -47,10 +55,10 @@ export function cleanHistoryText(value: any, n = 100) {
   : ''
 }
 
-export function historySummary(b: any) {
+export function historySummary(b: Board) {
  const conversations = (b.sessions || []).slice(0, 4).map(s => ({id: s.id, request: firstPrompt(s.chat).slice(0, 240)}))
  const tasks = b.tasks
-  .filter(t => t.archivedAt)
+  .filter((t): t is Task & {archivedAt: number} => !!t.archivedAt)
   .sort((a, b) => b.archivedAt - a.archivedAt)
   .slice(0, 8)
   .map(t => ({id: t.id, title: t.title.slice(0, 120), status: t.status}))
@@ -60,17 +68,16 @@ export function historySummary(b: any) {
 // The coordinator model of the project's effective team. Read without repairing or storing
 // a team, so switching conversations never changes settings. Legacy projects without a
 // working team keep the global coordinator setting.
-function coordinatorModel(db: any, b: any) {
+function coordinatorModel(db: Settings, b: Board) {
  const team = b?.team
- const own =
-  team && typeof team === 'object' && Array.isArray(team.profiles) && team.coordinator && typeof team.coordinator === 'object' ? team.coordinator.model : ''
+ const own = isRecord(team) && Array.isArray(team.profiles) && isRecord(team.coordinator) ? team.coordinator.model : ''
  return typeof own === 'string' && own ? own : db.coordinator?.model || db.model
 }
 
-function switchConversation(db: any, b: any, id?: string) {
+function switchConversation(db: Settings, b: Board, id?: string) {
  check(!b.runs.some(r => r.role === 'Coordinator' && r.live), 'Wait for the coordinator to finish before switching conversations')
  const sessions = b.sessions || []
- const incoming = id && sessions.find(s => s.id === id)
+ const incoming = id ? sessions.find(s => s.id === id) : undefined
  check(!id || incoming, 'Saved conversation unavailable')
  const model = coordinatorModel(db, b)
  const outgoing =
@@ -96,12 +103,12 @@ function switchConversation(db: any, b: any, id?: string) {
  b.coordinatorThread = model && incoming?.model === model ? incoming.coordinatorThread || null : null
 }
 
-function taskIndex(b: any) {
- const taskById = new Map<string, any>(b.tasks.map(t => [t.id, t]))
+function taskIndex(b: Board) {
+ const taskById = new Map<string, Task>(b.tasks.map(t => [t.id, t]))
  const needed = new Set<string>()
  const pinned = new Set((b.pins || []).filter(p => p.kind === 'task').map(p => p.id))
- const busy = new Set<string>(b.auto)
- const finished = new Map<string, number>()
+ const busy = new Set<string | undefined>(b.auto)
+ const finished = new Map<string | undefined, number>()
  for (const t of b.tasks) {
   for (const id of t.depends) needed.add(id)
   if (t.parent) needed.add(t.parent)
@@ -111,17 +118,17 @@ function taskIndex(b: any) {
   if (r.live || r.status === 'Awaiting approval' || r.approvals?.length) busy.add(r.task)
   if (r.main !== false && r.status === 'Succeeded' && r.finished) finished.set(r.task, Math.max(finished.get(r.task) || 0, r.finished))
  }
- function reason(t: any) {
+ function reason(t: Task) {
   if (busy.has(t.id)) return 'Finish running work, clear the queue or resolve approvals first.'
   if (t.status !== 'Succeeded' && (needed.has(t.id) || t.verificationSetup)) return 'Other work still needs this task.'
   if (t.depends.some(id => taskById.get(id)?.status !== 'Succeeded')) return 'Finish this task’s prerequisites first.'
   return ''
  }
- const completion = (t: any) => Math.max(t.completedAt || 0, finished.get(t.id) || 0, t.created || 0, t.restoredAt || 0)
+ const completion = (t: Task) => Math.max(t.completedAt || 0, finished.get(t.id) || 0, t.created || 0, t.restoredAt || 0)
  return {taskById, needed, reason, completion, pinned}
 }
 
-function archivedParents(task: any, taskById: Map<string, any>) {
+function archivedParents(task: Task, taskById: Map<string, Task>) {
  const ancestors = []
  const seen = new Set([task.id])
  for (let parent = taskById.get(task.parent); parent && !seen.has(parent.id); parent = taskById.get(parent.parent)) {
@@ -131,7 +138,7 @@ function archivedParents(task: any, taskById: Map<string, any>) {
  return ancestors
 }
 
-function completed(b: any, now: number, age: number) {
+function completed(b: Board, now: number, age: number) {
  const {reason, completion, pinned} = taskIndex(b)
  let count = 0
  for (const t of b.tasks) {
@@ -144,11 +151,11 @@ function completed(b: any, now: number, age: number) {
 }
 
 // The scheduler persists a single update if this reports any changes.
-export function autoArchive(b: any, now = Date.now()) {
+export function autoArchive(b: Board, now = Date.now()) {
  return b.autoArchiveDays && days.includes(b.autoArchiveDays) ? completed(b, now, b.autoArchiveDays) : 0
 }
 
-function page(rows: any[], offset = 0, size = 20) {
+function page<T>(rows: T[], offset = 0, size = 20) {
  const start = Math.min(offset, Math.max(0, Math.floor((rows.length - 1) / size) * size))
  return {
   items: rows.slice(start, start + size),
@@ -163,11 +170,11 @@ function readHistory(b: any, d: any, remote: boolean) {
  const {tab, id} = d
  const q = (d.q || '').trim().toLowerCase()
  const {taskById, reason, needed, pinned} = taskIndex(b)
- const text = (s: any, n = 12000) => (remote ? cleanHistoryText(s, n) : typeof s === 'string' ? s : '')
+ const text = (s: unknown, n = 12000) => (remote ? cleanHistoryText(s, n) : typeof s === 'string' ? s : '')
  const matches = (s: string) => s.toLowerCase().includes(q)
  const sessions = [...(b.sessions || [])]
  if (b.chat.length) sessions.unshift({id: b.sessionId || 'current', chat: b.chat})
- const message = (m: any) => ({who: m.who === 'You' ? 'You' : 'Coordinator', text: text(m.text), time: num(m.time), run: identifier(m.run)})
+ const message = (m: Message) => ({who: m.who === 'You' ? 'You' : 'Coordinator', text: text(m.text), time: num(m.time), run: identifier(m.run)})
  function summary(kind: string, item: any) {
   const id = identifier(item.id)
   const archived = !!item.archivedAt
@@ -208,8 +215,8 @@ function readHistory(b: any, d: any, remote: boolean) {
      ? b.tasks
      : tab === 'runs'
        ? b.runs
-       : b.runs.filter(r => r.role === 'Builder' && (r.commit || r.merge || r.candidate || r.files || r.diffText || r.workingFiles?.length))
- const taskFields = (t: any) => [text(t.title), text(t.detail), text(t.criteria), ...(remote ? [] : [t.scope])]
+       : b.runs.filter((r: Run) => r.role === 'Builder' && (r.commit || r.merge || r.candidate || r.files || r.diffText || r.workingFiles?.length))
+ const taskFields = (t: Task) => [text(t.title), text(t.detail), text(t.criteria), ...(remote ? [] : [t.scope])]
  // Use the same projection for search and display. Remote search must not
  // disclose the existence of text confined to a local report or path.
  if (d.action === 'list') {
@@ -221,7 +228,7 @@ function readHistory(b: any, d: any, remote: boolean) {
     offset = 0
    if (q) {
     if (tab === 'conversations') {
-     const index = item.chat.findIndex(m => matches(text(m.text)))
+     const index = item.chat.findIndex((m: Message) => matches(text(m.text)))
      if (index >= 0) {
       hit = text(item.chat[index].text)
       offset = Math.floor(index / 8) * 8
@@ -246,23 +253,23 @@ function readHistory(b: any, d: any, remote: boolean) {
    const start = Math.max(0, hit.toLowerCase().indexOf(q) - 40)
    results.push({...row, offset, snippet: hit.slice(start, start + 180)})
   }
-  const pin = (r: any) => (r.bookmarked || (tab === 'conversations' && !r.archived) ? 1 : 0)
+  const pin = (r: {bookmarked?: boolean; archived?: boolean}) => (r.bookmarked || (tab === 'conversations' && !r.archived) ? 1 : 0)
   results.sort((a, b) => pin(b) - pin(a) || b.at - a.at)
   return {...page(results, d.offset), days: b.autoArchiveDays || 0}
  }
- const item = rows.find(a => a.id === id)
+ const item = rows.find((a: Session | Task | Run) => a.id === id)
  check(item, 'History entry unavailable')
  const row = summary(tab, item)
  if (tab === 'conversations') {
-  const batch = page(item.chat, d.offset, 8)
+  const batch = page<Message>(item.chat, d.offset, 8)
   return {detail: row, ...batch, items: batch.items.map(message)}
  }
  const session = identifier(item.sessionId)
- const conversation = sessions.find(a => a.id === session || (tab !== 'tasks' && a.chat.some(m => m.run === id)))
+ const conversation = sessions.find(a => a.id === session || (tab !== 'tasks' && a.chat.some((m: Message) => m.run === id)))
  const conversationId = identifier(conversation?.id)
  if (tab === 'tasks') {
   const runs = page(
-   b.runs.filter(r => r.task === id),
+   b.runs.filter((r: Run) => r.task === id),
    d.offset
   )
   const blocked = reason(item)
@@ -300,11 +307,11 @@ function readHistory(b: any, d: any, remote: boolean) {
  }
 }
 
-export function archiveAction(db: any, b: any, d: any, store: any, remote = false): any {
+export function archiveAction(db: any, b: Board, d: any, store: HistoryStore, remote = false): any {
  check(validArchive(d), 'Invalid history action')
  if (d.action === 'list' || d.action === 'detail') return readHistory(b, d, remote)
- let result: any = {}
- let taskId: string
+ let result: {id?: string; count?: number} = {}
+ let taskId: string | undefined
  // Task actions, shared by task deletion and the default branch.
  function taskAction() {
   const {taskById, reason, needed} = taskIndex(b)
@@ -351,11 +358,12 @@ export function archiveAction(db: any, b: any, d: any, store: any, remote = fals
   case 'delete':
    check(!remote, 'Delete saved history on the PC')
    if (d.tab === 'conversations') {
+    const sessions = b.sessions || []
     check(
-     b.sessions?.some(s => s.id === d.id),
+     sessions.some(s => s.id === d.id),
      'Only saved conversations can be deleted'
     )
-    b.sessions = b.sessions.filter(s => s.id !== d.id)
+    b.sessions = sessions.filter(s => s.id !== d.id)
     break
    }
    // Task deletion also requires the same idle checks as archiving.

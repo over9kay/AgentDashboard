@@ -1,14 +1,16 @@
 import {installRoot} from '../root.ts'
-import {activeBoard} from './graph.ts'
+import {activeBoard, type Board, type Run} from './graph.ts'
 import {DatabaseSync} from 'node:sqlite'
 import fs from 'node:fs'
 import {migrate, migrateTeams, models, teamOf} from '../coordinator/core.ts'
 import {performanceSampler} from '../system/performance.ts'
 import {describeEngine} from '../../src/shared/contract.ts'
 
+// The workspace document, typed by the only field read here. Every other saved field passes through unchanged.
+type Workspace = {boards: Board[]}
 // Saved workspace document. Team presets, each project's team and the snapshots
 // held by retained runs persist with it. Events live in their own table.
-export function serialize(db: any): string {
+export function serialize(db: Workspace): string {
  return JSON.stringify({...db, boards: db.boards.map(b => ({...b, events: []}))})
 }
 // Reload path. Migration is idempotent, keeps persisted teams and initializes missing ones.
@@ -17,7 +19,7 @@ export function restore(doc: string | null, base: string) {
 }
 // Owner SSE payload for This PC only. It carries the preset library and every project's
 // effective team. Long evidence is fetched per run to keep broadcasts bounded.
-export function ownerPayload(db: any, choices: any[], resources: any, backupStatus?: any): string {
+export function ownerPayload(db: Workspace, choices: unknown[], resources: unknown, backupStatus?: unknown): string {
  // Projects added since the last load receive their Default working copy before they are shown.
  for (const b of db.boards) teamOf(db, b)
  const boards = db.boards.map(activeBoard).map(b => ({
@@ -75,7 +77,7 @@ export function openStore(base: string, backupStatus?: () => any) {
    .all(b.name, before, count)
    .map((row: any) => ({...JSON.parse(row.doc), seq: row.seq}))
  }
- function log(b: any, title: string, msg: string, r?: any, type = 'info', task?: string) {
+ function log(b: Board, title: string, msg: string, r?: Run | null, type = 'info', task?: string) {
   const ev: any = {time: Date.now(), title, msg: String(msg).slice(-6000), task: task || r?.task, run: r?.id, type}
   if (['state', 'task', 'queue', 'merge'].includes(type)) ev.frame = b.tasks.map(t => [t.id, t.title, t.status, t.depends])
   ev.seq = Number(insert.run(b.name, JSON.stringify(ev)).lastInsertRowid)

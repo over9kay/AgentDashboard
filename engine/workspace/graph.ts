@@ -1,15 +1,105 @@
 import {randomUUID} from 'node:crypto'
-import {editTask, makeTask, requireThat as check, validateGraph, blockedBy, teamOf} from '../coordinator/core.ts'
+import {editTask, makeTask, requireThat, validateGraph, blockedBy, teamOf} from '../coordinator/core.ts'
 import {validWorkspaceAction} from '../../src/shared/orbit-actions.js'
+
+// Saved workspace records, typed by the fields the workspace modules read. A board also
+// keeps every other saved field, which projections and the saved document pass through.
+export type Task = {
+ id: string
+ title: string
+ status: string
+ profile: string
+ priority: number
+ parent: string
+ depends: string[]
+ kind?: string
+ detail?: string
+ scope?: string
+ criteria?: string
+ due?: string
+ created?: number
+ completedAt?: number
+ archivedAt?: number
+ restoredAt?: number
+ sessionId?: string
+ verificationSetup?: string
+}
+export type Run = {
+ id: string
+ role?: string
+ task?: string
+ sessionId?: string
+ live?: boolean
+ status?: string
+ main?: boolean
+ finished?: number | null
+ approvals?: unknown[]
+ merge?: string
+ commit?: string
+ candidate?: string
+ files?: string
+ workingFiles?: string[]
+ diffText?: string
+ prompt?: string
+ report?: string
+ result?: string
+ action?: string
+ message?: string
+ checkOutput?: string
+ setupLog?: string
+}
+export type Message = {
+ who?: string
+ text?: string
+ time?: number
+ run?: string
+}
+export type Session = {
+ id: string
+ chat: Message[]
+ title?: string
+ model?: string
+ coordinatorThread?: string | null
+ archivedAt?: number
+}
+export type Pin = {kind: string; id: string}
+export type Point = {x: number; y: number}
+export type Template = {id: string; name: string; nodes: Task[]}
+export type Board = {
+ name: string
+ tasks: Task[]
+ runs: Run[]
+ chat: Message[]
+ auto: string[]
+ events: Record<string, unknown>[]
+ sessions?: Session[]
+ sessionId?: string
+ coordinatorThread?: string | null
+ feedSince?: number
+ layout?: Record<string, Point>
+ pins?: Pin[]
+ templates?: Template[]
+ autoArchiveDays?: number
+ supervised?: string[]
+ verification?: {taskId?: string}
+ [key: string]: unknown
+}
+type Team = {profiles: {name: string; role: string}[]}
+type Link = {source: string; target: string; relation: string}
+type TemplateSummary = {id: string; name: string; count: number; custom: boolean; titles: string[]}
+type GraphResult = {id?: string; ids?: string[]; pinned?: boolean; items?: TemplateSummary[]}
+type GraphStore = {flush(): void; log(b: Board, title: string, msg: string, r: Run | undefined, type: string, task?: string): void}
+// requireThat throws unless ok is truthy. This signature lets the checker narrow after each call.
+const check: (ok: unknown, message?: string) => asserts ok = requireThat
 
 const mapControls = new Set(['coordinator', 'chat', 'create', 'agents'])
 
 // Payloads contain only active work. Archive queries page through the full
 // local records, including completed prerequisites and coordinator sessions.
-export function activeBoard(board: any) {
+export function activeBoard(board: Board) {
  // Run snapshots and coordinator thread bindings are internal execution records.
  const {sessions, templates, fileHistory, snapshots, threadTeams, ...b} = board
- const hidden = new Set(b.tasks.filter(t => t.archivedAt).map(t => t.id))
+ const hidden = new Set<string | undefined>(b.tasks.filter(t => t.archivedAt).map(t => t.id))
  const live = new Set(b.tasks.filter(t => !t.archivedAt).map(t => t.id))
  b.tasks = b.tasks
   .filter(t => live.has(t.id))
@@ -22,14 +112,15 @@ export function activeBoard(board: any) {
  return b
 }
 
-export const runnable = (t: any) => !t.archivedAt && (!t.kind || ['task', 'verification'].includes(t.kind))
-const passive = (t: any) => ['group', 'note'].includes(t.kind)
-const library = [
+export const runnable = (t: Pick<Task, 'archivedAt' | 'kind'>) => !t.archivedAt && (!t.kind || ['task', 'verification'].includes(t.kind))
+const passive = (t: Task) => ['group', 'note'].includes(t.kind ?? '')
+const builtins: [id: string, name: string, titles: string[]][] = [
  ['feature', 'New feature', ['Plan the feature', 'Implement the feature', 'Verify the combined change', 'Release decision']],
  ['bug', 'Bug fix', ['Reproduce the problem', 'Fix the defect and add regression coverage', 'Verify the fix']],
  ['optimize', 'Optimization', ['Measure the baseline', 'Improve the bottleneck', 'Verify behavior and performance']],
  ['release', 'Release review', ['Review the release scope', 'Run release checks', 'Approve the release', 'Release milestone']]
-].map(([id, name, titles]: any) => ({
+]
+const library: Template[] = builtins.map(([id, name, titles]) => ({
  id,
  name,
  nodes: titles.map((title, i) => ({
@@ -42,7 +133,7 @@ const library = [
  }))
 }))
 
-export function checkRelations(tasks: any[]) {
+export function checkRelations(tasks: Task[]) {
  validateGraph(tasks)
  const index = new Map(tasks.map(t => [t.id, t]))
  for (const t of tasks.filter(t => !t.archivedAt)) {
@@ -53,7 +144,7 @@ export function checkRelations(tasks: any[]) {
   }
  }
 }
-const fields = (t: any) => ({
+const fields = (t: Task) => ({
  title: t.title,
  detail: t.detail || '',
  kind: t.kind || 'task',
@@ -62,17 +153,17 @@ const fields = (t: any) => ({
  scope: t.scope || '',
  criteria: t.criteria || ''
 })
-function copyNodes(nodes: any[]) {
+function copyNodes(nodes: Task[]) {
  const ids = new Map(nodes.map(t => [t.id, randomUUID()]))
  return nodes.map(t => ({
   ...makeTask(t.title),
   ...fields(t),
-  id: ids.get(t.id),
+  id: ids.get(t.id) || '',
   parent: ids.get(t.parent) || '',
-  depends: t.depends.filter((id: string) => ids.has(id)).map((id: string) => ids.get(id))
+  depends: t.depends.filter((id: string) => ids.has(id)).map((id: string) => ids.get(id) || '')
  }))
 }
-export function graphAction(db: any, b: any, d: any, store: any, remote = false) {
+export function graphAction(db: any, b: Board, d: any, store: GraphStore, remote = false): GraphResult {
  check(validWorkspaceAction(d), 'Invalid graph request')
  const {action: a, id} = d
  const templates = [...library, ...(b.templates || [])]
@@ -88,15 +179,15 @@ export function graphAction(db: any, b: any, d: any, store: any, remote = false)
   }
  const tasks = b.tasks.map(t => ({...t, depends: [...t.depends]}))
  // Graph generation validates profiles against this project's effective team.
- const team = teamOf(db, b)
+ const team: Team = teamOf(db, b)
  const graph = {tasks, team},
-  map = new Map<string, any>(tasks.filter(t => !t.archivedAt).map(t => [t.id, t]))
+  map = new Map<string, Task>(tasks.filter(t => !t.archivedAt).map(t => [t.id, t]))
  const get = (id: string) => {
   const t = map.get(id)
   check(t, 'Node unavailable')
   return t
  }
- const free = (t: any) => {
+ const free = (t: Task) => {
   check(
    !b.auto.includes(t.id) &&
     !b.runs.some(r => r.task === t.id && (r.live || r.status === 'Awaiting approval')) &&
@@ -106,15 +197,15 @@ export function graphAction(db: any, b: any, d: any, store: any, remote = false)
   return t
  }
  const layout = {...b.layout}
- const ids = d.ids || []
- let result: any = {},
+ const ids: string[] = d.ids || []
+ let result: GraphResult = {},
   title = '',
-  changed: any
- const update = (t: any) => {
+  changed: Task | undefined
+ const update = (t: Task) => {
   changed = t
   title = t.title
  }
- function changeLink(d: any, add: boolean) {
+ function changeLink(d: Link, add: boolean) {
   const source = get(d.source),
    target = free(get(d.target))
   if (d.relation === 'parent') {
@@ -130,7 +221,9 @@ export function graphAction(db: any, b: any, d: any, store: any, remote = false)
  }
  switch (a) {
   case 'layout': {
-   b.layout = Object.fromEntries(Object.entries(d.layout).filter(([id]) => mapControls.has(id) || map.has(id)))
+   // validWorkspaceAction accepted d.layout as token ids mapped to finite {x, y} points.
+   const positions: Record<string, Point> = d.layout
+   b.layout = Object.fromEntries(Object.entries(positions).filter(([id]) => mapControls.has(id) || map.has(id)))
    store.flush()
    return {}
   }
@@ -191,7 +284,7 @@ export function graphAction(db: any, b: any, d: any, store: any, remote = false)
   case 'reopen': {
    const t = free(get(id))
    check(!passive(t) && t.kind !== 'verification', 'Use the verification runner for test nodes')
-   check(!remote || ['decision', 'milestone'].includes(t.kind), 'Task completion requires the PC')
+   check(!remote || ['decision', 'milestone'].includes(t.kind ?? ''), 'Task completion requires the PC')
    if (a === 'complete') {
     check(!blockedBy(db, b, t), 'Finish prerequisites first')
     t.status = 'Succeeded'
@@ -213,11 +306,11 @@ export function graphAction(db: any, b: any, d: any, store: any, remote = false)
    const data = {...d}
    if (current && remote) {
     // Studio receives redacted fields. Missing fields preserve their originals.
-    for (const key of ['scope', 'detail', 'criteria', 'title']) if (!Object.hasOwn(d, key)) data[key] = current[key]
+    for (const key of ['scope', 'detail', 'criteria', 'title'] as const) if (!Object.hasOwn(d, key)) data[key] = current[key]
    }
    if (d.parent) get(d.parent)
    for (const dep of d.depends || []) get(dep)
-   const t: any = editTask(db, graph, data, current)
+   const t: Task = editTask(db, graph, data, current)
    t.kind = d.kind
    t.due = d.due || ''
    t.completedAt = undefined
