@@ -169,6 +169,11 @@ export function startLocalSync(store:any,base=import.meta.dirname){
   if(!board)throw Error('Local sync project is missing. Inspect '+filename)
   // The hooks run the program pinned at install time. Its recorded descriptor decides whether this
   // service may fast-forward. A legacy install has none and keeps syncing as before.
+  // An incompatible descriptor makes this service inspect-only: every check, including Sync now, still
+  // inspects both checkouts and reports their heads, but it never fetches, fast-forwards or writes the
+  // sync lock database. The status is evaluated once when the service starts; no later check replaces it. This check does not
+  // change hook copies an earlier build already installed: they run their own pinned program and may
+  // continue to fast-forward on commits until local sync is reinstalled.
   const {peerStatus,supports}=requireContract()
   const peer:PeerStatus=peerStatus(capabilities)
   const write=supports(peer,'localSync')

@@ -198,8 +198,10 @@ The engine reports a small capability descriptor: a contract version, the model 
 
 - **Settings → General → Version and compatibility** shows the dashboard (browser bundle) contract, the engine contract, the status and any missing features or unrecognized models and efforts.
 - **Dashboard and engine are compatible** means both use the same contract. **Some features are not available** names what is missing when the engine is one contract version behind or lacks a feature. **Engine version not reported** means an older engine, and everything works as before.
-- Only an incompatible engine shows a **Version mismatch** notice outside Settings, with advice such as **Reload this page to get the current dashboard.** or **Update the engine on This PC.** The notice can be hidden and blocks nothing.
+- Only an incompatible engine shows a **Version mismatch** notice outside Settings, with advice such as **Reload this page to get the current dashboard.** or **Update the engine on This PC.** The notice itself can be dismissed with **Hide**, but dismissing it lifts nothing: operations an incompatible peer cannot support are still refused.
 - Unknown models and efforts are reported by name and never replaced by another model or effort. Local Git sync peers and the Remote relay use the same descriptor checks.
+- An incompatible Remote connection keeps read access (state, the dashboard and the read-only file, history, roadmap, graph, cloud and publishing views) and every other request is refused. A later handshake on the same connection can add restrictions but never lifts one. Restrictions on a Remote connection last until that connection is closed and reopened, and the new connection is checked again. A peer that sends no descriptor is a legacy peer and keeps every existing operation.
+- An incompatible local sync service is inspect-only. On every check, including **Sync now**, it still inspects both checkouts and reports their branch tips, but it never fetches or fast-forwards either checkout. Hook copies already installed by an earlier build are not changed by this check and may continue to run, fast-forwarding on commits, until local sync is reinstalled.
 
 ## Two-way local Git sync
 
