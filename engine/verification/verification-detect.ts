@@ -62,7 +62,9 @@ async function snapshot(root: string, revision: string) {
   if (/(?:^|\/)(?:node_modules|\.venv|vendor|target|dist|build|coverage|__pycache__)\//.test(name)) continue
   files.add(name)
   if (name !== 'package.json' && !jsTest.test(name) && !pythonTest.test(name) && !rustTest.test(name) && !name.endsWith('_test.go')) continue
-  if (objects.size >= 512 || (budget -= Number(size)) < 0) throw Error()
+  if (objects.size >= 512) throw Error()
+  budget -= Number(size)
+  if (budget < 0) throw Error()
   objects.set(name, oid)
  }
  const sources = new Map<string, string>()

@@ -99,7 +99,8 @@ function gpuMonitor() {
 }
 
 export function appendSample(history: Sample[], sample: Sample) {
- if (sample.at <= history.at(-1)?.at) history.length = 0
+ const last = history.at(-1)
+ if (last && sample.at <= last.at) history.length = 0
  history.push(sample)
  while (history[0].at < sample.at - 60000 || history.length > 31) history.shift()
 }

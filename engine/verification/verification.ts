@@ -8,6 +8,9 @@ const none = 'No supported tests found. Ask the coordinator to plan tests or cho
 const stale = 'The selected suite no longer matches the committed project. Detect tests again and choose a current suite.'
 const noTests = 'No passing tests were reported. Add runnable tests before merging.'
 const blocked = 'Wait for queued work, agent runs and verification to finish.'
+// ANSI color sequences in test output: ESC (U+001B), '[', digits or semicolons, then 'm'.
+const ESC = '\u001b'
+const ansiColor = new RegExp(ESC + '\\[[\\d;]*m', 'g')
 const managed = (b: any) => b.verification?.selected || ''
 const configured = (b: any) => b.mode === 'verified' && !!b.check?.trim()
 const item = ({id, label, reason}: Recipe) => ({id, label, reason})
@@ -18,6 +21,8 @@ const optionsFor = (recipes: Recipe[], selected: string) => {
  if (starter) options.push(item(starter))
  return options
 }
+// Thrown values are untrusted. Read a message as property access would, without assuming an Error.
+const messageOf = (error: unknown): unknown => (typeof error === 'object' && error !== null && 'message' in error ? error.message : undefined)
 
 export function validAction(data: any) {
  if (!data || !['scan', 'select', 'test', 'assist'].includes(data.action)) return false
@@ -50,7 +55,7 @@ export async function assertSuite(b: any, cwd: string) {
 export function assertTestResults(b: any, output: string) {
  const id = managed(b)
  if (!id) return
- const text = output.replace(/\x1b\[[\d;]*m/g, '')
+ const text = output.replace(ansiColor, '')
  if (/(?:^|\n)(?:# |ℹ )?pass\s+0\b|(?:^|\n)\s*Ran 0 tests?\b|no tests (?:found|ran|collected)|Tests:\s+0 passed/im.test(text)) throw Error(noTests)
  if (['bootstrap-node', 'coordinator-node', 'node-test'].includes(id) && !/(?:^|\n)(?:# |ℹ )?pass\s+[1-9]\d*\b/m.test(text)) throw Error(noTests)
  if (['bootstrap-python', 'coordinator-python', 'python-unittest'].includes(id)) {
@@ -64,11 +69,14 @@ export function assertTestResults(b: any, output: string) {
  if (id === 'cargo-test' && !/\b[1-9]\d* passed\b/.test(text)) throw Error(noTests)
 }
 
+type BoardRun = {live?: boolean}
+type BoardTask = {status: string; verificationSetup?: string}
+type SuiteOption = ReturnType<typeof item>
 type Advisor = (b: any, signals: Record<string, number | boolean>, signal: AbortSignal) => Promise<{id: string; focus: string}>
 export function verificationManager(store: any, advise?: Advisor) {
  const {db, flush, log} = store
  const active = new Map<any, AbortController>()
- const busy = (b: any) => active.has(b) || b.auto.length || b.runs.some(r => r.live)
+ const busy = (b: any) => active.has(b) || b.auto.length || b.runs.some((r: BoardRun) => r.live)
  const publish = (b: any, status: string, message: string) => {
   Object.assign(b.verification, {status, message})
   log(b, 'Verification', message, undefined, 'state')
@@ -96,7 +104,8 @@ export function verificationManager(store: any, advise?: Advisor) {
    signal.throwIfAborted()
    const suite = assistedRecipe(id)
    const file = assistedFile(id)
-   check(suite && blank(b) && !files.has(file) && !b.tasks.some(t => t.verificationSetup === file && t.status !== 'Succeeded'), 'Unavailable test file')
+   if (!suite) throw Error('Unavailable test file')
+   check(blank(b) && !files.has(file) && !b.tasks.some((t: BoardTask) => t.verificationSetup === file && t.status !== 'Succeeded'), 'Unavailable test file')
    const runner = id === 'coordinator-node' ? 'node:test and node:assert/strict using require' : 'unittest.TestCase and self.assert methods'
    const task = editTask(db, b, {
     title: 'Add focused verification tests',
@@ -183,10 +192,11 @@ export function verificationManager(store: any, advise?: Advisor) {
    if (!signal.aborted) publish(b, 'passed', 'Checks passed on ' + head.slice(0, 10) + '. Each proposed merge is tested again.')
   } catch (e) {
    if (signal.aborted) return
+   const detail = messageOf(e)
    const message =
-    e.message === noTests
+    detail === noTests
      ? noTests
-     : e.message === stale
+     : detail === stale
        ? stale
        : stage === 'checkout'
          ? 'A clean Git branch with a commit is required to test the current project.'
@@ -196,7 +206,7 @@ export function verificationManager(store: any, advise?: Advisor) {
              ? 'The checkout changed during tests. Inspect the worktree on the PC.'
              : 'Checks failed. Review the suite, installed tools and dependencies, or assign a repair task.'
    // Raw output can include credentials, full host paths and source excerpts.
-   log(b, 'Verification', String(e.message).slice(-2000), undefined, 'info')
+   log(b, 'Verification', String(detail).slice(-2000), undefined, 'info')
    publish(b, message === stale ? 'stale' : 'failed', message)
   }
  }
@@ -208,7 +218,7 @@ export function verificationManager(store: any, advise?: Advisor) {
   if (action === 'assist') check(blank(b), 'Current verification settings must be preserved')
   if (testing) check(configured(b), 'Select a test suite first')
   if (action === 'select') {
-   const shown = b.verification?.options?.some(o => o.id === id)
+   const shown = b.verification?.options?.some((o: SuiteOption) => o.id === id)
    const starter = bootstrapRecipe(id)
    check(starter ? blank(b) && !b.verification?.options?.length : shown, 'Choose a detected suite')
   }

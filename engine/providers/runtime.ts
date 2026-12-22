@@ -147,13 +147,13 @@ export function runAgent(options: RuntimeOptions, launch: Launch = launchCodex):
   const approvals = new Map<string, {requestId: string | number; timer: NodeJS.Timeout}>()
   const patchRequests = new Map<string, string>()
   let threadId = options.threadId
-  let turnId: string
+  let turnId: string | undefined
   let answer = '',
    diagnostic = '',
    stderr = ''
-  let tokens: number, baseline: number
+  let tokens: number | undefined, baseline: number | undefined
   let finished = false
-  let interruptTimer: NodeJS.Timeout
+  let interruptTimer: NodeJS.Timeout | undefined
 
   function finish(error?: Error) {
    if (finished) return
