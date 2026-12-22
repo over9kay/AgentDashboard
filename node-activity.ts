@@ -279,35 +279,43 @@ export type TickerHost={
   watch?:(fn:()=>void)=>()=>void,
 }
 /**
- * One shared timer for every node. It is armed only while someone listens,
- * fires just after each bucket edge, skips work in hidden documents and is
- * never re-armed once the last listener leaves, even from inside a callback.
- * A document that becomes visible again redraws at once instead of waiting
- * for the next edge; that watcher also exists only while someone listens.
+ * One shared timer for every node. It is armed only while someone listens and
+ * the document is visible, fires just after each bucket edge and is never
+ * re-armed once the last listener leaves, even from inside a callback.
+ * Hiding the document cancels the timer; showing it again redraws at once and
+ * re-arms. The visibility watcher also exists only while someone listens.
+ * A host without a watcher cannot learn when it is shown again, so it keeps
+ * the edge timer while hidden and only skips the work.
  */
 export function createTicker(host:TickerHost){
   const listeners=new Set<()=>void>()
   let timer:unknown
   let unwatch:(()=>void)|undefined
   const arm=()=>{timer=host.set(fire,BUCKET_MS-host.now()%BUCKET_MS+25)}
+  const disarm=()=>{if(timer!==undefined){const id=timer;timer=undefined;host.clear(id)}}
+  // With a watcher, a hidden document holds no timer at all.
+  const parked=()=>!!unwatch&&host.hidden()
   const run=()=>{for(const fn of [...listeners])if(listeners.has(fn))fn()}
   function fire(){
     timer=undefined
     if(!host.hidden())run()
+    if(listeners.size&&timer===undefined&&!parked())arm()
+  }
+  function visibility(){
+    if(!listeners.size)return
+    if(host.hidden()){disarm();return}
+    run()
     if(listeners.size&&timer===undefined)arm()
   }
-  function visible(){
-    if(listeners.size&&!host.hidden())run()
-  }
   function stop(){
-    if(timer!==undefined){host.clear(timer);timer=undefined}
+    disarm()
     if(unwatch){const off=unwatch;unwatch=undefined;off()}
   }
   return {
     subscribe(fn:()=>void){
       listeners.add(fn)
-      if(timer===undefined)arm()
-      if(!unwatch&&host.watch)unwatch=host.watch(visible)
+      if(!unwatch&&host.watch)unwatch=host.watch(visibility)
+      if(timer===undefined&&!parked())arm()
       return ()=>{
         listeners.delete(fn)
         if(!listeners.size)stop()
