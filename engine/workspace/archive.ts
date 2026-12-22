@@ -1,270 +1,369 @@
 import {randomUUID} from 'node:crypto'
-import {editTask,requireThat as check} from '../coordinator/core.ts'
+import {editTask, requireThat as check} from '../coordinator/core.ts'
 
-const days=[0,1,7,30]
-const tabs=['conversations','tasks','runs','changes']
-const identifier=(s:any)=>typeof s==='string'&&/^[\w.-]{1,80}$/.test(s)?s:''
-const num=(n:any)=>Number.isFinite(n)?n:0
-const hash=(s:any)=>typeof s==='string'&&/^[\da-f]{7,64}$/i.test(s)?s:''
-const firstPrompt=(chat:any[])=>chat.find(m=>m.who==='You')?.text||chat[0]?.text||'Conversation'
+const days = [0, 1, 7, 30]
+const tabs = ['conversations', 'tasks', 'runs', 'changes']
+const identifier = (s: any) => (typeof s === 'string' && /^[\w.-]{1,80}$/.test(s) ? s : '')
+const num = (n: any) => (Number.isFinite(n) ? n : 0)
+const hash = (s: any) => (typeof s === 'string' && /^[\da-f]{7,64}$/i.test(s) ? s : '')
+const firstPrompt = (chat: any[]) => chat.find(m => m.who === 'You')?.text || chat[0]?.text || 'Conversation'
 
-export function validArchive(d:any):boolean{
- if(!d||typeof d!=='object')return false
- switch(d.action){
-  case 'list':case 'detail':
-   return tabs.includes(d.tab)&&(d.action==='list'||!!identifier(d.id))&&
-    (d.q===undefined||typeof d.q==='string'&&d.q.length<=200)&&
-    (d.offset===undefined||Number.isSafeInteger(d.offset)&&d.offset>=0)
-  case 'fresh':case 'completed':return true
-  case 'archiveTask':case 'restoreTask':case 'duplicateTask':case 'continue':return !!identifier(d.id)
-  case 'auto':return days.includes(d.days)
-  case 'delete':return !!identifier(d.id)&&['tasks','conversations'].includes(d.tab)&&d.confirm==='DELETE'
-  default:return false
+export function validArchive(d: any): boolean {
+ if (!d || typeof d !== 'object') return false
+ switch (d.action) {
+  case 'list':
+  case 'detail':
+   return (
+    tabs.includes(d.tab) &&
+    (d.action === 'list' || !!identifier(d.id)) &&
+    (d.q === undefined || (typeof d.q === 'string' && d.q.length <= 200)) &&
+    (d.offset === undefined || (Number.isSafeInteger(d.offset) && d.offset >= 0))
+   )
+  case 'fresh':
+  case 'completed':
+   return true
+  case 'archiveTask':
+  case 'restoreTask':
+  case 'duplicateTask':
+  case 'continue':
+   return !!identifier(d.id)
+  case 'auto':
+   return days.includes(d.days)
+  case 'delete':
+   return !!identifier(d.id) && ['tasks', 'conversations'].includes(d.tab) && d.confirm === 'DELETE'
+  default:
+   return false
  }
 }
 
 // Studio can inspect task and conversation text. Never forward worker output,
 // credentials, local paths, command arguments, provider handles or event logs.
-export function cleanHistoryText(value:any,n=100){
- return typeof value==='string'?value.slice(0,n)
-  .replace(/(?:file:\/\/\/|\b[a-z]:[\\/]|\\\\|(?<![\w/:])(?:~|\.\.?)?\/)[^\r\n"<>]*/gi,'[path]')
-  .replace(/(?<![\w./\\-])(?:\.\.?\\|[\w.-]+[\\/])[\w.\\/-]+/g,'[path]'):''
+export function cleanHistoryText(value: any, n = 100) {
+ return typeof value === 'string'
+  ? value
+     .slice(0, n)
+     .replace(/(?:file:\/\/\/|\b[a-z]:[\\/]|\\\\|(?<![\w/:])(?:~|\.\.?)?\/)[^\r\n"<>]*/gi, '[path]')
+     .replace(/(?<![\w./\\-])(?:\.\.?\\|[\w.-]+[\\/])[\w.\\/-]+/g, '[path]')
+  : ''
 }
 
-export function historySummary(b:any){
- const conversations=(b.sessions||[]).slice(0,4).map(s=>({id:s.id,request:firstPrompt(s.chat).slice(0,240)}))
- const tasks=b.tasks.filter(t=>t.archivedAt).sort((a,b)=>b.archivedAt-a.archivedAt).slice(0,8)
-  .map(t=>({id:t.id,title:t.title.slice(0,120),status:t.status}))
- return JSON.stringify({conversations,tasks})
+export function historySummary(b: any) {
+ const conversations = (b.sessions || []).slice(0, 4).map(s => ({id: s.id, request: firstPrompt(s.chat).slice(0, 240)}))
+ const tasks = b.tasks
+  .filter(t => t.archivedAt)
+  .sort((a, b) => b.archivedAt - a.archivedAt)
+  .slice(0, 8)
+  .map(t => ({id: t.id, title: t.title.slice(0, 120), status: t.status}))
+ return JSON.stringify({conversations, tasks})
 }
 
 // The coordinator model of the project's effective team. Read without repairing or storing
 // a team, so switching conversations never changes settings. Legacy projects without a
 // working team keep the global coordinator setting.
-function coordinatorModel(db:any,b:any){
- const team=b?.team
- const own=team&&typeof team==='object'&&Array.isArray(team.profiles)&&
-  team.coordinator&&typeof team.coordinator==='object'?team.coordinator.model:''
- return typeof own==='string'&&own?own:db.coordinator?.model||db.model
+function coordinatorModel(db: any, b: any) {
+ const team = b?.team
+ const own =
+  team && typeof team === 'object' && Array.isArray(team.profiles) && team.coordinator && typeof team.coordinator === 'object' ? team.coordinator.model : ''
+ return typeof own === 'string' && own ? own : db.coordinator?.model || db.model
 }
 
-function switchConversation(db:any,b:any,id?:string){
- check(!b.runs.some(r=>r.role==='Coordinator'&&r.live),'Wait for the coordinator to finish before switching conversations')
- const sessions=b.sessions||[]
- const incoming=id&&sessions.find(s=>s.id===id)
- check(!id||incoming,'Saved conversation unavailable')
- const model=coordinatorModel(db,b)
- const outgoing=(b.chat.length||b.coordinatorThread)?[{
-  id:b.sessionId||randomUUID(),title:firstPrompt(b.chat).slice(0,160),chat:b.chat,
-  coordinatorThread:b.coordinatorThread,model,archivedAt:Date.now()
- }]:[]
+function switchConversation(db: any, b: any, id?: string) {
+ check(!b.runs.some(r => r.role === 'Coordinator' && r.live), 'Wait for the coordinator to finish before switching conversations')
+ const sessions = b.sessions || []
+ const incoming = id && sessions.find(s => s.id === id)
+ check(!id || incoming, 'Saved conversation unavailable')
+ const model = coordinatorModel(db, b)
+ const outgoing =
+  b.chat.length || b.coordinatorThread
+   ? [
+      {
+       id: b.sessionId || randomUUID(),
+       title: firstPrompt(b.chat).slice(0, 160),
+       chat: b.chat,
+       coordinatorThread: b.coordinatorThread,
+       model,
+       archivedAt: Date.now()
+      }
+     ]
+   : []
  // One state transition, persisted by the caller. Keep the prior chat and
  // provider handle together. A different model starts from the saved text.
- b.sessions=[...outgoing,...sessions.filter(s=>s!==incoming)]
- b.sessionId=incoming?.id||randomUUID()
- b.feedSince=Date.now()
- b.chat=incoming?.chat||[]
+ b.sessions = [...outgoing, ...sessions.filter(s => s !== incoming)]
+ b.sessionId = incoming?.id || randomUUID()
+ b.feedSince = Date.now()
+ b.chat = incoming?.chat || []
  // Team binding is checked again by threadFor before a handle is used.
- b.coordinatorThread=model&&incoming?.model===model?incoming.coordinatorThread||null:null
+ b.coordinatorThread = model && incoming?.model === model ? incoming.coordinatorThread || null : null
 }
 
-function taskIndex(b:any){
- const taskById=new Map<string,any>(b.tasks.map(t=>[t.id,t]))
- const needed=new Set<string>()
- const pinned=new Set((b.pins||[]).filter(p=>p.kind==='task').map(p=>p.id))
- const busy=new Set<string>(b.auto)
- const finished=new Map<string,number>()
- for(const t of b.tasks){
-  for(const id of t.depends)needed.add(id)
-  if(t.parent)needed.add(t.parent)
-  if(['Running','Retrying','Awaiting approval','Queued'].includes(t.status))busy.add(t.id)
+function taskIndex(b: any) {
+ const taskById = new Map<string, any>(b.tasks.map(t => [t.id, t]))
+ const needed = new Set<string>()
+ const pinned = new Set((b.pins || []).filter(p => p.kind === 'task').map(p => p.id))
+ const busy = new Set<string>(b.auto)
+ const finished = new Map<string, number>()
+ for (const t of b.tasks) {
+  for (const id of t.depends) needed.add(id)
+  if (t.parent) needed.add(t.parent)
+  if (['Running', 'Retrying', 'Awaiting approval', 'Queued'].includes(t.status)) busy.add(t.id)
  }
- for(const r of b.runs){
-  if(r.live||r.status==='Awaiting approval'||r.approvals?.length)busy.add(r.task)
-  if(r.main!==false&&r.status==='Succeeded'&&r.finished)
-   finished.set(r.task,Math.max(finished.get(r.task)||0,r.finished))
+ for (const r of b.runs) {
+  if (r.live || r.status === 'Awaiting approval' || r.approvals?.length) busy.add(r.task)
+  if (r.main !== false && r.status === 'Succeeded' && r.finished) finished.set(r.task, Math.max(finished.get(r.task) || 0, r.finished))
  }
- function reason(t:any){
-  if(busy.has(t.id))return 'Finish running work, clear the queue or resolve approvals first.'
-  if(t.status!=='Succeeded'&&(needed.has(t.id)||t.verificationSetup))
-   return 'Other work still needs this task.'
-  if(t.depends.some(id=>taskById.get(id)?.status!=='Succeeded'))return 'Finish this task’s prerequisites first.'
+ function reason(t: any) {
+  if (busy.has(t.id)) return 'Finish running work, clear the queue or resolve approvals first.'
+  if (t.status !== 'Succeeded' && (needed.has(t.id) || t.verificationSetup)) return 'Other work still needs this task.'
+  if (t.depends.some(id => taskById.get(id)?.status !== 'Succeeded')) return 'Finish this task’s prerequisites first.'
   return ''
  }
- const completion=(t:any)=>Math.max(t.completedAt||0,finished.get(t.id)||0,t.created||0,t.restoredAt||0)
- return {taskById,needed,reason,completion,pinned}
+ const completion = (t: any) => Math.max(t.completedAt || 0, finished.get(t.id) || 0, t.created || 0, t.restoredAt || 0)
+ return {taskById, needed, reason, completion, pinned}
 }
 
-function archivedParents(task:any,taskById:Map<string,any>){
- const ancestors=[]
- const seen=new Set([task.id])
- for(let parent=taskById.get(task.parent);parent&&!seen.has(parent.id);parent=taskById.get(parent.parent)){
-  if(parent.archivedAt)ancestors.push(parent)
+function archivedParents(task: any, taskById: Map<string, any>) {
+ const ancestors = []
+ const seen = new Set([task.id])
+ for (let parent = taskById.get(task.parent); parent && !seen.has(parent.id); parent = taskById.get(parent.parent)) {
+  if (parent.archivedAt) ancestors.push(parent)
   seen.add(parent.id)
  }
  return ancestors
 }
 
-function completed(b:any,now:number,age:number){
- const {reason,completion,pinned}=taskIndex(b)
- let count=0
- for(const t of b.tasks){
-  if(t.archivedAt||pinned.has(t.id)||t.status!=='Succeeded'||reason(t))continue
-  if(age&&(!completion(t)||completion(t)>now-age*86400000))continue
-  t.archivedAt=now
+function completed(b: any, now: number, age: number) {
+ const {reason, completion, pinned} = taskIndex(b)
+ let count = 0
+ for (const t of b.tasks) {
+  if (t.archivedAt || pinned.has(t.id) || t.status !== 'Succeeded' || reason(t)) continue
+  if (age && (!completion(t) || completion(t) > now - age * 86400000)) continue
+  t.archivedAt = now
   count++
  }
  return count
 }
 
 // The scheduler persists a single update if this reports any changes.
-export function autoArchive(b:any,now=Date.now()){
- return b.autoArchiveDays&&days.includes(b.autoArchiveDays)?completed(b,now,b.autoArchiveDays):0
+export function autoArchive(b: any, now = Date.now()) {
+ return b.autoArchiveDays && days.includes(b.autoArchiveDays) ? completed(b, now, b.autoArchiveDays) : 0
 }
 
-function page(rows:any[],offset=0,size=20){
- const start=Math.min(offset,Math.max(0,Math.floor((rows.length-1)/size)*size))
- return {items:rows.slice(start,start+size),offset:start,total:rows.length,
-  next:start+size<rows.length?start+size:null,previous:start>0?Math.max(0,start-size):null}
-}
-
-function readHistory(b:any,d:any,remote:boolean){
- const {tab,id}=d
- const q=(d.q||'').trim().toLowerCase()
- const {taskById,reason,needed,pinned}=taskIndex(b)
- const text=(s:any,n=12000)=>remote?cleanHistoryText(s,n):typeof s==='string'?s:''
- const matches=(s:string)=>s.toLowerCase().includes(q)
- const sessions=[...(b.sessions||[])]
- if(b.chat.length)sessions.unshift({id:b.sessionId||'current',chat:b.chat})
- const message=(m:any)=>({who:m.who==='You'?'You':'Coordinator',text:text(m.text),time:num(m.time),run:identifier(m.run)})
- function summary(kind:string,item:any){
-  const id=identifier(item.id)
-  const archived=!!item.archivedAt
-  if(kind==='conversations'){
-   const at=num(item.archivedAt||item.chat.at(-1)?.time)
-   return {id,archived,at,title:text(firstPrompt(item.chat),180).slice(0,180),status:archived?'Saved':'Current',
-    meta:item.chat.length+(item.chat.length===1?' message':' messages')}
-  }
-  if(kind==='tasks')return {id,archived,bookmarked:pinned.has(id),at:num(item.archivedAt||item.completedAt||item.created),
-   title:text(item.title,360).slice(0,360),status:text(item.status,40),meta:text(item.profile,80)}
-  const merge=hash(item.merge)
-  return {id,at:num(item.finished||item.time||item.created),status:merge?'Merged':text(item.status,40),
-   title:text(taskById.get(item.task)?.title,360).slice(0,360)||(item.role==='Coordinator'?'Project plan':text(item.profile,80)),
-   meta:[text(item.profile,80),text(item.model,80),merge.slice(0,12)].filter(Boolean).join(' · ')}
+function page(rows: any[], offset = 0, size = 20) {
+ const start = Math.min(offset, Math.max(0, Math.floor((rows.length - 1) / size) * size))
+ return {
+  items: rows.slice(start, start + size),
+  offset: start,
+  total: rows.length,
+  next: start + size < rows.length ? start + size : null,
+  previous: start > 0 ? Math.max(0, start - size) : null
  }
- const rows=tab==='conversations'?sessions:tab==='tasks'?b.tasks:tab==='runs'?b.runs:
-  b.runs.filter(r=>r.role==='Builder'&&(r.commit||r.merge||r.candidate||r.files||r.diffText||r.workingFiles?.length))
- const taskFields=(t:any)=>[text(t.title),text(t.detail),text(t.criteria),...(remote?[]:[t.scope])]
+}
+
+function readHistory(b: any, d: any, remote: boolean) {
+ const {tab, id} = d
+ const q = (d.q || '').trim().toLowerCase()
+ const {taskById, reason, needed, pinned} = taskIndex(b)
+ const text = (s: any, n = 12000) => (remote ? cleanHistoryText(s, n) : typeof s === 'string' ? s : '')
+ const matches = (s: string) => s.toLowerCase().includes(q)
+ const sessions = [...(b.sessions || [])]
+ if (b.chat.length) sessions.unshift({id: b.sessionId || 'current', chat: b.chat})
+ const message = (m: any) => ({who: m.who === 'You' ? 'You' : 'Coordinator', text: text(m.text), time: num(m.time), run: identifier(m.run)})
+ function summary(kind: string, item: any) {
+  const id = identifier(item.id)
+  const archived = !!item.archivedAt
+  if (kind === 'conversations') {
+   const at = num(item.archivedAt || item.chat.at(-1)?.time)
+   return {
+    id,
+    archived,
+    at,
+    title: text(firstPrompt(item.chat), 180).slice(0, 180),
+    status: archived ? 'Saved' : 'Current',
+    meta: item.chat.length + (item.chat.length === 1 ? ' message' : ' messages')
+   }
+  }
+  if (kind === 'tasks')
+   return {
+    id,
+    archived,
+    bookmarked: pinned.has(id),
+    at: num(item.archivedAt || item.completedAt || item.created),
+    title: text(item.title, 360).slice(0, 360),
+    status: text(item.status, 40),
+    meta: text(item.profile, 80)
+   }
+  const merge = hash(item.merge)
+  return {
+   id,
+   at: num(item.finished || item.time || item.created),
+   status: merge ? 'Merged' : text(item.status, 40),
+   title: text(taskById.get(item.task)?.title, 360).slice(0, 360) || (item.role === 'Coordinator' ? 'Project plan' : text(item.profile, 80)),
+   meta: [text(item.profile, 80), text(item.model, 80), merge.slice(0, 12)].filter(Boolean).join(' · ')
+  }
+ }
+ const rows =
+  tab === 'conversations'
+   ? sessions
+   : tab === 'tasks'
+     ? b.tasks
+     : tab === 'runs'
+       ? b.runs
+       : b.runs.filter(r => r.role === 'Builder' && (r.commit || r.merge || r.candidate || r.files || r.diffText || r.workingFiles?.length))
+ const taskFields = (t: any) => [text(t.title), text(t.detail), text(t.criteria), ...(remote ? [] : [t.scope])]
  // Use the same projection for search and display. Remote search must not
  // disclose the existence of text confined to a local report or path.
- if(d.action==='list'){
-  const results=[]
-  for(const item of rows){
-   const row=summary(tab,item)
-   if(!row.id)continue
-   let hit='',offset=0
-   if(q){
-    if(tab==='conversations'){
-     const index=item.chat.findIndex(m=>matches(text(m.text)))
-     if(index>=0){
-      hit=text(item.chat[index].text)
-      offset=Math.floor(index/8)*8
+ if (d.action === 'list') {
+  const results = []
+  for (const item of rows) {
+   const row = summary(tab, item)
+   if (!row.id) continue
+   let hit = '',
+    offset = 0
+   if (q) {
+    if (tab === 'conversations') {
+     const index = item.chat.findIndex(m => matches(text(m.text)))
+     if (index >= 0) {
+      hit = text(item.chat[index].text)
+      offset = Math.floor(index / 8) * 8
      }
-    }else{
-     const fields=tab==='tasks'?taskFields(item):[hash(item.merge),hash(item.commit),hash(item.candidate),
-      text(item.role,60),text(item.checkStatus,40),text(item.reviewStatus,40),
-      ...(remote?[]:[item.files,item.prompt,item.report,item.result,item.branch,item.target])]
-     hit=fields.find(s=>typeof s==='string'&&matches(s))||''
+    } else {
+     const fields =
+      tab === 'tasks'
+       ? taskFields(item)
+       : [
+          hash(item.merge),
+          hash(item.commit),
+          hash(item.candidate),
+          text(item.role, 60),
+          text(item.checkStatus, 40),
+          text(item.reviewStatus, 40),
+          ...(remote ? [] : [item.files, item.prompt, item.report, item.result, item.branch, item.target])
+         ]
+     hit = fields.find(s => typeof s === 'string' && matches(s)) || ''
     }
-    if(!hit&&![row.id,row.title,row.status,row.meta,row.archived?'Archived':'',row.bookmarked?'Bookmarked':''].some(matches))continue
+    if (!hit && ![row.id, row.title, row.status, row.meta, row.archived ? 'Archived' : '', row.bookmarked ? 'Bookmarked' : ''].some(matches)) continue
    }
-   const start=Math.max(0,hit.toLowerCase().indexOf(q)-40)
-   results.push({...row,offset,snippet:hit.slice(start,start+180)})
+   const start = Math.max(0, hit.toLowerCase().indexOf(q) - 40)
+   results.push({...row, offset, snippet: hit.slice(start, start + 180)})
   }
-  const pin=(r:any)=>r.bookmarked||tab==='conversations'&&!r.archived?1:0
-  results.sort((a,b)=>pin(b)-pin(a)||b.at-a.at)
-  return {...page(results,d.offset),days:b.autoArchiveDays||0}
+  const pin = (r: any) => (r.bookmarked || (tab === 'conversations' && !r.archived) ? 1 : 0)
+  results.sort((a, b) => pin(b) - pin(a) || b.at - a.at)
+  return {...page(results, d.offset), days: b.autoArchiveDays || 0}
  }
- const item=rows.find(a=>a.id===id)
- check(item,'History entry unavailable')
- const row=summary(tab,item)
- if(tab==='conversations'){
-  const batch=page(item.chat,d.offset,8)
-  return {detail:row,...batch,items:batch.items.map(message)}
+ const item = rows.find(a => a.id === id)
+ check(item, 'History entry unavailable')
+ const row = summary(tab, item)
+ if (tab === 'conversations') {
+  const batch = page(item.chat, d.offset, 8)
+  return {detail: row, ...batch, items: batch.items.map(message)}
  }
- const session=identifier(item.sessionId)
- const conversation=sessions.find(a=>a.id===session||tab!=='tasks'&&a.chat.some(m=>m.run===id))
- const conversationId=identifier(conversation?.id)
- if(tab==='tasks'){
-  const runs=page(b.runs.filter(r=>r.task===id),d.offset)
-  const blocked=reason(item)
-  return {detail:{...row,title:text(item.title),detail:text(item.detail),criteria:text(item.criteria),
-   scope:remote?'':item.scope,created:num(item.created),blocked,conversationId,
-   parentId:identifier(taskById.get(item.parent)?.id),restoreParents:archivedParents(item,taskById).length,
-   canDelete:!remote&&row.archived&&!blocked&&!needed.has(id)&&!b.supervised?.includes(id)&&b.verification?.taskId!==id},
-   ...runs,items:runs.items.map(r=>summary('runs',r))}
+ const session = identifier(item.sessionId)
+ const conversation = sessions.find(a => a.id === session || (tab !== 'tasks' && a.chat.some(m => m.run === id)))
+ const conversationId = identifier(conversation?.id)
+ if (tab === 'tasks') {
+  const runs = page(
+   b.runs.filter(r => r.task === id),
+   d.offset
+  )
+  const blocked = reason(item)
+  return {
+   detail: {
+    ...row,
+    title: text(item.title),
+    detail: text(item.detail),
+    criteria: text(item.criteria),
+    scope: remote ? '' : item.scope,
+    created: num(item.created),
+    blocked,
+    conversationId,
+    parentId: identifier(taskById.get(item.parent)?.id),
+    restoreParents: archivedParents(item, taskById).length,
+    canDelete: !remote && row.archived && !blocked && !needed.has(id) && !b.supervised?.includes(id) && b.verification?.taskId !== id
+   },
+   ...runs,
+   items: runs.items.map(r => summary('runs', r))
+  }
  }
- return {detail:{...row,taskId:identifier(taskById.get(item.task)?.id),conversationId,
-  merge:hash(item.merge),commit:hash(item.commit),candidate:hash(item.candidate),
-  checks:identifier(item.checkStatus),review:identifier(item.reviewStatus),tokens:num(item.tokens),
-  ...(remote?{}:{prompt:item.prompt,report:item.report,result:item.result,files:item.files})}}
+ return {
+  detail: {
+   ...row,
+   taskId: identifier(taskById.get(item.task)?.id),
+   conversationId,
+   merge: hash(item.merge),
+   commit: hash(item.commit),
+   candidate: hash(item.candidate),
+   checks: identifier(item.checkStatus),
+   review: identifier(item.reviewStatus),
+   tokens: num(item.tokens),
+   ...(remote ? {} : {prompt: item.prompt, report: item.report, result: item.result, files: item.files})
+  }
+ }
 }
 
-export function archiveAction(db:any,b:any,d:any,store:any,remote=false):any{
- check(validArchive(d),'Invalid history action')
- if(d.action==='list'||d.action==='detail')return readHistory(b,d,remote)
- let result:any={}
- let taskId:string
+export function archiveAction(db: any, b: any, d: any, store: any, remote = false): any {
+ check(validArchive(d), 'Invalid history action')
+ if (d.action === 'list' || d.action === 'detail') return readHistory(b, d, remote)
+ let result: any = {}
+ let taskId: string
  // Task actions, shared by task deletion and the default branch.
- function taskAction(){
-  const {taskById,reason,needed}=taskIndex(b)
-  const task=taskById.get(d.id)
-  check(task,'Unknown task')
-  taskId=task.id
-  if(d.action==='duplicateTask'){
-   const {title,detail,criteria,scope,priority,profile}=task
-   const copy=editTask(db,b,{title,detail,criteria,scope,priority,profile})
-   taskId=copy.id
-   result.id=copy.id
-  }else if(d.action==='restoreTask'){
-   check(task.archivedAt,'Task already on board')
-   const now=Date.now()
-   for(const t of [task,...archivedParents(task,taskById)]){
+ function taskAction() {
+  const {taskById, reason, needed} = taskIndex(b)
+  const task = taskById.get(d.id)
+  check(task, 'Unknown task')
+  taskId = task.id
+  if (d.action === 'duplicateTask') {
+   const {title, detail, criteria, scope, priority, profile} = task
+   const copy = editTask(db, b, {title, detail, criteria, scope, priority, profile})
+   taskId = copy.id
+   result.id = copy.id
+  } else if (d.action === 'restoreTask') {
+   check(task.archivedAt, 'Task already on board')
+   const now = Date.now()
+   for (const t of [task, ...archivedParents(task, taskById)]) {
     delete t.archivedAt
-    t.restoredAt=now
+    t.restoredAt = now
    }
-  }else{
-   const blocked=reason(task)
-   check(!blocked,blocked)
-   if(d.action==='delete'){
-    check(task.archivedAt,'Archive this task before deleting it')
-    check(!needed.has(task.id)&&!b.supervised?.includes(task.id)&&b.verification?.taskId!==task.id,'Remove task references first')
-    b.tasks=b.tasks.filter(t=>t!==task)
-   }else{
-    check(!task.archivedAt,'Task already archived')
-    task.archivedAt=Date.now()
-    if(b.pins)b.pins=b.pins.filter(p=>p.kind!=='task'||p.id!==task.id)
+  } else {
+   const blocked = reason(task)
+   check(!blocked, blocked)
+   if (d.action === 'delete') {
+    check(task.archivedAt, 'Archive this task before deleting it')
+    check(!needed.has(task.id) && !b.supervised?.includes(task.id) && b.verification?.taskId !== task.id, 'Remove task references first')
+    b.tasks = b.tasks.filter(t => t !== task)
+   } else {
+    check(!task.archivedAt, 'Task already archived')
+    task.archivedAt = Date.now()
+    if (b.pins) b.pins = b.pins.filter(p => p.kind !== 'task' || p.id !== task.id)
    }
   }
  }
- switch(d.action){
-  case 'fresh':case 'continue':
-   switchConversation(db,b,d.action==='continue'?d.id:undefined)
+ switch (d.action) {
+  case 'fresh':
+  case 'continue':
+   switchConversation(db, b, d.action === 'continue' ? d.id : undefined)
    break
-  case 'completed':result.count=completed(b,Date.now(),0);break
-  case 'auto':b.autoArchiveDays=d.days;break
+  case 'completed':
+   result.count = completed(b, Date.now(), 0)
+   break
+  case 'auto':
+   b.autoArchiveDays = d.days
+   break
   case 'delete':
-   check(!remote,'Delete saved history on the PC')
-   if(d.tab==='conversations'){
-    check(b.sessions?.some(s=>s.id===d.id),'Only saved conversations can be deleted')
-    b.sessions=b.sessions.filter(s=>s.id!==d.id)
+   check(!remote, 'Delete saved history on the PC')
+   if (d.tab === 'conversations') {
+    check(
+     b.sessions?.some(s => s.id === d.id),
+     'Only saved conversations can be deleted'
+    )
+    b.sessions = b.sessions.filter(s => s.id !== d.id)
     break
    }
    // Task deletion also requires the same idle checks as archiving.
    taskAction()
    break
-  default:taskAction()
+  default:
+   taskAction()
  }
- store.log(b,'History',d.action,undefined,'task',taskId)
+ store.log(b, 'History', d.action, undefined, 'task', taskId)
  return result
 }

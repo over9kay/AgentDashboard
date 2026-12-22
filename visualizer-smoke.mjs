@@ -3,797 +3,954 @@
 import assert from 'node:assert/strict'
 import {join} from 'node:path'
 import {chromium} from 'playwright-core'
-import {ownerPayload,restore} from './engine/workspace/store.ts'
+import {ownerPayload, restore} from './engine/workspace/store.ts'
 import {makeTask} from './engine/coordinator/core.ts'
 import {remoteRequest} from './integrations/remote/remote-bridge.mjs'
 import service from './orbit-worker.mjs'
 
-const dist=process.env.ORBIT_TEST_DIST||'dist'
-const local='http://127.0.0.1:4782',studio='https://stats.liquidbrain.games'
-const marker='PRIVATE_WORKTREE'
-function fixture(){
-  const db=restore(null,import.meta.dirname)
-  const [b]=db.boards
-  // Use only an in-memory pairing, including on machines with no local project checkouts.
-  for(const p of db.boards)p.ownerProject={name:p.name,root:p.root}
-  const choices=[{name:db.model,levels:[db.effort]}]
-  const now=Date.now(),at=delta=>now-delta*1000
-  b.mode='verified';b.check='fixture'
-  b.tasks=[
-    ['Layout','Route layout','Architect','Succeeded',[]],
-    ['Track','Track geometry','Developer','Running',['Layout']],
-    ['Lights','Lighting and effects','Frontend','Running',['Layout']],
-    ['Tests','Collision tests','Integrator','Running',['Layout']],
-    ['Ship','Final integration','Integrator','Planned',['Tests','Track','Lights']]
-  ].map(([id,title,profile,status,depends])=>({...makeTask(title),id,created:at(300),profile,status,depends}))
-  function run(task,age,phase,end=0,files=[]){
-    const t=b.tasks.find(t=>t.id===task)
-    return {task,id:'run-'+task,role:'Builder',profile:t.profile,phase,main:true,live:!end,
-      status:end?'Succeeded':'Running',time:at(age),created:at(age),finished:end?at(end):null,last:at(end||1),
-      approvals:[],attempt:1,tokens:450,workingFiles:files.map(([path])=>path),
-      fileStats:files.map(([path,added,removed])=>({path,added,removed}))}
+const dist = process.env.ORBIT_TEST_DIST || 'dist'
+const local = 'http://127.0.0.1:4782',
+ studio = 'https://stats.liquidbrain.games'
+const marker = 'PRIVATE_WORKTREE'
+function fixture() {
+ const db = restore(null, import.meta.dirname)
+ const [b] = db.boards
+ // Use only an in-memory pairing, including on machines with no local project checkouts.
+ for (const p of db.boards) p.ownerProject = {name: p.name, root: p.root}
+ const choices = [{name: db.model, levels: [db.effort]}]
+ const now = Date.now(),
+  at = delta => now - delta * 1000
+ b.mode = 'verified'
+ b.check = 'fixture'
+ b.tasks = [
+  ['Layout', 'Route layout', 'Architect', 'Succeeded', []],
+  ['Track', 'Track geometry', 'Developer', 'Running', ['Layout']],
+  ['Lights', 'Lighting and effects', 'Frontend', 'Running', ['Layout']],
+  ['Tests', 'Collision tests', 'Integrator', 'Running', ['Layout']],
+  ['Ship', 'Final integration', 'Integrator', 'Planned', ['Tests', 'Track', 'Lights']]
+ ].map(([id, title, profile, status, depends]) => ({...makeTask(title), id, created: at(300), profile, status, depends}))
+ function run(task, age, phase, end = 0, files = []) {
+  const t = b.tasks.find(t => t.id === task)
+  return {
+   task,
+   id: 'run-' + task,
+   role: 'Builder',
+   profile: t.profile,
+   phase,
+   main: true,
+   live: !end,
+   status: end ? 'Succeeded' : 'Running',
+   time: at(age),
+   created: at(age),
+   finished: end ? at(end) : null,
+   last: at(end || 1),
+   approvals: [],
+   attempt: 1,
+   tokens: 450,
+   workingFiles: files.map(([path]) => path),
+   fileStats: files.map(([path, added, removed]) => ({path, added, removed}))
   }
-  const shared='src/'+marker+'/course.ts'
-  b.runs=[run('Track',195,'Implementing',0,[[shared,134,32],['src/mesh.ts',70,11],['src/barriers.ts',62,12]]),
-    run('Lights',186,'Implementing',0,[[shared,12,8],['shaders/sky.glsl',54,12]]),
-    run('Tests',155,'Independent review',0,[['tests/course.test.ts',50,9],['tests/race.test.ts',38,7]]),
-    run('Layout',255,'Succeeded',210,[['docs/layout.md',70,14]])]
-  b.runs.push({...run('Tests',23,'Inspecting'),profile:'Reviewer',id:'review',main:false,role:'Reviewer',parentRun:'run-Tests'})
-  let seq=0
-  const log=(r,age,type,msg)=>b.events.push({time:at(age),seq:++seq,type,title:r.profile,msg,task:r.task,run:r.id})
-  for(const r of b.runs){
-    const age=(now-r.time)/1000,end=r.finished?210:0
-    log(r,age,'state','Started')
-    log(r,age-1,'phase',r.role==='Reviewer'?'Inspecting':'Implementing')
-    for(let i=1;i<Math.min(age-2,60);i+=r.task==='Track'?4:9)log(r,end+i,'command','Command activity')
-    if(r.workingFiles.length)log(r,end+3,'file',r.workingFiles.join('\n'))
-    if(r.finished)log(r,end,'state','Succeeded')
-  }
-  log(b.runs[2],24,'phase','Independent review')
-  b.events.sort((a,b)=>b.time-a.time).forEach((e,i,list)=>{e.seq=list.length-i})
-  const payload=()=>ownerPayload(db,choices,{at:now,history:[],total:1})
-  return {db,choices,payload}
+ }
+ const shared = 'src/' + marker + '/course.ts'
+ b.runs = [
+  run('Track', 195, 'Implementing', 0, [
+   [shared, 134, 32],
+   ['src/mesh.ts', 70, 11],
+   ['src/barriers.ts', 62, 12]
+  ]),
+  run('Lights', 186, 'Implementing', 0, [
+   [shared, 12, 8],
+   ['shaders/sky.glsl', 54, 12]
+  ]),
+  run('Tests', 155, 'Independent review', 0, [
+   ['tests/course.test.ts', 50, 9],
+   ['tests/race.test.ts', 38, 7]
+  ]),
+  run('Layout', 255, 'Succeeded', 210, [['docs/layout.md', 70, 14]])
+ ]
+ b.runs.push({...run('Tests', 23, 'Inspecting'), profile: 'Reviewer', id: 'review', main: false, role: 'Reviewer', parentRun: 'run-Tests'})
+ let seq = 0
+ const log = (r, age, type, msg) => b.events.push({time: at(age), seq: ++seq, type, title: r.profile, msg, task: r.task, run: r.id})
+ for (const r of b.runs) {
+  const age = (now - r.time) / 1000,
+   end = r.finished ? 210 : 0
+  log(r, age, 'state', 'Started')
+  log(r, age - 1, 'phase', r.role === 'Reviewer' ? 'Inspecting' : 'Implementing')
+  for (let i = 1; i < Math.min(age - 2, 60); i += r.task === 'Track' ? 4 : 9) log(r, end + i, 'command', 'Command activity')
+  if (r.workingFiles.length) log(r, end + 3, 'file', r.workingFiles.join('\n'))
+  if (r.finished) log(r, end, 'state', 'Succeeded')
+ }
+ log(b.runs[2], 24, 'phase', 'Independent review')
+ b.events
+  .sort((a, b) => b.time - a.time)
+  .forEach((e, i, list) => {
+   e.seq = list.length - i
+  })
+ const payload = () => ownerPayload(db, choices, {at: now, history: [], total: 1})
+ return {db, choices, payload}
 }
 
-async function setup(browser,remote){
-  const store=fixture(),origin=remote?studio:local
-  const errors=[]
-  const context=await browser.newContext({viewport:{width:1540,height:960},serviceWorkers:'block',reducedMotion:remote?'reduce':'no-preference'})
-  await context.addInitScript(()=>{
-    Element.prototype.requestPointerLock=()=>Promise.reject(Error('Pointer lock disabled'))
-    window.EventSource=class{
-      constructor(){window.pushBoard=value=>this.onmessage({data:value})}
-      close(){window.pushBoard=null}
-    }
-  })
-  await context.routeWebSocket('**/*',ws=>ws.onMessage(()=>errors.push('Unexpected WebSocket write')))
-  await context.route('**/*',async route=>{
-    const req=route.request(),url=new URL(req.url()),path=url.pathname
-    if(req.method()!=='GET'||url.origin!==origin){
-      errors.push(req.method()+' '+path)
-      return route.abort()
-    }
-    if(!remote&&(path==='/'||/^\/assets\/[\w.-]+$/.test(path)))return route.fulfill({path:join(dist,path==='/'?'index.html':path)})
-    if(remote&&path==='/orbit/data'){
-      const json=await remoteRequest(store,{}, {op:'dashboard',board:url.searchParams.get('board')})
-      if(!json.dashboard||JSON.stringify(json).includes(marker))errors.push('Invalid remote projection')
-      return route.fulfill({json})
-    }
-    if(remote&&path==='/orbit/monitor')return route.fulfill({json:{events:[]}})
-    if(remote&&/^\/orbit\/(app|assets\/)/.test(path)){
-      const res=await service.fetch(new Request(url))
-      return route.fulfill({status:res.status,contentType:res.headers.get('content-type'),body:Buffer.from(await res.arrayBuffer())})
-    }
-    return route.fulfill({status:404,body:''})
-  })
-  const page=await context.newPage()
-  page.on('pageerror',e=>errors.push(e.message))
-  page.setDefaultTimeout(7500)
-  async function push(){
-    await page.waitForFunction(()=>typeof window.pushBoard==='function')
-    await page.evaluate(data=>window.pushBoard(data),store.payload())
+async function setup(browser, remote) {
+ const store = fixture(),
+  origin = remote ? studio : local
+ const errors = []
+ const context = await browser.newContext({viewport: {width: 1540, height: 960}, serviceWorkers: 'block', reducedMotion: remote ? 'reduce' : 'no-preference'})
+ await context.addInitScript(() => {
+  Element.prototype.requestPointerLock = () => Promise.reject(Error('Pointer lock disabled'))
+  window.EventSource = class {
+   constructor() {
+    window.pushBoard = value => this.onmessage({data: value})
+   }
+   close() {
+    window.pushBoard = null
+   }
   }
-  async function load(){
-    await page.goto(origin+(remote?'/orbit/app':'/'))
-    if(!remote)await push()
-    await page.locator('.step-body[title="Track geometry"]').waitFor()
-    await page.locator('.react-flow__edge-path').first().waitFor()
+ })
+ await context.routeWebSocket('**/*', ws => ws.onMessage(() => errors.push('Unexpected WebSocket write')))
+ await context.route('**/*', async route => {
+  const req = route.request(),
+   url = new URL(req.url()),
+   path = url.pathname
+  if (req.method() !== 'GET' || url.origin !== origin) {
+   errors.push(req.method() + ' ' + path)
+   return route.abort()
   }
-  await load()
-  return {page,context,errors,store,load,push}
+  if (!remote && (path === '/' || /^\/assets\/[\w.-]+$/.test(path))) return route.fulfill({path: join(dist, path === '/' ? 'index.html' : path)})
+  if (remote && path === '/orbit/data') {
+   const json = await remoteRequest(store, {}, {op: 'dashboard', board: url.searchParams.get('board')})
+   if (!json.dashboard || JSON.stringify(json).includes(marker)) errors.push('Invalid remote projection')
+   return route.fulfill({json})
+  }
+  if (remote && path === '/orbit/monitor') return route.fulfill({json: {events: []}})
+  if (remote && /^\/orbit\/(app|assets\/)/.test(path)) {
+   const res = await service.fetch(new Request(url))
+   return route.fulfill({status: res.status, contentType: res.headers.get('content-type'), body: Buffer.from(await res.arrayBuffer())})
+  }
+  return route.fulfill({status: 404, body: ''})
+ })
+ const page = await context.newPage()
+ page.on('pageerror', e => errors.push(e.message))
+ page.setDefaultTimeout(7500)
+ async function push() {
+  await page.waitForFunction(() => typeof window.pushBoard === 'function')
+  await page.evaluate(data => window.pushBoard(data), store.payload())
+ }
+ async function load() {
+  await page.goto(origin + (remote ? '/orbit/app' : '/'))
+  if (!remote) await push()
+  await page.locator('.step-body[title="Track geometry"]').waitFor()
+  await page.locator('.react-flow__edge-path').first().waitFor()
+ }
+ await load()
+ return {page, context, errors, store, load, push}
 }
 
-async function menu(page,target,observationId){
-  const area=page.locator('.orbit-map')
-  if(target==='task')await page.locator('.step-body[title="Track geometry"]').click({button:'right'})
-  else if(target==='hub')await page.locator('.react-flow__node-hub').click({button:'right'})
-  else if(target==='keyboard')await page.locator('.step-body[title="Lighting and effects"]').press('Shift+F10')
-  else {
-    const point=await area.evaluate((el,{target,observationId})=>{
-      const r=el.getBoundingClientRect()
-      if(target==='edge'){
-        for(const path of el.querySelectorAll('.react-flow__edge-path')){
-          const edge=path.closest('.react-flow__edge')
-          if(observationId){
-            if(edge.dataset.id!==observationId)continue
-          }else if(!edge.dataset.id.includes('Track')||edge.dataset.id.includes('coordinator')||edge.classList.contains('react-flow__edge-observe'))continue
-          for(const ratio of [.55,.35,.7,.2,.85,.1,.9]){
-            const p=path.getPointAtLength(path.getTotalLength()*ratio).matrixTransform(path.getScreenCTM())
-            if(document.elementFromPoint(p.x,p.y)?.closest('.react-flow__edge')===edge)return [p.x,p.y]
-          }
-        }
-      }else{
-        for(let x=r.right-24;x>r.left;x-=25)for(let y=r.top+60;y<r.bottom;y+=30){
-          if(document.elementFromPoint(x,y)?.matches('.react-flow__pane'))return [x,y]
-        }
+async function menu(page, target, observationId) {
+ const area = page.locator('.orbit-map')
+ if (target === 'task') await page.locator('.step-body[title="Track geometry"]').click({button: 'right'})
+ else if (target === 'hub') await page.locator('.react-flow__node-hub').click({button: 'right'})
+ else if (target === 'keyboard') await page.locator('.step-body[title="Lighting and effects"]').press('Shift+F10')
+ else {
+  const point = await area.evaluate(
+   (el, {target, observationId}) => {
+    const r = el.getBoundingClientRect()
+    if (target === 'edge') {
+     for (const path of el.querySelectorAll('.react-flow__edge-path')) {
+      const edge = path.closest('.react-flow__edge')
+      if (observationId) {
+       if (edge.dataset.id !== observationId) continue
+      } else if (!edge.dataset.id.includes('Track') || edge.dataset.id.includes('coordinator') || edge.classList.contains('react-flow__edge-observe')) continue
+      for (const ratio of [0.55, 0.35, 0.7, 0.2, 0.85, 0.1, 0.9]) {
+       const p = path.getPointAtLength(path.getTotalLength() * ratio).matrixTransform(path.getScreenCTM())
+       if (document.elementFromPoint(p.x, p.y)?.closest('.react-flow__edge') === edge) return [p.x, p.y]
       }
-    },{target,observationId})
-    assert(point,'No visible '+target+' target')
-    await page.mouse.click(...point,{button:'right'})
-  }
-  await page.getByRole('menuitem').first().waitFor()
+     }
+    } else {
+     for (let x = r.right - 24; x > r.left; x -= 25)
+      for (let y = r.top + 60; y < r.bottom; y += 30) {
+       if (document.elementFromPoint(x, y)?.matches('.react-flow__pane')) return [x, y]
+      }
+    }
+   },
+   {target, observationId}
+  )
+  assert(point, 'No visible ' + target + ' target')
+  await page.mouse.click(...point, {button: 'right'})
+ }
+ await page.getByRole('menuitem').first().waitFor()
 }
 
 // Use rendered world coordinates rather than a screenshot or a storage format.
 // A floating screen overlay would not share the map's translation and scale.
-function geometry(node){
-  return node.evaluate(el=>{
-    const transform=n=>new DOMMatrixReadOnly(getComputedStyle(n).transform)
-    const world=transform(el),camera=transform(el.closest('.react-flow__viewport'))
-    const rect=el.getBoundingClientRect()
-    return {x:world.e,y:world.f,w:el.offsetWidth,h:el.offsetHeight,zoom:camera.a,
-      tx:camera.e,ty:camera.f,left:rect.x,top:rect.y,width:rect.width}
-  })
+function geometry(node) {
+ return node.evaluate(el => {
+  const transform = n => new DOMMatrixReadOnly(getComputedStyle(n).transform)
+  const world = transform(el),
+   camera = transform(el.closest('.react-flow__viewport'))
+  const rect = el.getBoundingClientRect()
+  return {
+   x: world.e,
+   y: world.f,
+   w: el.offsetWidth,
+   h: el.offsetHeight,
+   zoom: camera.a,
+   tx: camera.e,
+   ty: camera.f,
+   left: rect.x,
+   top: rect.y,
+   width: rect.width
+  }
+ })
 }
-function near(actual,expected,label,tolerance=2){
-  assert(Math.abs(actual-expected)<tolerance,label+': expected '+expected+', received '+actual)
+function near(actual, expected, label, tolerance = 2) {
+ assert(Math.abs(actual - expected) < tolerance, label + ': expected ' + expected + ', received ' + actual)
 }
-function sameLayout(a,b){
-  for(const key of ['x','y','w','h'])near(a[key],b[key],'world '+key)
+function sameLayout(a, b) {
+ for (const key of ['x', 'y', 'w', 'h']) near(a[key], b[key], 'world ' + key)
 }
-async function drag(page,x,y,dx,dy){
-  await page.mouse.move(x,y)
-  await page.mouse.down()
-  await page.mouse.move(x+dx,y+dy,{steps:10})
-  await page.mouse.up()
+async function drag(page, x, y, dx, dy) {
+ await page.mouse.move(x, y)
+ await page.mouse.down()
+ await page.mouse.move(x + dx, y + dy, {steps: 10})
+ await page.mouse.up()
 }
 // Touch emulation: a primary touch pointer held still opens the context menu.
-async function longPress(page,{x,y}){
-  const fire=type=>page.evaluate(({type,x,y})=>{
-    if(type==='pointerdown')window.__orbitPress=document.elementFromPoint(x,y)
-    window.__orbitPress?.dispatchEvent(new PointerEvent(type,{bubbles:true,cancelable:true,composed:true,
-      pointerType:'touch',isPrimary:true,pointerId:41,clientX:x,clientY:y}))
-    if(type==='pointerup')window.__orbitPress=null
-  },{type,x,y})
-  await fire('pointerdown')
-  await page.getByRole('menuitem').first().waitFor()
-  await fire('pointerup')
+async function longPress(page, {x, y}) {
+ const fire = type =>
+  page.evaluate(
+   ({type, x, y}) => {
+    if (type === 'pointerdown') window.__orbitPress = document.elementFromPoint(x, y)
+    window.__orbitPress?.dispatchEvent(
+     new PointerEvent(type, {bubbles: true, cancelable: true, composed: true, pointerType: 'touch', isPrimary: true, pointerId: 41, clientX: x, clientY: y})
+    )
+    if (type === 'pointerup') window.__orbitPress = null
+   },
+   {type, x, y}
+  )
+ await fire('pointerdown')
+ await page.getByRole('menuitem').first().waitFor()
+ await fire('pointerup')
 }
-async function centre(locator){
-  const box=await locator.boundingBox()
-  return {x:box.x+box.width/2,y:box.y+box.height/2}
+async function centre(locator) {
+ const box = await locator.boundingBox()
+ return {x: box.x + box.width / 2, y: box.y + box.height / 2}
 }
-function panePoint(area){
-  return area.evaluate(el=>{
-    const r=el.getBoundingClientRect()
-    for(let x=r.right-24;x>r.left;x-=25)for(let y=r.top+60;y<r.bottom;y+=30){
-      if(document.elementFromPoint(x,y)?.matches('.react-flow__pane'))return {x,y}
-    }
-  })
+function panePoint(area) {
+ return area.evaluate(el => {
+  const r = el.getBoundingClientRect()
+  for (let x = r.right - 24; x > r.left; x -= 25)
+   for (let y = r.top + 60; y < r.bottom; y += 30) {
+    if (document.elementFromPoint(x, y)?.matches('.react-flow__pane')) return {x, y}
+   }
+ })
 }
 // World-space boxes of every rendered map node.
-function worldBoxes(area){
-  return area.evaluate(el=>[...el.querySelectorAll('.react-flow__viewport .react-flow__node')].map(n=>{
-    const m=new DOMMatrixReadOnly(getComputedStyle(n).transform)
-    return {id:n.dataset.id,x:m.e,y:m.f,w:n.offsetWidth,h:n.offsetHeight}
-  }))
+function worldBoxes(area) {
+ return area.evaluate(el =>
+  [...el.querySelectorAll('.react-flow__viewport .react-flow__node')].map(n => {
+   const m = new DOMMatrixReadOnly(getComputedStyle(n).transform)
+   return {id: n.dataset.id, x: m.e, y: m.f, w: n.offsetWidth, h: n.offsetHeight}
+  })
+ )
 }
 
-async function verify(browser,remote){
- const {page,context,store,errors,load,push}=await setup(browser,remote)
- try{
-  const area=page.locator('.orbit-map')
-  const nodes=area.locator('.react-flow__viewport .react-flow__node-visualizer')
-  const observing=area.locator('.react-flow__edge-observe')
-  const node=nodes.last(),win=node.locator('[data-vdock-window]')
-  const expanded=area.locator('.vdock-win.is-expanded')
-  const scope=win.locator('.vdock-select')
-  const tab=(name,root=win)=>root.getByRole('tab',{name,exact:true})
-  const press=(label,root=win)=>root.getByRole('button',{name:label,exact:true}).click()
-  const choice=name=>page.getByRole('menuitem',{name,exact:true}).click()
-  const settle=()=>page.evaluate(()=>new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r))))
-  const fit=async()=>{
-    await area.locator('.map-tools [title="Fit map"]').click()
-    await settle()
+async function verify(browser, remote) {
+ const {page, context, store, errors, load, push} = await setup(browser, remote)
+ try {
+  const area = page.locator('.orbit-map')
+  const nodes = area.locator('.react-flow__viewport .react-flow__node-visualizer')
+  const observing = area.locator('.react-flow__edge-observe')
+  const node = nodes.last(),
+   win = node.locator('[data-vdock-window]')
+  const expanded = area.locator('.vdock-win.is-expanded')
+  const scope = win.locator('.vdock-select')
+  const tab = (name, root = win) => root.getByRole('tab', {name, exact: true})
+  const press = (label, root = win) => root.getByRole('button', {name: label, exact: true}).click()
+  const choice = name => page.getByRole('menuitem', {name, exact: true}).click()
+  const settle = () => page.evaluate(() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))))
+  const fit = async () => {
+   await area.locator('.map-tools [title="Fit map"]').click()
+   await settle()
   }
-  const close=async()=>{
-    const count=await nodes.count()
-    await press('Close visualizer')
-    await nodes.nth(count-1).waitFor({state:'detached'})
-    await fit()
+  const close = async () => {
+   const count = await nodes.count()
+   await press('Close visualizer')
+   await nodes.nth(count - 1).waitFor({state: 'detached'})
+   await fit()
   }
-  const add=async(target,action='Add visualizer')=>{
-    const n=await nodes.count()
-    await menu(page,target)
-    await choice(action)
-    await nodes.nth(n).waitFor()
-    await fit()
-    await win.locator('.vc-view-'+({'Run timeline':'timeline','File activity':'files'}[action]||'flow')).waitFor()
-    assert.equal(await nodes.count(),n+1)
-    if(target!=='canvas')await observing.first().waitFor({state:'attached'})
+  const add = async (target, action = 'Add visualizer') => {
+   const n = await nodes.count()
+   await menu(page, target)
+   await choice(action)
+   await nodes.nth(n).waitFor()
+   await fit()
+   await win.locator('.vc-view-' + ({'Run timeline': 'timeline', 'File activity': 'files'}[action] || 'flow')).waitFor()
+   assert.equal(await nodes.count(), n + 1)
+   if (target !== 'canvas') await observing.first().waitFor({state: 'attached'})
   }
-  const task=name=>area.locator('.step-body[title="'+name+'"]').locator('xpath=..')
+  const task = name => area.locator('.step-body[title="' + name + '"]').locator('xpath=..')
   await page.waitForTimeout(500)
-  assert.equal(await area.locator('.node-activity').count(),5)
-  assert.equal(await nodes.count(),0,'workload is visible without adding a chart')
+  assert.equal(await area.locator('.node-activity').count(), 5)
+  assert.equal(await nodes.count(), 0, 'workload is visible without adding a chart')
   // Visualizers are added from context menus only. No persistent map button.
-  assert.equal(await area.locator('.map-viz-add').count(),0,'no persistent Add visualizer button')
-  assert.equal(await area.getByRole('button',{name:/add visualizer/i}).count(),0,'no persistent Add visualizer button')
-  assert.equal(await area.locator('.node-activity-spark').count(),5)
-  assert.equal(await area.locator('.map-coordinator').getAttribute('data-load'),'busy')
+  assert.equal(await area.locator('.map-viz-add').count(), 0, 'no persistent Add visualizer button')
+  assert.equal(await area.getByRole('button', {name: /add visualizer/i}).count(), 0, 'no persistent Add visualizer button')
+  assert.equal(await area.locator('.node-activity-spark').count(), 5)
+  assert.equal(await area.locator('.map-coordinator').getAttribute('data-load'), 'busy')
   // Bottom area: no role shelf, exactly one collapsed Activity bar, and no planning status while
   // the coordinator is idle (only workers are live in this fixture).
-  const drawer=page.locator('.map-column>.activity-drawer'),bar=drawer.locator('.ad-bar')
-  assert.equal(await page.locator('.profile-strip,.profile-list').count(),0,'no role shelf on the map')
-  assert.equal(await page.locator('.activity-drawer').count(),1)
-  assert.equal(await page.locator('.activity-drawer .ad-bar').count(),1)
-  assert.equal(await bar.getAttribute('aria-expanded'),'false')
-  assert.equal(await page.locator('.planning-status').count(),0,'no planning status while the coordinator is idle')
-  assert.match(await task('Track geometry').innerText(),/events\/min/i)
-  if(!remote)assert.match(await task('Route layout').innerText(),/00:45\s+done/i)
-  assert.equal(await task('Route layout').locator('.node-activity').getAttribute('data-frozen'),'true')
-  assert.match(await task('Final integration').innerText(),/waiting/i)
-  const trace=name=>task(name).locator('.node-activity').getAttribute('aria-label')
-  if(!remote){
-    const fixed=await trace('Route layout'),before=await trace('Track geometry')
-    const board=store.db.boards[0]
-    for(let i=0;i<5;i++)board.events.unshift({time:Date.now(),seq:800+i,run:'run-Track',task:'Track',type:'file',title:'Developer',msg:'Edited'})
-    await push()
-    await page.waitForFunction(old=>document.querySelector('[data-id="Track"] .node-activity')?.getAttribute('aria-label')!==old,before)
-    assert.notEqual(await trace('Track geometry'),before)
-    assert.equal(await trace('Route layout'),fixed)
-    assert(await area.locator('.traveler').count()>0)
-  }else assert.equal(await area.locator('.traveler').count(),0)
+  const drawer = page.locator('.map-column>.activity-drawer'),
+   bar = drawer.locator('.ad-bar')
+  assert.equal(await page.locator('.profile-strip,.profile-list').count(), 0, 'no role shelf on the map')
+  assert.equal(await page.locator('.activity-drawer').count(), 1)
+  assert.equal(await page.locator('.activity-drawer .ad-bar').count(), 1)
+  assert.equal(await bar.getAttribute('aria-expanded'), 'false')
+  assert.equal(await page.locator('.planning-status').count(), 0, 'no planning status while the coordinator is idle')
+  assert.match(await task('Track geometry').innerText(), /events\/min/i)
+  if (!remote) assert.match(await task('Route layout').innerText(), /00:45\s+done/i)
+  assert.equal(await task('Route layout').locator('.node-activity').getAttribute('data-frozen'), 'true')
+  assert.match(await task('Final integration').innerText(), /waiting/i)
+  const trace = name => task(name).locator('.node-activity').getAttribute('aria-label')
+  if (!remote) {
+   const fixed = await trace('Route layout'),
+    before = await trace('Track geometry')
+   const board = store.db.boards[0]
+   for (let i = 0; i < 5; i++)
+    board.events.unshift({time: Date.now(), seq: 800 + i, run: 'run-Track', task: 'Track', type: 'file', title: 'Developer', msg: 'Edited'})
+   await push()
+   await page.waitForFunction(old => document.querySelector('[data-id="Track"] .node-activity')?.getAttribute('aria-label') !== old, before)
+   assert.notEqual(await trace('Track geometry'), before)
+   assert.equal(await trace('Route layout'), fixed)
+   assert((await area.locator('.traveler').count()) > 0)
+  } else assert.equal(await area.locator('.traveler').count(), 0)
   // On the coordinator, Add visualizer opens All threads; it is covered further below.
-  for(const [key,expected] of [['task','Track'],['edge','~'],['keyboard','Lights']]){
-    await add(key)
-    assert.equal(await scope.inputValue(),expected,key+' scope')
-    if(key==='task'){
-      // Following another task is a local view change, never a dependency edit.
-      const graph=()=>area.locator('.react-flow__node,.react-flow__edge:not(.react-flow__edge-observe)')
-        .evaluateAll(items=>items.map(el=>el.dataset.id).sort())
-      const before=await graph()
-      assert.equal(await observing.count(),1)
-      const original=await observing.first().getAttribute('data-id')
-      const output=await area.locator('[data-id="Lights"] [data-handleid="depends"]').boundingBox()
-      const body=await win.locator('.vdock-body').boundingBox()
-      const x=output.x+output.width/2,y=output.y+output.height/2
-      await drag(page,x,y,body.x+body.width/2-x,body.y+body.height/2-y)
-      await observing.nth(1).waitFor({state:'attached'})
-      assert.equal(await scope.inputValue(),'~')
-      assert.equal(await observing.count(),2)
-      assert.deepEqual(await graph(),before)
-      const added=await observing.evaluateAll((edges,id)=>edges.find(e=>e.dataset.id!==id)?.dataset.id,original)
-      assert(added,'New observation edge missing')
-      await menu(page,'edge',added)
-      await page.getByRole('menuitem',{name:/^Stop following\b/}).click()
-      await observing.nth(1).waitFor({state:'detached'})
-      assert.equal(await observing.count(),1)
-      assert.equal(await observing.first().getAttribute('data-id'),original)
-      assert.equal(await scope.inputValue(),'Track')
-      assert.deepEqual(await graph(),before)
-      assert.deepEqual(errors,[],'following and unfollowing must not send writes')
-    }
-    await close()
-    assert.equal(await observing.count(),0,'closing the last visualizer removes its observation edges')
+  for (const [key, expected] of [
+   ['task', 'Track'],
+   ['edge', '~'],
+   ['keyboard', 'Lights']
+  ]) {
+   await add(key)
+   assert.equal(await scope.inputValue(), expected, key + ' scope')
+   if (key === 'task') {
+    // Following another task is a local view change, never a dependency edit.
+    const graph = () =>
+     area.locator('.react-flow__node,.react-flow__edge:not(.react-flow__edge-observe)').evaluateAll(items => items.map(el => el.dataset.id).sort())
+    const before = await graph()
+    assert.equal(await observing.count(), 1)
+    const original = await observing.first().getAttribute('data-id')
+    const output = await area.locator('[data-id="Lights"] [data-handleid="depends"]').boundingBox()
+    const body = await win.locator('.vdock-body').boundingBox()
+    const x = output.x + output.width / 2,
+     y = output.y + output.height / 2
+    await drag(page, x, y, body.x + body.width / 2 - x, body.y + body.height / 2 - y)
+    await observing.nth(1).waitFor({state: 'attached'})
+    assert.equal(await scope.inputValue(), '~')
+    assert.equal(await observing.count(), 2)
+    assert.deepEqual(await graph(), before)
+    const added = await observing.evaluateAll((edges, id) => edges.find(e => e.dataset.id !== id)?.dataset.id, original)
+    assert(added, 'New observation edge missing')
+    await menu(page, 'edge', added)
+    await page.getByRole('menuitem', {name: /^Stop following\b/}).click()
+    await observing.nth(1).waitFor({state: 'detached'})
+    assert.equal(await observing.count(), 1)
+    assert.equal(await observing.first().getAttribute('data-id'), original)
+    assert.equal(await scope.inputValue(), 'Track')
+    assert.deepEqual(await graph(), before)
+    assert.deepEqual(errors, [], 'following and unfollowing must not send writes')
+   }
+   await close()
+   assert.equal(await observing.count(), 0, 'closing the last visualizer removes its observation edges')
   }
   await add('canvas')
-  assert.equal(await scope.inputValue(),'*')
-  const checkBounds=async(root=win)=>{
-    const [frame,pane]=await Promise.all([root.boundingBox(),area.boundingBox()])
-    assert(frame.x>=pane.x-2&&frame.y>=pane.y-2&&frame.x+frame.width<=pane.x+pane.width+2&&frame.y+frame.height<=pane.y+pane.height+2,
-      'visualizer outside fitted map: '+JSON.stringify({frame,pane}))
-    assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+2))
+  assert.equal(await scope.inputValue(), '*')
+  const checkBounds = async (root = win) => {
+   const [frame, pane] = await Promise.all([root.boundingBox(), area.boundingBox()])
+   assert(
+    frame.x >= pane.x - 2 && frame.y >= pane.y - 2 && frame.x + frame.width <= pane.x + pane.width + 2 && frame.y + frame.height <= pane.y + pane.height + 2,
+    'visualizer outside fitted map: ' + JSON.stringify({frame, pane})
+   )
+   assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 2))
   }
   await checkBounds()
-  if(remote)await win.locator('.vc-still').waitFor()
+  if (remote) await win.locator('.vc-still').waitFor()
   await win.locator('.vc-flow').waitFor()
-  assert(await win.locator('.vc-filaments').count()>0,'thread bundles rendered')
-  assert.equal((await win.locator('.vc-speck').count())>0,!remote,'motion respects preferences')
-  const original=await win.locator('.vc-inspect').innerText()
+  assert((await win.locator('.vc-filaments').count()) > 0, 'thread bundles rendered')
+  assert.equal((await win.locator('.vc-speck').count()) > 0, !remote, 'motion respects preferences')
+  const original = await win.locator('.vc-inspect').innerText()
   await press('Next item')
-  assert.notEqual(await win.locator('.vc-inspect').innerText(),original)
+  assert.notEqual(await win.locator('.vc-inspect').innerText(), original)
   await press('Previous item')
-  const id=await node.getAttribute('data-id')
-  await menu(page,'keyboard')
+  const id = await node.getAttribute('data-id')
+  await menu(page, 'keyboard')
   await choice('Focus in visualizer')
   await settle()
-  assert.equal(await nodes.count(),1)
-  assert.equal(await node.getAttribute('data-id'),id)
-  assert.equal(await scope.inputValue(),'Lights')
-  await observing.first().waitFor({state:'attached'})
+  assert.equal(await nodes.count(), 1)
+  assert.equal(await node.getAttribute('data-id'), id)
+  assert.equal(await scope.inputValue(), 'Lights')
+  await observing.first().waitFor({state: 'attached'})
   await scope.selectOption('*')
   await fit()
   await tab('Run timeline').click()
   await win.locator('.vc-view-timeline').waitFor()
-  assert.match(await win.locator('.vc-stage').innerText(),/Developer|Track geometry/i)
+  assert.match(await win.locator('.vc-stage').innerText(), /Developer|Track geometry/i)
   await tab('File activity').click()
   await win.locator('.vc-view-files').waitFor()
-  if(remote){
-    assert.doesNotMatch(await page.locator('body').innerText(),/PRIVATE_WORKTREE|course\.ts/)
-    assert.match(await win.innerText(),/This PC/i)
-  }else{
-    assert.match(await win.innerText(),/course\.ts/)
-    assert.match(await win.innerText(),/shared|overlap|worktrees/i)
+  if (remote) {
+   assert.doesNotMatch(await page.locator('body').innerText(), /PRIVATE_WORKTREE|course\.ts/)
+   assert.match(await win.innerText(), /This PC/i)
+  } else {
+   assert.match(await win.innerText(), /course\.ts/)
+   assert.match(await win.innerText(), /shared|overlap|worktrees/i)
   }
   await scope.selectOption('Lights')
   await tab('Run timeline').click()
-  assert.equal(await scope.inputValue(),'Lights')
+  assert.equal(await scope.inputValue(), 'Lights')
 
   // Pan and zoom change the screen projection but never the node's saved position.
   await fit()
-  const initial=await geometry(node)
+  const initial = await geometry(node)
   await area.locator('.map-tools [title="Zoom out"]').click()
   await settle()
-  const zoomed=await geometry(node)
-  assert(zoomed.zoom<initial.zoom)
-  near(zoomed.width,initial.width*zoomed.zoom/initial.zoom,'zoom scales chart')
-  sameLayout(zoomed,initial)
-  const point=await area.evaluate(el=>{
-    const r=el.getBoundingClientRect()
-    for(let x=r.left+40;x<r.right-70;x+=25)for(let y=r.top+60;y<r.bottom-60;y+=30){
-      if(document.elementFromPoint(x,y)?.matches('.react-flow__pane'))return [x,y]
+  const zoomed = await geometry(node)
+  assert(zoomed.zoom < initial.zoom)
+  near(zoomed.width, (initial.width * zoomed.zoom) / initial.zoom, 'zoom scales chart')
+  sameLayout(zoomed, initial)
+  const point = await area.evaluate(el => {
+   const r = el.getBoundingClientRect()
+   for (let x = r.left + 40; x < r.right - 70; x += 25)
+    for (let y = r.top + 60; y < r.bottom - 60; y += 30) {
+     if (document.elementFromPoint(x, y)?.matches('.react-flow__pane')) return [x, y]
     }
   })
-  assert(point,'No visible pane to pan')
-  await drag(page,...point,38,12)
+  assert(point, 'No visible pane to pan')
+  await drag(page, ...point, 38, 12)
   await settle()
-  const panned=await geometry(node)
-  assert(panned.tx>zoomed.tx+20,'pane drag moves camera')
-  near(panned.left-zoomed.left,panned.tx-zoomed.tx,'visualizer moves with camera')
-  near(panned.top-zoomed.top,panned.ty-zoomed.ty,'vertical pan follows camera')
-  sameLayout(panned,initial)
+  const panned = await geometry(node)
+  assert(panned.tx > zoomed.tx + 20, 'pane drag moves camera')
+  near(panned.left - zoomed.left, panned.tx - zoomed.tx, 'visualizer moves with camera')
+  near(panned.top - zoomed.top, panned.ty - zoomed.ty, 'vertical pan follows camera')
+  sameLayout(panned, initial)
   await fit()
   await checkBounds()
 
-  const moveTitle=async()=>{
-    const box=await win.locator('.vdock-title').boundingBox()
-    await drag(page,box.x+box.width/2,box.y+box.height/2,-38,12)
-    await settle()
+  const moveTitle = async () => {
+   const box = await win.locator('.vdock-title').boundingBox()
+   await drag(page, box.x + box.width / 2, box.y + box.height / 2, -38, 12)
+   await settle()
   }
-  const start=await geometry(node)
+  const start = await geometry(node)
   await moveTitle()
-  const moved=await geometry(node)
-  near(moved.tx,start.tx,'drag preserves camera')
-  near(moved.ty,start.ty,'drag preserves camera')
-  near((moved.x-start.x)*start.zoom,-38,'drag accounts for zoom',3)
-  near((moved.y-start.y)*start.zoom,12,'drag accounts for zoom',3)
+  const moved = await geometry(node)
+  near(moved.tx, start.tx, 'drag preserves camera')
+  near(moved.ty, start.ty, 'drag preserves camera')
+  near((moved.x - start.x) * start.zoom, -38, 'drag accounts for zoom', 3)
+  near((moved.y - start.y) * start.zoom, 12, 'drag accounts for zoom', 3)
   await win.locator('.vdock-resize').press('ArrowRight')
   await settle()
-  const resized=await geometry(node)
-  assert(resized.w>moved.w,'resize grip changes world width')
+  const resized = await geometry(node)
+  assert(resized.w > moved.w, 'resize grip changes world width')
   await press('Pin window')
   await moveTitle()
-  sameLayout(await geometry(node),resized)
-  assert(!(await page.evaluate(()=>JSON.stringify(localStorage))).includes(marker))
+  sameLayout(await geometry(node), resized)
+  assert(!(await page.evaluate(() => JSON.stringify(localStorage))).includes(marker))
   await load()
   await win.locator('.vc-view-timeline').waitFor()
   await fit()
-  assert.equal(await win.getByLabel('Pin window').getAttribute('aria-pressed'),'true')
-  assert.equal(await scope.inputValue(),'Lights')
-  sameLayout(await geometry(node),resized)
+  assert.equal(await win.getByLabel('Pin window').getAttribute('aria-pressed'), 'true')
+  assert.equal(await scope.inputValue(), 'Lights')
+  sameLayout(await geometry(node), resized)
   await press('Pin window')
 
   // Restored nodes can have new IDs. Direct menu choices leave the first one intact.
-  const restoredId=await node.getAttribute('data-id')
-  for(const action of ['Thread flow','Run timeline','File activity']){
-    await add('canvas',action)
-    assert.equal(await nodes.count(),2)
-    assert.equal(await nodes.first().locator('.vdock-select').inputValue(),'Lights')
-    assert.equal(await scope.inputValue(),'*')
-    await close()
-    assert.equal(await node.getAttribute('data-id'),restoredId)
+  const restoredId = await node.getAttribute('data-id')
+  for (const action of ['Thread flow', 'Run timeline', 'File activity']) {
+   await add('canvas', action)
+   assert.equal(await nodes.count(), 2)
+   assert.equal(await nodes.first().locator('.vdock-select').inputValue(), 'Lights')
+   assert.equal(await scope.inputValue(), '*')
+   await close()
+   assert.equal(await node.getAttribute('data-id'), restoredId)
   }
-  for(const width of [1366,1024,930,770,360]){
-    await page.setViewportSize({width,height:width===1366?768:842})
-    await fit()
-    await checkBounds()
-    sameLayout(await geometry(node),resized)
-    await press('Expand window')
-    await expanded.waitFor()
-    assert(await expanded.evaluate(el=>!el.closest('.react-flow__viewport')),'expanded view is independent of map zoom')
-    await checkBounds(expanded)
-    const [box,pane]=await Promise.all([expanded.boundingBox(),area.boundingBox()])
-    assert(box.width>pane.width*.85&&box.height>pane.height*.85,'expanded chart fills the pane')
-    for(const name of ['Thread flow','Run timeline','File activity']){
-      await tab(name,expanded).click()
-      assert.equal(await tab(name,expanded).getAttribute('aria-selected'),'true')
-    }
-    await press('Restore window',expanded)
-    await expanded.waitFor({state:'hidden'})
-    await win.locator('.vc-view-files').waitFor()
-    sameLayout(await geometry(node),resized)
+  for (const width of [1366, 1024, 930, 770, 360]) {
+   await page.setViewportSize({width, height: width === 1366 ? 768 : 842})
+   await fit()
+   await checkBounds()
+   sameLayout(await geometry(node), resized)
+   await press('Expand window')
+   await expanded.waitFor()
+   assert(await expanded.evaluate(el => !el.closest('.react-flow__viewport')), 'expanded view is independent of map zoom')
+   await checkBounds(expanded)
+   const [box, pane] = await Promise.all([expanded.boundingBox(), area.boundingBox()])
+   assert(box.width > pane.width * 0.85 && box.height > pane.height * 0.85, 'expanded chart fills the pane')
+   for (const name of ['Thread flow', 'Run timeline', 'File activity']) {
+    await tab(name, expanded).click()
+    assert.equal(await tab(name, expanded).getAttribute('aria-selected'), 'true')
+   }
+   await press('Restore window', expanded)
+   await expanded.waitFor({state: 'hidden'})
+   await win.locator('.vc-view-files').waitFor()
+   sameLayout(await geometry(node), resized)
   }
   await close()
-  assert.equal(await area.locator('.node-activity').count(),5)
+  assert.equal(await area.locator('.node-activity').count(), 5)
 
-  await page.setViewportSize({width:1540,height:960})
+  await page.setViewportSize({width: 1540, height: 960})
   await fit()
-  assert.equal(await nodes.count(),0)
-  const viewOf=async view=>{
-    await win.locator('.vc-view-'+view).waitFor()
-    await fit()
+  assert.equal(await nodes.count(), 0)
+  const viewOf = async view => {
+   await win.locator('.vc-view-' + view).waitFor()
+   await fit()
   }
   // Touch long-press still adds single-thread and blank-canvas visualizers.
-  await longPress(page,await centre(area.locator('.step-body[title="Track geometry"]')))
+  await longPress(page, await centre(area.locator('.step-body[title="Track geometry"]')))
   await choice('Add visualizer')
   await viewOf('flow')
-  assert.equal(await scope.inputValue(),'Track')
+  assert.equal(await scope.inputValue(), 'Track')
   await close()
-  const blank=await panePoint(area)
-  assert(blank,'No visible pane for a long press')
-  await longPress(page,blank)
+  const blank = await panePoint(area)
+  assert(blank, 'No visible pane for a long press')
+  await longPress(page, blank)
   await choice('File activity')
   await viewOf('files')
-  assert.equal(await scope.inputValue(),'*')
+  assert.equal(await scope.inputValue(), '*')
   await close()
   // A multi-selection menu adds one visualizer for the selected threads.
-  await area.locator('.step-body[title="Track geometry"]').click({modifiers:['Shift']})
-  await area.locator('.step-body[title="Lighting and effects"]').click({modifiers:['Shift']})
+  await area.locator('.step-body[title="Track geometry"]').click({modifiers: ['Shift']})
+  await area.locator('.step-body[title="Lighting and effects"]').click({modifiers: ['Shift']})
   await area.locator('.map-selection button').click()
   await choice('Add visualizer')
   await viewOf('flow')
-  assert.equal(await scope.inputValue(),'~')
-  assert.equal(await observing.count(),2)
+  assert.equal(await scope.inputValue(), '~')
+  assert.equal(await observing.count(), 2)
   await close()
   await area.press('Escape')
-  await area.locator('.map-selection').waitFor({state:'detached'})
+  await area.locator('.map-selection').waitFor({state: 'detached'})
 
   // The coordinator's single action reads "Add visualizer" with a visible
   // "All threads" hint, and its accessible name carries both. It creates
   // exactly one follow-all node beside the coordinator with no submenu,
   // linked from the coordinator and to every shown thread. Asking again
   // reveals the same node.
-  const allThreadsItem='Add visualizer: All threads'
-  const fromHub=area.locator('.react-flow__edge[data-id^="coordinator-all-"]')
-  const scopeLabel=()=>scope.evaluate(el=>el.selectedOptions[0]?.textContent||'')
-  const focusedNode=()=>page.waitForFunction(()=>!!document.activeElement?.closest('.react-flow [data-vdock-window]'))
-  await menu(page,'hub')
-  const hubAdd=page.getByRole('menuitem',{name:allThreadsItem,exact:true})
-  assert.equal(await hubAdd.getAttribute('class'),'map-viz-primary')
-  assert.equal((await hubAdd.locator('span').innerText()).trim(),'Add visualizer')
-  assert.equal((await hubAdd.locator('kbd').innerText()).trim(),'All threads')
-  assert.equal(await page.getByRole('menuitem',{name:/All threads/}).count(),1,'one All threads action, no submenu')
+  const allThreadsItem = 'Add visualizer: All threads'
+  const fromHub = area.locator('.react-flow__edge[data-id^="coordinator-all-"]')
+  const scopeLabel = () => scope.evaluate(el => el.selectedOptions[0]?.textContent || '')
+  const focusedNode = () => page.waitForFunction(() => !!document.activeElement?.closest('.react-flow [data-vdock-window]'))
+  await menu(page, 'hub')
+  const hubAdd = page.getByRole('menuitem', {name: allThreadsItem, exact: true})
+  assert.equal(await hubAdd.getAttribute('class'), 'map-viz-primary')
+  assert.equal((await hubAdd.locator('span').innerText()).trim(), 'Add visualizer')
+  assert.equal((await hubAdd.locator('kbd').innerText()).trim(), 'All threads')
+  assert.equal(await page.getByRole('menuitem', {name: /All threads/}).count(), 1, 'one All threads action, no submenu')
   await choice(allThreadsItem)
   await node.waitFor()
-  assert.equal(await page.locator('.orbit-map-menu').count(),0,'no intermediate menu')
-  await fromHub.waitFor({state:'attached'})
-  await observing.first().waitFor({state:'attached'})
+  assert.equal(await page.locator('.orbit-map-menu').count(), 0, 'no intermediate menu')
+  await fromHub.waitFor({state: 'attached'})
+  await observing.first().waitFor({state: 'attached'})
   await viewOf('flow')
-  assert.equal(await nodes.count(),1)
-  const allId=await node.getAttribute('data-id')
-  assert.equal(await fromHub.count(),1)
-  assert.equal(await fromHub.getAttribute('data-id'),'coordinator-all-'+allId)
-  assert.equal(await scope.getAttribute('data-follow'),'all')
-  assert.equal(await scope.inputValue(),'*')
-  assert.equal(await scopeLabel(),'All threads · 5')
-  assert.equal(await observing.count(),5)
-  const boxes=await worldBoxes(area)
-  const own=boxes.find(b=>b.id===allId),hubBox=boxes.find(b=>b.id==='coordinator')
-  for(const other of boxes)if(other!==own){
-    assert(own.x>=other.x+other.w||own.x+own.w<=other.x||own.y>=other.y+other.h||own.y+own.h<=other.y,
-      'All threads overlaps '+other.id+': '+JSON.stringify({own,other}))
-  }
-  const gap=Math.max(hubBox.x-own.x-own.w,own.x-hubBox.x-hubBox.w,hubBox.y-own.y-own.h,own.y-hubBox.y-hubBox.h)
-  assert(gap>=0&&gap<=160,'All threads sits next to the coordinator: '+gap)
+  assert.equal(await nodes.count(), 1)
+  const allId = await node.getAttribute('data-id')
+  assert.equal(await fromHub.count(), 1)
+  assert.equal(await fromHub.getAttribute('data-id'), 'coordinator-all-' + allId)
+  assert.equal(await scope.getAttribute('data-follow'), 'all')
+  assert.equal(await scope.inputValue(), '*')
+  assert.equal(await scopeLabel(), 'All threads · 5')
+  assert.equal(await observing.count(), 5)
+  const boxes = await worldBoxes(area)
+  const own = boxes.find(b => b.id === allId),
+   hubBox = boxes.find(b => b.id === 'coordinator')
+  for (const other of boxes)
+   if (other !== own) {
+    assert(
+     own.x >= other.x + other.w || own.x + own.w <= other.x || own.y >= other.y + other.h || own.y + own.h <= other.y,
+     'All threads overlaps ' + other.id + ': ' + JSON.stringify({own, other})
+    )
+   }
+  const gap = Math.max(hubBox.x - own.x - own.w, own.x - hubBox.x - hubBox.w, hubBox.y - own.y - own.h, own.y - hubBox.y - hubBox.h)
+  assert(gap >= 0 && gap <= 160, 'All threads sits next to the coordinator: ' + gap)
   await page.locator('.react-flow__node-hub .hub').press('Shift+F10')
   await page.getByRole('menuitem').first().waitFor()
   await choice('Run timeline')
   await focusedNode()
   await viewOf('timeline')
-  assert.equal(await nodes.count(),1)
-  assert.equal(await node.getAttribute('data-id'),allId)
-  await longPress(page,await centre(page.locator('.react-flow__node-hub .hub')))
+  assert.equal(await nodes.count(), 1)
+  assert.equal(await node.getAttribute('data-id'), allId)
+  await longPress(page, await centre(page.locator('.react-flow__node-hub .hub')))
   await choice(allThreadsItem)
   await focusedNode()
   await settle()
-  assert.equal(await nodes.count(),1)
-  assert.equal(await fromHub.count(),1)
-  assert.deepEqual(errors,[],'All threads never writes to the board')
+  assert.equal(await nodes.count(), 1)
+  assert.equal(await fromHub.count(), 1)
+  assert.deepEqual(errors, [], 'All threads never writes to the board')
 
   // Draggable, with its position saved and restored like other visualizers.
   await fit()
-  const placed=await geometry(node)
+  const placed = await geometry(node)
   await moveTitle()
-  const dragged=await geometry(node)
-  near((dragged.x-placed.x)*placed.zoom,-38,'All threads drags',3)
+  const dragged = await geometry(node)
+  near((dragged.x - placed.x) * placed.zoom, -38, 'All threads drags', 3)
   await load()
   await node.waitFor()
-  await fromHub.waitFor({state:'attached'})
+  await fromHub.waitFor({state: 'attached'})
   await fit()
-  assert.equal(await nodes.count(),1)
-  assert.equal(await scope.getAttribute('data-follow'),'all')
-  sameLayout(await geometry(node),dragged)
+  assert.equal(await nodes.count(), 1)
+  assert.equal(await scope.getAttribute('data-follow'), 'all')
+  sameLayout(await geometry(node), dragged)
   await tab('Thread flow').click()
   await viewOf('flow')
 
   // Hidden counts. The node's own status filter has Reveal on the node; map
   // filters have Reveal on the map. Neither changes the board.
   await scope.selectOption('@Running')
-  assert.equal(await scopeLabel(),'Running threads · 3')
-  assert.equal(await win.locator('.vdock-chip').innerText(),'2 hidden')
+  assert.equal(await scopeLabel(), 'Running threads · 3')
+  assert.equal(await win.locator('.vdock-chip').innerText(), '2 hidden')
   await win.locator('.vdock-reveal').click()
-  await win.locator('.vdock-chip').waitFor({state:'detached'})
-  assert.equal(await scopeLabel(),'All threads · 5')
+  await win.locator('.vdock-chip').waitFor({state: 'detached'})
+  assert.equal(await scopeLabel(), 'All threads · 5')
   await area.getByLabel('Filter map by status').selectOption('Running')
-  const mapReveal=area.locator('.map-reveal')
+  const mapReveal = area.locator('.map-reveal')
   await mapReveal.waitFor()
-  const hiddenText=await win.locator('.vdock-chip').innerText()
-  assert.match(hiddenText,/^[1-4] hidden$/)
-  assert.equal((await mapReveal.locator('span').innerText()).trim(),hiddenText)
-  assert.equal(await win.locator('.vdock-reveal').count(),0)
+  const hiddenText = await win.locator('.vdock-chip').innerText()
+  assert.match(hiddenText, /^[1-4] hidden$/)
+  assert.equal((await mapReveal.locator('span').innerText()).trim(), hiddenText)
+  assert.equal(await win.locator('.vdock-reveal').count(), 0)
   await mapReveal.click()
-  await win.locator('.vdock-chip').waitFor({state:'detached'})
-  assert.equal(await mapReveal.count(),0)
-  assert.equal(await area.getByLabel('Filter map by status').inputValue(),'All')
-  assert.equal(await scopeLabel(),'All threads · 5')
+  await win.locator('.vdock-chip').waitFor({state: 'detached'})
+  assert.equal(await mapReveal.count(), 0)
+  assert.equal(await area.getByLabel('Filter map by status').inputValue(), 'All')
+  assert.equal(await scopeLabel(), 'All threads · 5')
   // With the node's own filter and a map search both on, the map's count
   // equals the node's chip. The map's Reveal clears only the map filters.
   await scope.selectOption('@Running')
   await area.getByLabel('Filter by agent, step or path').fill('Track')
   await mapReveal.waitFor()
-  const combined=await win.locator('.vdock-chip').innerText()
-  assert.match(combined,/^[3-4] hidden$/)
-  assert.equal((await mapReveal.locator('span').innerText()).trim(),combined)
+  const combined = await win.locator('.vdock-chip').innerText()
+  assert.match(combined, /^[3-4] hidden$/)
+  assert.equal((await mapReveal.locator('span').innerText()).trim(), combined)
   await mapReveal.click()
-  await mapReveal.waitFor({state:'detached'})
-  assert.equal(await area.getByLabel('Filter by agent, step or path').inputValue(),'')
-  assert.equal(await win.locator('.vdock-chip').innerText(),'2 hidden')
-  assert.equal(await scopeLabel(),'Running threads · 3')
+  await mapReveal.waitFor({state: 'detached'})
+  assert.equal(await area.getByLabel('Filter by agent, step or path').inputValue(), '')
+  assert.equal(await win.locator('.vdock-chip').innerText(), '2 hidden')
+  assert.equal(await scopeLabel(), 'Running threads · 3')
   await win.locator('.vdock-reveal').click()
-  await win.locator('.vdock-chip').waitFor({state:'detached'})
-  assert.equal(await scopeLabel(),'All threads · 5')
+  await win.locator('.vdock-chip').waitFor({state: 'detached'})
+  assert.equal(await scopeLabel(), 'All threads · 5')
 
-  if(!remote){
-    // A new project task joins without interaction. Archived tasks never do.
-    const board=store.db.boards[0]
-    board.tasks.push(
-      {...makeTask('Telemetry overlay'),id:'Telemetry',created:Date.now(),profile:'Frontend',status:'Planned',depends:[]},
-      {...makeTask('Retired route'),id:'Retired',created:Date.now(),profile:'Developer',status:'Succeeded',depends:[],archivedAt:Date.now()})
-    await push()
-    const allNow=await node.getAttribute('data-id')
-    await area.locator('.react-flow__edge-observe[data-id="watch-'+allNow+'-Telemetry"]').waitFor({state:'attached'})
-    assert.equal(await scopeLabel(),'All threads · 6')
-    assert.equal(await area.locator('.react-flow__edge-observe[data-id$="-Retired"]').count(),0,'archives are never followed')
-    assert.equal(await nodes.count(),1)
-    board.tasks=board.tasks.filter(t=>!['Telemetry','Retired'].includes(t.id))
-    await push()
-    await area.locator('.react-flow__edge-observe[data-id$="-Telemetry"]').waitFor({state:'detached'})
-    assert.equal(await scopeLabel(),'All threads · 5')
+  if (!remote) {
+   // A new project task joins without interaction. Archived tasks never do.
+   const board = store.db.boards[0]
+   board.tasks.push(
+    {...makeTask('Telemetry overlay'), id: 'Telemetry', created: Date.now(), profile: 'Frontend', status: 'Planned', depends: []},
+    {...makeTask('Retired route'), id: 'Retired', created: Date.now(), profile: 'Developer', status: 'Succeeded', depends: [], archivedAt: Date.now()}
+   )
+   await push()
+   const allNow = await node.getAttribute('data-id')
+   await area.locator('.react-flow__edge-observe[data-id="watch-' + allNow + '-Telemetry"]').waitFor({state: 'attached'})
+   assert.equal(await scopeLabel(), 'All threads · 6')
+   assert.equal(await area.locator('.react-flow__edge-observe[data-id$="-Retired"]').count(), 0, 'archives are never followed')
+   assert.equal(await nodes.count(), 1)
+   board.tasks = board.tasks.filter(t => !['Telemetry', 'Retired'].includes(t.id))
+   await push()
+   await area.locator('.react-flow__edge-observe[data-id$="-Telemetry"]').waitFor({state: 'detached'})
+   assert.equal(await scopeLabel(), 'All threads · 5')
   }
   await close()
-  assert.equal(await fromHub.count(),0)
-  assert.equal(await nodes.count(),0)
+  assert.equal(await fromHub.count(), 0)
+  assert.equal(await nodes.count(), 0)
   // Low zoom keeps title and status only, drawn larger.
-  for(let i=0;i<14;i++)await area.locator('.map-tools [title="Zoom out"]').click()
+  for (let i = 0; i < 14; i++) await area.locator('.map-tools [title="Zoom out"]').click()
   await settle()
-  assert.equal(await area.getAttribute('data-detail'),'low')
-  assert.equal(await area.locator('.node-activity-spark').first().isVisible(),false)
-  const title=area.locator('.step-body[title="Track geometry"] b')
+  assert.equal(await area.getAttribute('data-detail'), 'low')
+  assert.equal(await area.locator('.node-activity-spark').first().isVisible(), false)
+  const title = area.locator('.step-body[title="Track geometry"] b')
   assert(await title.isVisible())
-  assert(await title.evaluate(el=>parseFloat(getComputedStyle(el).fontSize))>=19,'larger titles at low zoom')
+  assert((await title.evaluate(el => parseFloat(getComputedStyle(el).fontSize))) >= 19, 'larger titles at low zoom')
   await fit()
-  if(!remote){
-    const b=store.db.boards[0]
-    b.tasks.push(...['group','milestone','decision','note','verification'].map(kind=>({
-      ...makeTask(kind),id:'Context-'+kind,kind,status:'Planned',
-      parent:kind==='note'?'Track':null,depends:['milestone','decision'].includes(kind)?['Track','Layout']:[]
-    })))
-    for(const t of b.tasks)if(['Track','Layout'].includes(t.id))t.parent='Context-group'
-    await push()
-    // Attached rather than visible: below 50% zoom cards hide their strips.
-    await area.locator('.context-activity').nth(3).waitFor({state:'attached'})
-    assert.equal(await area.locator('.node-activity-spark').count(),6)
-    for(const kind of ['group','milestone','decision','note']){
-      const label=await task(kind).locator('.context-activity').getAttribute('aria-label')
-      assert.match(label,kind==='note'?/Parent.*Running/:kind==='group'?/1 of 2 steps complete, 1 active/:/1 of 2 prerequisites complete/)
-    }
-  }
-  const overlaps=(a,b)=>!!a&&!!b&&a.x<b.x+b.width-1&&a.x+a.width-1>b.x&&a.y<b.y+b.height-1&&a.y+a.height-1>b.y
-  if(!remote){
-    // Coordinator planning status: shown once while a planning turn is live, including before any
-    // task exists, outside the transformed graph and clear of map controls, the header switcher
-    // and the drawer bar at desktop and phone widths. It disappears when the coordinator is idle.
-    const b=store.db.boards[0],kept={tasks:b.tasks,runs:b.runs}
-    const planning=page.locator('.planning-status')
-    assert.equal(await planning.count(),0)
-    b.tasks=[]
-    b.runs=[{id:'plan-turn',role:'Coordinator',profile:'Coordinator',conversationTurn:true,live:true,status:'Running',
-      phase:'Planning',time:Date.now()-4000,created:Date.now()-4000,model:'gpt-6.3-astra',effort:'low',approvals:[],attempt:1}]
-    await push()
-    await planning.waitFor()
-    assert.equal(await page.locator('.step-body').count(),0,'no task exists yet')
-    assert.equal(await planning.count(),1,'exactly one planning status')
-    assert.equal(await page.locator('.react-flow .planning-status').count(),0,'outside the transformed graph')
-    assert.match(await planning.innerText(),/Coordinator planning/)
-    for(const size of [{width:1540,height:960},{width:360,height:842},{width:390,height:820}]){
-      await page.setViewportSize(size)
-      await settle()
-      assert(await planning.isVisible(),'planning status visible at '+size.width)
-      // The collapsed Activity bar, with its accessible summary, stays fully on screen beside it.
-      const bar=await page.locator('.map-column>.activity-drawer .ad-bar').evaluate(el=>{
-        const r=el.getBoundingClientRect()
-        return {top:r.top,bottom:r.bottom,height:r.height,view:innerHeight,label:el.getAttribute('aria-label')||''}
-      })
-      assert(bar.top>=0&&bar.bottom<=bar.view+1&&bar.height<=40&&bar.label.length>0,'Activity bar fully on screen at '+size.width+'x'+size.height+': '+JSON.stringify(bar))
-      assert.equal(await planning.count(),1)
-      const box=await planning.boundingBox()
-      const controls=await page.locator('.map-tools,.map-tools button,.map-bar .view-switcher,.map-bar button,.map-column>.activity-drawer .ad-bar,.flow-area .react-flow__panel')
-        .evaluateAll(list=>list.map(el=>{
-          const r=el.getBoundingClientRect()
-          return {x:r.x,y:r.y,width:r.width,height:r.height,name:el.className}
-        }).filter(r=>r.width&&r.height))
-      assert(controls.length>=3,'controls measured at '+size.width)
-      for(const control of controls)assert(!overlaps(box,control),'planning status overlaps '+control.name+' at '+size.width)
-      assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+2),'no page overflow at '+size.width)
-    }
-    await page.setViewportSize({width:1540,height:960})
-    b.runs=[]
-    await push()
-    await planning.waitFor({state:'detached'})
-    assert.equal(await page.locator('.map-planning:not(:empty)').count(),0,'nothing left while idle')
-    b.tasks=kept.tasks
-    b.runs=kept.runs
-    await push()
-    await page.locator('.step-body[title="Track geometry"]').waitFor()
-    assert.equal(await planning.count(),0)
-  }else{
-    // Planning-only Studio project (no verification command): every role entry point in the Agents
-    // tab (click, Enter, Space, a real pointer drag onto a task card and the drawer's Assign) shows
-    // the verification hint and never opens the Assign agent dialog. Any write would fail `errors`.
-    store.db.boards[0].check=''
-    await load()
-    const hint=(await page.locator('.planning-notice .space').innerText()).trim()
-    assert.ok(hint)
-    const deploy=page.locator('dialog#deploy')
-    const notice=async how=>{
-      const toast=page.locator('.toast2').filter({hasText:hint})
-      await toast.waitFor()
-      assert.equal(await deploy.count(),0,how+' never opens the Assign agent dialog')
-      await toast.click()
-      await toast.waitFor({state:'detached'})
-    }
-    assert.equal(await bar.getAttribute('aria-expanded'),'false')
-    await bar.click()
-    await drawer.getByRole('tab',{name:'Agents',exact:true}).click()
-    const handle=drawer.getByRole('separator',{name:'Resize activity drawer'})
-    await handle.press('PageDown')
-    await handle.press('PageDown')
-    await drawer.locator('.ad-search input').fill('Developer')
-    const row=drawer.locator('.ad-agent').filter({has:page.locator('.ad-drag b',{hasText:/^Developer$/})})
-    const role=row.locator('button.ad-drag')
-    await role.scrollIntoViewIfNeeded()
-    await role.click()
-    await notice('click')
-    for(const key of ['Enter','Space']){
-      await role.focus()
-      await role.press(key)
-      await notice(key)
-    }
-    const target=page.locator('.step-body[title="Final integration"]')
-    assert(await target.evaluate(el=>{
-      const r=el.getBoundingClientRect(),hit=document.elementFromPoint(r.left+r.width/2,r.top+r.height/2)
-      return !!hit&&el.contains(hit)
-    }),'Final integration is not covered by the open drawer')
-    await role.dragTo(target)
-    await notice('drop')
-    await row.locator('select').selectOption({label:'Final integration'})
-    await row.getByRole('button',{name:'Assign',exact:true}).click()
-    await notice('Assign')
-    await drawer.locator('.ad-search input').fill('')
-    await bar.click()
-    assert.equal(await bar.getAttribute('aria-expanded'),'false')
-    store.db.boards[0].check='fixture'
-  }
-  assert.deepEqual(errors,[])
-  console.log('PASS',remote?'Remote':'This PC','graph visualizers, scoped edges, focus, camera, drag, pin, resize, persistence, expanded charts and small screens')
- }finally{await context.close()}
-}
-
-
-// Optional release checks reuse the same in-memory board and isolated transports.
-async function scaleSmoke(browser){
-{const remote=false
-  const {page,context,errors,store,push}=await setup(browser,remote)
-  page.setDefaultTimeout(15500)
-  try {
-   const b=store.db.boards[0],now=Date.now(),base=b.tasks[1],run=b.runs[0],event=b.events[0]
-   b.tasks=Array.from({length:144},(_,i)=>({...base,id:'g'+i,title:'Step '+(i+1),status:i<12?'Running':'Planned',depends:i>=12?['g'+(i-12)]:[]}))
-   b.runs=Array.from({length:12},(_,i)=>({...run,task:'g'+i,id:'r'+i}))
-   b.events=Array.from({length:360},(_,i)=>({...event,run:'r'+(i%12),task:'g'+(i%12),seq:360-i,time:now-i*1000}))
-   const start=Date.now()
+  if (!remote) {
+   const b = store.db.boards[0]
+   b.tasks.push(
+    ...['group', 'milestone', 'decision', 'note', 'verification'].map(kind => ({
+     ...makeTask(kind),
+     id: 'Context-' + kind,
+     kind,
+     status: 'Planned',
+     parent: kind === 'note' ? 'Track' : null,
+     depends: ['milestone', 'decision'].includes(kind) ? ['Track', 'Layout'] : []
+    }))
+   )
+   for (const t of b.tasks) if (['Track', 'Layout'].includes(t.id)) t.parent = 'Context-group'
    await push()
-   await page.waitForFunction(()=>document.querySelectorAll('.react-flow__node').length>=145)
-   await page.waitForFunction(()=>document.querySelectorAll('.react-flow__edge').length>=144)
-   await page.evaluate(()=>new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(()=>r()))))
-   console.log('144 tasks, 12 agents, 360 events: first render',Date.now()-start,'ms including payload, layout and test transport')
-   const count=await page.locator('.react-flow__node').count()
-   const first=await page.locator('.react-flow__node').first().elementHandle()
-   for(let i=0;i<8;i++){b.runs[i].tokens+=77;await push()}
-   await page.waitForTimeout(500)
-   assert.ok(await first.evaluate(el=>el.isConnected))
-   assert.equal(await page.locator('.react-flow__node').count(),count)
-   await page.getByText('Chat',{exact:true}).first().click()
-   await page.getByText('Map',{exact:true}).first().click()
-   await page.waitForFunction(()=>document.querySelectorAll('.react-flow__node').length>=145)
-   assert.deepEqual(errors,[])
-   console.log('passed live updates, node retention and return to Map')
-  }finally{await context.close()}
+   // Attached rather than visible: below 50% zoom cards hide their strips.
+   await area.locator('.context-activity').nth(3).waitFor({state: 'attached'})
+   assert.equal(await area.locator('.node-activity-spark').count(), 6)
+   for (const kind of ['group', 'milestone', 'decision', 'note']) {
+    const label = await task(kind).locator('.context-activity').getAttribute('aria-label')
+    assert.match(label, kind === 'note' ? /Parent.*Running/ : kind === 'group' ? /1 of 2 steps complete, 1 active/ : /1 of 2 prerequisites complete/)
+   }
+  }
+  const overlaps = (a, b) => !!a && !!b && a.x < b.x + b.width - 1 && a.x + a.width - 1 > b.x && a.y < b.y + b.height - 1 && a.y + a.height - 1 > b.y
+  if (!remote) {
+   // Coordinator planning status: shown once while a planning turn is live, including before any
+   // task exists, outside the transformed graph and clear of map controls, the header switcher
+   // and the drawer bar at desktop and phone widths. It disappears when the coordinator is idle.
+   const b = store.db.boards[0],
+    kept = {tasks: b.tasks, runs: b.runs}
+   const planning = page.locator('.planning-status')
+   assert.equal(await planning.count(), 0)
+   b.tasks = []
+   b.runs = [
+    {
+     id: 'plan-turn',
+     role: 'Coordinator',
+     profile: 'Coordinator',
+     conversationTurn: true,
+     live: true,
+     status: 'Running',
+     phase: 'Planning',
+     time: Date.now() - 4000,
+     created: Date.now() - 4000,
+     model: 'gpt-6.3-astra',
+     effort: 'low',
+     approvals: [],
+     attempt: 1
+    }
+   ]
+   await push()
+   await planning.waitFor()
+   assert.equal(await page.locator('.step-body').count(), 0, 'no task exists yet')
+   assert.equal(await planning.count(), 1, 'exactly one planning status')
+   assert.equal(await page.locator('.react-flow .planning-status').count(), 0, 'outside the transformed graph')
+   assert.match(await planning.innerText(), /Coordinator planning/)
+   for (const size of [
+    {width: 1540, height: 960},
+    {width: 360, height: 842},
+    {width: 390, height: 820}
+   ]) {
+    await page.setViewportSize(size)
+    await settle()
+    assert(await planning.isVisible(), 'planning status visible at ' + size.width)
+    // The collapsed Activity bar, with its accessible summary, stays fully on screen beside it.
+    const bar = await page.locator('.map-column>.activity-drawer .ad-bar').evaluate(el => {
+     const r = el.getBoundingClientRect()
+     return {top: r.top, bottom: r.bottom, height: r.height, view: innerHeight, label: el.getAttribute('aria-label') || ''}
+    })
+    assert(
+     bar.top >= 0 && bar.bottom <= bar.view + 1 && bar.height <= 40 && bar.label.length > 0,
+     'Activity bar fully on screen at ' + size.width + 'x' + size.height + ': ' + JSON.stringify(bar)
+    )
+    assert.equal(await planning.count(), 1)
+    const box = await planning.boundingBox()
+    const controls = await page
+     .locator('.map-tools,.map-tools button,.map-bar .view-switcher,.map-bar button,.map-column>.activity-drawer .ad-bar,.flow-area .react-flow__panel')
+     .evaluateAll(list =>
+      list
+       .map(el => {
+        const r = el.getBoundingClientRect()
+        return {x: r.x, y: r.y, width: r.width, height: r.height, name: el.className}
+       })
+       .filter(r => r.width && r.height)
+     )
+    assert(controls.length >= 3, 'controls measured at ' + size.width)
+    for (const control of controls) assert(!overlaps(box, control), 'planning status overlaps ' + control.name + ' at ' + size.width)
+    assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 2), 'no page overflow at ' + size.width)
+   }
+   await page.setViewportSize({width: 1540, height: 960})
+   b.runs = []
+   await push()
+   await planning.waitFor({state: 'detached'})
+   assert.equal(await page.locator('.map-planning:not(:empty)').count(), 0, 'nothing left while idle')
+   b.tasks = kept.tasks
+   b.runs = kept.runs
+   await push()
+   await page.locator('.step-body[title="Track geometry"]').waitFor()
+   assert.equal(await planning.count(), 0)
+  } else {
+   // Planning-only Studio project (no verification command): every role entry point in the Agents
+   // tab (click, Enter, Space, a real pointer drag onto a task card and the drawer's Assign) shows
+   // the verification hint and never opens the Assign agent dialog. Any write would fail `errors`.
+   store.db.boards[0].check = ''
+   await load()
+   const hint = (await page.locator('.planning-notice .space').innerText()).trim()
+   assert.ok(hint)
+   const deploy = page.locator('dialog#deploy')
+   const notice = async how => {
+    const toast = page.locator('.toast2').filter({hasText: hint})
+    await toast.waitFor()
+    assert.equal(await deploy.count(), 0, how + ' never opens the Assign agent dialog')
+    await toast.click()
+    await toast.waitFor({state: 'detached'})
+   }
+   assert.equal(await bar.getAttribute('aria-expanded'), 'false')
+   await bar.click()
+   await drawer.getByRole('tab', {name: 'Agents', exact: true}).click()
+   const handle = drawer.getByRole('separator', {name: 'Resize activity drawer'})
+   await handle.press('PageDown')
+   await handle.press('PageDown')
+   await drawer.locator('.ad-search input').fill('Developer')
+   const row = drawer.locator('.ad-agent').filter({has: page.locator('.ad-drag b', {hasText: /^Developer$/})})
+   const role = row.locator('button.ad-drag')
+   await role.scrollIntoViewIfNeeded()
+   await role.click()
+   await notice('click')
+   for (const key of ['Enter', 'Space']) {
+    await role.focus()
+    await role.press(key)
+    await notice(key)
+   }
+   const target = page.locator('.step-body[title="Final integration"]')
+   assert(
+    await target.evaluate(el => {
+     const r = el.getBoundingClientRect(),
+      hit = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2)
+     return !!hit && el.contains(hit)
+    }),
+    'Final integration is not covered by the open drawer'
+   )
+   await role.dragTo(target)
+   await notice('drop')
+   await row.locator('select').selectOption({label: 'Final integration'})
+   await row.getByRole('button', {name: 'Assign', exact: true}).click()
+   await notice('Assign')
+   await drawer.locator('.ad-search input').fill('')
+   await bar.click()
+   assert.equal(await bar.getAttribute('aria-expanded'), 'false')
+   store.db.boards[0].check = 'fixture'
+  }
+  assert.deepEqual(errors, [])
+  console.log(
+   'PASS',
+   remote ? 'Remote' : 'This PC',
+   'graph visualizers, scoped edges, focus, camera, drag, pin, resize, persistence, expanded charts and small screens'
+  )
+ } finally {
+  await context.close()
  }
 }
 
-async function historyWindowSmoke(browser){
-const {page,context,errors,store,push}=await setup(browser,false)
+// Optional release checks reuse the same in-memory board and isolated transports.
+async function scaleSmoke(browser) {
+ {
+  const remote = false
+  const {page, context, errors, store, push} = await setup(browser, remote)
+  page.setDefaultTimeout(15500)
+  try {
+   const b = store.db.boards[0],
+    now = Date.now(),
+    base = b.tasks[1],
+    run = b.runs[0],
+    event = b.events[0]
+   b.tasks = Array.from({length: 144}, (_, i) => ({
+    ...base,
+    id: 'g' + i,
+    title: 'Step ' + (i + 1),
+    status: i < 12 ? 'Running' : 'Planned',
+    depends: i >= 12 ? ['g' + (i - 12)] : []
+   }))
+   b.runs = Array.from({length: 12}, (_, i) => ({...run, task: 'g' + i, id: 'r' + i}))
+   b.events = Array.from({length: 360}, (_, i) => ({...event, run: 'r' + (i % 12), task: 'g' + (i % 12), seq: 360 - i, time: now - i * 1000}))
+   const start = Date.now()
+   await push()
+   await page.waitForFunction(() => document.querySelectorAll('.react-flow__node').length >= 145)
+   await page.waitForFunction(() => document.querySelectorAll('.react-flow__edge').length >= 144)
+   await page.evaluate(() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(() => r()))))
+   console.log('144 tasks, 12 agents, 360 events: first render', Date.now() - start, 'ms including payload, layout and test transport')
+   const count = await page.locator('.react-flow__node').count()
+   const first = await page.locator('.react-flow__node').first().elementHandle()
+   for (let i = 0; i < 8; i++) {
+    b.runs[i].tokens += 77
+    await push()
+   }
+   await page.waitForTimeout(500)
+   assert.ok(await first.evaluate(el => el.isConnected))
+   assert.equal(await page.locator('.react-flow__node').count(), count)
+   await page.getByText('Chat', {exact: true}).first().click()
+   await page.getByText('Map', {exact: true}).first().click()
+   await page.waitForFunction(() => document.querySelectorAll('.react-flow__node').length >= 145)
+   assert.deepEqual(errors, [])
+   console.log('passed live updates, node retention and return to Map')
+  } finally {
+   await context.close()
+  }
+ }
+}
+
+async function historyWindowSmoke(browser) {
+ const {page, context, errors, store, push} = await setup(browser, false)
  page.setDefaultTimeout(10500)
- const b=store.db.boards[0]
- b.chat=Array.from({length:325},(_,i)=>({who:'Coordinator',text:'Turn '+(i+1),time:Date.now()-(325-i)*4000}))
- try{
-  const prev=[...b.tasks]
-  b.tasks=prev.slice(0,2);await push()
-  await page.waitForFunction(()=>document.querySelectorAll('.react-flow__node').length===3)
-  b.tasks=prev;await push()
+ const b = store.db.boards[0]
+ b.chat = Array.from({length: 325}, (_, i) => ({who: 'Coordinator', text: 'Turn ' + (i + 1), time: Date.now() - (325 - i) * 4000}))
+ try {
+  const prev = [...b.tasks]
+  b.tasks = prev.slice(0, 2)
+  await push()
+  await page.waitForFunction(() => document.querySelectorAll('.react-flow__node').length === 3)
+  b.tasks = prev
+  await push()
   await page.locator('.step-body[title="Lighting and effects"]').waitFor()
-  await page.locator('.step-body[title="Lighting and effects"]').click({button:'right'})
-  await page.getByText('Add visualizer',{exact:true}).first().waitFor()
+  await page.locator('.step-body[title="Lighting and effects"]').click({button: 'right'})
+  await page.getByText('Add visualizer', {exact: true}).first().waitFor()
   await page.keyboard.press('Escape')
   console.log('Passed task removal and re-add with a working context menu')
-  await page.getByText('Chat',{exact:true}).first().click()
-  const check=async n=>await page.waitForFunction(n=>document.querySelectorAll('.cf-message').length===n,n)
+  await page.getByText('Chat', {exact: true}).first().click()
+  const check = async n => await page.waitForFunction(n => document.querySelectorAll('.cf-message').length === n, n)
   await check(120)
   await page.locator('.cf-earlier').click()
   await check(220)
-  await page.getByRole('button',{name:'Search conversation',exact:true}).click()
-  const input=page.getByRole('searchbox',{name:'Search this conversation',exact:true})
+  await page.getByRole('button', {name: 'Search conversation', exact: true}).click()
+  const input = page.getByRole('searchbox', {name: 'Search this conversation', exact: true})
   await input.fill('Turn 325')
   await check(1)
   await input.fill('')
   await check(120)
-  await page.getByText('Turn 325',{exact:true}).waitFor()
-  assert.deepEqual(errors,[])
+  await page.getByText('Turn 325', {exact: true}).waitFor()
+  assert.deepEqual(errors, [])
   console.log('Passed 325-message conversation with 120 rendered, 220 expanded, 1 search result and 120 after reset')
- }finally{await context.close()}
+ } finally {
+  await context.close()
+ }
 }
 
-async function chunkRecoverySmoke(browser){
-for(const remote of [false,true]){
-  const {page,context,errors}=await setup(browser,remote)
+async function chunkRecoverySmoke(browser) {
+ for (const remote of [false, true]) {
+  const {page, context, errors} = await setup(browser, remote)
   page.setDefaultTimeout(15500)
   try {
    await page.locator('.rail [data-section="settings"]').click()
    await page.locator('#tab-help').waitFor()
-   let blocked=0,offline=true
-   await page.route(/\/assets\/Tutorial[^/]*\.js$/,route=>{blocked++;if(offline){return route.abort('failed')}return route.fallback()})
+   let blocked = 0,
+    offline = true
+   await page.route(/\/assets\/Tutorial[^/]*\.js$/, route => {
+    blocked++
+    if (offline) {
+     return route.abort('failed')
+    }
+    return route.fallback()
+   })
    await page.locator('#tab-help').click()
-   const retry=page.getByRole('button',{name:/retry|try again/i}).first()
-   await retry.waitFor({timeout:5000})
-   await page.getByRole('button',{name:'Copy error'}).first().waitFor()
-   offline=false;await retry.click()
+   const retry = page.getByRole('button', {name: /retry|try again/i}).first()
+   await retry.waitFor({timeout: 5000})
+   await page.getByRole('button', {name: 'Copy error'}).first().waitFor()
+   offline = false
+   await retry.click()
    await page.locator('#tutorial-open').waitFor()
-   assert.ok(blocked>=2,'the failed request was retried after reconnecting')
-   assert.deepEqual(errors,[])
-   console.log(remote?'Remote':'This PC','recovered from interrupted Help download without reloading')
-  }finally{await context.close()}
+   assert.ok(blocked >= 2, 'the failed request was retried after reconnecting')
+   assert.deepEqual(errors, [])
+   console.log(remote ? 'Remote' : 'This PC', 'recovered from interrupted Help download without reloading')
+  } finally {
+   await context.close()
+  }
  }
 }
 
-const browser=await chromium.launch({channel:'msedge',headless:true,args:['--mute-audio']})
-try{
-  if(process.argv.includes("--scale")){
-   await scaleSmoke(browser)
-   await historyWindowSmoke(browser)
-   await chunkRecoverySmoke(browser)
-  }else{
-  await verify(browser,false)
-  await verify(browser,true)
-  }
-}finally{await browser.close()}
+const browser = await chromium.launch({channel: 'msedge', headless: true, args: ['--mute-audio']})
+try {
+ if (process.argv.includes('--scale')) {
+  await scaleSmoke(browser)
+  await historyWindowSmoke(browser)
+  await chunkRecoverySmoke(browser)
+ } else {
+  await verify(browser, false)
+  await verify(browser, true)
+ }
+} finally {
+ await browser.close()
+}

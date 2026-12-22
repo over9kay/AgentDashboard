@@ -6,272 +6,311 @@ import path from 'node:path'
 import {gunzipSync} from 'node:zlib'
 import {chromium} from 'playwright-core'
 import {makeTask} from './engine/coordinator/core.ts'
-import {restore,ownerPayload} from './engine/workspace/store.ts'
+import {restore, ownerPayload} from './engine/workspace/store.ts'
 import {remoteRequest} from './integrations/remote/remote-bridge.mjs'
-import {assets,html} from './.state-cloud/orbit-bundle.js'
+import {assets, html} from './.state-cloud/orbit-bundle.js'
 
-const dist=path.resolve(import.meta.dirname,process.env.ORBIT_TEST_DIST||'dist')
-const origin='https://nexus-chat.invalid'
-const requestPlan='Plan a faster way to search the catalog, with keyboard navigation.'
-const typedStart='Go ahead and implement the plan.'
-const manualReply='Use Run parallel or Run in order on the Map to start planned tasks.'
-const autoStart='Plan a printable price list for the catalog.'
-const relay='Tell the developer to match complete words first.'
-const single='Keep focus in the search field when results change.'
-const broadcast='Use the same labels on desktop and mobile.'
-const proposal='plan-1'
-const actions=[
- requestPlan,typedStart,relay,
- '/guide ui@2\n'+single,
- '/guide ui@2,index@1\n'+broadcast,
-]
+const dist = path.resolve(import.meta.dirname, process.env.ORBIT_TEST_DIST || 'dist')
+const origin = 'https://nexus-chat.invalid'
+const requestPlan = 'Plan a faster way to search the catalog, with keyboard navigation.'
+const typedStart = 'Go ahead and implement the plan.'
+const manualReply = 'Use Run parallel or Run in order on the Map to start planned tasks.'
+const autoStart = 'Plan a printable price list for the catalog.'
+const relay = 'Tell the developer to match complete words first.'
+const single = 'Keep focus in the search field when results change.'
+const broadcast = 'Use the same labels on desktop and mobile.'
+const proposal = 'plan-1'
+const actions = [requestPlan, typedStart, relay, '/guide ui@2\n' + single, '/guide ui@2,index@1\n' + broadcast]
 
-function fixture(){
- const name='Northstar',root=path.resolve('fixture',name)
- const db=restore(JSON.stringify({boards:[{name,root,ownerProject:{name,root},mode:'verified',check:'fixture',sessionId:'session-1'}]}),root)
- const b=db.boards[0]
- const choices=[{name:db.model,levels:['low','medium','high','ultra']}]
- const history=Array.from({length:31},(_,i)=>({at:Date.now()-(30-i)*1000,cpu:22+Math.round(13*Math.sin(i/3)),gpu:8+Math.round(4*Math.sin(i/4)),ram:(14+i/50)*1024**3}))
- const resources={...history.at(-1),history,total:32*1024**3}
- const store={db,choices,payload:()=>ownerPayload(db,choices,resources)}
- const sent=[]
- const launches=[]
- const push=(who,text,extra={})=>b.chat.push({who,text,time:Date.now(),...extra})
- const engine={handle:async msg=>{
-  if(msg.op==='queue'){
-   launches.push(msg)
-   b.auto=['checks']
-   b.runs=b.tasks.slice(0,2).map((t,i)=>{
-    t.status='Running'
-    return {id:i?'index':'ui',profile:t.profile,task:t.id,attempt:i?1:2,role:'Builder',live:true,
-     phase:'Implementing',status:'Running',time:Date.now(),last:Date.now(),approvals:[],model:db.model,effort:db.effort}
-   })
+function fixture() {
+ const name = 'Northstar',
+  root = path.resolve('fixture', name)
+ const db = restore(JSON.stringify({boards: [{name, root, ownerProject: {name, root}, mode: 'verified', check: 'fixture', sessionId: 'session-1'}]}), root)
+ const b = db.boards[0]
+ const choices = [{name: db.model, levels: ['low', 'medium', 'high', 'ultra']}]
+ const history = Array.from({length: 31}, (_, i) => ({
+  at: Date.now() - (30 - i) * 1000,
+  cpu: 22 + Math.round(13 * Math.sin(i / 3)),
+  gpu: 8 + Math.round(4 * Math.sin(i / 4)),
+  ram: (14 + i / 50) * 1024 ** 3
+ }))
+ const resources = {...history.at(-1), history, total: 32 * 1024 ** 3}
+ const store = {db, choices, payload: () => ownerPayload(db, choices, resources)}
+ const sent = []
+ const launches = []
+ const push = (who, text, extra = {}) => b.chat.push({who, text, time: Date.now(), ...extra})
+ const engine = {
+  handle: async msg => {
+   if (msg.op === 'queue') {
+    launches.push(msg)
+    b.auto = ['checks']
+    b.runs = b.tasks.slice(0, 2).map((t, i) => {
+     t.status = 'Running'
+     return {
+      id: i ? 'index' : 'ui',
+      profile: t.profile,
+      task: t.id,
+      attempt: i ? 1 : 2,
+      role: 'Builder',
+      live: true,
+      phase: 'Implementing',
+      status: 'Running',
+      time: Date.now(),
+      last: Date.now(),
+      approvals: [],
+      model: db.model,
+      effort: db.effort
+     }
+    })
+    return {}
+   }
+   sent.push(msg)
+   const text = msg.text.replace(/^\/guide [^\n]+\n/, '')
+   push('You', text)
+   if (text === requestPlan) {
+    b.tasks = [
+     {...makeTask('Build the search controls'), id: 'controls', profile: 'Frontend', detail: 'Keep keyboard focus visible as the results update.'},
+     {...makeTask('Index the catalog'), id: 'catalog', profile: 'Developer'},
+     {...makeTask('Check keyboard navigation'), id: 'checks', profile: 'QA Engineer', depends: ['controls', 'catalog']}
+    ]
+    push('Coordinator', 'I can split this into **three steps**. The first two can run in parallel. The final check needs both.', {
+     run: proposal,
+     planIds: b.tasks.map(t => t.id)
+    })
+   } else if (text === typedStart) {
+    push('Coordinator', manualReply)
+   } else {
+    const recipients = text === relay ? [b.runs[1]] : text === single ? [b.runs[0]] : b.runs
+    const receipts = recipients.map((r, i) => ({
+     run: r.id,
+     task: r.task,
+     profile: r.profile,
+     status: i ? 'queued' : 'sent',
+     reason: i ? 'Waiting for the next turn' : ''
+    }))
+    push('Coordinator', 'Here’s where your instructions went.', {receipts})
+   }
    return {}
   }
-  sent.push(msg)
-  const text=msg.text.replace(/^\/guide [^\n]+\n/,'')
-  push('You',text)
-  if(text===requestPlan){
-   b.tasks=[
-    {...makeTask('Build the search controls'),id:'controls',profile:'Frontend',detail:'Keep keyboard focus visible as the results update.'},
-    {...makeTask('Index the catalog'),id:'catalog',profile:'Developer'},
-    {...makeTask('Check keyboard navigation'),id:'checks',profile:'QA Engineer',depends:['controls','catalog']}
-   ]
-   push('Coordinator','I can split this into **three steps**. The first two can run in parallel. The final check needs both.',{run:proposal,planIds:b.tasks.map(t=>t.id)})
-  }else if(text===typedStart){
-   push('Coordinator',manualReply)
-  }else{
-   const recipients=text===relay?[b.runs[1]]:text===single?[b.runs[0]]:b.runs
-   const receipts=recipients.map((r,i)=>({
-    run:r.id,task:r.task,profile:r.profile,status:i?'queued':'sent',reason:i?'Waiting for the next turn':''
-   }))
-   push('Coordinator','Here’s where your instructions went.',{receipts})
-  }
-  return {}
- }}
- return {store,engine,sent,name,launches}
+ }
+ return {store, engine, sent, name, launches}
 }
 
-async function check(browser,studio){
- const {store,engine,sent,name,launches}=fixture()
- let confirmed=false
+async function check(browser, studio) {
+ const {store, engine, sent, name, launches} = fixture()
+ let confirmed = false
  // Chat 'Send and start' requests (chat with auto:true). Recorded here, never passed to the engine.
- const starts=[]
- const errors=[]
- const page=await browser.newPage({viewport:{width:1440,height:1040},serviceWorkers:'block',reducedMotion:'reduce'})
+ const starts = []
+ const errors = []
+ const page = await browser.newPage({viewport: {width: 1440, height: 1040}, serviceWorkers: 'block', reducedMotion: 'reduce'})
  page.setDefaultTimeout(7500)
- page.on('pageerror',err=>errors.push(err.message))
+ page.on('pageerror', err => errors.push(err.message))
  // Starting planned work is confirmed in the in-app dialog. Any native prompt is unexpected.
- page.on('dialog',async d=>{errors.push('Unexpected prompt '+d.message());await d.dismiss()})
- const confirmLaunch=async answer=>{
-  const dialog=page.locator('dialog.ds-dialog[open]')
+ page.on('dialog', async d => {
+  errors.push('Unexpected prompt ' + d.message())
+  await d.dismiss()
+ })
+ const confirmLaunch = async answer => {
+  const dialog = page.locator('dialog.ds-dialog[open]')
   await dialog.waitFor()
-  assert.ok((await dialog.innerText()).includes('Run independent tasks in parallel in '+name+'?'))
-  if(answer==='accept')confirmed=true
-  await dialog.getByRole('button',{name:answer==='accept'?'Start tasks':'Cancel',exact:true}).click()
-  await dialog.waitFor({state:'detached'})
+  assert.ok((await dialog.innerText()).includes('Run independent tasks in parallel in ' + name + '?'))
+  if (answer === 'accept') confirmed = true
+  await dialog.getByRole('button', {name: answer === 'accept' ? 'Start tasks' : 'Cancel', exact: true}).click()
+  await dialog.waitFor({state: 'detached'})
  }
- const settle=()=>page.evaluate(()=>new Promise(next=>requestAnimationFrame(()=>requestAnimationFrame(next))))
- const cancelFocused=dialog=>dialog.getByRole('button',{name:'Cancel',exact:true}).evaluate(el=>el===document.activeElement)
+ const settle = () => page.evaluate(() => new Promise(next => requestAnimationFrame(() => requestAnimationFrame(next))))
+ const cancelFocused = dialog => dialog.getByRole('button', {name: 'Cancel', exact: true}).evaluate(el => el === document.activeElement)
  // Real keyboard input on the focused opener of a launch confirmation: Enter held down (later
  // keyboard.down calls carry repeat:true) opens the dialog on Cancel and its auto-repeat and release
  // confirm nothing. Then one fresh Enter at that default focus cancels.
- const heldEnter=async(text,started)=>{
-  const dialog=page.locator('dialog.ds-dialog[open]')
+ const heldEnter = async (text, started) => {
+  const dialog = page.locator('dialog.ds-dialog[open]')
   await page.keyboard.down('Enter')
   await dialog.waitFor()
   assert.ok((await dialog.innerText()).includes(text))
-  for(let i=0;i<5;i++)await page.keyboard.down('Enter')
+  for (let i = 0; i < 5; i++) await page.keyboard.down('Enter')
   await settle()
-  assert.equal(await dialog.count(),1)
+  assert.equal(await dialog.count(), 1)
   assert.ok(await cancelFocused(dialog))
-  assert.equal(started(),0)
+  assert.equal(started(), 0)
   await page.keyboard.up('Enter')
   await settle()
-  assert.equal(await dialog.count(),1)
+  assert.equal(await dialog.count(), 1)
   assert.ok(await cancelFocused(dialog))
   await page.keyboard.press('Enter')
-  await dialog.waitFor({state:'detached'})
-  assert.equal(started(),0)
+  await dialog.waitFor({state: 'detached'})
+  assert.equal(started(), 0)
  }
- await page.routeWebSocket('**/*',ws=>ws.onMessage(()=>errors.push('Unexpected socket message')))
- if(!studio)await page.addInitScript(()=>{
-  // The local client subscribes once. Emit the next owner payload after each action.
-  window.EventSource=class {
-   constructor(url){
-    window.fixtureUpdate=async()=>this.onmessage?.({data:await (await fetch(url)).text()})
-    queueMicrotask(window.fixtureUpdate)
+ await page.routeWebSocket('**/*', ws => ws.onMessage(() => errors.push('Unexpected socket message')))
+ if (!studio)
+  await page.addInitScript(() => {
+   // The local client subscribes once. Emit the next owner payload after each action.
+   window.EventSource = class {
+    constructor(url) {
+     window.fixtureUpdate = async () => this.onmessage?.({data: await (await fetch(url)).text()})
+     queueMicrotask(window.fixtureUpdate)
+    }
+    close() {}
    }
-   close(){}
+  })
+ await page.route('**/*', async route => {
+  const req = route.request(),
+   url = new URL(req.url()),
+   p = url.pathname
+  if (url.origin !== origin) {
+   errors.push('Unexpected network request')
+   return route.abort()
   }
- })
- await page.route('**/*',async route=>{
-  const req=route.request(),url=new URL(req.url()),p=url.pathname
-  if(url.origin!==origin){errors.push('Unexpected network request');return route.abort()}
-  if(p===(studio?'/orbit/app':'/'))return route.fulfill({contentType:'text/html',body:studio?html:readFileSync(path.join(dist,'index.html'))})
-  if(studio?Object.hasOwn(assets,p):/^\/assets\/[\w.-]+\.(js|css)$/.test(p)){
-   return route.fulfill({contentType:p.endsWith('.css')?'text/css':'text/javascript',body:studio?
-    gunzipSync(Buffer.from(assets[p],'base64')):readFileSync(path.join(dist,p))})
+  if (p === (studio ? '/orbit/app' : '/')) return route.fulfill({contentType: 'text/html', body: studio ? html : readFileSync(path.join(dist, 'index.html'))})
+  if (studio ? Object.hasOwn(assets, p) : /^\/assets\/[\w.-]+\.(js|css)$/.test(p)) {
+   return route.fulfill({
+    contentType: p.endsWith('.css') ? 'text/css' : 'text/javascript',
+    body: studio ? gunzipSync(Buffer.from(assets[p], 'base64')) : readFileSync(path.join(dist, p))
+   })
   }
-  if(!studio&&p==='/events')return route.fulfill({body:store.payload()})
-  if(studio&&p==='/orbit/data')return route.fulfill({json:await remoteRequest(store,engine,{op:'dashboard'})})
-  if(studio&&p==='/orbit/monitor')return route.fulfill({json:{events:[]}})
-  if(p===(studio?'/orbit/action':'/api')&&req.method()==='POST'){
-   const msg=req.postDataJSON()
-   if(msg.board===name&&msg.op==='chat'&&msg.auto===true){
+  if (!studio && p === '/events') return route.fulfill({body: store.payload()})
+  if (studio && p === '/orbit/data') return route.fulfill({json: await remoteRequest(store, engine, {op: 'dashboard'})})
+  if (studio && p === '/orbit/monitor') return route.fulfill({json: {events: []}})
+  if (p === (studio ? '/orbit/action' : '/api') && req.method() === 'POST') {
+   const msg = req.postDataJSON()
+   if (msg.board === name && msg.op === 'chat' && msg.auto === true) {
     starts.push(msg)
-    return route.fulfill({json:studio?{ok:true}:{}})
+    return route.fulfill({json: studio ? {ok: true} : {}})
    }
-   if(msg.board===name&&(msg.op==='chat'||msg.op==='queue'&&confirmed&&msg.parallel===true)){
-    if(msg.op==='queue')confirmed=false
-    const json=studio?await remoteRequest(store,engine,msg):await engine.handle(msg)
-    if(!studio)await page.evaluate(()=>window.fixtureUpdate())
+   if (msg.board === name && (msg.op === 'chat' || (msg.op === 'queue' && confirmed && msg.parallel === true))) {
+    if (msg.op === 'queue') confirmed = false
+    const json = studio ? await remoteRequest(store, engine, msg) : await engine.handle(msg)
+    if (!studio) await page.evaluate(() => window.fixtureUpdate())
     return route.fulfill({json})
    }
   }
-  errors.push('Unexpected request '+p)
+  errors.push('Unexpected request ' + p)
   return route.abort()
  })
- const input=page.locator('#message')
- const send=async text=>{
+ const input = page.locator('#message')
+ const send = async text => {
   await input.fill(text)
   await input.press('Enter')
-  await page.waitForFunction(()=>document.querySelector('#message')?.value==='')
-  assert.equal(sent.at(-1).text,actions[sent.length-1])
-  assert.equal(sent.at(-1).auto??false,false)
+  await page.waitForFunction(() => document.querySelector('#message')?.value === '')
+  assert.equal(sent.at(-1).text, actions[sent.length - 1])
+  assert.equal(sent.at(-1).auto ?? false, false)
  }
- const snap=async label=>{
-  if(!studio)await page.screenshot({path:'.state-chat-'+label+'.png',animations:'disabled'})
+ const snap = async label => {
+  if (!studio) await page.screenshot({path: '.state-chat-' + label + '.png', animations: 'disabled'})
  }
- const layout=async()=>{
-  const overflow=await page.evaluate(()=>[document.documentElement,...document.querySelectorAll('.mc-shell,.mc-main,.cf-stream,#chat,.mc-composer,.mc-actions,.mc-top')].filter(el=>el.scrollWidth>el.clientWidth+1).map(el=>el.className||el.tagName))
-  assert.deepEqual(overflow,[])
+ const layout = async () => {
+  const overflow = await page.evaluate(() =>
+   [document.documentElement, ...document.querySelectorAll('.mc-shell,.mc-main,.cf-stream,#chat,.mc-composer,.mc-actions,.mc-top')]
+    .filter(el => el.scrollWidth > el.clientWidth + 1)
+    .map(el => el.className || el.tagName)
+  )
+  assert.deepEqual(overflow, [])
  }
- try{
-  await page.goto(origin+(studio?'/orbit/app':'/'))
+ try {
+  await page.goto(origin + (studio ? '/orbit/app' : '/'))
   await page.locator('#tab-chat').click()
   await page.locator('.mc-starters').waitFor()
   await snap('empty')
-  await page.getByRole('button',{name:'Plan a new feature'}).click()
-  assert.match(await input.inputValue(),/Plan/)
+  await page.getByRole('button', {name: 'Plan a new feature'}).click()
+  assert.match(await input.inputValue(), /Plan/)
   await send(requestPlan)
   await page.locator('.cf-plan').waitFor()
-  assert.equal(await page.locator('.cf-step').count(),3)
+  assert.equal(await page.locator('.cf-step').count(), 3)
   await input.fill(typedStart)
   await page.locator('#tab-tasks').click()
   await page.locator('#tab-chat').click()
-  assert.equal(await input.inputValue(),typedStart)
+  assert.equal(await input.inputValue(), typedStart)
   await send(typedStart)
-  await page.getByText(manualReply,{exact:true}).waitFor()
-  assert.deepEqual(await page.locator('.cf-step .cf-status').allTextContents(),['Planned','Planned','Planned'])
-  assert.equal(launches.length,0)
+  await page.getByText(manualReply, {exact: true}).waitFor()
+  assert.deepEqual(await page.locator('.cf-step .cf-status').allTextContents(), ['Planned', 'Planned', 'Planned'])
+  assert.equal(launches.length, 0)
   // Send and start: a held Enter in the composer opens the confirmation on Cancel and starts nothing.
-  const startToggle=page.getByRole('checkbox',{name:'Start proposed tasks automatically'})
+  const startToggle = page.getByRole('checkbox', {name: 'Start proposed tasks automatically'})
   await startToggle.check()
   await input.fill(autoStart)
-  await heldEnter('Start the proposed plan automatically in '+name+'?',()=>starts.length)
-  assert.equal(await input.inputValue(),autoStart)
-  assert.deepEqual(await page.locator('.cf-step .cf-status').allTextContents(),['Planned','Planned','Planned'])
-  assert.equal(launches.length,0)
+  await heldEnter('Start the proposed plan automatically in ' + name + '?', () => starts.length)
+  assert.equal(await input.inputValue(), autoStart)
+  assert.deepEqual(await page.locator('.cf-step .cf-status').allTextContents(), ['Planned', 'Planned', 'Planned'])
+  assert.equal(launches.length, 0)
   // Reopened, Tab moves from Cancel to Send and start, and one fresh Enter starts exactly once.
   await input.press('Enter')
-  const startDialog=page.locator('dialog.ds-dialog[open]')
+  const startDialog = page.locator('dialog.ds-dialog[open]')
   await startDialog.waitFor()
   assert.ok(await cancelFocused(startDialog))
   await page.keyboard.press('Tab')
-  assert.ok(await startDialog.getByRole('button',{name:'Send and start',exact:true}).evaluate(el=>el===document.activeElement))
+  assert.ok(await startDialog.getByRole('button', {name: 'Send and start', exact: true}).evaluate(el => el === document.activeElement))
   await page.keyboard.press('Enter')
-  await startDialog.waitFor({state:'detached'})
-  await page.waitForFunction(()=>document.querySelector('#message')?.value==='')
-  assert.equal(starts.length,1)
-  assert.equal(starts[0].text,autoStart)
-  assert.equal(launches.length,0)
+  await startDialog.waitFor({state: 'detached'})
+  await page.waitForFunction(() => document.querySelector('#message')?.value === '')
+  assert.equal(starts.length, 1)
+  assert.equal(starts[0].text, autoStart)
+  assert.equal(launches.length, 0)
   await startToggle.uncheck()
-  await page.getByRole('button',{name:'Review on Map'}).click()
+  await page.getByRole('button', {name: 'Review on Map'}).click()
   await page.locator('#parallel').waitFor()
   assert.ok(await page.locator('#parallel').isEnabled())
   assert.ok(await page.locator('#queue').isEnabled())
-  assert.equal(await page.locator('#inspector,#chat').count(),0)
+  assert.equal(await page.locator('#inspector,#chat').count(), 0)
   // The Activity drawer's Agents tab offers every worker role of the working team, including on
   // Studio where the team comes from the redacted remote profile list rather than the board.
-  const drawer=page.locator('.map-column>.activity-drawer')
-  const bar=drawer.locator('.ad-bar')
-  assert.equal(await bar.getAttribute('aria-expanded'),'false')
+  const drawer = page.locator('.map-column>.activity-drawer')
+  const bar = drawer.locator('.ad-bar')
+  assert.equal(await bar.getAttribute('aria-expanded'), 'false')
   await bar.click()
-  await drawer.getByRole('tab',{name:'Agents',exact:true}).click()
+  await drawer.getByRole('tab', {name: 'Agents', exact: true}).click()
   await drawer.locator('.ad-agent').first().waitFor()
-  const roles=await drawer.locator('.ad-agent .ad-drag b').allTextContents()
-  for(const role of ['Developer','Frontend','QA Engineer'])assert.ok(roles.includes(role),role+' in the Agents tab')
+  const roles = await drawer.locator('.ad-agent .ad-drag b').allTextContents()
+  for (const role of ['Developer', 'Frontend', 'QA Engineer']) assert.ok(roles.includes(role), role + ' in the Agents tab')
   assert.ok(!roles.includes('Coordinator'))
-  assert.equal(await drawer.locator('.ad-agent .ad-drag[draggable=true]').count(),roles.length)
+  assert.equal(await drawer.locator('.ad-agent .ad-drag[draggable=true]').count(), roles.length)
   await bar.click()
-  assert.equal(await bar.getAttribute('aria-expanded'),'false')
-  assert.equal(launches.length,0)
+  assert.equal(await bar.getAttribute('aria-expanded'), 'false')
+  assert.equal(launches.length, 0)
   // Map Start tasks: a held Enter on Run parallel opens the confirmation on Cancel and starts nothing.
   await page.locator('#parallel').focus()
-  await heldEnter('Run independent tasks in parallel in '+name+'?',()=>launches.length)
-  assert.equal(confirmed,false)
+  await heldEnter('Run independent tasks in parallel in ' + name + '?', () => launches.length)
+  assert.equal(confirmed, false)
   await page.locator('#parallel').click()
   await confirmLaunch('cancel')
-  assert.equal(confirmed,false)
-  assert.equal(launches.length,0)
+  assert.equal(confirmed, false)
+  assert.equal(launches.length, 0)
   await page.locator('#parallel').click()
   await confirmLaunch('accept')
-  await page.locator('#parallel').waitFor({state:'detached'})
-  assert.equal(launches.length,1)
-  assert.equal(launches[0].parallel,true)
+  await page.locator('#parallel').waitFor({state: 'detached'})
+  assert.equal(launches.length, 1)
+  assert.equal(launches[0].parallel, true)
   await page.locator('#tab-chat').click()
   await page.locator('.cf-step[data-state="active"]').first().waitFor()
-  assert.equal(await page.locator('.cf-step[data-state="active"]').count(),2)
-  assert.equal(await page.locator('.cf-step .cf-status').last().textContent(),'Queued')
+  assert.equal(await page.locator('.cf-step[data-state="active"]').count(), 2)
+  assert.equal(await page.locator('.cf-step .cf-status').last().textContent(), 'Queued')
   await layout()
   await snap('desktop')
   await send(relay)
   await page.locator('.cf-receipt').waitFor()
-  assert.match(await page.locator('.cf-receipt').textContent(),/Developer/)
+  assert.match(await page.locator('.cf-receipt').textContent(), /Developer/)
   await page.locator('.cf-step').first().click()
-  await page.locator('#inspector .task-info h2').filter({hasText:'Build the search controls'}).waitFor()
-  await page.getByRole('button',{name:'Guide',exact:true}).click()
-  const target=page.getByLabel('Message recipient')
-  assert.equal(await target.inputValue(),'ui@2')
+  await page.locator('#inspector .task-info h2').filter({hasText: 'Build the search controls'}).waitFor()
+  await page.getByRole('button', {name: 'Guide', exact: true}).click()
+  const target = page.getByLabel('Message recipient')
+  assert.equal(await target.inputValue(), 'ui@2')
   await send(single)
   await page.locator('.cf-receipt').nth(1).waitFor()
-  assert.match(await page.locator('.cf-receipt').nth(1).textContent(),/Frontend/)
-  await page.getByRole('button',{name:'All tasks'}).click()
+  assert.match(await page.locator('.cf-receipt').nth(1).textContent(), /Frontend/)
+  await page.getByRole('button', {name: 'All tasks'}).click()
   await target.selectOption('all')
   await send(broadcast)
   await page.locator('.cf-receipt').nth(3).waitFor()
-  assert.deepEqual(await page.locator('.cf-receipt .cf-status').allTextContents(),['Sent','Sent','Sent','Queued'])
-  assert.doesNotMatch(await page.locator('.cf-stream').innerText(),/\/(guide|plan) /)
-  await page.getByRole('button',{name:'Search conversation',exact:true}).click()
-  const search=page.getByLabel('Search this conversation')
+  assert.deepEqual(await page.locator('.cf-receipt .cf-status').allTextContents(), ['Sent', 'Sent', 'Sent', 'Queued'])
+  assert.doesNotMatch(await page.locator('.cf-stream').innerText(), /\/(guide|plan) /)
+  await page.getByRole('button', {name: 'Search conversation', exact: true}).click()
+  const search = page.getByLabel('Search this conversation')
   await search.fill('focus')
-  assert.equal(await page.locator('.cf-message').count(),1)
-  assert.equal(await page.locator('.cf-message mark').textContent(),'focus')
+  assert.equal(await page.locator('.cf-message').count(), 1)
+  assert.equal(await page.locator('.cf-message mark').textContent(), 'focus')
   await search.press('Escape')
-  const closeDetails=page.getByRole('button',{name:'Close task details',exact:true})
+  const closeDetails = page.getByRole('button', {name: 'Close task details', exact: true})
   await closeDetails.click()
-  await page.setViewportSize({width:390,height:844})
+  await page.setViewportSize({width: 390, height: 844})
   await page.locator('.cf-receipt').last().scrollIntoViewIfNeeded()
   await layout()
   await snap('mobile')
@@ -283,85 +322,96 @@ async function check(browser,studio){
   await closeDetails.click()
   // Narrow Chat starts usable: a remembered desktop "details open" choice and a selected task never
   // hide the conversation and composer when Chat opens on a phone.
-  await page.setViewportSize({width:1440,height:1040})
-  const toggle=page.locator('.mc-top .mc-toggle')
+  await page.setViewportSize({width: 1440, height: 1040})
+  const toggle = page.locator('.mc-top .mc-toggle')
   await toggle.click()
-  assert.equal(await toggle.getAttribute('aria-expanded'),'true')
-  await page.setViewportSize({width:390,height:844})
+  assert.equal(await toggle.getAttribute('aria-expanded'), 'true')
+  await page.setViewportSize({width: 390, height: 844})
   await page.locator('#tab-map').click()
   await page.locator('#tab-chat').click()
   await page.locator('.mc-shell[data-panel="false"]').waitFor()
   assert.ok(await input.isVisible())
   await layout()
-  if(studio){
+  if (studio) {
    // Planning-only Studio project: every role entry point of the Activity drawer's Agents tab (the
    // role button by click, Enter and Space, the task picker's Assign and a real pointer drag of the
    // role onto a map task) shows the verification hint, opens no Assign agent dialog and sends
    // nothing. The former map role shelf is gone.
-   store.db.boards[0].check=''
-   await page.setViewportSize({width:1440,height:1040})
+   store.db.boards[0].check = ''
+   await page.setViewportSize({width: 1440, height: 1040})
    await page.reload()
    await page.locator('#tab-map').click()
-   const hint=(await page.locator('.planning-notice .space').innerText()).trim()
+   const hint = (await page.locator('.planning-notice .space').innerText()).trim()
    assert.ok(hint)
-   const notice=async()=>{
-    const toast=page.locator('.toast2').filter({hasText:hint})
+   const notice = async () => {
+    const toast = page.locator('.toast2').filter({hasText: hint})
     await toast.waitFor()
-    assert.equal(await page.locator('dialog#deploy').count(),0)
+    assert.equal(await page.locator('dialog#deploy').count(), 0)
     await toast.click()
-    await toast.waitFor({state:'detached'})
+    await toast.waitFor({state: 'detached'})
    }
-   assert.equal(await page.locator('.profile-strip,.profile-list').count(),0,'No role shelf on the map')
-   const target=page.locator('.step-body').filter({hasText:'Check keyboard navigation'})
-   const drawer=page.locator('.map-column>.activity-drawer')
-   assert.equal(await drawer.count(),1)
-   const planningBar=drawer.locator('.ad-bar')
-   assert.equal(await planningBar.getAttribute('aria-expanded'),'false')
+   assert.equal(await page.locator('.profile-strip,.profile-list').count(), 0, 'No role shelf on the map')
+   const target = page.locator('.step-body').filter({hasText: 'Check keyboard navigation'})
+   const drawer = page.locator('.map-column>.activity-drawer')
+   assert.equal(await drawer.count(), 1)
+   const planningBar = drawer.locator('.ad-bar')
+   assert.equal(await planningBar.getAttribute('aria-expanded'), 'false')
    await planningBar.click()
-   await drawer.getByRole('tab',{name:'Agents',exact:true}).click()
+   await drawer.getByRole('tab', {name: 'Agents', exact: true}).click()
    await drawer.locator('.ad-search input').fill('Developer')
-   const developer=drawer.locator('.ad-agent').filter({has:page.locator('.ad-drag b',{hasText:/^Developer$/})})
+   const developer = drawer.locator('.ad-agent').filter({has: page.locator('.ad-drag b', {hasText: /^Developer$/})})
    await developer.waitFor()
-   const role=developer.locator('button.ad-drag')
-   assert.equal(await role.getAttribute('draggable'),'true')
-   assert.match(await role.getAttribute('aria-label'),/^Assign Developer to /)
+   const role = developer.locator('button.ad-drag')
+   assert.equal(await role.getAttribute('draggable'), 'true')
+   assert.match(await role.getAttribute('aria-label'), /^Assign Developer to /)
    // Click, Enter and Space on the role button.
    await role.click()
    await notice()
-   for(const key of ['Enter','Space']){
+   for (const key of ['Enter', 'Space']) {
     await role.focus()
     await role.press(key)
     await notice()
    }
    // The non-drag alternative: the role's task picker with Assign.
-   await developer.locator('select').selectOption({label:'Check keyboard navigation'})
-   await developer.getByRole('button',{name:'Assign',exact:true}).click()
+   await developer.locator('select').selectOption({label: 'Check keyboard navigation'})
+   await developer.getByRole('button', {name: 'Assign', exact: true}).click()
    await notice()
    // A genuine page-local pointer drag (Playwright dragTo, no synthetic dispatch) of the drawer role
    // onto the task. The drawer is lowered with its keyboard resize handle so the task stays uncovered.
-   const handle=drawer.getByRole('separator',{name:'Resize activity drawer'})
+   const handle = drawer.getByRole('separator', {name: 'Resize activity drawer'})
    await handle.press('PageDown')
    await handle.press('PageDown')
    await role.scrollIntoViewIfNeeded()
-   assert.ok(await target.evaluate(el=>{
-    const box=el.getBoundingClientRect()
-    const hit=document.elementFromPoint(box.left+box.width/2,box.top+box.height/2)
-    return !!hit&&el.contains(hit)
-   }),'Check keyboard navigation is not covered by the open drawer')
+   assert.ok(
+    await target.evaluate(el => {
+     const box = el.getBoundingClientRect()
+     const hit = document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2)
+     return !!hit && el.contains(hit)
+    }),
+    'Check keyboard navigation is not covered by the open drawer'
+   )
    await role.dragTo(target)
    await notice()
    await drawer.locator('.ad-search input').fill('')
    await planningBar.click()
-   assert.equal(await planningBar.getAttribute('aria-expanded'),'false')
+   assert.equal(await planningBar.getAttribute('aria-expanded'), 'false')
   }
-  assert.equal(sent.length,actions.length)
-  assert.equal(launches.length,1)
-  assert.equal(starts.length,1)
-  assert.deepEqual(errors,[])
-  console.log('PASS',studio?'Studio':'Local','chat, draft, confirmed manual Map start, guidance receipts, search and mobile task details')
- }catch(error){if(errors.length)console.error(errors);throw error}
- finally{await page.close()}
+  assert.equal(sent.length, actions.length)
+  assert.equal(launches.length, 1)
+  assert.equal(starts.length, 1)
+  assert.deepEqual(errors, [])
+  console.log('PASS', studio ? 'Studio' : 'Local', 'chat, draft, confirmed manual Map start, guidance receipts, search and mobile task details')
+ } catch (error) {
+  if (errors.length) console.error(errors)
+  throw error
+ } finally {
+  await page.close()
+ }
 }
-const browser=await chromium.launch({channel:'msedge',headless:true})
-try{await check(browser,false);await check(browser,true)}
-finally{await browser.close()}
+const browser = await chromium.launch({channel: 'msedge', headless: true})
+try {
+ await check(browser, false)
+ await check(browser, true)
+} finally {
+ await browser.close()
+}

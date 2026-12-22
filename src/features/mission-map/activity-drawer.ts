@@ -2,57 +2,62 @@
 // Everything here reads the board leniently, never mutates it, and builds rows from an explicit
 // allow-list of fields (titles, profiles, statuses, counts) so no local file path reaches Studio Remote.
 
-export const BAR_HEIGHT=36
-export const MAX_FRACTION=0.7
-export const MOBILE_FRACTION=0.6
-export const MOBILE_BREAKPOINT=640
-export const ROW_CAP=300
-export const DEFAULT_HEIGHT=280
-export const KEY_STEP=16
-export const KEY_STEP_LARGE=64
-export const ALL='All'
+export const BAR_HEIGHT = 36
+export const MAX_FRACTION = 0.7
+export const MOBILE_FRACTION = 0.6
+export const MOBILE_BREAKPOINT = 640
+export const ROW_CAP = 300
+export const DEFAULT_HEIGHT = 280
+export const KEY_STEP = 16
+export const KEY_STEP_LARGE = 64
+export const ALL = 'All'
 
 // Same MIME type and payload the Mission Map already accepts. Map.tsx declares
 // `const profileType = 'application/x-orbit-profile'`, and its task card (Step) accepts the drop on
 // an executable task when `e.dataTransfer.types.includes(profileType)`, reading
 // `e.dataTransfer.getData(profileType)` as the profile name. The former role shelf set it with
 // `effectAllowed='copy'` and `setData(profileType, profile.name)`; the Agents tab does the same.
-export const PROFILE_DRAG_TYPE='application/x-orbit-profile'
+export const PROFILE_DRAG_TYPE = 'application/x-orbit-profile'
 
-export type Tab='runs'|'trace'|'agents'
-export const TABS:Tab[]=['runs','trace','agents']
-export const TAB_LABELS:Record<Tab,string>={runs:'Agent runs',trace:'Execution trace',agents:'Agents'}
+export type Tab = 'runs' | 'trace' | 'agents'
+export const TABS: Tab[] = ['runs', 'trace', 'agents']
+export const TAB_LABELS: Record<Tab, string> = {runs: 'Agent runs', trace: 'Execution trace', agents: 'Agents'}
 
-const records=(value:any):any[]|null=>Array.isArray(value)?value.filter(x=>x&&typeof x==='object'):null
-const str=(value:any)=>typeof value==='string'?value:''
-const num=(value:any)=>typeof value==='number'&&Number.isFinite(value)?value:null
+const records = (value: any): any[] | null => (Array.isArray(value) ? value.filter(x => x && typeof x === 'object') : null)
+const str = (value: any) => (typeof value === 'string' ? value : '')
+const num = (value: any) => (typeof value === 'number' && Number.isFinite(value) ? value : null)
 
 // ---------------------------------------------------------------------------------------------
 // Path safety
 
-const URL_LIKE=/^[a-z][a-z0-9+.-]*:\/\//i
+const URL_LIKE = /^[a-z][a-z0-9+.-]*:\/\//i
 /** True for tokens that look like a local file path (absolute, home, relative or UNC). */
-export function pathLike(token:string){
-  const t=String(token).replace(/^[\s('"`<[{]+|[\s)'"`>\]},.;:!?]+$/g,'').replace(/(?::\d+)+$/,'')
-  if(!t||!/[A-Za-z~.\\]/.test(t))return false
-  if(/^file:/i.test(t))return true
-  if(URL_LIKE.test(t))return false
-  if(/^[A-Za-z]:[\\/]/.test(t))return true          // C:\Users\…  D:/work/…
-  if(/^\\\\/.test(t))return true                     // \\server\share
-  if(/^~[\\/]/.test(t))return true                   // ~/project
-  if(/^\.{1,2}[\\/]/.test(t))return true             // ./src  ..\docs
-  if(/[\w.-]\\[\w.-]/.test(t))return true            // src\app.ts
-  if(/^\/[^/\s]+\/[^\s]*/.test(t))return true        // /home/user/…
-  if(/^[\w.@-]+(?:\/[\w.@-]+){2,}$/.test(t))return true // a/b/c
-  if(/^[\w.@-]+\/[\w@-][\w.@-]*\.[A-Za-z0-9]{1,8}$/.test(t))return true // src/app.ts
-  return false
+export function pathLike(token: string) {
+ const t = String(token)
+  .replace(/^[\s('"`<[{]+|[\s)'"`>\]},.;:!?]+$/g, '')
+  .replace(/(?::\d+)+$/, '')
+ if (!t || !/[A-Za-z~.\\]/.test(t)) return false
+ if (/^file:/i.test(t)) return true
+ if (URL_LIKE.test(t)) return false
+ if (/^[A-Za-z]:[\\/]/.test(t)) return true // C:\Users\…  D:/work/…
+ if (/^\\\\/.test(t)) return true // \\server\share
+ if (/^~[\\/]/.test(t)) return true // ~/project
+ if (/^\.{1,2}[\\/]/.test(t)) return true // ./src  ..\docs
+ if (/[\w.-]\\[\w.-]/.test(t)) return true // src\app.ts
+ if (/^\/[^/\s]+\/[^\s]*/.test(t)) return true // /home/user/…
+ if (/^[\w.@-]+(?:\/[\w.@-]+){2,}$/.test(t)) return true // a/b/c
+ if (/^[\w.@-]+\/[\w@-][\w.@-]*\.[A-Za-z0-9]{1,8}$/.test(t)) return true // src/app.ts
+ return false
 }
 /** True when any whitespace-separated token of the text looks like a local path. */
-export const hasPathLike=(text:string)=>String(text).split(/\s+/).some(pathLike)
+export const hasPathLike = (text: string) => String(text).split(/\s+/).some(pathLike)
 /** Replaces path-like tokens with an ellipsis and bounds the length. */
-export function scrub(value:any,max=400){
-  const text=str(value).replace(/\S+/g,token=>pathLike(token)?'…':token).replace(/\s+/g,' ').trim()
-  return text.length>max?text.slice(0,max-1)+'…':text
+export function scrub(value: any, max = 400) {
+ const text = str(value)
+  .replace(/\S+/g, token => (pathLike(token) ? '…' : token))
+  .replace(/\s+/g, ' ')
+  .trim()
+ return text.length > max ? text.slice(0, max - 1) + '…' : text
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -60,319 +65,426 @@ export function scrub(value:any,max=400){
 
 // Mirrors client.tsx:81 `issues(b)`: runs with pending approvals, plus the newest unresolved
 // Needs review / Blocked / Failed / Interrupted / Awaiting approval / Stopped run per task and role.
-const ATTENTION=['Needs review','Blocked','Failed','Interrupted','Awaiting approval','Stopped']
-const pendingApprovals=(r:any)=>(Array.isArray(r.approvals)?r.approvals.length:0)||num(r.approvalCount)||0
-export function attentionRuns(board:any):any[]{
-  const runs=records(board?.runs)||[]
-  const tasks=records(board?.tasks)||[]
-  return runs.filter((r,i)=>{
-    if(pendingApprovals(r))return true
-    if(r.dismissed||!ATTENTION.includes(r.status))return false
-    if(r.parentRun)return false
-    if(r.task&&!tasks.some(t=>t.id===r.task&&t.status!=='Succeeded'))return false
-    return !runs.slice(0,i).some(n=>r.task===n.task&&n.role===r.role)
-  })
+const ATTENTION = ['Needs review', 'Blocked', 'Failed', 'Interrupted', 'Awaiting approval', 'Stopped']
+const pendingApprovals = (r: any) => (Array.isArray(r.approvals) ? r.approvals.length : 0) || num(r.approvalCount) || 0
+export function attentionRuns(board: any): any[] {
+ const runs = records(board?.runs) || []
+ const tasks = records(board?.tasks) || []
+ return runs.filter((r, i) => {
+  if (pendingApprovals(r)) return true
+  if (r.dismissed || !ATTENTION.includes(r.status)) return false
+  if (r.parentRun) return false
+  if (r.task && !tasks.some(t => t.id === r.task && t.status !== 'Succeeded')) return false
+  return !runs.slice(0, i).some(n => r.task === n.task && n.role === r.role)
+ })
 }
 
-export type Summary={
-  known:boolean,active:number|null,attention:number|null,approvals:number|null,
-  failures:number|null,blocked:number|null,slotsUsed:number|null,slotsTotal:number|null
+export type Summary = {
+ known: boolean
+ active: number | null
+ attention: number | null
+ approvals: number | null
+ failures: number | null
+ blocked: number | null
+ slotsUsed: number | null
+ slotsTotal: number | null
 }
 /**
  * Counts exactly as the board reports them (ActiveRuns.tsx:65-73):
  * active = live runs, slots used = live runs that are not review children or conversation turns,
  * slots total = board.slots. Anything the board does not report stays null (rendered as an em dash).
  */
-export function summarize(board:any):Summary{
-  const runs=records(board?.runs)
-  if(!board||typeof board!=='object'||!runs)
-    return {known:false,active:null,attention:null,approvals:null,failures:null,blocked:null,
-      slotsUsed:null,slotsTotal:null}
-  const live=runs.filter(r=>r.live)
-  const issues=attentionRuns(board)
-  const total=num(board.slots)
-  // Each run is counted once, by the engine's own rule (control.ts limit, ActiveRuns.tsx): a reviewer
-  // child (parentRun) shares its builder's slot and a conversation turn takes none. A standalone
-  // reviewer run occupies one slot like any other worker.
-  return {
-    known:true,active:live.length,attention:issues.length,
-    approvals:issues.filter(r=>pendingApprovals(r)>0).length,
-    failures:issues.filter(r=>!pendingApprovals(r)&&['Failed','Interrupted'].includes(r.status)).length,
-    blocked:issues.filter(r=>!pendingApprovals(r)&&r.status==='Blocked').length,
-    slotsUsed:live.filter(r=>!r.parentRun&&!r.conversationTurn).length,
-    slotsTotal:total!=null&&total>=0?total:null,
-  }
+export function summarize(board: any): Summary {
+ const runs = records(board?.runs)
+ if (!board || typeof board !== 'object' || !runs)
+  return {known: false, active: null, attention: null, approvals: null, failures: null, blocked: null, slotsUsed: null, slotsTotal: null}
+ const live = runs.filter(r => r.live)
+ const issues = attentionRuns(board)
+ const total = num(board.slots)
+ // Each run is counted once, by the engine's own rule (control.ts limit, ActiveRuns.tsx): a reviewer
+ // child (parentRun) shares its builder's slot and a conversation turn takes none. A standalone
+ // reviewer run occupies one slot like any other worker.
+ return {
+  known: true,
+  active: live.length,
+  attention: issues.length,
+  approvals: issues.filter(r => pendingApprovals(r) > 0).length,
+  failures: issues.filter(r => !pendingApprovals(r) && ['Failed', 'Interrupted'].includes(r.status)).length,
+  blocked: issues.filter(r => !pendingApprovals(r) && r.status === 'Blocked').length,
+  slotsUsed: live.filter(r => !r.parentRun && !r.conversationTurn).length,
+  slotsTotal: total != null && total >= 0 ? total : null
+ }
 }
-export const formatCount=(value:number|null|undefined)=>value==null||!Number.isFinite(value)?'—':String(value)
-export const slotsLabel=(s:Summary)=>s.slotsUsed==null&&s.slotsTotal==null?'—':formatCount(s.slotsUsed)+' / '+formatCount(s.slotsTotal)
+export const formatCount = (value: number | null | undefined) => (value == null || !Number.isFinite(value) ? '—' : String(value))
+export const slotsLabel = (s: Summary) => (s.slotsUsed == null && s.slotsTotal == null ? '—' : formatCount(s.slotsUsed) + ' / ' + formatCount(s.slotsTotal))
 
-const plural=(n:number,one:string,many:string)=>n+' '+(n===1?one:many)
+const plural = (n: number, one: string, many: string) => n + ' ' + (n === 1 ? one : many)
 /** Only the non-zero attention reasons, e.g. "1 approval · 2 failed". Empty when none are known. */
-export function attentionDetail(s:Summary){
-  if(!s.known)return ''
-  return [s.approvals?plural(s.approvals,'approval','approvals'):'',s.failures?s.failures+' failed':'',
-    s.blocked?s.blocked+' blocked':''].filter(Boolean).join(' · ')
+export function attentionDetail(s: Summary) {
+ if (!s.known) return ''
+ return [s.approvals ? plural(s.approvals, 'approval', 'approvals') : '', s.failures ? s.failures + ' failed' : '', s.blocked ? s.blocked + ' blocked' : '']
+  .filter(Boolean)
+  .join(' · ')
 }
-export type BarSegment={key:'active'|'attention'|'slots',value:string,label:string,detail:string,spoken:string,title:string}
+export type BarSegment = {key: 'active' | 'attention' | 'slots'; value: string; label: string; detail: string; spoken: string; title: string}
 /**
  * Segments of the collapsed one-line bar. Zero counts are left out instead of shown as "0".
  * Counts the board does not report are left out too, except worker slots, which show an em dash
  * when they are genuinely unknown. A known board with nothing running yields no segments.
  */
-export function barSegments(s:Summary):BarSegment[]{
-  const out:BarSegment[]=[]
-  if(s.active)out.push({key:'active',value:String(s.active),label:'active',detail:'',
-    spoken:plural(s.active,'active run','active runs'),title:'Active runs'})
-  if(s.attention){
-    const detail=attentionDetail(s)
-    out.push({key:'attention',value:String(s.attention),label:s.attention===1?'needs attention':'need attention',detail,
-      spoken:s.attention+(s.attention===1?' needs attention':' need attention')+(detail?' ('+detail+')':''),title:detail||'Needs attention'})
-  }
-  if(s.slotsUsed==null)out.push({key:'slots',value:'—',label:'slots',detail:'',spoken:'worker slots not reported',title:'Worker slots used / total'})
-  else if(s.slotsUsed>0)out.push({key:'slots',value:slotsLabel(s),label:'slots',detail:'',
-    spoken:slotsLabel(s)+' worker slots used',title:'Worker slots used / total'})
-  return out
+export function barSegments(s: Summary): BarSegment[] {
+ const out: BarSegment[] = []
+ if (s.active)
+  out.push({key: 'active', value: String(s.active), label: 'active', detail: '', spoken: plural(s.active, 'active run', 'active runs'), title: 'Active runs'})
+ if (s.attention) {
+  const detail = attentionDetail(s)
+  out.push({
+   key: 'attention',
+   value: String(s.attention),
+   label: s.attention === 1 ? 'needs attention' : 'need attention',
+   detail,
+   spoken: s.attention + (s.attention === 1 ? ' needs attention' : ' need attention') + (detail ? ' (' + detail + ')' : ''),
+   title: detail || 'Needs attention'
+  })
+ }
+ if (s.slotsUsed == null)
+  out.push({key: 'slots', value: '—', label: 'slots', detail: '', spoken: 'worker slots not reported', title: 'Worker slots used / total'})
+ else if (s.slotsUsed > 0)
+  out.push({key: 'slots', value: slotsLabel(s), label: 'slots', detail: '', spoken: slotsLabel(s) + ' worker slots used', title: 'Worker slots used / total'})
+ return out
 }
 /** Accessible name of the collapsed bar, built from the same segments that are shown. */
-export function barLabel(s:Summary,loading:boolean){
-  if(loading)return 'Activity · loading'
-  const parts=barSegments(s)
-  return 'Activity · '+(parts.length?parts.map(p=>p.spoken).join(' · '):'no active runs')
+export function barLabel(s: Summary, loading: boolean) {
+ if (loading) return 'Activity · loading'
+ const parts = barSegments(s)
+ return 'Activity · ' + (parts.length ? parts.map(p => p.spoken).join(' · ') : 'no active runs')
 }
 
 /** Same format as ActiveRuns.tsx:8 `elapsed`. */
-export function elapsedLabel(start:any,end:any,now:number){
-  const from=num(start)
-  if(!from)return '—'
-  const to=num(end)??now
-  const seconds=Math.max(0,Math.floor((to-from)/1000))
-  const hours=Math.floor(seconds/3600)
-  const minutes=Math.floor(seconds/60)%60
-  return (hours?hours+'h ':'')+minutes+'m '+seconds%60+'s'
+export function elapsedLabel(start: any, end: any, now: number) {
+ const from = num(start)
+ if (!from) return '—'
+ const to = num(end) ?? now
+ const seconds = Math.max(0, Math.floor((to - from) / 1000))
+ const hours = Math.floor(seconds / 3600)
+ const minutes = Math.floor(seconds / 60) % 60
+ return (hours ? hours + 'h ' : '') + minutes + 'm ' + (seconds % 60) + 's'
 }
 
-export type Tone='green'|'gold'|'red'|'muted'
-export function statusTone(status:string,live:boolean):Tone{
-  if(['Failed','Blocked','Interrupted','Declined'].includes(status))return 'red'
-  if(['Permission requested','Stopping','Needs review','Awaiting approval','Stopped','Retrying'].includes(status))return 'gold'
-  if(live||status==='Succeeded')return 'green'
-  return 'muted'
+export type Tone = 'green' | 'gold' | 'red' | 'muted'
+export function statusTone(status: string, live: boolean): Tone {
+ if (['Failed', 'Blocked', 'Interrupted', 'Declined'].includes(status)) return 'red'
+ if (['Permission requested', 'Stopping', 'Needs review', 'Awaiting approval', 'Stopped', 'Retrying'].includes(status)) return 'gold'
+ if (live || status === 'Succeeded') return 'green'
+ return 'muted'
 }
 
 // ---------------------------------------------------------------------------------------------
 // Rows
 
-type Searchable={key:string,group:string,search:string}
-export type RunRow=Searchable&{
-  kind:'run',id:string,taskId:string,title:string,profile:string,role:string,model:string,effort:string,
-  phase:string,status:string,live:boolean,start:number|null,end:number|null,
-  failure:{kind:string,summary:string}|null
+type Searchable = {key: string; group: string; search: string}
+export type RunRow = Searchable & {
+ kind: 'run'
+ id: string
+ taskId: string
+ title: string
+ profile: string
+ role: string
+ model: string
+ effort: string
+ phase: string
+ status: string
+ live: boolean
+ start: number | null
+ end: number | null
+ failure: {kind: string; summary: string} | null
 }
-export type TraceRow=Searchable&{
-  kind:'trace',seq:number|null,time:number|null,type:string,title:string,msg:string,taskId:string
+export type TraceRow = Searchable & {
+ kind: 'trace'
+ seq: number | null
+ time: number | null
+ type: string
+ title: string
+ msg: string
+ taskId: string
 }
 /** Routing the former role shelf showed in its tooltip: the profile's own override, else the team default. */
-export type AgentRoute={model:string,effort:string,source:'override'|'team'|'mixed'}
-export type AgentRow=Searchable&{
-  kind:'agent',name:string,role:string,load:number,assigned:number,currentTaskId:string,currentTitle:string,
-  route:AgentRoute
+export type AgentRoute = {model: string; effort: string; source: 'override' | 'team' | 'mixed'}
+export type AgentRow = Searchable & {
+ kind: 'agent'
+ name: string
+ role: string
+ load: number
+ assigned: number
+ currentTaskId: string
+ currentTitle: string
+ route: AgentRoute
 }
-export type TaskChoice={id:string,title:string}
+export type TaskChoice = {id: string; title: string}
 
-const words=(...parts:string[])=>parts.filter(Boolean).join(' ').toLowerCase()
-const taskIds=(board:any)=>new Set((records(board?.tasks)||[]).map(t=>str(t.id)).filter(Boolean))
-const taskTitle=(board:any,id:string)=>(records(board?.tasks)||[]).find(t=>t.id===id)?.title
+const words = (...parts: string[]) => parts.filter(Boolean).join(' ').toLowerCase()
+const taskIds = (board: any) => new Set((records(board?.tasks) || []).map(t => str(t.id)).filter(Boolean))
+const taskTitle = (board: any, id: string) => (records(board?.tasks) || []).find(t => t.id === id)?.title
 // Review.tsx:13 `titleOf`.
-const runTitle=(board:any,r:any)=>scrub(taskTitle(board,r.task)||(r.role==='Coordinator'?'Project plan':r.profile||r.role),200)
+const runTitle = (board: any, r: any) => scrub(taskTitle(board, r.task) || (r.role === 'Coordinator' ? 'Project plan' : r.profile || r.role), 200)
 
 /** Live runs first, then recent runs in board order (newest first). */
-export function buildRunRows(board:any):RunRow[]{
-  const runs=records(board?.runs)||[]
-  const ids=taskIds(board)
-  const flagged=new Set(attentionRuns(board))
-  const rows=runs.map((r,index):RunRow=>{
-    const live=!!r.live
-    const pending=pendingApprovals(r)
-    // Same status wording as ActiveRuns.tsx:28-30.
-    const status=scrub(live&&r.stop?'Stopping':pending?'Permission requested':r.status,60)||'Unknown'
-    const phase=scrub(r.phase,80)
-    const f=r.failure&&typeof r.failure==='object'?r.failure:null
-    const failure=f&&(str(f.kind)||str(f.summary))?{kind:scrub(f.kind,40)||'Failure',summary:scrub(f.summary,400)}:null
-    const profile=scrub(r.profile||r.role,80)
-    const role=scrub(r.role,40)
-    const model=scrub(r.model,80),effort=scrub(r.effort,24)
-    const title=runTitle(board,r)
-    const group=live?'Live':flagged.has(r)||failure?'Needs attention':'Recent'
-    const id=scrub(r.id,80)||'run-'+index
-    return {kind:'run',key:'run:'+id+':'+index,id,taskId:ids.has(str(r.task))?str(r.task):'',title,profile,role,model,effort,
-      phase:phase!==status?phase:'',status,live,start:num(r.time),end:live?null:num(r.finished),failure,group,
-      search:words(title,profile,role,model,effort,status,phase,failure?.kind,failure?.summary)}
-  })
-  return rows.map((row,i)=>[row,i] as const).sort((a,b)=>Number(b[0].live)-Number(a[0].live)||a[1]-b[1]).map(([row])=>row)
+export function buildRunRows(board: any): RunRow[] {
+ const runs = records(board?.runs) || []
+ const ids = taskIds(board)
+ const flagged = new Set(attentionRuns(board))
+ const rows = runs.map((r, index): RunRow => {
+  const live = !!r.live
+  const pending = pendingApprovals(r)
+  // Same status wording as ActiveRuns.tsx:28-30.
+  const status = scrub(live && r.stop ? 'Stopping' : pending ? 'Permission requested' : r.status, 60) || 'Unknown'
+  const phase = scrub(r.phase, 80)
+  const f = r.failure && typeof r.failure === 'object' ? r.failure : null
+  const failure = f && (str(f.kind) || str(f.summary)) ? {kind: scrub(f.kind, 40) || 'Failure', summary: scrub(f.summary, 400)} : null
+  const profile = scrub(r.profile || r.role, 80)
+  const role = scrub(r.role, 40)
+  const model = scrub(r.model, 80),
+   effort = scrub(r.effort, 24)
+  const title = runTitle(board, r)
+  const group = live ? 'Live' : flagged.has(r) || failure ? 'Needs attention' : 'Recent'
+  const id = scrub(r.id, 80) || 'run-' + index
+  return {
+   kind: 'run',
+   key: 'run:' + id + ':' + index,
+   id,
+   taskId: ids.has(str(r.task)) ? str(r.task) : '',
+   title,
+   profile,
+   role,
+   model,
+   effort,
+   phase: phase !== status ? phase : '',
+   status,
+   live,
+   start: num(r.time),
+   end: live ? null : num(r.finished),
+   failure,
+   group,
+   search: words(title, profile, role, model, effort, status, phase, failure?.kind, failure?.summary)
+  }
+ })
+ return rows
+  .map((row, i) => [row, i] as const)
+  .sort((a, b) => Number(b[0].live) - Number(a[0].live) || a[1] - b[1])
+  .map(([row]) => row)
 }
 
-const typeLabel=(type:string)=>type?type.charAt(0).toUpperCase()+type.slice(1):'Info'
+const typeLabel = (type: string) => (type ? type.charAt(0).toUpperCase() + type.slice(1) : 'Info')
 /** Board events newest first, with the same feed window as main.tsx:548 (feedSince, known tasks). */
-export function buildTraceRows(board:any):TraceRow[]{
-  const events=records(board?.events)||[]
-  const ids=taskIds(board)
-  const runTask=new Map((records(board?.runs)||[]).map(r=>[str(r.id),str(r.task)]))
-  const since=num(board?.feedSince)||0
-  return events
-    .map((ev,index)=>({ev,index}))
-    .filter(({ev})=>(num(ev.time)??0)>=since&&(!ev.task||ids.has(str(ev.task))))
-    .sort((a,b)=>(num(b.ev.time)??0)-(num(a.ev.time)??0)||(num(b.ev.seq)??0)-(num(a.ev.seq)??0)||a.index-b.index)
-    .map(({ev,index}):TraceRow=>{
-      const task=str(ev.task)||runTask.get(str(ev.run))||''
-      const type=scrub(ev.type,24).toLowerCase()
-      const title=scrub(ev.title,160)
-      const msg=scrub(ev.msg,400)
-      const seq=num(ev.seq)
-      return {kind:'trace',key:'ev:'+(seq??'i'+index),seq,time:num(ev.time),type,title,msg,
-        taskId:ids.has(task)?task:'',group:typeLabel(type),search:words(title,msg,type)}
-    })
+export function buildTraceRows(board: any): TraceRow[] {
+ const events = records(board?.events) || []
+ const ids = taskIds(board)
+ const runTask = new Map((records(board?.runs) || []).map(r => [str(r.id), str(r.task)]))
+ const since = num(board?.feedSince) || 0
+ return events
+  .map((ev, index) => ({ev, index}))
+  .filter(({ev}) => (num(ev.time) ?? 0) >= since && (!ev.task || ids.has(str(ev.task))))
+  .sort((a, b) => (num(b.ev.time) ?? 0) - (num(a.ev.time) ?? 0) || (num(b.ev.seq) ?? 0) - (num(a.ev.seq) ?? 0) || a.index - b.index)
+  .map(({ev, index}): TraceRow => {
+   const task = str(ev.task) || runTask.get(str(ev.run)) || ''
+   const type = scrub(ev.type, 24).toLowerCase()
+   const title = scrub(ev.title, 160)
+   const msg = scrub(ev.msg, 400)
+   const seq = num(ev.seq)
+   return {
+    kind: 'trace',
+    key: 'ev:' + (seq ?? 'i' + index),
+    seq,
+    time: num(ev.time),
+    type,
+    title,
+    msg,
+    taskId: ids.has(task) ? task : '',
+    group: typeLabel(type),
+    search: words(title, msg, type)
+   }
+  })
 }
 
 /** Worker profiles exactly as the map shelf lists them (main.tsx:36): every role except Coordinator. */
-export function boardProfiles(board:any):any[]|null{
-  const team=board?.team&&typeof board.team==='object'?board.team:null
-  const list=records(team?.profiles)??records(board?.profiles)
-  return list?list.filter(p=>p.role!=='Coordinator'&&str(p.name).trim()):null
+export function boardProfiles(board: any): any[] | null {
+ const team = board?.team && typeof board.team === 'object' ? board.team : null
+ const list = records(team?.profiles) ?? records(board?.profiles)
+ return list ? list.filter(p => p.role !== 'Coordinator' && str(p.name).trim()) : null
 }
 
-export function buildAgentRows(board:any):AgentRow[]{
-  const profiles=boardProfiles(board)||[]
-  const runs=records(board?.runs)||[]
-  const tasks=records(board?.tasks)||[]
-  const team=board?.team&&typeof board.team==='object'?board.team:null
-  const mixed=!!team?.coordinator&&typeof team.coordinator==='object'&&team.coordinator.mixed===true
-  return profiles.map((p,index):AgentRow=>{
-    const name=str(p.name).trim()
-    const live=runs.filter(r=>r.live&&(r.profile||r.role)===name)
-    const current=live.find(r=>tasks.some(t=>t.id===r.task))
-    const assigned=tasks.filter(t=>executable(t)&&!t.archivedAt&&t.status!=='Succeeded'&&t.profile===name).length
-    const role=scrub(p.role,40)
-    const label=scrub(name,80)
-    const group=live.length?'Busy':'Idle'
-    // Same choice as the former shelf: `profile.model ? override : team default (or Mixed)`.
-    const route:AgentRoute=str(p.model)?{model:scrub(p.model,80),effort:scrub(p.effort,24),source:'override'}:
-      {model:scrub(team?.model,80),effort:scrub(team?.effort,24),source:mixed?'mixed':'team'}
-    return {kind:'agent',key:'agent:'+label+':'+index,name:label,role,load:live.length,assigned,
-      currentTaskId:current?str(current.task):'',currentTitle:current?scrub(taskTitle(board,current.task),200):'',
-      route,group,search:words(label,role,group)}
-  })
+export function buildAgentRows(board: any): AgentRow[] {
+ const profiles = boardProfiles(board) || []
+ const runs = records(board?.runs) || []
+ const tasks = records(board?.tasks) || []
+ const team = board?.team && typeof board.team === 'object' ? board.team : null
+ const mixed = !!team?.coordinator && typeof team.coordinator === 'object' && team.coordinator.mixed === true
+ return profiles.map((p, index): AgentRow => {
+  const name = str(p.name).trim()
+  const live = runs.filter(r => r.live && (r.profile || r.role) === name)
+  const current = live.find(r => tasks.some(t => t.id === r.task))
+  const assigned = tasks.filter(t => executable(t) && !t.archivedAt && t.status !== 'Succeeded' && t.profile === name).length
+  const role = scrub(p.role, 40)
+  const label = scrub(name, 80)
+  const group = live.length ? 'Busy' : 'Idle'
+  // Same choice as the former shelf: `profile.model ? override : team default (or Mixed)`.
+  const route: AgentRoute = str(p.model)
+   ? {model: scrub(p.model, 80), effort: scrub(p.effort, 24), source: 'override'}
+   : {model: scrub(team?.model, 80), effort: scrub(team?.effort, 24), source: mixed ? 'mixed' : 'team'}
+  return {
+   kind: 'agent',
+   key: 'agent:' + label + ':' + index,
+   name: label,
+   role,
+   load: live.length,
+   assigned,
+   currentTaskId: current ? str(current.task) : '',
+   currentTitle: current ? scrub(taskTitle(board, current.task), 200) : '',
+   route,
+   group,
+   search: words(label, role, group)
+  }
+ })
 }
 
-export type QuickAction={mode:'new'|'assign',taskId:string,taskTitle:string,label:string}
+export type QuickAction = {mode: 'new' | 'assign'; taskId: string; taskTitle: string; label: string}
 /**
  * What a click or Enter/Space on a role in the Agents tab does, with the former shelf's rule:
  * no executable task on the board starts a new task for the role; otherwise the role is assigned
  * to the selected executable task, or the Assign agent dialog asks for the task ('' id).
  */
-export function quickAction(board:any,selected:string|null|undefined,name:string):QuickAction{
-  const tasks=records(board?.tasks)||[]
-  if(!tasks.some(executable))return {mode:'new',taskId:'',taskTitle:'',label:'New task for '+name}
-  const chosen=selected?tasks.find(t=>t.id===selected&&executable(t)):null
-  if(!chosen)return {mode:'assign',taskId:'',taskTitle:'',label:'Assign '+name+' to a task'}
-  const taskTitle=scrub(chosen.title,200)||'Untitled task'
-  return {mode:'assign',taskId:str(chosen.id),taskTitle,label:'Assign '+name+' to '+taskTitle}
+export function quickAction(board: any, selected: string | null | undefined, name: string): QuickAction {
+ const tasks = records(board?.tasks) || []
+ if (!tasks.some(executable)) return {mode: 'new', taskId: '', taskTitle: '', label: 'New task for ' + name}
+ const chosen = selected ? tasks.find(t => t.id === selected && executable(t)) : null
+ if (!chosen) return {mode: 'assign', taskId: '', taskTitle: '', label: 'Assign ' + name + ' to a task'}
+ const taskTitle = scrub(chosen.title, 200) || 'Untitled task'
+ return {mode: 'assign', taskId: str(chosen.id), taskTitle, label: 'Assign ' + name + ' to ' + taskTitle}
 }
 
 // mapGraph.ts:15 `executable`: plain tasks are the only nodes an agent profile can be dropped on.
-export const executable=(t:any)=>!!t&&(!t.kind||t.kind==='task')
+export const executable = (t: any) => !!t && (!t.kind || t.kind === 'task')
 /** Tasks the map would accept a profile drop on, minus archived tasks and tasks with a live run. */
-export function eligibleTasks(board:any):TaskChoice[]{
-  const runs=records(board?.runs)||[]
-  return (records(board?.tasks)||[])
-    .filter(t=>executable(t)&&!t.archivedAt&&str(t.id)&&!runs.some(r=>r.live&&r.task===t.id))
-    .map(t=>({id:str(t.id),title:scrub(t.title,200)||'Untitled task'}))
+export function eligibleTasks(board: any): TaskChoice[] {
+ const runs = records(board?.runs) || []
+ return (records(board?.tasks) || [])
+  .filter(t => executable(t) && !t.archivedAt && str(t.id) && !runs.some(r => r.live && r.task === t.id))
+  .map(t => ({id: str(t.id), title: scrub(t.title, 200) || 'Untitled task'}))
 }
 
 // ---------------------------------------------------------------------------------------------
 // Search, status filter and windowing
 
-export function statusOptions(rows:{group:string}[],current=ALL):string[]{
-  const groups=[...new Set(rows.map(r=>r.group))]
-  if(current&&current!==ALL&&!groups.includes(current))groups.push(current)
-  return [ALL,...groups]
+export function statusOptions(rows: {group: string}[], current = ALL): string[] {
+ const groups = [...new Set(rows.map(r => r.group))]
+ if (current && current !== ALL && !groups.includes(current)) groups.push(current)
+ return [ALL, ...groups]
 }
-export function filterRows<T extends Searchable>(rows:T[],query:string,status:string){
-  const terms=String(query||'').toLowerCase().split(/\s+/).filter(Boolean)
-  const shown=rows.filter(r=>(!status||status===ALL||r.group===status)&&terms.every(t=>r.search.includes(t)))
-  return {rows:shown,hidden:rows.length-shown.length}
+export function filterRows<T extends Searchable>(rows: T[], query: string, status: string) {
+ const terms = String(query || '')
+  .toLowerCase()
+  .split(/\s+/)
+  .filter(Boolean)
+ const shown = rows.filter(r => (!status || status === ALL || r.group === status) && terms.every(t => r.search.includes(t)))
+ return {rows: shown, hidden: rows.length - shown.length}
 }
 /** At most `cap` rows are rendered. `start` moves in whole pages toward older rows. */
-export function windowRows<T>(rows:T[],start:number,cap=ROW_CAP){
-  const last=rows.length?Math.floor((rows.length-1)/cap)*cap:0
-  const from=Math.max(0,Math.min(last,Math.floor((Number(start)||0)/cap)*cap))
-  const visible=rows.slice(from,from+cap)
-  return {rows:visible,start:from,newer:from,older:Math.max(0,rows.length-from-visible.length)}
+export function windowRows<T>(rows: T[], start: number, cap = ROW_CAP) {
+ const last = rows.length ? Math.floor((rows.length - 1) / cap) * cap : 0
+ const from = Math.max(0, Math.min(last, Math.floor((Number(start) || 0) / cap) * cap))
+ const visible = rows.slice(from, from + cap)
+ return {rows: visible, start: from, newer: from, older: Math.max(0, rows.length - from - visible.length)}
 }
 
 // ---------------------------------------------------------------------------------------------
 // Height
 
-export function maxHeight(parent:number){
-  return Number.isFinite(parent)&&parent>0?Math.max(BAR_HEIGHT,Math.floor(parent*MAX_FRACTION)):null
+export function maxHeight(parent: number) {
+ return Number.isFinite(parent) && parent > 0 ? Math.max(BAR_HEIGHT, Math.floor(parent * MAX_FRACTION)) : null
 }
 /** Clamped between the bar height and 70% of the positioned parent (when it is known). */
-export function clampHeight(height:number,parent:number){
-  const value=Number.isFinite(height)?height:DEFAULT_HEIGHT
-  const max=maxHeight(parent)
-  return Math.round(Math.max(BAR_HEIGHT,max==null?value:Math.min(value,max)))
+export function clampHeight(height: number, parent: number) {
+ const value = Number.isFinite(height) ? height : DEFAULT_HEIGHT
+ const max = maxHeight(parent)
+ return Math.round(Math.max(BAR_HEIGHT, max == null ? value : Math.min(value, max)))
 }
 /** Keyboard resizing for the top-edge separator. Returns null for keys it does not handle. */
-export function keyHeight(key:string,height:number,parent:number,large=false):number|null{
-  const step=large?KEY_STEP_LARGE:KEY_STEP
-  const current=clampHeight(height,parent)
-  switch(key){
-    case 'ArrowUp':case 'ArrowRight':return clampHeight(current+step,parent)
-    case 'ArrowDown':case 'ArrowLeft':return clampHeight(current-step,parent)
-    case 'PageUp':return clampHeight(current+KEY_STEP_LARGE,parent)
-    case 'PageDown':return clampHeight(current-KEY_STEP_LARGE,parent)
-    case 'Home':return BAR_HEIGHT
-    case 'End':return maxHeight(parent)??current
-    default:return null
-  }
+export function keyHeight(key: string, height: number, parent: number, large = false): number | null {
+ const step = large ? KEY_STEP_LARGE : KEY_STEP
+ const current = clampHeight(height, parent)
+ switch (key) {
+  case 'ArrowUp':
+  case 'ArrowRight':
+   return clampHeight(current + step, parent)
+  case 'ArrowDown':
+  case 'ArrowLeft':
+   return clampHeight(current - step, parent)
+  case 'PageUp':
+   return clampHeight(current + KEY_STEP_LARGE, parent)
+  case 'PageDown':
+   return clampHeight(current - KEY_STEP_LARGE, parent)
+  case 'Home':
+   return BAR_HEIGHT
+  case 'End':
+   return maxHeight(parent) ?? current
+  default:
+   return null
+ }
 }
 
 // ---------------------------------------------------------------------------------------------
 // Persistence (per storageKey, with an in-memory fallback when storage is denied)
 
-export type DrawerState={open:boolean,height:number,tab:Tab,filters:Record<Tab,string>}
-export type StorageLike={getItem(key:string):string|null,setItem(key:string,value:string):void}
-export const defaultState=():DrawerState=>({open:false,height:DEFAULT_HEIGHT,tab:'runs',
-  filters:{runs:ALL,trace:ALL,agents:ALL}})
+export type DrawerState = {open: boolean; height: number; tab: Tab; filters: Record<Tab, string>}
+export type StorageLike = {getItem(key: string): string | null; setItem(key: string, value: string): void}
+export const defaultState = (): DrawerState => ({open: false, height: DEFAULT_HEIGHT, tab: 'runs', filters: {runs: ALL, trace: ALL, agents: ALL}})
 
-export function normalizeState(raw:any):DrawerState{
-  const base=defaultState()
-  if(!raw||typeof raw!=='object')return base
-  const filters={...base.filters}
-  if(raw.filters&&typeof raw.filters==='object')
-    for(const tab of TABS)if(typeof raw.filters[tab]==='string'&&raw.filters[tab].length<=60)filters[tab]=raw.filters[tab]
-  return {
-    open:raw.open===true,
-    height:Number.isFinite(raw.height)?Math.max(BAR_HEIGHT,Math.round(raw.height)):base.height,
-    tab:TABS.includes(raw.tab)?raw.tab:base.tab,
-    filters,
-  }
+export function normalizeState(raw: any): DrawerState {
+ const base = defaultState()
+ if (!raw || typeof raw !== 'object') return base
+ const filters = {...base.filters}
+ if (raw.filters && typeof raw.filters === 'object')
+  for (const tab of TABS) if (typeof raw.filters[tab] === 'string' && raw.filters[tab].length <= 60) filters[tab] = raw.filters[tab]
+ return {
+  open: raw.open === true,
+  height: Number.isFinite(raw.height) ? Math.max(BAR_HEIGHT, Math.round(raw.height)) : base.height,
+  tab: TABS.includes(raw.tab) ? raw.tab : base.tab,
+  filters
+ }
 }
 
-const memory=new Map<string,string>()
+const memory = new Map<string, string>()
 /** Browser storage when available. Access itself can throw when third-party storage is blocked. */
-export function safeStorage():StorageLike|null{
-  try{return (globalThis as any).localStorage??null}catch{return null}
+export function safeStorage(): StorageLike | null {
+ try {
+  return (globalThis as any).localStorage ?? null
+ } catch {
+  return null
+ }
 }
-export function loadState(storage:StorageLike|null|undefined,key:string):DrawerState{
-  let raw:string|null=null
-  try{raw=storage?storage.getItem(key):null}catch{raw=null}
-  if(raw==null)raw=memory.get(key)??null
-  try{return normalizeState(raw?JSON.parse(raw):null)}catch{return defaultState()}
+export function loadState(storage: StorageLike | null | undefined, key: string): DrawerState {
+ let raw: string | null = null
+ try {
+  raw = storage ? storage.getItem(key) : null
+ } catch {
+  raw = null
+ }
+ if (raw == null) raw = memory.get(key) ?? null
+ try {
+  return normalizeState(raw ? JSON.parse(raw) : null)
+ } catch {
+  return defaultState()
+ }
 }
 /** Returns true when the state reached the given storage; it is always kept in memory. */
-export function saveState(storage:StorageLike|null|undefined,key:string,state:DrawerState):boolean{
-  const text=JSON.stringify(normalizeState(state))
-  memory.set(key,text)
-  if(!storage)return false
-  try{storage.setItem(key,text);return true}catch{return false}
+export function saveState(storage: StorageLike | null | undefined, key: string, state: DrawerState): boolean {
+ const text = JSON.stringify(normalizeState(state))
+ memory.set(key, text)
+ if (!storage) return false
+ try {
+  storage.setItem(key, text)
+  return true
+ } catch {
+  return false
+ }
 }

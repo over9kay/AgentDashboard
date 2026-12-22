@@ -12,7 +12,7 @@ import {PassThrough} from 'node:stream'
 import {pathToFileURL} from 'node:url'
 import {chromium} from 'playwright-core'
 import {remoteRequest} from './integrations/remote/remote-bridge.mjs'
-const liveGitHub=process.argv.includes('--github')
+const liveGitHub = process.argv.includes('--github')
 
 const origin = 'http://127.0.0.1:15782'
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'orbit-ui-test-'))
@@ -21,1559 +21,1846 @@ const repo = path.join(tmp, 'Kugelbrause')
 const extra = path.join(tmp, 'Extra project')
 const linked = path.join(tmp, 'Existing checkout')
 const fresh = path.join(tmp, 'New project')
-const freshRemote='https://github.com/orbit-smoke/new-project'
+const freshRemote = 'https://github.com/orbit-smoke/new-project'
 // In-process engine fixtures for mocked agent runs. They never become Studio or server projects.
 const engineMain = path.join(tmp, 'Engine main')
 const engineOther = path.join(tmp, 'Engine other')
 console.log('Fixture:', tmp)
 for (const dir of [app, repo, extra, linked, engineMain, engineOther]) fs.mkdirSync(dir)
 copyEngine(app)
-const uiDist=path.resolve(import.meta.dirname,process.env.ORBIT_TEST_DIST||'dist')
-fs.cpSync(uiDist,path.join(app,'dist'),{recursive:true})
-fs.cpSync(path.join(import.meta.dirname,'node_modules/ws'),path.join(app,'node_modules/ws'),{recursive:true})
-const env = Object.fromEntries(Object.entries(process.env).filter(([key])=>!/^GIT_/i.test(key)))
+const uiDist = path.resolve(import.meta.dirname, process.env.ORBIT_TEST_DIST || 'dist')
+fs.cpSync(uiDist, path.join(app, 'dist'), {recursive: true})
+fs.cpSync(path.join(import.meta.dirname, 'node_modules/ws'), path.join(app, 'node_modules/ws'), {recursive: true})
+const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !/^GIT_/i.test(key)))
 Object.assign(env, {
-  ORBIT_PORT:'15782', GIT_CONFIG_GLOBAL:path.join(tmp,'empty.gitconfig'), GIT_CONFIG_NOSYSTEM:'1',
-  GIT_AUTHOR_NAME:'UI Test', GIT_AUTHOR_EMAIL:'ui@example.invalid',
-  GIT_COMMITTER_NAME:'UI Test', GIT_COMMITTER_EMAIL:'ui@example.invalid',
+ ORBIT_PORT: '15782',
+ GIT_CONFIG_GLOBAL: path.join(tmp, 'empty.gitconfig'),
+ GIT_CONFIG_NOSYSTEM: '1',
+ GIT_AUTHOR_NAME: 'UI Test',
+ GIT_AUTHOR_EMAIL: 'ui@example.invalid',
+ GIT_COMMITTER_NAME: 'UI Test',
+ GIT_COMMITTER_EMAIL: 'ui@example.invalid'
 })
-if(!liveGitHub)Object.assign(env,{GIT_ALLOW_PROTOCOL:'file',GIT_TERMINAL_PROMPT:'0'})
+if (!liveGitHub) Object.assign(env, {GIT_ALLOW_PROTOCOL: 'file', GIT_TERMINAL_PROMPT: '0'})
 function git(cwd, ...args) {
-  return execFileSync('git.exe', args, {cwd, env, windowsHide:true, encoding:'utf8'}).trim()
+ return execFileSync('git.exe', args, {cwd, env, windowsHide: true, encoding: 'utf8'}).trim()
 }
 git(repo, 'init', '-b', 'main')
 git(repo, 'commit', '--allow-empty', '-m', 'Fixture')
 git(repo, 'remote', 'add', 'origin', 'git@github.com:orbit-smoke/example.git')
 fs.writeFileSync(path.join(extra, 'keep.txt'), 'untracked\n')
-git(linked,'init','-b','existing')
-git(linked,'commit','--allow-empty','-m','Existing checkout')
-const linkedHead=git(linked,'rev-parse','HEAD')
-const linkedOrigin='git@github.com:orbit-smoke/existing.git'
-git(linked,'remote','add','origin',linkedOrigin)
-fs.writeFileSync(path.join(linked,'private.txt'),'untracked\n')
+git(linked, 'init', '-b', 'existing')
+git(linked, 'commit', '--allow-empty', '-m', 'Existing checkout')
+const linkedHead = git(linked, 'rev-parse', 'HEAD')
+const linkedOrigin = 'git@github.com:orbit-smoke/existing.git'
+git(linked, 'remote', 'add', 'origin', linkedOrigin)
+fs.writeFileSync(path.join(linked, 'private.txt'), 'untracked\n')
 
 let server, browser, page
 const failures = []
 async function start() {
-  server = spawn(process.execPath, ['server.mjs'], {cwd:app, env, windowsHide:true, stdio:['ignore','pipe','inherit']})
-  const [message] = await Promise.race([
-    once(server.stdout,'data'),
-    once(server,'exit').then(([code])=>{throw Error('Server exited at startup: '+code)}),
-  ])
-  assert.equal(String(message).trim(), origin)
-  const health = await (await fetch(origin+'/health')).json()
-  assert.equal(health.pid, server.pid)
-  assert.equal(health.active, 0)
+ server = spawn(process.execPath, ['server.mjs'], {cwd: app, env, windowsHide: true, stdio: ['ignore', 'pipe', 'inherit']})
+ const [message] = await Promise.race([
+  once(server.stdout, 'data'),
+  once(server, 'exit').then(([code]) => {
+   throw Error('Server exited at startup: ' + code)
+  })
+ ])
+ assert.equal(String(message).trim(), origin)
+ const health = await (await fetch(origin + '/health')).json()
+ assert.equal(health.pid, server.pid)
+ assert.equal(health.active, 0)
 }
 async function stop() {
-  if (!server || server.exitCode!==null || server.signalCode!==null) return
-  const ended = once(server,'exit')
-  server.kill()
-  await ended
+ if (!server || server.exitCode !== null || server.signalCode !== null) return
+ const ended = once(server, 'exit')
+ server.kill()
+ await ended
 }
-const button = name => page.getByRole('button',{name,exact:true})
+const button = name => page.getByRole('button', {name, exact: true})
 const click = name => button(name).click()
-const groups={
-  mission:['map','tasks','chat'],agents:['agents','active'],review:['attention','review','merged'],
-  timeline:['timeline','execution','history'],project:['files','resources','memory'],settings:['settings','backups','appearance','help'],
+const groups = {
+ mission: ['map', 'tasks', 'chat'],
+ agents: ['agents', 'active'],
+ review: ['attention', 'review', 'merged'],
+ timeline: ['timeline', 'execution', 'history'],
+ project: ['files', 'resources', 'memory'],
+ settings: ['settings', 'backups', 'appearance', 'help']
 }
-const rail=section=>page.locator('.rail [data-section="'+section+'"]')
-const tab=view=>page.locator('.section-tabs [data-view="'+view+'"]')
-async function view(key){
-  const section=Object.keys(groups).find(name=>groups[name].includes(key))
-  if(!(await tab(key).count()))await rail(section).click()
-  if(await tab(key).getAttribute('aria-selected')!=='true')await tab(key).click()
-  await page.locator('#tab-'+key+'[aria-selected="true"]').waitFor()
+const rail = section => page.locator('.rail [data-section="' + section + '"]')
+const tab = view => page.locator('.section-tabs [data-view="' + view + '"]')
+async function view(key) {
+ const section = Object.keys(groups).find(name => groups[name].includes(key))
+ if (!(await tab(key).count())) await rail(section).click()
+ if ((await tab(key).getAttribute('aria-selected')) !== 'true') await tab(key).click()
+ await page.locator('#tab-' + key + '[aria-selected="true"]').waitFor()
 }
 
-async function navigationChecks(){
-  await page.locator('#tab-map').waitFor()
-  assert.equal(await page.locator('.rail button').count(),7)
-  const pin=page.locator('.rail-pin')
-  await rail('agents').hover()
-  await rail('agents').locator('strong').waitFor()
-  await pin.click()
-  await page.mouse.move(650,140)
-  assert(await rail('mission').locator('strong').isVisible())
-  await view('active')
-  await page.locator('.active-runs').waitFor()
-  await view('appearance')
-  for(const [name,value] of [['Theme','Dusk'],['Accent color','Iris'],['Graph density','Sparse'],['Animation intensity','Reduced'],['Interface scale','Roomy'],['Font size','Large']]){
-    await page.getByRole('group',{name,exact:true}).getByRole('button',{name:value,exact:true}).click()
-  }
-  await page.reload()
-  await page.locator('.rail[data-pinned=true]').waitFor()
-  await rail('settings').click()
-  await page.locator('#tab-appearance[aria-selected="true"]').waitFor()
-  await page.locator('html[data-orbit-theme=dusk][data-orbit-accent=Iris][data-orbit-font=large][data-orbit-scale=roomy][data-orbit-grid=sparse][data-orbit-motion=reduced]').waitFor()
-  await click('Reset appearance')
-  await page.locator('html[data-orbit-theme=orbit][data-orbit-accent=Mint][data-orbit-grid=default]').waitFor()
-  await densityChecks()
-  await pin.click()
-  await rail('agents').click()
-  await page.locator('#tab-active[aria-selected="true"]').waitFor()
-  await page.keyboard.press('Control+k')
-  const box=page.locator('#workspace-tools')
-  await box.locator('input').fill('resources')
-  await box.locator('.tool-choice').filter({hasText:'Resources'}).click()
-  await page.locator('#tab-resources[aria-selected="true"]').waitFor()
-  await view('map')
-  await switcherChecks()
-  await tab('map').press('ArrowRight')
-  await page.locator('#tab-tasks:focus').waitFor()
-  await tab('tasks').press('ArrowRight')
-  await page.locator('#tab-chat:focus').waitFor()
-  await tab('chat').press('ArrowLeft')
-  await page.locator('#tab-tasks:focus').waitFor()
-  await tab('tasks').press('ArrowLeft')
-  await page.locator('#tab-map:focus').waitFor()
-  await tab('map').press('End')
-  await page.locator('#tab-chat:focus').waitFor()
-  await page.locator('#tab-chat[aria-selected="true"]').waitFor()
-  await tab('chat').press('ArrowRight')
-  await page.locator('#tab-map:focus').waitFor()
-  await tab('map').press('ArrowLeft')
-  await page.locator('#tab-chat:focus').waitFor()
-  await tab('chat').press('Home')
-  await page.locator('#tab-map:focus').waitFor()
-  await page.locator('#tab-map[aria-selected="true"]').waitFor()
-  // Keyboard focus on the switcher is visible.
-  assert.equal(await tab('map').evaluate(el=>el.matches(':focus-visible')&&getComputedStyle(el).outlineStyle),'solid')
-  await page.mouse.move(650,140)
-  console.log('PASS grouped sidebar, pinning, remembered tabs, appearance persistence, keyboard and search')
+async function navigationChecks() {
+ await page.locator('#tab-map').waitFor()
+ assert.equal(await page.locator('.rail button').count(), 7)
+ const pin = page.locator('.rail-pin')
+ await rail('agents').hover()
+ await rail('agents').locator('strong').waitFor()
+ await pin.click()
+ await page.mouse.move(650, 140)
+ assert(await rail('mission').locator('strong').isVisible())
+ await view('active')
+ await page.locator('.active-runs').waitFor()
+ await view('appearance')
+ for (const [name, value] of [
+  ['Theme', 'Dusk'],
+  ['Accent color', 'Iris'],
+  ['Graph density', 'Sparse'],
+  ['Animation intensity', 'Reduced'],
+  ['Interface scale', 'Roomy'],
+  ['Font size', 'Large']
+ ]) {
+  await page.getByRole('group', {name, exact: true}).getByRole('button', {name: value, exact: true}).click()
+ }
+ await page.reload()
+ await page.locator('.rail[data-pinned=true]').waitFor()
+ await rail('settings').click()
+ await page.locator('#tab-appearance[aria-selected="true"]').waitFor()
+ await page
+  .locator(
+   'html[data-orbit-theme=dusk][data-orbit-accent=Iris][data-orbit-font=large][data-orbit-scale=roomy][data-orbit-grid=sparse][data-orbit-motion=reduced]'
+  )
+  .waitFor()
+ await click('Reset appearance')
+ await page.locator('html[data-orbit-theme=orbit][data-orbit-accent=Mint][data-orbit-grid=default]').waitFor()
+ await densityChecks()
+ await pin.click()
+ await rail('agents').click()
+ await page.locator('#tab-active[aria-selected="true"]').waitFor()
+ await page.keyboard.press('Control+k')
+ const box = page.locator('#workspace-tools')
+ await box.locator('input').fill('resources')
+ await box.locator('.tool-choice').filter({hasText: 'Resources'}).click()
+ await page.locator('#tab-resources[aria-selected="true"]').waitFor()
+ await view('map')
+ await switcherChecks()
+ await tab('map').press('ArrowRight')
+ await page.locator('#tab-tasks:focus').waitFor()
+ await tab('tasks').press('ArrowRight')
+ await page.locator('#tab-chat:focus').waitFor()
+ await tab('chat').press('ArrowLeft')
+ await page.locator('#tab-tasks:focus').waitFor()
+ await tab('tasks').press('ArrowLeft')
+ await page.locator('#tab-map:focus').waitFor()
+ await tab('map').press('End')
+ await page.locator('#tab-chat:focus').waitFor()
+ await page.locator('#tab-chat[aria-selected="true"]').waitFor()
+ await tab('chat').press('ArrowRight')
+ await page.locator('#tab-map:focus').waitFor()
+ await tab('map').press('ArrowLeft')
+ await page.locator('#tab-chat:focus').waitFor()
+ await tab('chat').press('Home')
+ await page.locator('#tab-map:focus').waitFor()
+ await page.locator('#tab-map[aria-selected="true"]').waitFor()
+ // Keyboard focus on the switcher is visible.
+ assert.equal(await tab('map').evaluate(el => el.matches(':focus-visible') && getComputedStyle(el).outlineStyle), 'solid')
+ await page.mouse.move(650, 140)
+ console.log('PASS grouped sidebar, pinning, remembered tabs, appearance persistence, keyboard and search')
 }
 
 // Mission Control has no separate tab row. Map, Task Board and Chat each carry a compact
 // Map / Task Board / Chat switcher in their own header; other sections keep their tab row.
 // Task Board uses its existing page heading (client.tsx Heading); no separate switcher row.
-const headers={map:'.map-bar',tasks:'#section-panel .views>.heading',chat:'.mc-top'}
-async function switcherChecks(){
-  for(const key of ['tasks','chat','map']){
-    await tab(key).click()
-    await page.locator('#tab-'+key+'[aria-selected="true"]').waitFor()
-    assert.equal(await page.locator('.section-shell>.section-switcher').count(),0,'No Mission Control row on '+key)
-    assert.equal(await page.locator('.view-header').count(),0,'No separate switcher row on '+key)
-    const switcher=page.locator(headers[key]+' .view-switcher[role=tablist]')
-    assert.equal(await switcher.getAttribute('aria-label'),'Mission Control views')
-    assert.deepEqual(await switcher.locator('[role=tab]').allTextContents(),['Map','Task Board','Chat'])
-    assert.deepEqual(await switcher.locator('[role=tab]').evaluateAll(tabs=>tabs.map(t=>t.tabIndex)),
-      ['map','tasks','chat'].map(view=>view===key?0:-1),'Roving tabindex on '+key)
-    assert.equal(await page.locator('.section-tabs [role=tab][aria-selected="true"]').count(),1)
-    // The switcher lives inside the panel it changes, so it does not point at that panel.
-    assert.equal(await switcher.locator('[role=tab][aria-controls]').count(),0)
-    assert.equal(await page.locator('#section-panel[role=tabpanel]').count(),0)
-  }
-  // Task Board: the switcher sits inside the existing heading, within its height, beside the title.
-  await tab('tasks').click()
-  const heading=page.locator(headers.tasks)
-  const [outer,inner]=await Promise.all([heading.boundingBox(),heading.locator('.view-switcher').boundingBox()])
-  assert(inner.y>=outer.y-1&&inner.y+inner.height<=outer.y+outer.height+1,'Task Board switcher within its heading')
-  assert.equal(await heading.locator('h1').innerText(),'Task board')
-  await tab('tasks').press('ArrowLeft')
-  await page.locator('.map-bar #tab-map:focus').waitFor()
-  await tab('map').press('ArrowRight')
-  await page.locator(headers.tasks+' #tab-tasks:focus').waitFor()
-  await tab('tasks').press('ArrowRight')
-  await page.locator('.mc-top #tab-chat:focus').waitFor()
-  await tab('chat').press('ArrowLeft')
-  await page.locator(headers.tasks+' #tab-tasks:focus').waitFor()
-  await view('map')
-  // Activity drawer: Map only, docked outside the graph and collapsed by default.
-  const drawer=page.locator('.map-column>.activity-drawer')
-  await drawer.waitFor()
-  assert.equal(await drawer.locator('.ad-bar').getAttribute('aria-expanded'),'false')
-  assert.equal(await drawer.locator('.ad-body').count(),0)
-  assert.equal(await page.locator('.react-flow .activity-drawer').count(),0)
-  // The bottom area is one collapsed Activity line: no role shelf, a single drawer bar.
-  assert.equal(await page.locator('.profile-strip,.profile-list').count(),0,'No role shelf on the map')
-  assert.equal(await page.locator('.activity-drawer').count(),1)
-  assert.equal(await page.locator('.activity-drawer .ad-bar').count(),1)
-  await oneLine(drawer.locator('.ad-bar'))
-  // Other sections keep their own tab row.
-  await rail('timeline').click()
-  await page.locator('.section-shell>.section-switcher .section-tabs[role=tablist]').waitFor()
-  assert.equal(await page.locator('.view-switcher,.activity-drawer').count(),0)
-  await view('map')
-  // Phones: the switcher stays in each header, fully visible, without sideways scrolling.
-  await page.setViewportSize({width:360,height:740})
-  for(const key of ['map','tasks','chat']){
-    await tab(key).click()
-    await page.locator('#tab-'+key+'[aria-selected="true"]').waitFor()
-    const header=page.locator(headers[key])
-    assert(await header.evaluate(el=>el.scrollWidth<=el.clientWidth+1),'Header fits at 360px on '+key)
-    for(const view of ['map','tasks','chat'])assert(await inViewport(header.locator('#tab-'+view)),view+' reachable on '+key)
-    assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),'No page overflow on '+key)
-  }
-  await tab('map').click()
-  await page.locator('#tab-map[aria-selected="true"]').waitFor()
-  assert.equal(await page.locator('.profile-strip,.profile-list').count(),0,'No role shelf at 360px')
-  await oneLine(page.locator('.map-column>.activity-drawer .ad-bar'))
-  // Phones in portrait: the whole collapsed bar is on screen without scrolling the workspace.
-  for(const size of [{width:360,height:740},{width:390,height:820}]){
-    await page.setViewportSize(size)
-    const bar=page.locator('.map-column>.activity-drawer .ad-bar')
-    const fit=await bar.evaluate(el=>{
-      const box=el.getBoundingClientRect(),work=el.closest('.workspace')
-      return {top:box.top,bottom:box.bottom,height:innerHeight,scroll:work.scrollTop}
-    })
-    assert(fit.scroll===0&&fit.top>=0&&fit.bottom<=fit.height+1,'Activity bar fully on screen at '+size.width+'x'+size.height+': '+JSON.stringify(fit))
-    await oneLine(bar)
-  }
-  // Very short landscape screens keep a usable map height and scroll the workspace to the bar.
-  await page.setViewportSize({width:844,height:390})
-  const short=await page.locator('.workspace').evaluate(el=>({column:el.querySelector('.map-column').getBoundingClientRect().height,scrolls:el.scrollHeight>el.clientHeight+1}))
-  assert(short.column>=439&&short.scrolls,'Short landscape keeps a minimum map height and scrolls: '+JSON.stringify(short))
-  await page.setViewportSize({width:1440,height:940})
+const headers = {map: '.map-bar', tasks: '#section-panel .views>.heading', chat: '.mc-top'}
+async function switcherChecks() {
+ for (const key of ['tasks', 'chat', 'map']) {
+  await tab(key).click()
+  await page.locator('#tab-' + key + '[aria-selected="true"]').waitFor()
+  assert.equal(await page.locator('.section-shell>.section-switcher').count(), 0, 'No Mission Control row on ' + key)
+  assert.equal(await page.locator('.view-header').count(), 0, 'No separate switcher row on ' + key)
+  const switcher = page.locator(headers[key] + ' .view-switcher[role=tablist]')
+  assert.equal(await switcher.getAttribute('aria-label'), 'Mission Control views')
+  assert.deepEqual(await switcher.locator('[role=tab]').allTextContents(), ['Map', 'Task Board', 'Chat'])
+  assert.deepEqual(
+   await switcher.locator('[role=tab]').evaluateAll(tabs => tabs.map(t => t.tabIndex)),
+   ['map', 'tasks', 'chat'].map(view => (view === key ? 0 : -1)),
+   'Roving tabindex on ' + key
+  )
+  assert.equal(await page.locator('.section-tabs [role=tab][aria-selected="true"]').count(), 1)
+  // The switcher lives inside the panel it changes, so it does not point at that panel.
+  assert.equal(await switcher.locator('[role=tab][aria-controls]').count(), 0)
+  assert.equal(await page.locator('#section-panel[role=tabpanel]').count(), 0)
+ }
+ // Task Board: the switcher sits inside the existing heading, within its height, beside the title.
+ await tab('tasks').click()
+ const heading = page.locator(headers.tasks)
+ const [outer, inner] = await Promise.all([heading.boundingBox(), heading.locator('.view-switcher').boundingBox()])
+ assert(inner.y >= outer.y - 1 && inner.y + inner.height <= outer.y + outer.height + 1, 'Task Board switcher within its heading')
+ assert.equal(await heading.locator('h1').innerText(), 'Task board')
+ await tab('tasks').press('ArrowLeft')
+ await page.locator('.map-bar #tab-map:focus').waitFor()
+ await tab('map').press('ArrowRight')
+ await page.locator(headers.tasks + ' #tab-tasks:focus').waitFor()
+ await tab('tasks').press('ArrowRight')
+ await page.locator('.mc-top #tab-chat:focus').waitFor()
+ await tab('chat').press('ArrowLeft')
+ await page.locator(headers.tasks + ' #tab-tasks:focus').waitFor()
+ await view('map')
+ // Activity drawer: Map only, docked outside the graph and collapsed by default.
+ const drawer = page.locator('.map-column>.activity-drawer')
+ await drawer.waitFor()
+ assert.equal(await drawer.locator('.ad-bar').getAttribute('aria-expanded'), 'false')
+ assert.equal(await drawer.locator('.ad-body').count(), 0)
+ assert.equal(await page.locator('.react-flow .activity-drawer').count(), 0)
+ // The bottom area is one collapsed Activity line: no role shelf, a single drawer bar.
+ assert.equal(await page.locator('.profile-strip,.profile-list').count(), 0, 'No role shelf on the map')
+ assert.equal(await page.locator('.activity-drawer').count(), 1)
+ assert.equal(await page.locator('.activity-drawer .ad-bar').count(), 1)
+ await oneLine(drawer.locator('.ad-bar'))
+ // Other sections keep their own tab row.
+ await rail('timeline').click()
+ await page.locator('.section-shell>.section-switcher .section-tabs[role=tablist]').waitFor()
+ assert.equal(await page.locator('.view-switcher,.activity-drawer').count(), 0)
+ await view('map')
+ // Phones: the switcher stays in each header, fully visible, without sideways scrolling.
+ await page.setViewportSize({width: 360, height: 740})
+ for (const key of ['map', 'tasks', 'chat']) {
+  await tab(key).click()
+  await page.locator('#tab-' + key + '[aria-selected="true"]').waitFor()
+  const header = page.locator(headers[key])
+  assert(await header.evaluate(el => el.scrollWidth <= el.clientWidth + 1), 'Header fits at 360px on ' + key)
+  for (const view of ['map', 'tasks', 'chat']) assert(await inViewport(header.locator('#tab-' + view)), view + ' reachable on ' + key)
+  assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1), 'No page overflow on ' + key)
+ }
+ await tab('map').click()
+ await page.locator('#tab-map[aria-selected="true"]').waitFor()
+ assert.equal(await page.locator('.profile-strip,.profile-list').count(), 0, 'No role shelf at 360px')
+ await oneLine(page.locator('.map-column>.activity-drawer .ad-bar'))
+ // Phones in portrait: the whole collapsed bar is on screen without scrolling the workspace.
+ for (const size of [
+  {width: 360, height: 740},
+  {width: 390, height: 820}
+ ]) {
+  await page.setViewportSize(size)
+  const bar = page.locator('.map-column>.activity-drawer .ad-bar')
+  const fit = await bar.evaluate(el => {
+   const box = el.getBoundingClientRect(),
+    work = el.closest('.workspace')
+   return {top: box.top, bottom: box.bottom, height: innerHeight, scroll: work.scrollTop}
+  })
+  assert(
+   fit.scroll === 0 && fit.top >= 0 && fit.bottom <= fit.height + 1,
+   'Activity bar fully on screen at ' + size.width + 'x' + size.height + ': ' + JSON.stringify(fit)
+  )
+  await oneLine(bar)
+ }
+ // Very short landscape screens keep a usable map height and scroll the workspace to the bar.
+ await page.setViewportSize({width: 844, height: 390})
+ const short = await page
+  .locator('.workspace')
+  .evaluate(el => ({column: el.querySelector('.map-column').getBoundingClientRect().height, scrolls: el.scrollHeight > el.clientHeight + 1}))
+ assert(short.column >= 439 && short.scrolls, 'Short landscape keeps a minimum map height and scrolls: ' + JSON.stringify(short))
+ await page.setViewportSize({width: 1440, height: 940})
 }
 // The collapsed Activity bar is a single line: every visible part sits inside its height, and
 // zero counts are left out rather than shown.
-async function oneLine(bar){
-  assert.equal(await bar.getAttribute('aria-expanded'),'false')
-  const state=await bar.evaluate(el=>{
-    const box=el.getBoundingClientRect()
-    const parts=[...el.querySelectorAll(':scope>*')].map(child=>child.getBoundingClientRect()).filter(r=>r.width&&r.height)
-    return {height:box.height,inside:parts.every(r=>r.top>=box.top-1&&r.bottom<=box.bottom+1),text:el.innerText,label:el.getAttribute('aria-label')}
-  })
-  assert(state.height<=40,'Activity bar height '+state.height)
-  assert(state.inside,'Activity bar content stays on one line')
-  assert.doesNotMatch(state.text,/(^|\s)0 (active|needs? attention|slots)/,'No zero-count segments: '+state.text)
-  assert.doesNotMatch(state.label,/(^|\s)0 /,'No zero counts in the bar label: '+state.label)
+async function oneLine(bar) {
+ assert.equal(await bar.getAttribute('aria-expanded'), 'false')
+ const state = await bar.evaluate(el => {
+  const box = el.getBoundingClientRect()
+  const parts = [...el.querySelectorAll(':scope>*')].map(child => child.getBoundingClientRect()).filter(r => r.width && r.height)
+  return {
+   height: box.height,
+   inside: parts.every(r => r.top >= box.top - 1 && r.bottom <= box.bottom + 1),
+   text: el.innerText,
+   label: el.getAttribute('aria-label')
+  }
+ })
+ assert(state.height <= 40, 'Activity bar height ' + state.height)
+ assert(state.inside, 'Activity bar content stays on one line')
+ assert.doesNotMatch(state.text, /(^|\s)0 (active|needs? attention|slots)/, 'No zero-count segments: ' + state.text)
+ assert.doesNotMatch(state.label, /(^|\s)0 /, 'No zero counts in the bar label: ' + state.label)
 }
 
 // Density scales spacing through html[data-density] and persists. Comfortable keeps the original spacing.
-async function densityChecks(){
-  const padding=()=>page.locator('#tab-appearance').evaluate(el=>getComputedStyle(el).paddingLeft)
-  const density=page.getByRole('group',{name:'Density',exact:true})
-  await page.locator('html[data-density=comfortable]').waitFor()
-  assert.equal(await padding(),'12px')
-  await density.getByRole('button',{name:'Compact',exact:true}).click()
-  await page.locator('html[data-density=compact]').waitFor()
-  assert.equal(await padding(),'9.6px')
-  await page.reload()
-  await page.locator('html[data-density=compact]').waitFor()
-  await view('appearance')
-  assert.equal(await padding(),'9.6px')
-  assert.equal(await density.getByRole('button',{name:'Compact',exact:true}).getAttribute('aria-pressed'),'true')
-  await density.getByRole('button',{name:'Comfortable',exact:true}).click()
-  await page.locator('html[data-density=comfortable]').waitFor()
-  assert.equal(await padding(),'12px')
+async function densityChecks() {
+ const padding = () => page.locator('#tab-appearance').evaluate(el => getComputedStyle(el).paddingLeft)
+ const density = page.getByRole('group', {name: 'Density', exact: true})
+ await page.locator('html[data-density=comfortable]').waitFor()
+ assert.equal(await padding(), '12px')
+ await density.getByRole('button', {name: 'Compact', exact: true}).click()
+ await page.locator('html[data-density=compact]').waitFor()
+ assert.equal(await padding(), '9.6px')
+ await page.reload()
+ await page.locator('html[data-density=compact]').waitFor()
+ await view('appearance')
+ assert.equal(await padding(), '9.6px')
+ assert.equal(await density.getByRole('button', {name: 'Compact', exact: true}).getAttribute('aria-pressed'), 'true')
+ await density.getByRole('button', {name: 'Comfortable', exact: true}).click()
+ await page.locator('html[data-density=comfortable]').waitFor()
+ assert.equal(await padding(), '12px')
 }
-const task = title => page.locator('.step-body').filter({hasText:title})
-const status = text => page.locator('#stats').filter({hasText:text})
+const task = title => page.locator('.step-body').filter({hasText: title})
+const status = text => page.locator('#stats').filter({hasText: text})
 async function act(op, action, error) {
-  const [res] = await Promise.all([
-    page.waitForResponse(r=>r.url()===origin+'/api' && r.request().postDataJSON().op===op),
-    action(),
-  ])
-  const result = await res.json()
-  assert.equal(res.status(), error ? 400 : 200, op+' '+JSON.stringify(result))
-  if (error) {
-    assert.match(result.error, error)
-    const alert=page.getByRole('alert').filter({hasText:error})
-    if(op==='project')await alert.waitFor()
-    else await alert.click()
-  }
-  return result
+ const [res] = await Promise.all([page.waitForResponse(r => r.url() === origin + '/api' && r.request().postDataJSON().op === op), action()])
+ const result = await res.json()
+ assert.equal(res.status(), error ? 400 : 200, op + ' ' + JSON.stringify(result))
+ if (error) {
+  assert.match(result.error, error)
+  const alert = page.getByRole('alert').filter({hasText: error})
+  if (op === 'project') await alert.waitFor()
+  else await alert.click()
+ }
+ return result
 }
 // Answers a confirmation: the shared in-app ConfirmDialog (Map, task and chat actions) or a
 // native prompt from screens that still use one. Cancel is always the first action.
-async function confirmAction(pattern, action, accept=true) {
-  let message
-  const answer=async d=>{
-    message=d.message()
-    if (accept && pattern.test(message)) await d.accept()
-    else await d.dismiss()
-  }
-  page.once('dialog', answer)
-  await action()
-  if(message===undefined){
-    page.off('dialog', answer)
-    const dialog=page.locator('dialog.ds-dialog[open]')
-    await dialog.waitFor()
-    message=await dialog.innerText()
-    const choices=dialog.locator('.ds-dialog-actions button')
-    await (accept && pattern.test(message) ? choices.last() : choices.first()).click()
-    await dialog.waitFor({state:'detached'})
-  }
-  assert.match(message,pattern)
+async function confirmAction(pattern, action, accept = true) {
+ let message
+ const answer = async d => {
+  message = d.message()
+  if (accept && pattern.test(message)) await d.accept()
+  else await d.dismiss()
+ }
+ page.once('dialog', answer)
+ await action()
+ if (message === undefined) {
+  page.off('dialog', answer)
+  const dialog = page.locator('dialog.ds-dialog[open]')
+  await dialog.waitFor()
+  message = await dialog.innerText()
+  const choices = dialog.locator('.ds-dialog-actions button')
+  await (accept && pattern.test(message) ? choices.last() : choices.first()).click()
+  await dialog.waitFor({state: 'detached'})
+ }
+ assert.match(message, pattern)
 }
-async function saveTask(title, op='add') {
-  const inChat=await tab('chat').getAttribute('aria-selected')==='true'
-  await page.fill('#title',title)
-  const result = await act(op,()=>page.click('#editor .primary'))
-  await page.locator('#modal').waitFor({state:'hidden'})
-  if(inChat)await details(title)
-  else {
-    await page.locator('#tab-map[aria-selected="true"]').waitFor()
-    await task(title).waitFor()
-  }
-  return result.id
+async function saveTask(title, op = 'add') {
+ const inChat = (await tab('chat').getAttribute('aria-selected')) === 'true'
+ await page.fill('#title', title)
+ const result = await act(op, () => page.click('#editor .primary'))
+ await page.locator('#modal').waitFor({state: 'hidden'})
+ if (inChat) await details(title)
+ else {
+  await page.locator('#tab-map[aria-selected="true"]').waitFor()
+  await task(title).waitFor()
+ }
+ return result.id
 }
 async function details(title) {
-  await page.locator('#tab-chat[aria-selected="true"]').waitFor()
-  await page.locator('#inspector .task-info h2').filter({hasText:title}).waitFor()
+ await page.locator('#tab-chat[aria-selected="true"]').waitFor()
+ await page.locator('#inspector .task-info h2').filter({hasText: title}).waitFor()
 }
 async function dragAndUndo(node, steps) {
-  // Fast input can deliver the entire drag in one mousemove. Check the actual
-  // displacement as well as the save so dropping the first delta fails the test.
-  await node.hover()
-  const p=await node.boundingBox()
-  const x=p.x+p.width/2,y=p.y+p.height/2
-  await act('graph',async()=>{
-    await page.mouse.move(x,y)
-    await page.mouse.down()
-    await page.mouse.move(x+42,y+10,{steps})
-    await page.mouse.up()
-  })
-  const end=await node.boundingBox()
-  assert(Math.abs(end.x-p.x-42)<2 && Math.abs(end.y-p.y-10)<2, JSON.stringify({p,end,steps}))
-  await act('graph',()=>page.locator('button[title^="Undo layout"]').click())
+ // Fast input can deliver the entire drag in one mousemove. Check the actual
+ // displacement as well as the save so dropping the first delta fails the test.
+ await node.hover()
+ const p = await node.boundingBox()
+ const x = p.x + p.width / 2,
+  y = p.y + p.height / 2
+ await act('graph', async () => {
+  await page.mouse.move(x, y)
+  await page.mouse.down()
+  await page.mouse.move(x + 42, y + 10, {steps})
+  await page.mouse.up()
+ })
+ const end = await node.boundingBox()
+ assert(Math.abs(end.x - p.x - 42) < 2 && Math.abs(end.y - p.y - 10) < 2, JSON.stringify({p, end, steps}))
+ await act('graph', () => page.locator('button[title^="Undo layout"]').click())
 }
 async function taskChecks() {
-  assert.equal(await page.inputValue('#model'),'gpt-6.3-astra')
-  assert.equal(await page.inputValue('#effort'),'low')
-  await act('settings',()=>page.selectOption('#effort','medium'))
-  assert.equal(await page.locator('#message,#inspector').count(),0)
-  assert(await page.locator('.map-column').evaluate(el=>el.clientWidth>=el.parentElement.clientWidth-1))
-  await page.locator('.hub').click()
-  await page.locator('#tab-chat[aria-selected="true"]').waitFor()
-  await page.locator('#message:focus').waitFor()
-  assert.equal(await page.inputValue('#coordinator-effort'),'low')
-  await page.getByTitle('Hide task details').click()
-  await page.locator('#inspector').waitFor({state:'detached'})
-  await page.getByTitle('Show task details').click()
-  await page.locator('#inspector .mc-work').waitFor()
-  await button('Search conversation').click()
-  await page.getByLabel('Search this conversation').fill('Missing message')
-  await page.getByText('No matching messages in this conversation.').waitFor()
-  await page.getByLabel('Search this conversation').press('Escape')
-  await page.fill('#message','Keep this draft')
-  await view('map')
-  await dragAndUndo(page.locator('.graph-action').first(),1)
-  await dragAndUndo(page.locator('.hub'),10)
-  await page.locator('[aria-label="Actions for Coordinator"]').click()
-  await page.getByText('Coordinator model and effort',{exact:true}).click()
-  const options=page.locator('dialog#coordinator-options')
-  await options.waitFor()
-  assert.equal(await options.locator('#map-coordinator-model').inputValue(),'gpt-6.3-astra')
-  await act('coordinator',()=>options.locator('#map-coordinator-effort').selectOption('high'))
-  await options.getByText('Done',{exact:true}).click()
-  await view('chat')
-  assert.equal(await page.inputValue('#message'),'Keep this draft')
-  assert.equal(await page.inputValue('#coordinator-effort'),'high')
-  assert.equal(await page.inputValue('#effort'),'medium')
-  await act('coordinator',()=>page.selectOption('#coordinator-effort','low'))
-  const sonnet=()=>page.selectOption('#coordinator-model','claude-sonnet')
-  await confirmAction(/Anthropic/,sonnet,false)
-  assert.equal(await page.inputValue('#coordinator-model'),'gpt-6.3-astra')
-  await act('coordinator',()=>confirmAction(/Anthropic/,sonnet))
-  await act('coordinator',()=>page.selectOption('#coordinator-effort','high'))
-  // The box stays unchecked until the in-app confirmation is accepted, so click rather than check.
-  await act('coordinator',()=>confirmAction(/Anthropic/,()=>page.click('#coordinator-mixed')))
-  assert.equal(await page.inputValue('#model'),'gpt-6.3-astra')
-  assert.equal(await page.inputValue('#effort'),'medium')
-  await act('settings',()=>confirmAction(/Anthropic/,()=>page.selectOption('#model','claude-opus')))
-  await act('settings',()=>page.selectOption('#effort','max'))
-  assert.equal(await page.inputValue('#coordinator-model'),'claude-sonnet')
-  assert.equal(await page.inputValue('#coordinator-effort'),'high')
-  assert(await page.isChecked('#coordinator-mixed'))
-  await act('settings',()=>page.selectOption('#effort','medium'))
-  await act('settings',()=>page.selectOption('#model','gpt-6.3-astra'))
-  await view('map')
-  await page.locator('.graph-action').first().click()
-  // The graph opens the coordinator and focuses it on the next animation frame.
-  await page.waitForFunction(()=>document.activeElement?.id==='message',null,{timeout:3000})
-  await click('Plan a new feature')
-  assert.match(await page.inputValue('#message'),/Plan/)
-  await page.fill('#message','')
-  await view('map')
-  console.log('PASS full-width map, coordinator shortcuts, draft preservation, chat search and collapsible inspector')
-  await page.click('[data-op=new]')
-  await page.fill('#detail','Initial requirements')
-  const first = await saveTask('Design')
-  // The new task graph first replaces the idle shortcuts, then ELK fits it.
-  await page.locator('.map-tools .mono').filter({hasText:'115%'}).waitFor()
-  await dragAndUndo(task('Design'),1)
-  await task('Design').click()
-  await page.locator('.map-bar').getByRole('button',{name:'Task details'}).click()
-  await details('Design')
-  await click('Add subtask')
-  assert.equal(await page.inputValue('[name=parent]'),first)
-  await page.check('[name=depends][value="'+first+'"]')
-  const second = await saveTask('Implement')
-  await click('Edit')
-  await page.fill('[name=scope]','src/web')
-  await page.fill('[name=criteria]','All tests pass')
-  await saveTask('Build interface','edit')
-  await page.getByText('All tests pass',{exact:true}).waitFor()
-  await click('All tasks')
-  await page.getByLabel('Find a task',{exact:true}).fill('Build')
-  assert.deepEqual(await page.locator('.mc-list button b').allTextContents(),['Build interface'])
-  await page.locator('.mc-list button').click()
-  await details('Build interface')
-  await view('map')
-  await page.locator('.fold').click()
-  await task('Build interface').waitFor({state:'hidden'})
-  await click('Expand all')
-  await task('Build interface').waitFor()
-  // ELK is repositioning nodes after expansion. Exercise keyboard activation
-  // here, after the pointer selection check above, without chasing a moving node.
-  await task('Design').press('Enter')
-  await page.locator('.step.chosen .step-body').filter({hasText:'Design'}).waitFor()
-  await view('chat')
-  await details('Design')
-  await click('Edit')
-  await page.check('[name=depends][value="'+second+'"]')
-  await act('edit',()=>page.click('#editor .primary'),/Circular/)
-  await page.uncheck('[name=depends][value="'+second+'"]')
-  await page.selectOption('[name=parent]',second)
-  await act('edit',()=>page.click('#editor .primary'),/Circular/)
-  await click('Cancel')
-  await act('remove',()=>confirmAction(/Remove this task/,()=>click('Remove task')),/references/)
-  await act('move',()=>click('Move later'))
-  await view('tasks')
-  const cards = page.locator('.lane .panel')
-  await cards.first().filter({hasText:'Build interface'}).waitFor()
-  await page.getByText('Waiting for Design').waitFor()
-  await page.getByPlaceholder('Filter by title or agent').fill('interface')
-  assert.equal(await cards.count(),1)
-  await view('map')
-  await task('Build interface').hover()
-  await page.getByLabel('Filter by agent, step or path').fill('Build')
-  await task('Design').waitFor({state:'hidden'})
-  await page.locator('.map-tools .mono').filter({hasText:'115%'}).waitFor()
-  await page.getByTitle('Zoom out',{exact:true}).click()
-  const zoom=await page.locator('.map-tools .mono').innerText()
-  assert.notEqual(zoom,'115%')
-  const transform=()=>page.locator('.react-flow__viewport').evaluate(el=>el.style.transform)
-  const before=await transform()
-  await view('tasks')
-  assert.equal(await page.getByPlaceholder('Filter by title or agent').inputValue(),'interface')
-  await view('map')
-  await task('Build interface').hover()
-  assert.equal(await page.getByLabel('Filter by agent, step or path').inputValue(),'Build')
-  assert.equal(await page.locator('.map-tools .mono').innerText(),zoom)
-  assert.equal(await transform(),before)
-  await page.getByLabel('Filter by agent, step or path').clear()
-  await view('tasks')
-  await page.getByPlaceholder('Filter by title or agent').fill('')
-  await cards.nth(1).filter({hasText:'Design'}).waitFor()
-  await act('move',()=>cards.first().dragTo(cards.nth(1),{steps:8}))
-  await cards.first().filter({hasText:'Design'}).waitFor()
-  await click('Design')
-  await details('Design')
-  await act('done',()=>click('Mark done'))
-  await view('map')
-  await status('1 / 2 completed').waitFor()
-  await page.selectOption('[aria-label="Filter map by status"]','Succeeded')
-  await task('Build interface').waitFor({state:'hidden'})
-  await page.selectOption('[aria-label="Filter map by status"]','All')
-  await view('chat')
-  await details('Design')
-  await act('reset',()=>click('Reopen'))
-  await view('map')
-  await status('0 / 2 completed').waitFor()
-  await page.click('[data-op=new]')
-  await saveTask('Discard')
-  await view('chat')
-  await details('Discard')
-  await act('remove',()=>confirmAction(/Remove this task/,()=>click('Remove task')))
-  await view('map')
-  await task('Discard').waitFor({state:'hidden'})
-  await confirmAction(/Run independent/,()=>click('Run parallel'),false)
-  await confirmAction(/Run planned/,()=>click('Run in order'),false)
-  console.log('PASS tasks, references, cycle rejection, drag reorder, filters and canceled launches')
+ assert.equal(await page.inputValue('#model'), 'gpt-6.3-astra')
+ assert.equal(await page.inputValue('#effort'), 'low')
+ await act('settings', () => page.selectOption('#effort', 'medium'))
+ assert.equal(await page.locator('#message,#inspector').count(), 0)
+ assert(await page.locator('.map-column').evaluate(el => el.clientWidth >= el.parentElement.clientWidth - 1))
+ await page.locator('.hub').click()
+ await page.locator('#tab-chat[aria-selected="true"]').waitFor()
+ await page.locator('#message:focus').waitFor()
+ assert.equal(await page.inputValue('#coordinator-effort'), 'low')
+ await page.getByTitle('Hide task details').click()
+ await page.locator('#inspector').waitFor({state: 'detached'})
+ await page.getByTitle('Show task details').click()
+ await page.locator('#inspector .mc-work').waitFor()
+ await button('Search conversation').click()
+ await page.getByLabel('Search this conversation').fill('Missing message')
+ await page.getByText('No matching messages in this conversation.').waitFor()
+ await page.getByLabel('Search this conversation').press('Escape')
+ await page.fill('#message', 'Keep this draft')
+ await view('map')
+ await dragAndUndo(page.locator('.graph-action').first(), 1)
+ await dragAndUndo(page.locator('.hub'), 10)
+ await page.locator('[aria-label="Actions for Coordinator"]').click()
+ await page.getByText('Coordinator model and effort', {exact: true}).click()
+ const options = page.locator('dialog#coordinator-options')
+ await options.waitFor()
+ assert.equal(await options.locator('#map-coordinator-model').inputValue(), 'gpt-6.3-astra')
+ await act('coordinator', () => options.locator('#map-coordinator-effort').selectOption('high'))
+ await options.getByText('Done', {exact: true}).click()
+ await view('chat')
+ assert.equal(await page.inputValue('#message'), 'Keep this draft')
+ assert.equal(await page.inputValue('#coordinator-effort'), 'high')
+ assert.equal(await page.inputValue('#effort'), 'medium')
+ await act('coordinator', () => page.selectOption('#coordinator-effort', 'low'))
+ const sonnet = () => page.selectOption('#coordinator-model', 'claude-sonnet')
+ await confirmAction(/Anthropic/, sonnet, false)
+ assert.equal(await page.inputValue('#coordinator-model'), 'gpt-6.3-astra')
+ await act('coordinator', () => confirmAction(/Anthropic/, sonnet))
+ await act('coordinator', () => page.selectOption('#coordinator-effort', 'high'))
+ // The box stays unchecked until the in-app confirmation is accepted, so click rather than check.
+ await act('coordinator', () => confirmAction(/Anthropic/, () => page.click('#coordinator-mixed')))
+ assert.equal(await page.inputValue('#model'), 'gpt-6.3-astra')
+ assert.equal(await page.inputValue('#effort'), 'medium')
+ await act('settings', () => confirmAction(/Anthropic/, () => page.selectOption('#model', 'claude-opus')))
+ await act('settings', () => page.selectOption('#effort', 'max'))
+ assert.equal(await page.inputValue('#coordinator-model'), 'claude-sonnet')
+ assert.equal(await page.inputValue('#coordinator-effort'), 'high')
+ assert(await page.isChecked('#coordinator-mixed'))
+ await act('settings', () => page.selectOption('#effort', 'medium'))
+ await act('settings', () => page.selectOption('#model', 'gpt-6.3-astra'))
+ await view('map')
+ await page.locator('.graph-action').first().click()
+ // The graph opens the coordinator and focuses it on the next animation frame.
+ await page.waitForFunction(() => document.activeElement?.id === 'message', null, {timeout: 3000})
+ await click('Plan a new feature')
+ assert.match(await page.inputValue('#message'), /Plan/)
+ await page.fill('#message', '')
+ await view('map')
+ console.log('PASS full-width map, coordinator shortcuts, draft preservation, chat search and collapsible inspector')
+ await page.click('[data-op=new]')
+ await page.fill('#detail', 'Initial requirements')
+ const first = await saveTask('Design')
+ // The new task graph first replaces the idle shortcuts, then ELK fits it.
+ await page.locator('.map-tools .mono').filter({hasText: '115%'}).waitFor()
+ await dragAndUndo(task('Design'), 1)
+ await task('Design').click()
+ await page.locator('.map-bar').getByRole('button', {name: 'Task details'}).click()
+ await details('Design')
+ await click('Add subtask')
+ assert.equal(await page.inputValue('[name=parent]'), first)
+ await page.check('[name=depends][value="' + first + '"]')
+ const second = await saveTask('Implement')
+ await click('Edit')
+ await page.fill('[name=scope]', 'src/web')
+ await page.fill('[name=criteria]', 'All tests pass')
+ await saveTask('Build interface', 'edit')
+ await page.getByText('All tests pass', {exact: true}).waitFor()
+ await click('All tasks')
+ await page.getByLabel('Find a task', {exact: true}).fill('Build')
+ assert.deepEqual(await page.locator('.mc-list button b').allTextContents(), ['Build interface'])
+ await page.locator('.mc-list button').click()
+ await details('Build interface')
+ await view('map')
+ await page.locator('.fold').click()
+ await task('Build interface').waitFor({state: 'hidden'})
+ await click('Expand all')
+ await task('Build interface').waitFor()
+ // ELK is repositioning nodes after expansion. Exercise keyboard activation
+ // here, after the pointer selection check above, without chasing a moving node.
+ await task('Design').press('Enter')
+ await page.locator('.step.chosen .step-body').filter({hasText: 'Design'}).waitFor()
+ await view('chat')
+ await details('Design')
+ await click('Edit')
+ await page.check('[name=depends][value="' + second + '"]')
+ await act('edit', () => page.click('#editor .primary'), /Circular/)
+ await page.uncheck('[name=depends][value="' + second + '"]')
+ await page.selectOption('[name=parent]', second)
+ await act('edit', () => page.click('#editor .primary'), /Circular/)
+ await click('Cancel')
+ await act('remove', () => confirmAction(/Remove this task/, () => click('Remove task')), /references/)
+ await act('move', () => click('Move later'))
+ await view('tasks')
+ const cards = page.locator('.lane .panel')
+ await cards.first().filter({hasText: 'Build interface'}).waitFor()
+ await page.getByText('Waiting for Design').waitFor()
+ await page.getByPlaceholder('Filter by title or agent').fill('interface')
+ assert.equal(await cards.count(), 1)
+ await view('map')
+ await task('Build interface').hover()
+ await page.getByLabel('Filter by agent, step or path').fill('Build')
+ await task('Design').waitFor({state: 'hidden'})
+ await page.locator('.map-tools .mono').filter({hasText: '115%'}).waitFor()
+ await page.getByTitle('Zoom out', {exact: true}).click()
+ const zoom = await page.locator('.map-tools .mono').innerText()
+ assert.notEqual(zoom, '115%')
+ const transform = () => page.locator('.react-flow__viewport').evaluate(el => el.style.transform)
+ const before = await transform()
+ await view('tasks')
+ assert.equal(await page.getByPlaceholder('Filter by title or agent').inputValue(), 'interface')
+ await view('map')
+ await task('Build interface').hover()
+ assert.equal(await page.getByLabel('Filter by agent, step or path').inputValue(), 'Build')
+ assert.equal(await page.locator('.map-tools .mono').innerText(), zoom)
+ assert.equal(await transform(), before)
+ await page.getByLabel('Filter by agent, step or path').clear()
+ await view('tasks')
+ await page.getByPlaceholder('Filter by title or agent').fill('')
+ await cards.nth(1).filter({hasText: 'Design'}).waitFor()
+ await act('move', () => cards.first().dragTo(cards.nth(1), {steps: 8}))
+ await cards.first().filter({hasText: 'Design'}).waitFor()
+ await click('Design')
+ await details('Design')
+ await act('done', () => click('Mark done'))
+ await view('map')
+ await status('1 / 2 completed').waitFor()
+ await page.selectOption('[aria-label="Filter map by status"]', 'Succeeded')
+ await task('Build interface').waitFor({state: 'hidden'})
+ await page.selectOption('[aria-label="Filter map by status"]', 'All')
+ await view('chat')
+ await details('Design')
+ await act('reset', () => click('Reopen'))
+ await view('map')
+ await status('0 / 2 completed').waitFor()
+ await page.click('[data-op=new]')
+ await saveTask('Discard')
+ await view('chat')
+ await details('Discard')
+ await act('remove', () => confirmAction(/Remove this task/, () => click('Remove task')))
+ await view('map')
+ await task('Discard').waitFor({state: 'hidden'})
+ await confirmAction(/Run independent/, () => click('Run parallel'), false)
+ await confirmAction(/Run planned/, () => click('Run in order'), false)
+ console.log('PASS tasks, references, cycle rejection, drag reorder, filters and canceled launches')
 }
 
 async function agentChecks() {
-  await view('agents')
-  await click('New profile')
-  await page.fill('[name=name]','Inspector')
-  await page.selectOption('[name=role]','Reviewer')
-  await page.fill('[name=prompt]','Check for regressions')
-  await page.fill('[name=scope]','tests')
-  await page.fill('[name=minutes]','12')
-  await confirmAction(/Anthropic/,()=>page.locator('.pair select').first().selectOption('claude-opus'))
-  await page.selectOption('[name=effort]','medium')
-  await act('profile',()=>click('Save to working team'))
-  await page.locator('.role-line').filter({hasText:'Inspector'}).waitFor()
-  await page.fill('[name=prompt]','Check for accessibility regressions')
-  await act('profile',()=>click('Save to working team'))
-  await view('map')
-  const deployDialog=page.locator('dialog#deploy')
-  const closeDeploy=async()=>{
-    await deployDialog.locator('.modal-bar').getByRole('button',{name:'Close',exact:true}).click()
-    await deployDialog.waitFor({state:'detached'})
-  }
-  // A drop target must really be under the pointer: nothing (including the open drawer) covers it.
-  const uncovered=target=>target.evaluate(el=>{
-    const box=el.getBoundingClientRect()
-    const hit=document.elementFromPoint(box.left+box.width/2,box.top+box.height/2)
-    return !!hit&&el.contains(hit)
+ await view('agents')
+ await click('New profile')
+ await page.fill('[name=name]', 'Inspector')
+ await page.selectOption('[name=role]', 'Reviewer')
+ await page.fill('[name=prompt]', 'Check for regressions')
+ await page.fill('[name=scope]', 'tests')
+ await page.fill('[name=minutes]', '12')
+ await confirmAction(/Anthropic/, () => page.locator('.pair select').first().selectOption('claude-opus'))
+ await page.selectOption('[name=effort]', 'medium')
+ await act('profile', () => click('Save to working team'))
+ await page.locator('.role-line').filter({hasText: 'Inspector'}).waitFor()
+ await page.fill('[name=prompt]', 'Check for accessibility regressions')
+ await act('profile', () => click('Save to working team'))
+ await view('map')
+ const deployDialog = page.locator('dialog#deploy')
+ const closeDeploy = async () => {
+  await deployDialog.locator('.modal-bar').getByRole('button', {name: 'Close', exact: true}).click()
+  await deployDialog.waitFor({state: 'detached'})
+ }
+ // A drop target must really be under the pointer: nothing (including the open drawer) covers it.
+ const uncovered = target =>
+  target.evaluate(el => {
+   const box = el.getBoundingClientRect()
+   const hit = document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2)
+   return !!hit && el.contains(hit)
   })
-  // The map's former role shelf is gone. The Activity drawer's Agents tab carries its actions: it
-  // lists every worker role of the working team (never the Coordinator), each role is a button
-  // (click, Enter or Space) and a drag source, and its task picker with Assign is the non-drag
-  // alternative. Every path opens the Assign agent dialog; nothing is sent until it is confirmed.
-  assert.equal(await page.locator('.profile-strip,.profile-list').count(),0,'No role shelf on the map')
-  const drawer=page.locator('.map-column>.activity-drawer')
-  const bar=drawer.locator('.ad-bar')
-  assert.equal(await bar.getAttribute('aria-expanded'),'false')
-  await bar.click()
-  await drawer.getByRole('tab',{name:'Agents',exact:true}).click()
-  const inspector=drawer.locator('.ad-agent').filter({hasText:'Inspector'})
-  await inspector.waitFor()
-  assert.equal(await drawer.locator('.ad-agent').filter({hasText:/^Coordinator/}).count(),0)
-  const inspectorRole=inspector.locator('button.ad-drag')
-  assert.equal(await inspectorRole.getAttribute('draggable'),'true')
-  assert.match(await inspectorRole.getAttribute('aria-label'),/^Assign Inspector to /)
-  // The same model and effort the shelf showed, as tooltip and as accessible description.
-  assert.match(await inspectorRole.getAttribute('title'),/^Reviewer · Claude Opus · Medium override · Assign Inspector to .+ · Drag onto a task to assign$/)
-  const description=await inspectorRole.evaluate(el=>document.getElementById(el.getAttribute('aria-describedby'))?.textContent||'')
-  assert.match(description,/^Reviewer · Claude Opus · Medium override\. /)
-  await inspector.locator('select').selectOption({label:'Design'})
-  await inspector.getByRole('button',{name:'Assign',exact:true}).click()
+ // The map's former role shelf is gone. The Activity drawer's Agents tab carries its actions: it
+ // lists every worker role of the working team (never the Coordinator), each role is a button
+ // (click, Enter or Space) and a drag source, and its task picker with Assign is the non-drag
+ // alternative. Every path opens the Assign agent dialog; nothing is sent until it is confirmed.
+ assert.equal(await page.locator('.profile-strip,.profile-list').count(), 0, 'No role shelf on the map')
+ const drawer = page.locator('.map-column>.activity-drawer')
+ const bar = drawer.locator('.ad-bar')
+ assert.equal(await bar.getAttribute('aria-expanded'), 'false')
+ await bar.click()
+ await drawer.getByRole('tab', {name: 'Agents', exact: true}).click()
+ const inspector = drawer.locator('.ad-agent').filter({hasText: 'Inspector'})
+ await inspector.waitFor()
+ assert.equal(
+  await drawer
+   .locator('.ad-agent')
+   .filter({hasText: /^Coordinator/})
+   .count(),
+  0
+ )
+ const inspectorRole = inspector.locator('button.ad-drag')
+ assert.equal(await inspectorRole.getAttribute('draggable'), 'true')
+ assert.match(await inspectorRole.getAttribute('aria-label'), /^Assign Inspector to /)
+ // The same model and effort the shelf showed, as tooltip and as accessible description.
+ assert.match(await inspectorRole.getAttribute('title'), /^Reviewer · Claude Opus · Medium override · Assign Inspector to .+ · Drag onto a task to assign$/)
+ const description = await inspectorRole.evaluate(el => document.getElementById(el.getAttribute('aria-describedby'))?.textContent || '')
+ assert.match(description, /^Reviewer · Claude Opus · Medium override\. /)
+ await inspector.locator('select').selectOption({label: 'Design'})
+ await inspector.getByRole('button', {name: 'Assign', exact: true}).click()
+ await deployDialog.waitFor()
+ assert.equal(await deployDialog.locator('select').last().inputValue(), 'Inspector')
+ await closeDeploy()
+ // Click, Enter and Space run the role's quick action: the Assign agent dialog for Inspector.
+ await inspectorRole.click()
+ await deployDialog.waitFor()
+ assert.equal(await deployDialog.locator('select').last().inputValue(), 'Inspector')
+ await closeDeploy()
+ for (const key of ['Enter', 'Space']) {
+  await inspectorRole.focus()
+  await inspectorRole.press(key)
   await deployDialog.waitFor()
-  assert.equal(await deployDialog.locator('select').last().inputValue(),'Inspector')
+  assert.equal(await deployDialog.locator('select').last().inputValue(), 'Inspector', key)
   await closeDeploy()
-  // Click, Enter and Space run the role's quick action: the Assign agent dialog for Inspector.
-  await inspectorRole.click()
-  await deployDialog.waitFor()
-  assert.equal(await deployDialog.locator('select').last().inputValue(),'Inspector')
-  await closeDeploy()
-  for(const key of ['Enter','Space']){
-    await inspectorRole.focus()
-    await inspectorRole.press(key)
-    await deployDialog.waitFor()
-    assert.equal(await deployDialog.locator('select').last().inputValue(),'Inspector',key)
-    await closeDeploy()
-  }
-  // A real pointer drag (Playwright dragTo, no synthetic events) from the open drawer onto a map
-  // task. The drawer is first lowered with its keyboard resize handle so the task stays visible.
-  const handle=drawer.getByRole('separator',{name:'Resize activity drawer'})
-  await handle.press('PageDown')
-  await handle.press('PageDown')
-  await drawer.locator('.ad-search input').fill('Inspector')
-  await inspectorRole.scrollIntoViewIfNeeded()
-  assert(await uncovered(task('Build interface')),'Build interface is not covered by the open drawer')
-  await inspectorRole.dragTo(task('Build interface'))
-  await deployDialog.waitFor()
-  assert.notEqual(await deployDialog.locator('select').first().inputValue(),'')
-  assert.equal(await deployDialog.locator('select').last().inputValue(),'Inspector')
-  await act('assign',()=>click('Assign only'))
-  await deployDialog.waitFor({state:'detached'})
-  await task('Build interface').filter({hasText:'Inspector'}).waitFor()
-  assert(await uncovered(task('Design')),'Design is not covered by the open drawer')
-  await inspectorRole.dragTo(task('Design'))
-  await deployDialog.waitFor()
-  assert.equal(await deployDialog.locator('select').last().inputValue(),'Inspector')
-  await closeDeploy()
-  await drawer.locator('.ad-search input').fill('')
-  await bar.click()
-  assert.equal(await bar.getAttribute('aria-expanded'),'false')
-  await view('memory')
-  for (const note of ['First note','Revised note']) {
-    await page.fill('.views textarea',note)
-    await act('memory',()=>click('Save notes'))
-    await page.getByRole('alert').filter({hasText:'Project memory saved'}).click()
-  }
-  await page.locator('.views summary').first().click()
-  await click('Restore to editor')
-  assert.equal(await page.inputValue('.views textarea'),'First note')
-  console.log('PASS agent creation, editing and assignment, memory and restore preview')
+ }
+ // A real pointer drag (Playwright dragTo, no synthetic events) from the open drawer onto a map
+ // task. The drawer is first lowered with its keyboard resize handle so the task stays visible.
+ const handle = drawer.getByRole('separator', {name: 'Resize activity drawer'})
+ await handle.press('PageDown')
+ await handle.press('PageDown')
+ await drawer.locator('.ad-search input').fill('Inspector')
+ await inspectorRole.scrollIntoViewIfNeeded()
+ assert(await uncovered(task('Build interface')), 'Build interface is not covered by the open drawer')
+ await inspectorRole.dragTo(task('Build interface'))
+ await deployDialog.waitFor()
+ assert.notEqual(await deployDialog.locator('select').first().inputValue(), '')
+ assert.equal(await deployDialog.locator('select').last().inputValue(), 'Inspector')
+ await act('assign', () => click('Assign only'))
+ await deployDialog.waitFor({state: 'detached'})
+ await task('Build interface').filter({hasText: 'Inspector'}).waitFor()
+ assert(await uncovered(task('Design')), 'Design is not covered by the open drawer')
+ await inspectorRole.dragTo(task('Design'))
+ await deployDialog.waitFor()
+ assert.equal(await deployDialog.locator('select').last().inputValue(), 'Inspector')
+ await closeDeploy()
+ await drawer.locator('.ad-search input').fill('')
+ await bar.click()
+ assert.equal(await bar.getAttribute('aria-expanded'), 'false')
+ await view('memory')
+ for (const note of ['First note', 'Revised note']) {
+  await page.fill('.views textarea', note)
+  await act('memory', () => click('Save notes'))
+  await page.getByRole('alert').filter({hasText: 'Project memory saved'}).click()
+ }
+ await page.locator('.views summary').first().click()
+ await click('Restore to editor')
+ assert.equal(await page.inputValue('.views textarea'), 'First note')
+ console.log('PASS agent creation, editing and assignment, memory and restore preview')
 }
 async function tutorialChecks(mobile) {
-  await view('help')
-  const help=page.locator('#tutorial-open')
-  const guide=page.locator('dialog#orbit-tutorial')
-  const search=page.getByLabel('Search help topics')
-  await search.fill('roadmap')
-  await page.locator('.help-hub button').filter({hasText:/Roadmap/i}).first().waitFor()
-  await search.clear()
-  await help.click()
-  await guide.waitFor()
-  assert.match(await guide.locator('#tutorial-title').innerText(),/first change/)
-  const picker=guide.locator('#tutorial-contents')
-  assert.equal(await picker.isVisible(),mobile)
-  const topics=await picker.locator('option').allTextContents()
-  const areas=['Add a project','Map & dependencies','Roles & assignment','Models & effort','Tests & setup',
-    'First tests','Run the plan','Review & merge','Trace & recovery','Activity','Git & sync','Budget & history','Studio & the PC','Connections','Troubleshooting']
-  for(const name of areas) {
-    const index=topics.findIndex(text=>text.endsWith('. '+name))
-    assert(index>=0,name)
-    if(mobile)await picker.selectOption(String(index))
-    else await guide.locator('nav button').filter({hasText:name}).click()
-    assert.equal(await picker.inputValue(),String(index))
-    assert(await guide.locator('figure .lesson-scene').isVisible())
-    assert((await guide.locator('ol li').count())>=2)
-    assert(await guide.evaluate(el=>[el,el.querySelector('article'),el.querySelector('figure')]
-      .every(node=>node.scrollWidth<=node.clientWidth+1)),name)
-    if(name==='Map & dependencies')assert.match(await guide.innerText(),/Run after/)
-    if(name==='Tests & setup')assert.match(await guide.innerText(),/public npm or Python/)
-    if(name==='First tests')assert.match(await guide.innerText(),/Ask coordinator/)
-    if(name==='Budget & history')assert(await guide.locator('figure svg').isVisible())
-    if(name==='Activity')assert.match(await guide.innerText(),/60 seconds/)
-    if(name==='Connections')assert.match(await guide.innerText(),/Approve once/)
-  }
-  await guide.locator('#tutorial-previous').click()
-  assert.match(await guide.locator('#tutorial-title').innerText(),/chat to use Nexus/)
-  await guide.locator('#tutorial-previous').click()
-  assert.match(await guide.locator('#tutorial-title').innerText(),/owner dashboard/)
-  await guide.locator('#tutorial-next').click()
-  assert.match(await guide.locator('#tutorial-title').innerText(),/chat to use Nexus/)
-  await guide.locator('#tutorial-next').click()
-  assert.equal(await guide.locator('#tutorial-next').innerText(),'Done')
-  await guide.locator('#tutorial-next').click()
-  await page.locator('#tutorial-open:focus').waitFor()
-  await help.press('Enter')
-  await guide.waitFor()
-  if(mobile)await guide.locator('#tutorial-close').click()
-  else await page.keyboard.press('Escape')
-  await guide.waitFor({state:'detached'})
-  await page.locator('#tutorial-open:focus').waitFor()
+ await view('help')
+ const help = page.locator('#tutorial-open')
+ const guide = page.locator('dialog#orbit-tutorial')
+ const search = page.getByLabel('Search help topics')
+ await search.fill('roadmap')
+ await page
+  .locator('.help-hub button')
+  .filter({hasText: /Roadmap/i})
+  .first()
+  .waitFor()
+ await search.clear()
+ await help.click()
+ await guide.waitFor()
+ assert.match(await guide.locator('#tutorial-title').innerText(), /first change/)
+ const picker = guide.locator('#tutorial-contents')
+ assert.equal(await picker.isVisible(), mobile)
+ const topics = await picker.locator('option').allTextContents()
+ const areas = [
+  'Add a project',
+  'Map & dependencies',
+  'Roles & assignment',
+  'Models & effort',
+  'Tests & setup',
+  'First tests',
+  'Run the plan',
+  'Review & merge',
+  'Trace & recovery',
+  'Activity',
+  'Git & sync',
+  'Budget & history',
+  'Studio & the PC',
+  'Connections',
+  'Troubleshooting'
+ ]
+ for (const name of areas) {
+  const index = topics.findIndex(text => text.endsWith('. ' + name))
+  assert(index >= 0, name)
+  if (mobile) await picker.selectOption(String(index))
+  else await guide.locator('nav button').filter({hasText: name}).click()
+  assert.equal(await picker.inputValue(), String(index))
+  assert(await guide.locator('figure .lesson-scene').isVisible())
+  assert((await guide.locator('ol li').count()) >= 2)
+  assert(
+   await guide.evaluate(el => [el, el.querySelector('article'), el.querySelector('figure')].every(node => node.scrollWidth <= node.clientWidth + 1)),
+   name
+  )
+  if (name === 'Map & dependencies') assert.match(await guide.innerText(), /Run after/)
+  if (name === 'Tests & setup') assert.match(await guide.innerText(), /public npm or Python/)
+  if (name === 'First tests') assert.match(await guide.innerText(), /Ask coordinator/)
+  if (name === 'Budget & history') assert(await guide.locator('figure svg').isVisible())
+  if (name === 'Activity') assert.match(await guide.innerText(), /60 seconds/)
+  if (name === 'Connections') assert.match(await guide.innerText(), /Approve once/)
+ }
+ await guide.locator('#tutorial-previous').click()
+ assert.match(await guide.locator('#tutorial-title').innerText(), /chat to use Nexus/)
+ await guide.locator('#tutorial-previous').click()
+ assert.match(await guide.locator('#tutorial-title').innerText(), /owner dashboard/)
+ await guide.locator('#tutorial-next').click()
+ assert.match(await guide.locator('#tutorial-title').innerText(), /chat to use Nexus/)
+ await guide.locator('#tutorial-next').click()
+ assert.equal(await guide.locator('#tutorial-next').innerText(), 'Done')
+ await guide.locator('#tutorial-next').click()
+ await page.locator('#tutorial-open:focus').waitFor()
+ await help.press('Enter')
+ await guide.waitFor()
+ if (mobile) await guide.locator('#tutorial-close').click()
+ else await page.keyboard.press('Escape')
+ await guide.waitFor({state: 'detached'})
+ await page.locator('#tutorial-open:focus').waitFor()
 }
-async function addProjectChecks(){
-  const project=page.getByRole('combobox',{name:'Project',exact:true})
-  const modal=page.locator('dialog[open]')
-  const choose=name=>modal.getByRole('button',{name,exact:true}).click()
-  const open=()=>project.selectOption({value:''})
-  const root=modal.locator('input[name=root]')
-  const displayName=modal.locator('input[name=name]')
-  const active=async (name,settings=false)=>{
-    await modal.waitFor({state:'hidden'})
-    await page.waitForFunction(n=>document.querySelector('#project')?.value===n,name)
-    if(settings)await page.locator('#tab-settings[aria-selected="true"]').waitFor()
-    else await status('0 / 0 completed').waitFor()
-  }
-  assert.equal(await page.locator('#project option[value=""]').innerText(),'+ Add project')
-  assert.equal(await page.locator('[name=root]').count(),0)
-  await click('Add project')
-  for(const name of ['Open local folder','Import from GitHub','Create new project']){
-    await choose(name)
-    if(name==='Import from GitHub')await modal.locator('#github-url').waitFor()
-    else await root.waitFor()
-    await choose('Back')
-  }
-  await modal.press('Escape')
-  await modal.waitFor({state:'hidden'})
-  assert.equal(await project.inputValue(),'Kugelbrause')
-  assert(!fs.existsSync(fresh))
+async function addProjectChecks() {
+ const project = page.getByRole('combobox', {name: 'Project', exact: true})
+ const modal = page.locator('dialog[open]')
+ const choose = name => modal.getByRole('button', {name, exact: true}).click()
+ const open = () => project.selectOption({value: ''})
+ const root = modal.locator('input[name=root]')
+ const displayName = modal.locator('input[name=name]')
+ const active = async (name, settings = false) => {
+  await modal.waitFor({state: 'hidden'})
+  await page.waitForFunction(n => document.querySelector('#project')?.value === n, name)
+  if (settings) await page.locator('#tab-settings[aria-selected="true"]').waitFor()
+  else await status('0 / 0 completed').waitFor()
+ }
+ assert.equal(await page.locator('#project option[value=""]').innerText(), '+ Add project')
+ assert.equal(await page.locator('[name=root]').count(), 0)
+ await click('Add project')
+ for (const name of ['Open local folder', 'Import from GitHub', 'Create new project']) {
+  await choose(name)
+  if (name === 'Import from GitHub') await modal.locator('#github-url').waitFor()
+  else await root.waitFor()
+  await choose('Back')
+ }
+ await modal.press('Escape')
+ await modal.waitFor({state: 'hidden'})
+ assert.equal(await project.inputValue(), 'Kugelbrause')
+ assert(!fs.existsSync(fresh))
 
-  // Creating a project must never reuse or initialize an existing folder.
-  await open()
-  await choose('Create new project')
-  await root.fill(extra)
-  await act('project',()=>choose('Create project'),/already exists/i)
-  assert.deepEqual(fs.readdirSync(extra),['keep.txt'])
-  assert.equal(fs.readFileSync(path.join(extra,'keep.txt'),'utf8'),'untracked\n')
-  await root.fill(fresh)
-  const link=modal.getByLabel('GitHub connection')
-  await link.selectOption('private')
-  await modal.locator('[name=privateRepo]').fill('orbit-smoke')
-  await confirmAction(/Create a private GitHub repository/,()=>choose('Create project'),false)
-  assert(!fs.existsSync(fresh))
-  await link.selectOption('auto')
-  await act('project',()=>choose('Create project'))
-  await active('New project')
-  assert.equal(git(fresh,'branch','--show-current'),'main')
-  assert.equal(git(fresh,'rev-list','--count','HEAD'),'1')
-  assert.equal(git(fresh,'ls-files'),'')
-  assert.equal(git(fresh,'remote'),'')
-  await view('settings')
-  await click('Connect GitHub')
-  await page.fill('input[name=githubUrl]',freshRemote)
-  await act('connectGitHub',()=>confirmAction(/as the Git origin/,()=>click('Connect GitHub')))
-  await page.locator('a[href="'+freshRemote+'"]').waitFor()
-  assert.equal(git(fresh,'remote','get-url','origin'),freshRemote+'.git')
-  assert.equal(git(fresh,'rev-list','--count','HEAD'),'1')
+ // Creating a project must never reuse or initialize an existing folder.
+ await open()
+ await choose('Create new project')
+ await root.fill(extra)
+ await act('project', () => choose('Create project'), /already exists/i)
+ assert.deepEqual(fs.readdirSync(extra), ['keep.txt'])
+ assert.equal(fs.readFileSync(path.join(extra, 'keep.txt'), 'utf8'), 'untracked\n')
+ await root.fill(fresh)
+ const link = modal.getByLabel('GitHub connection')
+ await link.selectOption('private')
+ await modal.locator('[name=privateRepo]').fill('orbit-smoke')
+ await confirmAction(/Create a private GitHub repository/, () => choose('Create project'), false)
+ assert(!fs.existsSync(fresh))
+ await link.selectOption('auto')
+ await act('project', () => choose('Create project'))
+ await active('New project')
+ assert.equal(git(fresh, 'branch', '--show-current'), 'main')
+ assert.equal(git(fresh, 'rev-list', '--count', 'HEAD'), '1')
+ assert.equal(git(fresh, 'ls-files'), '')
+ assert.equal(git(fresh, 'remote'), '')
+ await view('settings')
+ await click('Connect GitHub')
+ await page.fill('input[name=githubUrl]', freshRemote)
+ await act('connectGitHub', () => confirmAction(/as the Git origin/, () => click('Connect GitHub')))
+ await page.locator('a[href="' + freshRemote + '"]').waitFor()
+ assert.equal(git(fresh, 'remote', 'get-url', 'origin'), freshRemote + '.git')
+ assert.equal(git(fresh, 'rev-list', '--count', 'HEAD'), '1')
 
-  // An existing checkout is used directly, even with spaces in its path.
-  await open()
-  await choose('Open local folder')
-  await root.fill('"'+linked+'"')
-  await displayName.fill('Linked')
-  await modal.locator('[name=review]').check()
-  const result=await act('project',()=>choose('Add project'))
-  await active('Linked',true)
-  assert.equal(result.github,'https://github.com/orbit-smoke/existing')
-  assert.equal(git(linked,'remote','get-url','origin'),linkedOrigin)
-  assert.equal(git(linked,'branch','--show-current'),'existing')
-  assert.equal(git(linked,'rev-parse','HEAD'),linkedHead)
-  assert.equal(git(linked,'status','--porcelain'),'?? private.txt')
-  await page.locator('a[href="https://github.com/orbit-smoke/existing"]').waitFor()
+ // An existing checkout is used directly, even with spaces in its path.
+ await open()
+ await choose('Open local folder')
+ await root.fill('"' + linked + '"')
+ await displayName.fill('Linked')
+ await modal.locator('[name=review]').check()
+ const result = await act('project', () => choose('Add project'))
+ await active('Linked', true)
+ assert.equal(result.github, 'https://github.com/orbit-smoke/existing')
+ assert.equal(git(linked, 'remote', 'get-url', 'origin'), linkedOrigin)
+ assert.equal(git(linked, 'branch', '--show-current'), 'existing')
+ assert.equal(git(linked, 'rev-parse', 'HEAD'), linkedHead)
+ assert.equal(git(linked, 'status', '--porcelain'), '?? private.txt')
+ await page.locator('a[href="https://github.com/orbit-smoke/existing"]').waitFor()
 
-  await open()
-  await choose('Open local folder')
-  await root.fill(repo)
-  await act('project',()=>choose('Add project'),/already added/i)
-  await root.fill(extra)
-  await displayName.fill('Scratch')
-  await act('project',()=>choose('Add project'),/initialize/i)
-  await modal.locator('[name=init]').check()
-  await confirmAction(/If Git is absent/,()=>choose('Add project'),false)
-  assert(!fs.existsSync(path.join(extra,'.git')))
-  await act('project',()=>confirmAction(/If Git is absent/,()=>choose('Add project')))
-  await active('Scratch')
-  assert.equal(git(extra,'ls-files'),'')
-  assert.equal(git(extra,'status','--porcelain'),'?? keep.txt')
-  await project.selectOption('Kugelbrause')
-  await status('0 / 2 completed').waitFor()
-  console.log('PASS three project choices, Back, cancel, folder safety, origin detection and isolated project creation')
+ await open()
+ await choose('Open local folder')
+ await root.fill(repo)
+ await act('project', () => choose('Add project'), /already added/i)
+ await root.fill(extra)
+ await displayName.fill('Scratch')
+ await act('project', () => choose('Add project'), /initialize/i)
+ await modal.locator('[name=init]').check()
+ await confirmAction(/If Git is absent/, () => choose('Add project'), false)
+ assert(!fs.existsSync(path.join(extra, '.git')))
+ await act('project', () => confirmAction(/If Git is absent/, () => choose('Add project')))
+ await active('Scratch')
+ assert.equal(git(extra, 'ls-files'), '')
+ assert.equal(git(extra, 'status', '--porcelain'), '?? keep.txt')
+ await project.selectOption('Kugelbrause')
+ await status('0 / 2 completed').waitFor()
+ console.log('PASS three project choices, Back, cancel, folder safety, origin detection and isolated project creation')
 
-  await page.setViewportSize({width:360,height:740})
-  await open()
-  for(const name of ['Open local folder','Create new project','Import from GitHub']){
-    assert(await modal.evaluate(d=>d.scrollWidth<=d.clientWidth+1&&d.getBoundingClientRect().right<=innerWidth))
-    await choose(name)
-    assert(await modal.evaluate(d=>d.scrollWidth<=d.clientWidth+1&&d.getBoundingClientRect().right<=innerWidth),name)
-    if(name!=='Import from GitHub')await choose('Back')
-  }
-  await page.setViewportSize({width:1440,height:940})
+ await page.setViewportSize({width: 360, height: 740})
+ await open()
+ for (const name of ['Open local folder', 'Create new project', 'Import from GitHub']) {
+  assert(await modal.evaluate(d => d.scrollWidth <= d.clientWidth + 1 && d.getBoundingClientRect().right <= innerWidth))
+  await choose(name)
+  assert(await modal.evaluate(d => d.scrollWidth <= d.clientWidth + 1 && d.getBoundingClientRect().right <= innerWidth), name)
+  if (name !== 'Import from GitHub') await choose('Back')
+ }
+ await page.setViewportSize({width: 1440, height: 940})
 }
 async function projectChecks() {
-  await view('review')
-  await view('merged')
-  await page.fill('[aria-label="Search reviews"]','missing')
-  assert.equal(await page.locator('.rv-record').count(),0)
-  await view('attention')
-  await page.getByText('No outstanding run decisions.').waitFor()
-  await page.locator('.performance-strip').click()
-  await page.locator('.metrics .panel').first().waitFor()
-  assert.equal(await page.locator('.metrics .panel').count(),7)
-  const strip=page.locator('.performance-strip')
-  assert.equal(await strip.locator('svg').count(),3)
-  assert.deepEqual(await strip.locator('b').allTextContents(),['CPU','GPU','RAM'])
-  await strip.locator('svg[aria-label^="CPU"][aria-label*="%"] g').first().waitFor({state:'attached'})
-  const readings=await strip.locator('svg').evaluateAll(nodes=>nodes.map(node=>node.getAttribute('aria-label')))
-  assert.match(readings[0],/^CPU, \d+%/)
-  assert.match(readings[1],/^GPU, (\d+%|unavailable)/)
-  assert.match(readings[2],/^RAM, \d+%, \d+\.\d GB/)
-  for(const width of [360,390,512,768,775,930,1024,1135,1440]){
-    await page.setViewportSize({width,height:940})
-    if(width===360||width===1440)await tutorialChecks(width===360)
-    assert(await strip.evaluate(el=>[el,...el.children].every(box=>box.scrollWidth<=box.clientWidth)
-      && el.closest('.topbar') && el.getBoundingClientRect().right<=innerWidth
-      && el.previousElementSibling.matches('.project') && el.nextElementSibling.matches('.online')
-      && el.clientHeight<=44), 'Compact header at '+width)
-  }
-  await page.locator('.performance-strip').click()
-  await act('resetBudget',()=>confirmAction(/Reset the local/,()=>click('Reset project counter')))
-  await click('Configure limits')
-  await page.selectOption('[name=mode]','verified')
-  assert(await page.locator('[name=check]').evaluate(el=>!el.checkValidity()))
-  await page.fill('[name=check]','node --version')
-  await page.fill('[name=budget]','9700')
-  await page.fill('[name=slots]','2')
-  await page.fill('[name=globalSlots]','3')
-  await page.uncheck('[name=autoRepair]')
-  await act('config',()=>confirmAction(/Trust these/,()=>click('Save execution settings')))
-  await act('github',()=>click('Detect GitHub origin'))
-  await page.locator('a[href="https://github.com/orbit-smoke/example"]').waitFor()
-  console.log('PASS resources, review and attention, settings and origin detection')
-  await addProjectChecks()
-  await page.fill('#github-url','https://github.com/octocat/Hello-World?token=forbidden')
+ await view('review')
+ await view('merged')
+ await page.fill('[aria-label="Search reviews"]', 'missing')
+ assert.equal(await page.locator('.rv-record').count(), 0)
+ await view('attention')
+ await page.getByText('No outstanding run decisions.').waitFor()
+ await page.locator('.performance-strip').click()
+ await page.locator('.metrics .panel').first().waitFor()
+ assert.equal(await page.locator('.metrics .panel').count(), 7)
+ const strip = page.locator('.performance-strip')
+ assert.equal(await strip.locator('svg').count(), 3)
+ assert.deepEqual(await strip.locator('b').allTextContents(), ['CPU', 'GPU', 'RAM'])
+ await strip.locator('svg[aria-label^="CPU"][aria-label*="%"] g').first().waitFor({state: 'attached'})
+ const readings = await strip.locator('svg').evaluateAll(nodes => nodes.map(node => node.getAttribute('aria-label')))
+ assert.match(readings[0], /^CPU, \d+%/)
+ assert.match(readings[1], /^GPU, (\d+%|unavailable)/)
+ assert.match(readings[2], /^RAM, \d+%, \d+\.\d GB/)
+ for (const width of [360, 390, 512, 768, 775, 930, 1024, 1135, 1440]) {
+  await page.setViewportSize({width, height: 940})
+  if (width === 360 || width === 1440) await tutorialChecks(width === 360)
+  assert(
+   await strip.evaluate(
+    el =>
+     [el, ...el.children].every(box => box.scrollWidth <= box.clientWidth) &&
+     el.closest('.topbar') &&
+     el.getBoundingClientRect().right <= innerWidth &&
+     el.previousElementSibling.matches('.project') &&
+     el.nextElementSibling.matches('.online') &&
+     el.clientHeight <= 44
+   ),
+   'Compact header at ' + width
+  )
+ }
+ await page.locator('.performance-strip').click()
+ await act('resetBudget', () => confirmAction(/Reset the local/, () => click('Reset project counter')))
+ await click('Configure limits')
+ await page.selectOption('[name=mode]', 'verified')
+ assert(await page.locator('[name=check]').evaluate(el => !el.checkValidity()))
+ await page.fill('[name=check]', 'node --version')
+ await page.fill('[name=budget]', '9700')
+ await page.fill('[name=slots]', '2')
+ await page.fill('[name=globalSlots]', '3')
+ await page.uncheck('[name=autoRepair]')
+ await act('config', () => confirmAction(/Trust these/, () => click('Save execution settings')))
+ await act('github', () => click('Detect GitHub origin'))
+ await page.locator('a[href="https://github.com/orbit-smoke/example"]').waitFor()
+ console.log('PASS resources, review and attention, settings and origin detection')
+ await addProjectChecks()
+ await page.fill('#github-url', 'https://github.com/octocat/Hello-World?token=forbidden')
+ await click('Import repository')
+ await page.locator('#github-import [role=alert]').filter({hasText: 'HTTPS'}).waitFor()
+ if (liveGitHub) {
+  await page.fill('#github-url', 'https://github.com/octocat/Hello-World.git')
+  const result = await act('importGitHub', () => click('Import repository'))
+  assert.match(result.id, /^[a-f0-9-]{36}$/)
+  await page.waitForFunction(() => document.querySelector('#project')?.value === 'Hello-World' || document.querySelector('#github-import [role=alert]'), null, {
+   timeout: 85000
+  })
+  const alerts = await page.locator('#github-import [role=alert]').allTextContents()
+  assert.equal(await page.inputValue('#project'), 'Hello-World', alerts.join(' '))
+  const root = path.join(tmp, 'GitHub', 'octocat', 'Hello-World')
+  assert.equal(git(root, 'remote', 'get-url', 'origin'), 'https://github.com/octocat/Hello-World.git')
+  assert.equal(git(root, 'status', '--porcelain'), '')
+  assert.match(git(root, 'rev-parse', 'HEAD'), /^[a-f0-9]{40}$/)
+  await page.selectOption('#project', 'Kugelbrause')
+  console.log('PASS real GitHub URL import, automatic selection and clean default checkout')
+ } else {
+  await page.fill('#github-url', 'https://github.com/orbit-smoke/demo.git')
+  await page.fill('#github-name', 'Sample import')
   await click('Import repository')
-  await page.locator('#github-import [role=alert]').filter({hasText:'HTTPS'}).waitFor()
-  if(liveGitHub){
-    await page.fill('#github-url','https://github.com/octocat/Hello-World.git')
-    const result=await act('importGitHub',()=>click('Import repository'))
-    assert.match(result.id,/^[a-f0-9-]{36}$/)
-    await page.waitForFunction(()=>document.querySelector('#project')?.value==='Hello-World'||document.querySelector('#github-import [role=alert]'),null,{timeout:85000})
-    const alerts=await page.locator('#github-import [role=alert]').allTextContents()
-    assert.equal(await page.inputValue('#project'),'Hello-World',alerts.join(' '))
-    const root=path.join(tmp,'GitHub','octocat','Hello-World')
-    assert.equal(git(root,'remote','get-url','origin'),'https://github.com/octocat/Hello-World.git')
-    assert.equal(git(root,'status','--porcelain'),'')
-    assert.match(git(root,'rev-parse','HEAD'),/^[a-f0-9]{40}$/)
-    await page.selectOption('#project','Kugelbrause')
-    console.log('PASS real GitHub URL import, automatic selection and clean default checkout')
-  }else{
-    await page.fill('#github-url','https://github.com/orbit-smoke/demo.git')
-    await page.fill('#github-name','Sample import')
-    await click('Import repository')
-    await page.locator('#github-import [role=alert]').filter({hasText:'Offline fixture'}).waitFor()
-    await page.locator('#github-url').press('Escape')
-    await page.locator('#github-import').waitFor({state:'hidden'})
-    assert.equal(await page.inputValue('#project'),'Kugelbrause')
-    console.log('PASS mobile project choices, URL validation and offline GitHub import request')
-  }
+  await page.locator('#github-import [role=alert]').filter({hasText: 'Offline fixture'}).waitFor()
+  await page.locator('#github-url').press('Escape')
+  await page.locator('#github-import').waitFor({state: 'hidden'})
+  assert.equal(await page.inputValue('#project'), 'Kugelbrause')
+  console.log('PASS mobile project choices, URL validation and offline GitHub import request')
+ }
 }
 
 // ORBIT 3.5 team presets. Every scenario runs on the isolated Linked fixture project through
 // page-scoped controls and the fixture engine. No agent or provider is ever started.
-const presetIds=['default','quick-fixes','feature-development','complex-engineering','ui-design','game-development','debugging','research-planning','maximum-quality','economy']
-const builtinPresets=['Default','Quick fixes','Feature development','Complex engineering','UI & design','Game development','Debugging','Research & planning','Maximum quality','Economy']
-const defaultProfiles=['Coordinator','Developer','Architect','Frontend','Researcher','Reviewer','QA Engineer','Integrator','Performance Engineer']
-const fableLevels=['low','medium','high','xhigh','max']
-const fableOptions=[['low','Low',false],['medium','Medium',false],['high','High',false],['xhigh','Extra high',false],['max','Max',false]]
-const defaultDeveloper='Implement a focused change using the existing conventions. Verify it.'
-const privateMarkers=['LINKED_PRIVATE_PROMPT','src/linked-private','IMPORT_PRIVATE','Imported crew','Game development focus','presets']
-const presetActions=[]
-let customPrompt=''
-const library=()=>page.locator('ul.tp-list[aria-label="Preset library"]')
-const presetNames=()=>library().locator(':scope > li .tp-name').allTextContents()
-const presetGroup=name=>library().locator('[role=group][aria-label="Actions for '+name+'"]')
-const working=()=>page.locator('.tp-current')
-const workingName=()=>working().locator('.tp-name').innerText()
-const badge=()=>working().locator('.tp-badge').allTextContents()
-const presetDialog=()=>page.locator('dialog.tp-dialog[open]')
-const chip=()=>page.locator('.team-chip')
-const chipState=()=>chip().locator('.team-chip-state').allTextContents()
-const optionsOf=selector=>page.locator(selector+' option').evaluateAll(list=>list.map(o=>[o.value,o.textContent,o.disabled]))
-const routing=value=>({model:value.model,effort:value.effort})
-async function until(read,expected,label){
-  let value
-  for(let i=0;i<100;i++){
-    value=await read()
-    if(JSON.stringify(value)===JSON.stringify(expected))return
-    await page.waitForTimeout(100)
-  }
-  assert.deepEqual(value,expected,label)
+const presetIds = [
+ 'default',
+ 'quick-fixes',
+ 'feature-development',
+ 'complex-engineering',
+ 'ui-design',
+ 'game-development',
+ 'debugging',
+ 'research-planning',
+ 'maximum-quality',
+ 'economy'
+]
+const builtinPresets = [
+ 'Default',
+ 'Quick fixes',
+ 'Feature development',
+ 'Complex engineering',
+ 'UI & design',
+ 'Game development',
+ 'Debugging',
+ 'Research & planning',
+ 'Maximum quality',
+ 'Economy'
+]
+const defaultProfiles = ['Coordinator', 'Developer', 'Architect', 'Frontend', 'Researcher', 'Reviewer', 'QA Engineer', 'Integrator', 'Performance Engineer']
+const fableLevels = ['low', 'medium', 'high', 'xhigh', 'max']
+const fableOptions = [
+ ['low', 'Low', false],
+ ['medium', 'Medium', false],
+ ['high', 'High', false],
+ ['xhigh', 'Extra high', false],
+ ['max', 'Max', false]
+]
+const defaultDeveloper = 'Implement a focused change using the existing conventions. Verify it.'
+const privateMarkers = ['LINKED_PRIVATE_PROMPT', 'src/linked-private', 'IMPORT_PRIVATE', 'Imported crew', 'Game development focus', 'presets']
+const presetActions = []
+let customPrompt = ''
+const library = () => page.locator('ul.tp-list[aria-label="Preset library"]')
+const presetNames = () => library().locator(':scope > li .tp-name').allTextContents()
+const presetGroup = name => library().locator('[role=group][aria-label="Actions for ' + name + '"]')
+const working = () => page.locator('.tp-current')
+const workingName = () => working().locator('.tp-name').innerText()
+const badge = () => working().locator('.tp-badge').allTextContents()
+const presetDialog = () => page.locator('dialog.tp-dialog[open]')
+const chip = () => page.locator('.team-chip')
+const chipState = () => chip().locator('.team-chip-state').allTextContents()
+const optionsOf = selector => page.locator(selector + ' option').evaluateAll(list => list.map(o => [o.value, o.textContent, o.disabled]))
+const routing = value => ({model: value.model, effort: value.effort})
+async function until(read, expected, label) {
+ let value
+ for (let i = 0; i < 100; i++) {
+  value = await read()
+  if (JSON.stringify(value) === JSON.stringify(expected)) return
+  await page.waitForTimeout(100)
+ }
+ assert.deepEqual(value, expected, label)
 }
-async function inViewport(locator){
-  return locator.evaluate(el=>{
-    const box=el.getBoundingClientRect()
-    return box.width>0&&box.height>0&&box.left>=0&&box.right<=innerWidth+1
-  })
+async function inViewport(locator) {
+ return locator.evaluate(el => {
+  const box = el.getBoundingClientRect()
+  return box.width > 0 && box.height > 0 && box.left >= 0 && box.right <= innerWidth + 1
+ })
 }
 // Direct same-origin engine requests from the page, for inputs the UI never sends.
-async function api(body){
-  return page.evaluate(async data=>{
-    const res=await fetch('/api',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data)})
-    return {status:res.status,body:await res.json()}
-  },body)
+async function api(body) {
+ return page.evaluate(async data => {
+  const res = await fetch('/api', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(data)})
+  return {status: res.status, body: await res.json()}
+ }, body)
 }
 // Worker roles listed in the Activity drawer's Agents tab, compared with the working team's roles.
 // The map has no role shelf any more. In a project without executable tasks, a role's click, Enter
 // and Space start a new task for that role, as the shelf did. `routes` checks role tooltips.
 // The drawer is closed again afterwards so it never covers map controls in later steps.
-async function drawerRoles(expected,routes={}){
-  assert.equal(await page.locator('.profile-strip,.profile-list').count(),0,'No role shelf on the map')
-  const drawer=page.locator('.map-column>.activity-drawer')
-  const bar=drawer.locator('.ad-bar')
-  if(await bar.getAttribute('aria-expanded')==='false')await bar.click()
-  await drawer.getByRole('tab',{name:'Agents',exact:true}).click()
-  const names=()=>drawer.locator('.ad-agent .ad-drag b').allTextContents()
-  await until(names,expected,'Agents tab roles')
-  assert.equal(await drawer.locator('.ad-agent .ad-drag[draggable=true]').count(),expected.length)
-  assert.equal(await drawer.locator('.ad-agent button.ad-drag').count(),expected.length)
-  assert.equal(await drawer.locator('.ad-agent button:text-is("Assign")').count(),expected.length)
-  const role=name=>drawer.locator('.ad-agent').filter({has:page.locator('.ad-drag b',{hasText:new RegExp('^'+name+'$')})}).locator('button.ad-drag')
-  for(const [name,pattern] of Object.entries(routes))assert.match(await role(name).getAttribute('title'),pattern,name+' routing')
-  const editor=page.locator('dialog#modal')
-  for(const [index,how] of [[0,'click'],[1,'Enter'],[2,'Space']]){
-    const name=expected[index],button=role(name)
-    assert.equal(await button.getAttribute('aria-label'),'New task for '+name)
-    if(how==='click')await button.click()
-    else{
-      await button.focus()
-      await button.press(how)
-    }
-    await editor.waitFor()
-    assert.equal(await editor.locator('select[name=profile]').inputValue(),name,how+' starts a task for '+name)
-    await editor.getByRole('button',{name:'Cancel',exact:true}).click()
-    await editor.waitFor({state:'detached'})
+async function drawerRoles(expected, routes = {}) {
+ assert.equal(await page.locator('.profile-strip,.profile-list').count(), 0, 'No role shelf on the map')
+ const drawer = page.locator('.map-column>.activity-drawer')
+ const bar = drawer.locator('.ad-bar')
+ if ((await bar.getAttribute('aria-expanded')) === 'false') await bar.click()
+ await drawer.getByRole('tab', {name: 'Agents', exact: true}).click()
+ const names = () => drawer.locator('.ad-agent .ad-drag b').allTextContents()
+ await until(names, expected, 'Agents tab roles')
+ assert.equal(await drawer.locator('.ad-agent .ad-drag[draggable=true]').count(), expected.length)
+ assert.equal(await drawer.locator('.ad-agent button.ad-drag').count(), expected.length)
+ assert.equal(await drawer.locator('.ad-agent button:text-is("Assign")').count(), expected.length)
+ const role = name =>
+  drawer
+   .locator('.ad-agent')
+   .filter({has: page.locator('.ad-drag b', {hasText: new RegExp('^' + name + '$')})})
+   .locator('button.ad-drag')
+ for (const [name, pattern] of Object.entries(routes)) assert.match(await role(name).getAttribute('title'), pattern, name + ' routing')
+ const editor = page.locator('dialog#modal')
+ for (const [index, how] of [
+  [0, 'click'],
+  [1, 'Enter'],
+  [2, 'Space']
+ ]) {
+  const name = expected[index],
+   button = role(name)
+  assert.equal(await button.getAttribute('aria-label'), 'New task for ' + name)
+  if (how === 'click') await button.click()
+  else {
+   await button.focus()
+   await button.press(how)
   }
-  await bar.click()
-  assert.equal(await bar.getAttribute('aria-expanded'),'false')
+  await editor.waitFor()
+  assert.equal(await editor.locator('select[name=profile]').inputValue(), name, how + ' starts a task for ' + name)
+  await editor.getByRole('button', {name: 'Cancel', exact: true}).click()
+  await editor.waitFor({state: 'detached'})
+ }
+ await bar.click()
+ assert.equal(await bar.getAttribute('aria-expanded'), 'false')
 }
-async function switchProject(name,tasks){
-  await page.selectOption('#project',name)
-  await page.waitForFunction(n=>document.querySelector('#project')?.value===n,name)
-  await status(tasks).waitFor()
+async function switchProject(name, tasks) {
+ await page.selectOption('#project', name)
+ await page.waitForFunction(n => document.querySelector('#project')?.value === n, name)
+ await status(tasks).waitFor()
 }
-const crew=(extra={})=>({name:'API crew',model:'gpt-6.3-astra',effort:'low',coordinator:{model:'gpt-6.3-astra',effort:'low',mixed:false},
-  profiles:[{name:'Coordinator',role:'Coordinator',prompt:'Plan.'},{name:'Developer',role:'Builder',prompt:'Build.'},{name:'Reviewer',role:'Reviewer',prompt:'Review.'}],...extra})
+const crew = (extra = {}) => ({
+ name: 'API crew',
+ model: 'gpt-6.3-astra',
+ effort: 'low',
+ coordinator: {model: 'gpt-6.3-astra', effort: 'low', mixed: false},
+ profiles: [
+  {name: 'Coordinator', role: 'Coordinator', prompt: 'Plan.'},
+  {name: 'Developer', role: 'Builder', prompt: 'Build.'},
+  {name: 'Reviewer', role: 'Reviewer', prompt: 'Review.'}
+ ],
+ ...extra
+})
 
-async function teamChecks(){
-  const dialog=presetDialog()
-  await switchProject('Linked','0 / 0 completed')
-  // The mission map names the active preset of this project only.
-  await chip().filter({hasText:'Default'}).waitFor()
-  assert.deepEqual(await chipState(),[])
-  assert.match(await chip().getAttribute('title'),/Active team for Linked/)
-  assert(await inViewport(chip()))
-  // The Activity drawer's Agents tab offers this project's worker roles and follows team switches below.
-  await drawerRoles(defaultProfiles.slice(1),{Developer:/^Builder · .+ team default · New task for Developer · Drag onto a task to assign$/})
-  await chip().click()
-  await page.locator('#tab-agents[aria-selected="true"]').waitFor()
-  await until(presetNames,builtinPresets,'ten built-in presets')
-  assert.equal(await library().locator(':scope > li').filter({hasText:'Built-in'}).count(),10)
-  assert.equal(await library().locator('button[aria-label^="Rename "],button[aria-label^="Delete "]').count(),0)
-  assert.equal(await workingName(),'Default')
-  await until(badge,['Saved'])
-  // Default is the original configuration of this workspace.
-  const defaults=await library().locator(':scope > li').first().locator('.tp-facts li').allTextContents()
-  assert.deepEqual(defaults.slice(0,3),['Coordinator gpt-6.3-astra · Lite','Workers gpt-6.3-astra · Lite','Mixed off'])
+async function teamChecks() {
+ const dialog = presetDialog()
+ await switchProject('Linked', '0 / 0 completed')
+ // The mission map names the active preset of this project only.
+ await chip().filter({hasText: 'Default'}).waitFor()
+ assert.deepEqual(await chipState(), [])
+ assert.match(await chip().getAttribute('title'), /Active team for Linked/)
+ assert(await inViewport(chip()))
+ // The Activity drawer's Agents tab offers this project's worker roles and follows team switches below.
+ await drawerRoles(defaultProfiles.slice(1), {Developer: /^Builder · .+ team default · New task for Developer · Drag onto a task to assign$/})
+ await chip().click()
+ await page.locator('#tab-agents[aria-selected="true"]').waitFor()
+ await until(presetNames, builtinPresets, 'ten built-in presets')
+ assert.equal(await library().locator(':scope > li').filter({hasText: 'Built-in'}).count(), 10)
+ assert.equal(await library().locator('button[aria-label^="Rename "],button[aria-label^="Delete "]').count(), 0)
+ assert.equal(await workingName(), 'Default')
+ await until(badge, ['Saved'])
+ // Default is the original configuration of this workspace.
+ const defaults = await library().locator(':scope > li').first().locator('.tp-facts li').allTextContents()
+ assert.deepEqual(defaults.slice(0, 3), ['Coordinator gpt-6.3-astra · Lite', 'Workers gpt-6.3-astra · Lite', 'Mixed off'])
 
-  // Built-ins are immutable and invalid input is rejected without changing anything.
-  const rejected=[
-    [{action:'rename',presetId:'default',name:'Mine'},/Built-in/],
-    [{action:'delete',presetId:'default'},/Built-in/],
-    [{action:'save',presetId:'default',name:'Default'},/Built-in/],
-    [{action:'save',presetId:'economy'},/Built-in/],
-    [{action:'explode'},/Unsupported team action/],
-    [{action:'apply',presetId:'missing'},/Unknown team preset/],
-    [{action:'apply',presetId:'economy',confirm:'yes'},/Confirm with true or false/],
-    [{action:'import',team:'x'},/Choose a team to import/],
-    [{action:'import',team:crew({name:'Bad\u0007name'})},/control characters/],
-    [{action:'import',team:crew({model:'gpt-unknown'})},/Unsupported model or effort/],
-    [{action:'import',team:crew({coordinator:{model:'claude-fable',effort:'ultra',mixed:true}})},/Unsupported model or effort for the coordinator/],
-    [{action:'import',team:crew({profiles:crew().profiles.filter(p=>p.name!=='Developer')})},/Developer profile/],
-    [{action:'import',team:crew({profiles:crew().profiles.map(p=>p.name==='Developer'?{...p,enforce:true,scope:'../outside'}:p)})},/project-relative paths/],
-    [{action:'import',team:crew({name:'economy'})},/already exists/],
-  ]
-  for(const [body,error] of rejected){
-    const result=await api({...body,op:'preset',board:'Linked'})
-    assert.equal(result.status,400,JSON.stringify(body))
-    assert.match(result.body.error,error)
-  }
-  await until(presetNames,builtinPresets,'rejected requests leave the library unchanged')
-  assert.equal(await workingName(),'Default')
-  console.log('PASS ten built-ins, immutable Default, original configuration and rejected preset input')
+ // Built-ins are immutable and invalid input is rejected without changing anything.
+ const rejected = [
+  [{action: 'rename', presetId: 'default', name: 'Mine'}, /Built-in/],
+  [{action: 'delete', presetId: 'default'}, /Built-in/],
+  [{action: 'save', presetId: 'default', name: 'Default'}, /Built-in/],
+  [{action: 'save', presetId: 'economy'}, /Built-in/],
+  [{action: 'explode'}, /Unsupported team action/],
+  [{action: 'apply', presetId: 'missing'}, /Unknown team preset/],
+  [{action: 'apply', presetId: 'economy', confirm: 'yes'}, /Confirm with true or false/],
+  [{action: 'import', team: 'x'}, /Choose a team to import/],
+  [{action: 'import', team: crew({name: 'Bad\u0007name'})}, /control characters/],
+  [{action: 'import', team: crew({model: 'gpt-unknown'})}, /Unsupported model or effort/],
+  [{action: 'import', team: crew({coordinator: {model: 'claude-fable', effort: 'ultra', mixed: true}})}, /Unsupported model or effort for the coordinator/],
+  [{action: 'import', team: crew({profiles: crew().profiles.filter(p => p.name !== 'Developer')})}, /Developer profile/],
+  [
+   {action: 'import', team: crew({profiles: crew().profiles.map(p => (p.name === 'Developer' ? {...p, enforce: true, scope: '../outside'} : p))})},
+   /project-relative paths/
+  ],
+  [{action: 'import', team: crew({name: 'economy'})}, /already exists/]
+ ]
+ for (const [body, error] of rejected) {
+  const result = await api({...body, op: 'preset', board: 'Linked'})
+  assert.equal(result.status, 400, JSON.stringify(body))
+  assert.match(result.body.error, error)
+ }
+ await until(presetNames, builtinPresets, 'rejected requests leave the library unchanged')
+ assert.equal(await workingName(), 'Default')
+ console.log('PASS ten built-ins, immutable Default, original configuration and rejected preset input')
 
-  // Preview and consent. Cancelling changes nothing.
-  const preview=name=>presetGroup(name).getByRole('button',{name:'Preview & apply',exact:true}).click()
-  const applyButton=dialog.getByRole('button',{name:'Apply preset',exact:true})
-  const acks=dialog.locator('.tp-acks input[type=checkbox]')
-  await preview('Game development')
-  await dialog.waitFor()
-  assert.equal(await dialog.locator('.modal-bar h2').innerText(),'Apply Game development')
-  const summary=await dialog.innerText()
-  assert.match(summary,/Replaces the working team for Linked only/)
-  assert.match(summary,/Claude Fable · Max/)
-  assert.match(summary,/Mixed routing/)
-  assert.equal(await acks.count(),1)
-  assert.match(await dialog.locator('.tp-acks').innerText(),/Anthropic[\s\S]*Allow Claude for coordinator, Mixed routing, Reviewer in Linked/)
-  assert(await applyButton.isDisabled())
-  await dialog.getByRole('button',{name:'Cancel',exact:true}).click()
-  await dialog.waitFor({state:'hidden'})
-  assert.equal(await workingName(),'Default')
-  await preview('Game development')
-  await acks.check()
-  await act('preset',()=>applyButton.click())
-  await dialog.waitFor({state:'hidden'})
-  await until(workingName,'Game development')
-  await until(badge,['Saved'])
-  await presetGroup('Game development').getByRole('button',{name:'Preview',exact:true}).waitFor()
-  // Reviewer settings and Mixed routing follow the applied team.
-  await page.locator('.role-line').filter({hasText:'Reviewer'}).filter({hasText:'Claude Opus · High · override'}).waitFor()
-  await page.locator('.role-line').filter({hasText:'QA Engineer'}).filter({hasText:'team default or Mixed'}).waitFor()
-  await page.locator('.role-line').filter({hasText:'Claude Fable · Max · coordinator'}).waitFor()
+ // Preview and consent. Cancelling changes nothing.
+ const preview = name => presetGroup(name).getByRole('button', {name: 'Preview & apply', exact: true}).click()
+ const applyButton = dialog.getByRole('button', {name: 'Apply preset', exact: true})
+ const acks = dialog.locator('.tp-acks input[type=checkbox]')
+ await preview('Game development')
+ await dialog.waitFor()
+ assert.equal(await dialog.locator('.modal-bar h2').innerText(), 'Apply Game development')
+ const summary = await dialog.innerText()
+ assert.match(summary, /Replaces the working team for Linked only/)
+ assert.match(summary, /Claude Fable · Max/)
+ assert.match(summary, /Mixed routing/)
+ assert.equal(await acks.count(), 1)
+ assert.match(await dialog.locator('.tp-acks').innerText(), /Anthropic[\s\S]*Allow Claude for coordinator, Mixed routing, Reviewer in Linked/)
+ assert(await applyButton.isDisabled())
+ await dialog.getByRole('button', {name: 'Cancel', exact: true}).click()
+ await dialog.waitFor({state: 'hidden'})
+ assert.equal(await workingName(), 'Default')
+ await preview('Game development')
+ await acks.check()
+ await act('preset', () => applyButton.click())
+ await dialog.waitFor({state: 'hidden'})
+ await until(workingName, 'Game development')
+ await until(badge, ['Saved'])
+ await presetGroup('Game development').getByRole('button', {name: 'Preview', exact: true}).waitFor()
+ // Reviewer settings and Mixed routing follow the applied team.
+ await page.locator('.role-line').filter({hasText: 'Reviewer'}).filter({hasText: 'Claude Opus · High · override'}).waitFor()
+ await page.locator('.role-line').filter({hasText: 'QA Engineer'}).filter({hasText: 'team default or Mixed'}).waitFor()
+ await page.locator('.role-line').filter({hasText: 'Claude Fable · Max · coordinator'}).waitFor()
 
-  // Mission map label, Fable coordinator and its five effort choices.
-  await view('map')
-  await chip().filter({hasText:'Game development'}).waitFor()
-  await until(chipState,['Mixed'])
-  // Presets derive from Default, so the applied team keeps the same worker roles in the same order.
-  // Role tooltips show the same routing as the agent settings above.
-  await drawerRoles(defaultProfiles.slice(1),{
-    Reviewer:/^Reviewer · Claude Opus · High override · New task for Reviewer · /,
-    'QA Engineer':/^Reviewer · .+ team default or Mixed · New task for QA Engineer · /,
-  })
-  await view('chat')
-  await until(()=>page.inputValue('#coordinator-model'),'claude-fable')
-  assert.equal(await page.inputValue('#coordinator-effort'),'max')
-  assert(await page.isChecked('#coordinator-mixed'))
-  assert.equal(await page.locator('#coordinator-model option[value="claude-fable"]').innerText(),'Claude Fable')
-  assert.deepEqual(await optionsOf('#coordinator-effort'),fableOptions)
-  await view('map')
-  for(const [width,height] of [[360,740],[1440,940]]){
-    await page.setViewportSize({width,height})
-    await chip().filter({hasText:'Game development'}).waitFor()
-    assert(await inViewport(chip()),'Team label at '+width)
-  }
-  // Claude Fable as the worker default needs consent, then offers exactly five efforts.
-  await confirmAction(/Anthropic[\s\S]*Claude Fable[\s\S]*Linked/,()=>page.selectOption('#model','claude-fable'),false)
-  assert.equal(await page.inputValue('#model'),'gpt-6.3-astra')
-  await act('settings',()=>confirmAction(/Claude Fable/,()=>page.selectOption('#model','claude-fable')))
-  await until(()=>page.inputValue('#model'),'claude-fable')
-  assert.deepEqual(await optionsOf('#effort'),fableOptions)
-  await until(chipState,['Modified','Mixed'])
-  for(const effort of fableLevels){
-    await page.locator('#effort:enabled').waitFor()
-    if(await page.inputValue('#effort')!==effort)await act('settings',()=>page.selectOption('#effort',effort))
-    await until(()=>page.inputValue('#effort'),effort)
-  }
-  await page.locator('#model:enabled').waitFor()
-  await act('settings',()=>page.selectOption('#model','gpt-6.3-astra'))
+ // Mission map label, Fable coordinator and its five effort choices.
+ await view('map')
+ await chip().filter({hasText: 'Game development'}).waitFor()
+ await until(chipState, ['Mixed'])
+ // Presets derive from Default, so the applied team keeps the same worker roles in the same order.
+ // Role tooltips show the same routing as the agent settings above.
+ await drawerRoles(defaultProfiles.slice(1), {
+  Reviewer: /^Reviewer · Claude Opus · High override · New task for Reviewer · /,
+  'QA Engineer': /^Reviewer · .+ team default or Mixed · New task for QA Engineer · /
+ })
+ await view('chat')
+ await until(() => page.inputValue('#coordinator-model'), 'claude-fable')
+ assert.equal(await page.inputValue('#coordinator-effort'), 'max')
+ assert(await page.isChecked('#coordinator-mixed'))
+ assert.equal(await page.locator('#coordinator-model option[value="claude-fable"]').innerText(), 'Claude Fable')
+ assert.deepEqual(await optionsOf('#coordinator-effort'), fableOptions)
+ await view('map')
+ for (const [width, height] of [
+  [360, 740],
+  [1440, 940]
+ ]) {
+  await page.setViewportSize({width, height})
+  await chip().filter({hasText: 'Game development'}).waitFor()
+  assert(await inViewport(chip()), 'Team label at ' + width)
+ }
+ // Claude Fable as the worker default needs consent, then offers exactly five efforts.
+ await confirmAction(/Anthropic[\s\S]*Claude Fable[\s\S]*Linked/, () => page.selectOption('#model', 'claude-fable'), false)
+ assert.equal(await page.inputValue('#model'), 'gpt-6.3-astra')
+ await act('settings', () => confirmAction(/Claude Fable/, () => page.selectOption('#model', 'claude-fable')))
+ await until(() => page.inputValue('#model'), 'claude-fable')
+ assert.deepEqual(await optionsOf('#effort'), fableOptions)
+ await until(chipState, ['Modified', 'Mixed'])
+ for (const effort of fableLevels) {
   await page.locator('#effort:enabled').waitFor()
-  await act('settings',()=>page.selectOption('#effort','medium'))
-  await until(chipState,['Mixed'])
-  console.log('PASS preview, consent, apply, Reviewer, Mixed, Fable efforts and the map label on desktop and mobile')
+  if ((await page.inputValue('#effort')) !== effort) await act('settings', () => page.selectOption('#effort', effort))
+  await until(() => page.inputValue('#effort'), effort)
+ }
+ await page.locator('#model:enabled').waitFor()
+ await act('settings', () => page.selectOption('#model', 'gpt-6.3-astra'))
+ await page.locator('#effort:enabled').waitFor()
+ await act('settings', () => page.selectOption('#effort', 'medium'))
+ await until(chipState, ['Mixed'])
+ console.log('PASS preview, consent, apply, Reviewer, Mixed, Fable efforts and the map label on desktop and mobile')
 
-  // Project-specific profile customization marks only this team as modified.
-  await view('agents')
-  await page.locator('.role-line[aria-pressed="true"]').filter({hasText:'Developer'}).waitFor()
-  const prompt=page.locator('textarea[name=prompt]')
-  const developerPrompt=await prompt.inputValue()
-  assert.match(developerPrompt,/Game development focus/)
-  customPrompt=developerPrompt+'\nLINKED_PRIVATE_PROMPT keep scope tidy.'
-  await prompt.fill(customPrompt)
-  await page.fill('[name=scope]','src/linked-private')
-  await act('profile',()=>click('Save to working team'))
-  await until(badge,['Modified'])
-  await working().getByText('Built-in presets are protected. Save as a new preset to keep these changes.').waitFor()
-  assert.equal(await working().getByRole('button',{name:'Update Game development'}).count(),0)
-  await working().getByRole('button',{name:'Review 2 changes',exact:true}).click()
-  await dialog.waitFor()
-  assert.equal(await dialog.locator('.modal-bar h2').innerText(),'Changes since Game development')
-  assert.match(await dialog.innerText(),/Instructions[\s\S]*File scope/)
-  await dialog.locator('.tp-dialog-actions').getByRole('button',{name:'Close',exact:true}).click()
-  await dialog.waitFor({state:'hidden'})
+ // Project-specific profile customization marks only this team as modified.
+ await view('agents')
+ await page.locator('.role-line[aria-pressed="true"]').filter({hasText: 'Developer'}).waitFor()
+ const prompt = page.locator('textarea[name=prompt]')
+ const developerPrompt = await prompt.inputValue()
+ assert.match(developerPrompt, /Game development focus/)
+ customPrompt = developerPrompt + '\nLINKED_PRIVATE_PROMPT keep scope tidy.'
+ await prompt.fill(customPrompt)
+ await page.fill('[name=scope]', 'src/linked-private')
+ await act('profile', () => click('Save to working team'))
+ await until(badge, ['Modified'])
+ await working().getByText('Built-in presets are protected. Save as a new preset to keep these changes.').waitFor()
+ assert.equal(await working().getByRole('button', {name: 'Update Game development'}).count(), 0)
+ await working().getByRole('button', {name: 'Review 2 changes', exact: true}).click()
+ await dialog.waitFor()
+ assert.equal(await dialog.locator('.modal-bar h2').innerText(), 'Changes since Game development')
+ assert.match(await dialog.innerText(), /Instructions[\s\S]*File scope/)
+ await dialog.locator('.tp-dialog-actions').getByRole('button', {name: 'Close', exact: true}).click()
+ await dialog.waitFor({state: 'hidden'})
 
-  // Unsaved drafts never follow a project switch, and other projects keep their own teams.
-  await prompt.fill('UNSAVED_DRAFT')
-  await switchProject('Kugelbrause','0 / 2 completed')
-  await chip().filter({hasText:'Default'}).waitFor()
-  await until(chipState,['Modified','Mixed'])
-  await view('agents')
-  assert.equal(await workingName(),'Default')
-  await until(badge,['Modified'])
-  await until(()=>page.locator('textarea[name=prompt]').inputValue(),defaultDeveloper)
-  await switchProject('Linked','0 / 0 completed')
-  await view('agents')
-  await until(()=>page.locator('textarea[name=prompt]').inputValue(),customPrompt)
-  console.log('PASS project-specific customization, modified indicators, stale-form prevention and board isolation')
+ // Unsaved drafts never follow a project switch, and other projects keep their own teams.
+ await prompt.fill('UNSAVED_DRAFT')
+ await switchProject('Kugelbrause', '0 / 2 completed')
+ await chip().filter({hasText: 'Default'}).waitFor()
+ await until(chipState, ['Modified', 'Mixed'])
+ await view('agents')
+ assert.equal(await workingName(), 'Default')
+ await until(badge, ['Modified'])
+ await until(() => page.locator('textarea[name=prompt]').inputValue(), defaultDeveloper)
+ await switchProject('Linked', '0 / 0 completed')
+ await view('agents')
+ await until(() => page.locator('textarea[name=prompt]').inputValue(), customPrompt)
+ console.log('PASS project-specific customization, modified indicators, stale-form prevention and board isolation')
 
-  // Save as, duplicate, rename, update and delete custom presets.
-  await working().getByRole('button',{name:'Save as new preset',exact:true}).click()
-  await dialog.waitFor()
-  const presetName=dialog.getByLabel('Preset name')
-  assert.equal(await presetName.inputValue(),'Game development variant')
-  await presetName.fill('Economy')
-  await dialog.getByText('A preset with this name already exists.').waitFor()
-  assert(await dialog.getByRole('button',{name:'Save preset',exact:true}).isDisabled())
-  await presetName.fill('Linked team')
-  await act('preset',()=>dialog.getByRole('button',{name:'Save preset',exact:true}).click())
-  await dialog.waitFor({state:'hidden'})
-  await until(presetNames,[...builtinPresets,'Linked team'])
-  await until(workingName,'Linked team')
-  await until(badge,['Saved'])
-  await library().locator('[aria-label="Duplicate Linked team"]').click()
-  await dialog.waitFor()
-  assert.equal(await presetName.inputValue(),'Linked team copy')
-  assert.match(await dialog.innerText(),/Duplicate of Linked team/)
-  await act('preset',()=>dialog.getByRole('button',{name:'Add to library',exact:true}).click())
-  await dialog.waitFor({state:'hidden'})
-  await until(presetNames,[...builtinPresets,'Linked team','Linked team copy'])
-  assert.equal(await workingName(),'Linked team')
-  await library().locator('[aria-label="Rename Linked team copy"]').click()
-  await dialog.waitFor()
-  await presetName.fill('Shared team')
-  await act('preset',()=>dialog.getByRole('button',{name:'Rename',exact:true}).click())
-  await dialog.waitFor({state:'hidden'})
-  await until(presetNames,[...builtinPresets,'Linked team','Shared team'])
-  await page.fill('[name=minutes]','30')
-  await act('profile',()=>click('Save to working team'))
-  await until(badge,['Modified'])
-  await working().getByRole('button',{name:'Update Linked team',exact:true}).click()
-  await dialog.waitFor()
-  const updateButton=dialog.getByRole('button',{name:'Update preset',exact:true})
-  assert(await updateButton.isDisabled())
-  await acks.check()
-  await act('preset',()=>updateButton.click())
-  await dialog.waitFor({state:'hidden'})
-  await until(badge,['Saved'])
-  await library().locator('[aria-label="Delete Shared team"]').click()
-  await dialog.waitFor()
-  await act('preset',()=>dialog.getByRole('button',{name:'Delete preset',exact:true}).click())
-  await dialog.waitFor({state:'hidden'})
-  await until(presetNames,[...builtinPresets,'Linked team'])
-  console.log('PASS saving as, duplicating, renaming, updating and deleting custom presets')
+ // Save as, duplicate, rename, update and delete custom presets.
+ await working().getByRole('button', {name: 'Save as new preset', exact: true}).click()
+ await dialog.waitFor()
+ const presetName = dialog.getByLabel('Preset name')
+ assert.equal(await presetName.inputValue(), 'Game development variant')
+ await presetName.fill('Economy')
+ await dialog.getByText('A preset with this name already exists.').waitFor()
+ assert(await dialog.getByRole('button', {name: 'Save preset', exact: true}).isDisabled())
+ await presetName.fill('Linked team')
+ await act('preset', () => dialog.getByRole('button', {name: 'Save preset', exact: true}).click())
+ await dialog.waitFor({state: 'hidden'})
+ await until(presetNames, [...builtinPresets, 'Linked team'])
+ await until(workingName, 'Linked team')
+ await until(badge, ['Saved'])
+ await library().locator('[aria-label="Duplicate Linked team"]').click()
+ await dialog.waitFor()
+ assert.equal(await presetName.inputValue(), 'Linked team copy')
+ assert.match(await dialog.innerText(), /Duplicate of Linked team/)
+ await act('preset', () => dialog.getByRole('button', {name: 'Add to library', exact: true}).click())
+ await dialog.waitFor({state: 'hidden'})
+ await until(presetNames, [...builtinPresets, 'Linked team', 'Linked team copy'])
+ assert.equal(await workingName(), 'Linked team')
+ await library().locator('[aria-label="Rename Linked team copy"]').click()
+ await dialog.waitFor()
+ await presetName.fill('Shared team')
+ await act('preset', () => dialog.getByRole('button', {name: 'Rename', exact: true}).click())
+ await dialog.waitFor({state: 'hidden'})
+ await until(presetNames, [...builtinPresets, 'Linked team', 'Shared team'])
+ await page.fill('[name=minutes]', '30')
+ await act('profile', () => click('Save to working team'))
+ await until(badge, ['Modified'])
+ await working().getByRole('button', {name: 'Update Linked team', exact: true}).click()
+ await dialog.waitFor()
+ const updateButton = dialog.getByRole('button', {name: 'Update preset', exact: true})
+ assert(await updateButton.isDisabled())
+ await acks.check()
+ await act('preset', () => updateButton.click())
+ await dialog.waitFor({state: 'hidden'})
+ await until(badge, ['Saved'])
+ await library().locator('[aria-label="Delete Shared team"]').click()
+ await dialog.waitFor()
+ await act('preset', () => dialog.getByRole('button', {name: 'Delete preset', exact: true}).click())
+ await dialog.waitFor({state: 'hidden'})
+ await until(presetNames, [...builtinPresets, 'Linked team'])
+ console.log('PASS saving as, duplicating, renaming, updating and deleting custom presets')
 
-  // Exports carry only team settings. Imports drop unknown fields and invalid files change nothing.
-  const [download]=await Promise.all([page.waitForEvent('download'),library().locator('[aria-label="Export Linked team"]').click()])
-  assert.equal(download.suggestedFilename(),'linked-team.orbit-team.json')
-  const exported=JSON.parse(fs.readFileSync(await download.path(),'utf8'))
-  assert.equal(exported.format,'orbit-team-preset')
-  assert.equal(exported.version,1)
-  assert.equal(exported.name,'Linked team')
-  assert.deepEqual(Object.keys(exported.team).sort(),['coordinator','effort','model','profiles'])
-  assert.deepEqual(exported.team.coordinator,{model:'claude-fable',effort:'max',mixed:true})
-  for(const p of exported.team.profiles)assert.deepEqual(Object.keys(p).sort(),['effort','enforce','minutes','model','name','prompt','role','scope'])
-  assert.equal(exported.team.profiles.find(p=>p.name==='Developer').minutes,30)
-  assert.doesNotMatch(JSON.stringify(exported),/orbit-ui-test-|"id"|builtin/)
-  const imported={...exported,name:'Imported crew',team:{...exported.team,id:'default',builtin:true,apiKey:'IMPORT_PRIVATE_TOKEN',root:'C:\\IMPORT_PRIVATE',
-    profiles:exported.team.profiles.map(p=>({...p,token:'IMPORT_PRIVATE_TOKEN'}))}}
-  const variant=change=>JSON.stringify({...imported,team:{...imported.team,...change}})
-  await page.locator('.team-presets summary').filter({hasText:'Paste JSON instead'}).click()
-  const paste=page.getByLabel('Preset JSON')
-  const sentBefore=presetActions.length
-  for(const [source,message] of [
-    ['{not json',/The file is not valid JSON/],
-    [JSON.stringify({...imported,format:'other'}),/Unsupported file format/],
-    [variant({profiles:imported.team.profiles.filter(p=>p.name!=='Developer')}),/exactly one profile named .Developer/],
-    [variant({model:'gpt-unknown'}),/unavailable on this PC/],
-    [variant({coordinator:{model:'claude-fable',effort:'ultra',mixed:true}}),/not supported by Claude Fable/],
-    [variant({profiles:imported.team.profiles.map(p=>p.name==='Developer'?{...p,prompt:'Use api_key = abcd1234efgh5678 here'}:p)}),/appears to contain a credential/],
-  ]){
-    await paste.fill(source)
-    await page.getByRole('button',{name:'Check import',exact:true}).click()
-    await page.locator('.tp-error').filter({hasText:message}).waitFor()
-    assert.equal(await dialog.count(),0)
+ // Exports carry only team settings. Imports drop unknown fields and invalid files change nothing.
+ const [download] = await Promise.all([page.waitForEvent('download'), library().locator('[aria-label="Export Linked team"]').click()])
+ assert.equal(download.suggestedFilename(), 'linked-team.orbit-team.json')
+ const exported = JSON.parse(fs.readFileSync(await download.path(), 'utf8'))
+ assert.equal(exported.format, 'orbit-team-preset')
+ assert.equal(exported.version, 1)
+ assert.equal(exported.name, 'Linked team')
+ assert.deepEqual(Object.keys(exported.team).sort(), ['coordinator', 'effort', 'model', 'profiles'])
+ assert.deepEqual(exported.team.coordinator, {model: 'claude-fable', effort: 'max', mixed: true})
+ for (const p of exported.team.profiles) assert.deepEqual(Object.keys(p).sort(), ['effort', 'enforce', 'minutes', 'model', 'name', 'prompt', 'role', 'scope'])
+ assert.equal(exported.team.profiles.find(p => p.name === 'Developer').minutes, 30)
+ assert.doesNotMatch(JSON.stringify(exported), /orbit-ui-test-|"id"|builtin/)
+ const imported = {
+  ...exported,
+  name: 'Imported crew',
+  team: {
+   ...exported.team,
+   id: 'default',
+   builtin: true,
+   apiKey: 'IMPORT_PRIVATE_TOKEN',
+   root: 'C:\\IMPORT_PRIVATE',
+   profiles: exported.team.profiles.map(p => ({...p, token: 'IMPORT_PRIVATE_TOKEN'}))
   }
-  assert.equal(presetActions.length,sentBefore,'invalid imports are never sent')
-  await until(presetNames,[...builtinPresets,'Linked team'])
-  await paste.fill(JSON.stringify(imported))
-  await page.getByRole('button',{name:'Check import',exact:true}).click()
-  await dialog.waitFor()
-  assert.equal(await presetName.inputValue(),'Imported crew')
-  assert.match(await dialog.innerText(),/Credentials, identifiers, provider settings and other data are discarded/)
-  const sent=page.waitForRequest(r=>r.url()===origin+'/api'&&r.method()==='POST'&&r.postDataJSON()?.action==='import')
-  await act('preset',()=>dialog.getByRole('button',{name:'Add to library',exact:true}).click())
-  assert.doesNotMatch((await sent).postData(),/IMPORT_PRIVATE|builtin|"id"/)
-  await dialog.waitFor({state:'hidden'})
-  await until(presetNames,[...builtinPresets,'Linked team','Imported crew'])
-  assert.equal(await workingName(),'Linked team')
-  console.log('PASS sanitized export, sanitized import and invalid import handling')
+ }
+ const variant = change => JSON.stringify({...imported, team: {...imported.team, ...change}})
+ await page.locator('.team-presets summary').filter({hasText: 'Paste JSON instead'}).click()
+ const paste = page.getByLabel('Preset JSON')
+ const sentBefore = presetActions.length
+ for (const [source, message] of [
+  ['{not json', /The file is not valid JSON/],
+  [JSON.stringify({...imported, format: 'other'}), /Unsupported file format/],
+  [variant({profiles: imported.team.profiles.filter(p => p.name !== 'Developer')}), /exactly one profile named .Developer/],
+  [variant({model: 'gpt-unknown'}), /unavailable on this PC/],
+  [variant({coordinator: {model: 'claude-fable', effort: 'ultra', mixed: true}}), /not supported by Claude Fable/],
+  [
+   variant({profiles: imported.team.profiles.map(p => (p.name === 'Developer' ? {...p, prompt: 'Use api_key = abcd1234efgh5678 here'} : p))}),
+   /appears to contain a credential/
+  ]
+ ]) {
+  await paste.fill(source)
+  await page.getByRole('button', {name: 'Check import', exact: true}).click()
+  await page.locator('.tp-error').filter({hasText: message}).waitFor()
+  assert.equal(await dialog.count(), 0)
+ }
+ assert.equal(presetActions.length, sentBefore, 'invalid imports are never sent')
+ await until(presetNames, [...builtinPresets, 'Linked team'])
+ await paste.fill(JSON.stringify(imported))
+ await page.getByRole('button', {name: 'Check import', exact: true}).click()
+ await dialog.waitFor()
+ assert.equal(await presetName.inputValue(), 'Imported crew')
+ assert.match(await dialog.innerText(), /Credentials, identifiers, provider settings and other data are discarded/)
+ const sent = page.waitForRequest(r => r.url() === origin + '/api' && r.method() === 'POST' && r.postDataJSON()?.action === 'import')
+ await act('preset', () => dialog.getByRole('button', {name: 'Add to library', exact: true}).click())
+ assert.doesNotMatch((await sent).postData(), /IMPORT_PRIVATE|builtin|"id"/)
+ await dialog.waitFor({state: 'hidden'})
+ await until(presetNames, [...builtinPresets, 'Linked team', 'Imported crew'])
+ assert.equal(await workingName(), 'Linked team')
+ console.log('PASS sanitized export, sanitized import and invalid import handling')
 
-  // Resetting restores Default and refreshes open forms. Applying a custom preset asks for consent again.
-  await working().getByRole('button',{name:'Reset to Default',exact:true}).click()
-  await dialog.waitFor()
-  assert.equal(await dialog.locator('.tp-acks').count(),0)
-  await act('preset',()=>dialog.getByRole('button',{name:'Reset team',exact:true}).click())
-  await dialog.waitFor({state:'hidden'})
-  await until(workingName,'Default')
-  await until(badge,['Saved'])
-  await until(()=>page.locator('textarea[name=prompt]').inputValue(),defaultDeveloper)
-  await preview('Linked team')
-  await dialog.waitFor()
-  assert(await applyButton.isDisabled())
-  await acks.check()
-  await act('preset',()=>applyButton.click())
-  await dialog.waitFor({state:'hidden'})
-  await until(workingName,'Linked team')
-  await until(badge,['Saved'])
-  await until(()=>page.locator('textarea[name=prompt]').inputValue(),customPrompt)
+ // Resetting restores Default and refreshes open forms. Applying a custom preset asks for consent again.
+ await working().getByRole('button', {name: 'Reset to Default', exact: true}).click()
+ await dialog.waitFor()
+ assert.equal(await dialog.locator('.tp-acks').count(), 0)
+ await act('preset', () => dialog.getByRole('button', {name: 'Reset team', exact: true}).click())
+ await dialog.waitFor({state: 'hidden'})
+ await until(workingName, 'Default')
+ await until(badge, ['Saved'])
+ await until(() => page.locator('textarea[name=prompt]').inputValue(), defaultDeveloper)
+ await preview('Linked team')
+ await dialog.waitFor()
+ assert(await applyButton.isDisabled())
+ await acks.check()
+ await act('preset', () => applyButton.click())
+ await dialog.waitFor({state: 'hidden'})
+ await until(workingName, 'Linked team')
+ await until(badge, ['Saved'])
+ await until(() => page.locator('textarea[name=prompt]').inputValue(), customPrompt)
 
-  // Reload keeps the project team, its label and the other project's team.
-  await page.reload()
-  await page.waitForFunction(()=>document.querySelector('#project')?.value==='Linked')
-  await chip().filter({hasText:'Linked team'}).waitFor()
-  await until(chipState,['Mixed'])
-  await switchProject('Kugelbrause','0 / 2 completed')
-  await chip().filter({hasText:'Default'}).waitFor()
-  await until(chipState,['Modified','Mixed'])
-  console.log('PASS resetting, reapplying with consent and team persistence after reload')
+ // Reload keeps the project team, its label and the other project's team.
+ await page.reload()
+ await page.waitForFunction(() => document.querySelector('#project')?.value === 'Linked')
+ await chip().filter({hasText: 'Linked team'}).waitFor()
+ await until(chipState, ['Mixed'])
+ await switchProject('Kugelbrause', '0 / 2 completed')
+ await chip().filter({hasText: 'Default'}).waitFor()
+ await until(chipState, ['Modified', 'Mixed'])
+ console.log('PASS resetting, reapplying with consent and team persistence after reload')
 }
 
-async function teamPersistenceChecks(){
-  await switchProject('Linked','0 / 0 completed')
-  await chip().filter({hasText:'Linked team'}).waitFor()
-  await until(chipState,['Mixed'])
-  await view('agents')
-  await until(presetNames,[...builtinPresets,'Linked team','Imported crew'])
-  assert.equal(await workingName(),'Linked team')
-  await until(badge,['Saved'])
-  await until(()=>page.locator('textarea[name=prompt]').inputValue(),customPrompt)
-  assert.equal(await page.inputValue('[name=minutes]'),'30')
-  await switchProject('Kugelbrause','0 / 2 completed')
-  console.log('PASS team presets and project teams persist after an engine restart')
+async function teamPersistenceChecks() {
+ await switchProject('Linked', '0 / 0 completed')
+ await chip().filter({hasText: 'Linked team'}).waitFor()
+ await until(chipState, ['Mixed'])
+ await view('agents')
+ await until(presetNames, [...builtinPresets, 'Linked team', 'Imported crew'])
+ assert.equal(await workingName(), 'Linked team')
+ await until(badge, ['Saved'])
+ await until(() => page.locator('textarea[name=prompt]').inputValue(), customPrompt)
+ assert.equal(await page.inputValue('[name=minutes]'), '30')
+ await switchProject('Kugelbrause', '0 / 2 completed')
+ console.log('PASS team presets and project teams persist after an engine restart')
 }
 
 // Engine scenarios with mocked providers on in-memory fixtures. The sources are loaded from the
 // temporary copy, so a missing source in the copy list fails here too.
-async function engineChecks(){
-  const load=file=>import(pathToFileURL(path.join(app,file)).href)
-  const [{controller},core,{teamFor},{claudeModels,runClaude}]=await Promise.all(['engine/coordinator/control.ts','engine/coordinator/core.ts','engine/coordinator/team-presets.ts','engine/providers/claude.ts'].map(load))
-  const {migrate,migrateTeams}=core
-  assert.deepEqual(claudeModels().find(m=>m.name==='claude-fable')?.levels,fableLevels)
+async function engineChecks() {
+ const load = file => import(pathToFileURL(path.join(app, file)).href)
+ const [{controller}, core, {teamFor}, {claudeModels, runClaude}] = await Promise.all(
+  ['engine/coordinator/control.ts', 'engine/coordinator/core.ts', 'engine/coordinator/team-presets.ts', 'engine/providers/claude.ts'].map(load)
+ )
+ const {migrate, migrateTeams} = core
+ assert.deepEqual(claudeModels().find(m => m.name === 'claude-fable')?.levels, fableLevels)
 
-  // Original configuration migration. Default captures the legacy setup once and every board owns a copy.
-  const legacy={model:'gpt-6.3-astra',effort:'medium',coordinator:{model:'claude-sonnet',effort:'high',mixed:true},
-    profiles:core.profiles().map(p=>p.name==='Reviewer'?{...p,model:'claude-opus',effort:'high'}:p),
-    boards:[{name:'Engine main',root:engineMain},{name:'Engine other',root:engineOther}]}
-  const db=migrateTeams(migrate(structuredClone(legacy),app))
-  const [main,other]=db.boards
-  const base=db.presets[0]
-  assert.deepEqual(db.presets.map(p=>p.id),presetIds)
-  assert(db.presets.every(p=>p.builtin===true&&Object.isFrozen(p)))
-  assert.deepEqual([base.name,base.model,base.effort],['Default','gpt-6.3-astra','medium'])
-  assert.deepEqual(base.coordinator,{model:'claude-sonnet',effort:'high',mixed:true})
-  assert.deepEqual(routing(base.profiles.find(p=>p.name==='Reviewer')),{model:'claude-opus',effort:'high'})
-  assert.deepEqual(base.profiles.map(p=>p.name),defaultProfiles)
-  for(const b of [main,other]){
-    assert.deepEqual(b.team,base)
-    assert.notEqual(b.team,base)
-  }
-  assert.notEqual(main.team.profiles,other.team.profiles)
-  const later=JSON.parse(JSON.stringify(db))
-  Object.assign(later,{model:'claude-opus',effort:'max'})
-  const reloaded=migrateTeams(migrate(later,app))
-  assert.deepEqual(reloaded.presets,db.presets,'Default is never regenerated from later global settings')
-  assert.deepEqual(reloaded.boards.map(b=>b.team),db.boards.map(b=>b.team))
+ // Original configuration migration. Default captures the legacy setup once and every board owns a copy.
+ const legacy = {
+  model: 'gpt-6.3-astra',
+  effort: 'medium',
+  coordinator: {model: 'claude-sonnet', effort: 'high', mixed: true},
+  profiles: core.profiles().map(p => (p.name === 'Reviewer' ? {...p, model: 'claude-opus', effort: 'high'} : p)),
+  boards: [
+   {name: 'Engine main', root: engineMain},
+   {name: 'Engine other', root: engineOther}
+  ]
+ }
+ const db = migrateTeams(migrate(structuredClone(legacy), app))
+ const [main, other] = db.boards
+ const base = db.presets[0]
+ assert.deepEqual(
+  db.presets.map(p => p.id),
+  presetIds
+ )
+ assert(db.presets.every(p => p.builtin === true && Object.isFrozen(p)))
+ assert.deepEqual([base.name, base.model, base.effort], ['Default', 'gpt-6.3-astra', 'medium'])
+ assert.deepEqual(base.coordinator, {model: 'claude-sonnet', effort: 'high', mixed: true})
+ assert.deepEqual(routing(base.profiles.find(p => p.name === 'Reviewer')), {model: 'claude-opus', effort: 'high'})
+ assert.deepEqual(
+  base.profiles.map(p => p.name),
+  defaultProfiles
+ )
+ for (const b of [main, other]) {
+  assert.deepEqual(b.team, base)
+  assert.notEqual(b.team, base)
+ }
+ assert.notEqual(main.team.profiles, other.team.profiles)
+ const later = JSON.parse(JSON.stringify(db))
+ Object.assign(later, {model: 'claude-opus', effort: 'max'})
+ const reloaded = migrateTeams(migrate(later, app))
+ assert.deepEqual(reloaded.presets, db.presets, 'Default is never regenerated from later global settings')
+ assert.deepEqual(
+  reloaded.boards.map(b => b.team),
+  db.boards.map(b => b.team)
+ )
 
-  // Mocked Codex runs and a mocked native Claude Code CLI that reports Fable as unavailable.
-  const jobs=[],cli=[]
-  function codex(options){
-    const task=Promise.withResolvers()
-    const job={options,result:task.promise,emit:options.onEvent,
-      complete(text='Report ready'){task.resolve({text,tokens:0,backend:'cli'})},
-      fail(reason){task.reject(Error(reason))},stop(){task.reject(Error('Stopped'))},async steer(){},async approve(){}}
-    jobs.push(job)
-    return job
+ // Mocked Codex runs and a mocked native Claude Code CLI that reports Fable as unavailable.
+ const jobs = [],
+  cli = []
+ function codex(options) {
+  const task = Promise.withResolvers()
+  const job = {
+   options,
+   result: task.promise,
+   emit: options.onEvent,
+   complete(text = 'Report ready') {
+    task.resolve({text, tokens: 0, backend: 'cli'})
+   },
+   fail(reason) {
+    task.reject(Error(reason))
+   },
+   stop() {
+    task.reject(Error('Stopped'))
+   },
+   async steer() {},
+   async approve() {}
   }
-  const help='--restricted --safe-mode --strict-mcp-config --disable-slash-commands --no-session-persistence --permission-prompts --permission-mode --tools --effort'
-  const plugins=['cc-plugin-agents-md','cc-plugin-telemetry','cc-plugin-privacy','cc-plugin-plugin-authoring','cc-plugin-verbs'].map(name=>({name,source:name+'@builtin'}))
-  function claudeCli(cwd,args){
-    cli.push(args)
-    const stdin=new PassThrough(),stdout=new PassThrough(),stderr=new PassThrough()
-    let closed=false
-    const child=Object.assign(new EventEmitter(),{stdin,stdout,stderr,kill(){end(1)}})
-    function end(code=0){
-      if(closed)return
-      closed=true
-      stdout.end();stderr.end('private-detail');child.emit('close',code)
-    }
-    const write=packet=>stdout.write(JSON.stringify(packet)+'\n')
-    if(args[0]==='--help')queueMicrotask(()=>{stdout.write(help+'\n');end()})
-    else setImmediate(()=>{
-      write({type:'system',subtype:'init',model:'claude-fable-5-2',permissionMode:'dontAsk',tools:['Read','Glob','Grep'],skills:[],slash_commands:[],mcp_servers:[],plugins})
-      write({type:'result',subtype:'success',is_error:true,result:'not_found_error: private-model',session_id:'private-session',usage:{input_tokens:1,output_tokens:1}})
+  jobs.push(job)
+  return job
+ }
+ const help =
+  '--restricted --safe-mode --strict-mcp-config --disable-slash-commands --no-session-persistence --permission-prompts --permission-mode --tools --effort'
+ const plugins = ['cc-plugin-agents-md', 'cc-plugin-telemetry', 'cc-plugin-privacy', 'cc-plugin-plugin-authoring', 'cc-plugin-verbs'].map(name => ({
+  name,
+  source: name + '@builtin'
+ }))
+ function claudeCli(cwd, args) {
+  cli.push(args)
+  const stdin = new PassThrough(),
+   stdout = new PassThrough(),
+   stderr = new PassThrough()
+  let closed = false
+  const child = Object.assign(new EventEmitter(), {
+   stdin,
+   stdout,
+   stderr,
+   kill() {
+    end(1)
+   }
+  })
+  function end(code = 0) {
+   if (closed) return
+   closed = true
+   stdout.end()
+   stderr.end('private-detail')
+   child.emit('close', code)
+  }
+  const write = packet => stdout.write(JSON.stringify(packet) + '\n')
+  if (args[0] === '--help')
+   queueMicrotask(() => {
+    stdout.write(help + '\n')
+    end()
+   })
+  else
+   setImmediate(() => {
+    write({
+     type: 'system',
+     subtype: 'init',
+     model: 'claude-fable-5-2',
+     permissionMode: 'dontAsk',
+     tools: ['Read', 'Glob', 'Grep'],
+     skills: [],
+     slash_commands: [],
+     mcp_servers: [],
+     plugins
     })
-    return child
+    write({
+     type: 'result',
+     subtype: 'success',
+     is_error: true,
+     result: 'not_found_error: private-model',
+     session_id: 'private-session',
+     usage: {input_tokens: 1, output_tokens: 1}
+    })
+   })
+  return child
+ }
+ const choices = [{name: 'gpt-6.3-astra', levels: ['low', 'medium', 'high', 'xhigh', 'max', 'ultra']}, ...claudeModels()]
+ const store = {
+  db,
+  choices,
+  flush() {},
+  log(b, title, msg, r, type) {
+   b.events.unshift({title, msg: String(msg), type, run: r?.id, time: Date.now()})
   }
-  const choices=[{name:'gpt-6.3-astra',levels:['low','medium','high','xhigh','max','ultra']},...claudeModels()]
-  const store={db,choices,flush(){},log(b,title,msg,r,type){b.events.unshift({title,msg:String(msg),type,run:r?.id,time:Date.now()})}}
-  const c=controller(store,options=>options.model.startsWith('claude-')?runClaude(options,claudeCli):codex(options))
-  const send=(op,fields={})=>c.handle({board:main.name,op,...fields})
-  const add=async title=>(await send('add',{title,profile:'Researcher'})).id
-  const member=name=>teamFor(db,main).profiles.find(p=>p.name===name)
-  const settle=async(test,label)=>{
-    for(let i=0;i<400&&!test();i++)await new Promise(resolve=>setTimeout(resolve,5))
-    assert(test(),label)
+ }
+ const c = controller(store, options => (options.model.startsWith('claude-') ? runClaude(options, claudeCli) : codex(options)))
+ const send = (op, fields = {}) => c.handle({board: main.name, op, ...fields})
+ const add = async title => (await send('add', {title, profile: 'Researcher'})).id
+ const member = name => teamFor(db, main).profiles.find(p => p.name === name)
+ const settle = async (test, label) => {
+  for (let i = 0; i < 400 && !test(); i++) await new Promise(resolve => setTimeout(resolve, 5))
+  assert(test(), label)
+ }
+ const remoteStore = {db, choices, payload: () => JSON.stringify({resources: {history: []}})}
+ const remoteEngine = {
+  handle(d, remote) {
+   failures.push('Remote request reached the engine: ' + d.op)
+   return c.handle(d, remote)
   }
-  const remoteStore={db,choices,payload:()=>JSON.stringify({resources:{history:[]}})}
-  const remoteEngine={handle(d,remote){failures.push('Remote request reached the engine: '+d.op);return c.handle(d,remote)}}
-  main.ownerProject={name:main.name,root:main.root}
-  try{
-    await send('profile',{name:'Researcher',role:'Researcher',prompt:'ENGINE_PRIVATE original focus',scope:'docs/engine-private',minutes:5,model:'',effort:''})
-    const first=await add('Inspect retained configuration')
-    await send('deploy',{id:first,profile:'Researcher'})
-    assert.equal(jobs.length,1)
-    assert.deepEqual(routing(jobs[0].options),{model:'gpt-6.3-astra',effort:'medium'})
-    assert.match(jobs[0].options.prompt,/ENGINE_PRIVATE original focus/)
-    const run=main.runs.find(r=>r.task===first)
+ }
+ main.ownerProject = {name: main.name, root: main.root}
+ try {
+  await send('profile', {
+   name: 'Researcher',
+   role: 'Researcher',
+   prompt: 'ENGINE_PRIVATE original focus',
+   scope: 'docs/engine-private',
+   minutes: 5,
+   model: '',
+   effort: ''
+  })
+  const first = await add('Inspect retained configuration')
+  await send('deploy', {id: first, profile: 'Researcher'})
+  assert.equal(jobs.length, 1)
+  assert.deepEqual(routing(jobs[0].options), {model: 'gpt-6.3-astra', effort: 'medium'})
+  assert.match(jobs[0].options.prompt, /ENGINE_PRIVATE original focus/)
+  const run = main.runs.find(r => r.task === first)
 
-    // Management stays on This PC. Remote requests are rejected before reaching the engine.
-    await assert.rejects(c.handle({board:main.name,op:'preset',action:'reset'},true),/This PC/)
-    for(const action of ['apply','reset','save','rename','delete','import']){
-      assert.deepEqual(await remoteRequest(remoteStore,remoteEngine,{op:'preset',board:main.name,action,presetId:'economy',name:'Remote',team:crew()}),{error:'invalid'})
-    }
-    assert.equal(teamFor(db,main).profiles.find(p=>p.name==='Researcher').prompt,'ENGINE_PRIVATE original focus')
+  // Management stays on This PC. Remote requests are rejected before reaching the engine.
+  await assert.rejects(c.handle({board: main.name, op: 'preset', action: 'reset'}, true), /This PC/)
+  for (const action of ['apply', 'reset', 'save', 'rename', 'delete', 'import']) {
+   assert.deepEqual(
+    await remoteRequest(remoteStore, remoteEngine, {op: 'preset', board: main.name, action, presetId: 'economy', name: 'Remote', team: crew()}),
+    {error: 'invalid'}
+   )
+  }
+  assert.equal(teamFor(db, main).profiles.find(p => p.name === 'Researcher').prompt, 'ENGINE_PRIVATE original focus')
 
-    // Switching teams while the job runs keeps the job's configuration.
-    await send('preset',{action:'apply',presetId:'maximum-quality'})
-    const applied=teamFor(db,main)
-    assert.equal(applied.name,'Maximum quality')
-    assert.deepEqual(applied.coordinator,{model:'claude-fable',effort:'max',mixed:true})
-    assert.deepEqual(routing(applied),{model:'gpt-6.3-astra',effort:'max'})
-    assert.deepEqual(routing(member('Reviewer')),{model:'claude-fable',effort:'max'})
-    assert.deepEqual(routing(member('QA Engineer')),{model:'',effort:''})
-    assert.equal(run.live,true)
-    assert.deepEqual(routing(run),{model:'gpt-6.3-astra',effort:'medium'})
-    assert.equal(main.snapshots[run.teamId].profiles.find(p=>p.name==='Researcher').prompt,'ENGINE_PRIVATE original focus')
-    assert.deepEqual(other.team,db.presets[0])
-    jobs[0].emit({type:'thread',text:'engine-session'})
-    jobs[0].fail('temporary connection failure')
-    const firstTask=main.tasks.find(t=>t.id===first)
-    await settle(()=>firstTask.status==='Retrying','transient failure schedules a retry')
-    firstTask.retryAt=Date.now()-1
-    c.monitor()
-    assert.equal(jobs.length,2)
-    assert.deepEqual(routing(jobs[1].options),{model:'gpt-6.3-astra',effort:'medium'})
-    assert.equal(jobs[1].options.threadId,'engine-session')
-    assert.match(jobs[1].options.prompt,/ENGINE_PRIVATE original focus/)
-    assert.doesNotMatch(jobs[1].options.prompt,/Maximum quality focus/)
-    // The original 5 minute Researcher limit applies. The applied team would allow the 45 minute project default.
-    assert.equal(member('Researcher').minutes,0)
-    run.time-=60_000*6
-    c.monitor()
-    await settle(()=>!run.live,'the retained runtime limit stops the retry')
-    assert.equal(run.status,'Stopped')
-    assert.match(run.result,/Runtime limit/)
-    const second=await add('Inspect with the applied team')
-    await send('deploy',{id:second,profile:'Researcher'})
-    assert.deepEqual(routing(jobs[2].options),{model:'gpt-6.3-astra',effort:'max'})
-    assert.match(jobs[2].options.prompt,/Maximum quality focus/)
-    assert.doesNotMatch(jobs[2].options.prompt,/ENGINE_PRIVATE/)
-    jobs[2].complete('Fresh evidence')
-    await settle(()=>!main.runs.some(r=>r.live),'new work finishes')
-    console.log('PASS running jobs, retries and runtime limits keep their configuration after a team switch')
+  // Switching teams while the job runs keeps the job's configuration.
+  await send('preset', {action: 'apply', presetId: 'maximum-quality'})
+  const applied = teamFor(db, main)
+  assert.equal(applied.name, 'Maximum quality')
+  assert.deepEqual(applied.coordinator, {model: 'claude-fable', effort: 'max', mixed: true})
+  assert.deepEqual(routing(applied), {model: 'gpt-6.3-astra', effort: 'max'})
+  assert.deepEqual(routing(member('Reviewer')), {model: 'claude-fable', effort: 'max'})
+  assert.deepEqual(routing(member('QA Engineer')), {model: '', effort: ''})
+  assert.equal(run.live, true)
+  assert.deepEqual(routing(run), {model: 'gpt-6.3-astra', effort: 'medium'})
+  assert.equal(main.snapshots[run.teamId].profiles.find(p => p.name === 'Researcher').prompt, 'ENGINE_PRIVATE original focus')
+  assert.deepEqual(other.team, db.presets[0])
+  jobs[0].emit({type: 'thread', text: 'engine-session'})
+  jobs[0].fail('temporary connection failure')
+  const firstTask = main.tasks.find(t => t.id === first)
+  await settle(() => firstTask.status === 'Retrying', 'transient failure schedules a retry')
+  firstTask.retryAt = Date.now() - 1
+  c.monitor()
+  assert.equal(jobs.length, 2)
+  assert.deepEqual(routing(jobs[1].options), {model: 'gpt-6.3-astra', effort: 'medium'})
+  assert.equal(jobs[1].options.threadId, 'engine-session')
+  assert.match(jobs[1].options.prompt, /ENGINE_PRIVATE original focus/)
+  assert.doesNotMatch(jobs[1].options.prompt, /Maximum quality focus/)
+  // The original 5 minute Researcher limit applies. The applied team would allow the 45 minute project default.
+  assert.equal(member('Researcher').minutes, 0)
+  run.time -= 60_000 * 6
+  c.monitor()
+  await settle(() => !run.live, 'the retained runtime limit stops the retry')
+  assert.equal(run.status, 'Stopped')
+  assert.match(run.result, /Runtime limit/)
+  const second = await add('Inspect with the applied team')
+  await send('deploy', {id: second, profile: 'Researcher'})
+  assert.deepEqual(routing(jobs[2].options), {model: 'gpt-6.3-astra', effort: 'max'})
+  assert.match(jobs[2].options.prompt, /Maximum quality focus/)
+  assert.doesNotMatch(jobs[2].options.prompt, /ENGINE_PRIVATE/)
+  jobs[2].complete('Fresh evidence')
+  await settle(() => !main.runs.some(r => r.live), 'new work finishes')
+  console.log('PASS running jobs, retries and runtime limits keep their configuration after a team switch')
 
-    // Reviewer settings accept every Fable effort and reject unadvertised ones.
-    for(const effort of fableLevels){
-      await send('workerModel',{profile:'Reviewer',model:'claude-fable',effort})
-      assert.deepEqual(routing(member('Reviewer')),{model:'claude-fable',effort})
-    }
-    await assert.rejects(send('workerModel',{profile:'Reviewer',model:'claude-fable',effort:'ultra'}),/Unsupported/)
-    await assert.rejects(send('coordinator',{model:'claude-fable',effort:'ultra',mixed:true}),/Unsupported/)
-    assert.deepEqual(routing(member('Reviewer')),{model:'claude-fable',effort:'max'})
+  // Reviewer settings accept every Fable effort and reject unadvertised ones.
+  for (const effort of fableLevels) {
+   await send('workerModel', {profile: 'Reviewer', model: 'claude-fable', effort})
+   assert.deepEqual(routing(member('Reviewer')), {model: 'claude-fable', effort})
+  }
+  await assert.rejects(send('workerModel', {profile: 'Reviewer', model: 'claude-fable', effort: 'ultra'}), /Unsupported/)
+  await assert.rejects(send('coordinator', {model: 'claude-fable', effort: 'ultra', mixed: true}), /Unsupported/)
+  assert.deepEqual(routing(member('Reviewer')), {model: 'claude-fable', effort: 'max'})
 
-    // Mixed routing offers Fable with its five efforts and rejects invalid plans atomically.
-    await send('coordinator',{model:'gpt-6.3-astra',effort:'high',mixed:true})
-    await send('chat',{text:'Plan Fable research'})
-    const planner=jobs.at(-1)
-    assert.equal(planner.options.coordinator,true)
-    assert.deepEqual(routing(planner.options),{model:'gpt-6.3-astra',effort:'high'})
-    assert.match(planner.options.prompt,/Mixed routing is enabled/)
-    assert.match(planner.options.prompt,/"claude-fable","levels":\["low","medium","high","xhigh","max"\]/)
-    planner.complete(JSON.stringify({reply:'Ready',steps:fableLevels.map(effort=>({title:'Fable '+effort,profile:'Researcher',model:'claude-fable',effort}))}))
-    await settle(()=>main.tasks.filter(t=>t.model==='claude-fable').length===5,'Mixed plan routes five Fable steps')
-    for(const effort of fableLevels)assert.equal(main.tasks.find(t=>t.title==='Fable '+effort).effort,effort)
-    await settle(()=>!main.runs.some(r=>r.live),'planner finishes')
-    const count=main.tasks.length
-    await send('chat',{text:'Plan an unsupported Fable effort'})
-    jobs.at(-1).complete(JSON.stringify({reply:'Ready',steps:[{title:'Fable valid',profile:'Researcher',model:'claude-fable',effort:'high'},
-      {title:'Fable ultra',profile:'Researcher',model:'claude-fable',effort:'ultra'}]}))
-    await settle(()=>!main.runs.some(r=>r.live),'invalid plan finishes')
-    assert.equal(main.runs[0].status,'Failed')
-    assert.match(main.runs[0].result,/Unsupported model or effort/)
-    assert.equal(main.tasks.length,count)
+  // Mixed routing offers Fable with its five efforts and rejects invalid plans atomically.
+  await send('coordinator', {model: 'gpt-6.3-astra', effort: 'high', mixed: true})
+  await send('chat', {text: 'Plan Fable research'})
+  const planner = jobs.at(-1)
+  assert.equal(planner.options.coordinator, true)
+  assert.deepEqual(routing(planner.options), {model: 'gpt-6.3-astra', effort: 'high'})
+  assert.match(planner.options.prompt, /Mixed routing is enabled/)
+  assert.match(planner.options.prompt, /"claude-fable","levels":\["low","medium","high","xhigh","max"\]/)
+  planner.complete(
+   JSON.stringify({reply: 'Ready', steps: fableLevels.map(effort => ({title: 'Fable ' + effort, profile: 'Researcher', model: 'claude-fable', effort}))})
+  )
+  await settle(() => main.tasks.filter(t => t.model === 'claude-fable').length === 5, 'Mixed plan routes five Fable steps')
+  for (const effort of fableLevels) assert.equal(main.tasks.find(t => t.title === 'Fable ' + effort).effort, effort)
+  await settle(() => !main.runs.some(r => r.live), 'planner finishes')
+  const count = main.tasks.length
+  await send('chat', {text: 'Plan an unsupported Fable effort'})
+  jobs.at(-1).complete(
+   JSON.stringify({
+    reply: 'Ready',
+    steps: [
+     {title: 'Fable valid', profile: 'Researcher', model: 'claude-fable', effort: 'high'},
+     {title: 'Fable ultra', profile: 'Researcher', model: 'claude-fable', effort: 'ultra'}
+    ]
+   })
+  )
+  await settle(() => !main.runs.some(r => r.live), 'invalid plan finishes')
+  assert.equal(main.runs[0].status, 'Failed')
+  assert.match(main.runs[0].result, /Unsupported model or effort/)
+  assert.equal(main.tasks.length, count)
 
-    // An unavailable model fails explicitly without falling back to another model.
-    const target=main.tasks.find(t=>t.title==='Fable xhigh')
-    const launched=jobs.length
-    await send('deploy',{id:target.id,profile:'Researcher'})
-    const attempt=main.runs[0]
-    assert.deepEqual(routing(attempt),{model:'claude-fable',effort:'xhigh'})
-    await settle(()=>!attempt.live,'unavailable model run ends')
-    assert.equal(attempt.status,'Failed')
-    assert.match(attempt.result,/Claude Fable is unavailable/)
-    assert.match(attempt.result,/never falls back to another model/)
-    assert.doesNotMatch(attempt.result,/private-/)
-    assert.equal(target.status,'Failed')
-    assert.equal(cli.length,2)
-    assert.deepEqual(cli[0],['--help'])
-    assert.equal(cli[1][cli[1].indexOf('--model')+1],'fable')
-    assert.equal(cli[1][cli[1].indexOf('--effort')+1],'xhigh')
-    assert.equal(jobs.length,launched,'no other model was launched')
-    assert.equal(main.runs.filter(r=>r.task===target.id).length,1)
-    console.log('PASS Reviewer settings, Mixed routing, Claude Fable efforts and unavailable-model errors without fallback')
+  // An unavailable model fails explicitly without falling back to another model.
+  const target = main.tasks.find(t => t.title === 'Fable xhigh')
+  const launched = jobs.length
+  await send('deploy', {id: target.id, profile: 'Researcher'})
+  const attempt = main.runs[0]
+  assert.deepEqual(routing(attempt), {model: 'claude-fable', effort: 'xhigh'})
+  await settle(() => !attempt.live, 'unavailable model run ends')
+  assert.equal(attempt.status, 'Failed')
+  assert.match(attempt.result, /Claude Fable is unavailable/)
+  assert.match(attempt.result, /never falls back to another model/)
+  assert.doesNotMatch(attempt.result, /private-/)
+  assert.equal(target.status, 'Failed')
+  assert.equal(cli.length, 2)
+  assert.deepEqual(cli[0], ['--help'])
+  assert.equal(cli[1][cli[1].indexOf('--model') + 1], 'fable')
+  assert.equal(cli[1][cli[1].indexOf('--effort') + 1], 'xhigh')
+  assert.equal(jobs.length, launched, 'no other model was launched')
+  assert.equal(main.runs.filter(r => r.task === target.id).length, 1)
+  console.log('PASS Reviewer settings, Mixed routing, Claude Fable efforts and unavailable-model errors without fallback')
 
-    // Remote payloads carry only the label and routing, never prompts, scopes or the library.
-    const {dashboard}=await remoteRequest(remoteStore,remoteEngine,{op:'dashboard',board:main.name})
-    const {state}=await remoteRequest(remoteStore,remoteEngine,{op:'state',board:main.name})
-    assert.equal(dashboard.team,'Maximum quality')
-    assert.equal(state.team,'Maximum quality')
-    assert.equal('presets' in dashboard,false)
-    for(const p of dashboard.profiles)assert.deepEqual(Object.keys(p).sort(),['effort','model','name','role'])
-    for(const text of [JSON.stringify(dashboard),JSON.stringify(state)]){
-      for(const secret of ['ENGINE_PRIVATE','engine-private','Maximum quality focus','private-'])assert(!text.includes(secret),secret)
-    }
-    // Persistence after reload keeps the project team and the snapshot of retained runs.
-    const restored=migrateTeams(migrate(JSON.parse(JSON.stringify(db)),app))
-    assert.deepEqual(restored.presets,JSON.parse(JSON.stringify(db.presets)))
-    assert.deepEqual(restored.boards[0].team,JSON.parse(JSON.stringify(teamFor(db,main))))
-    assert.equal(restored.boards[0].snapshots[run.teamId].profiles.find(p=>p.name==='Researcher').prompt,'ENGINE_PRIVATE original focus')
-    assert.deepEqual(restored.boards[1].team,JSON.parse(JSON.stringify(db.presets[0])))
-    assert.equal(other.runs.length,0)
-    console.log('PASS protected remote payloads, rejected remote management and engine persistence')
-  }finally{c.shutdown()}
+  // Remote payloads carry only the label and routing, never prompts, scopes or the library.
+  const {dashboard} = await remoteRequest(remoteStore, remoteEngine, {op: 'dashboard', board: main.name})
+  const {state} = await remoteRequest(remoteStore, remoteEngine, {op: 'state', board: main.name})
+  assert.equal(dashboard.team, 'Maximum quality')
+  assert.equal(state.team, 'Maximum quality')
+  assert.equal('presets' in dashboard, false)
+  for (const p of dashboard.profiles) assert.deepEqual(Object.keys(p).sort(), ['effort', 'model', 'name', 'role'])
+  for (const text of [JSON.stringify(dashboard), JSON.stringify(state)]) {
+   for (const secret of ['ENGINE_PRIVATE', 'engine-private', 'Maximum quality focus', 'private-']) assert(!text.includes(secret), secret)
+  }
+  // Persistence after reload keeps the project team and the snapshot of retained runs.
+  const restored = migrateTeams(migrate(JSON.parse(JSON.stringify(db)), app))
+  assert.deepEqual(restored.presets, JSON.parse(JSON.stringify(db.presets)))
+  assert.deepEqual(restored.boards[0].team, JSON.parse(JSON.stringify(teamFor(db, main))))
+  assert.equal(restored.boards[0].snapshots[run.teamId].profiles.find(p => p.name === 'Researcher').prompt, 'ENGINE_PRIVATE original focus')
+  assert.deepEqual(restored.boards[1].team, JSON.parse(JSON.stringify(db.presets[0])))
+  assert.equal(other.runs.length, 0)
+  console.log('PASS protected remote payloads, rejected remote management and engine persistence')
+ } finally {
+  c.shutdown()
+ }
 }
 
-async function workspaceChecks(){
-  await view('timeline')
-  await page.locator('.road-graph').waitFor()
-  await page.locator('.road-dot').first().click()
-  await page.locator('.road-details').waitFor()
-  await view('map')
-  await task('Build interface').click({button:'right'})
-  const menu=name=>page.getByRole('menuitem',{name,exact:true}).click()
-  await menu('Add linked note')
-  assert.equal(await page.inputValue('#node-kind'),'note')
-  await saveTask('Consider narrow layouts','graph')
-  await task('Consider narrow layouts').click({button:'right'})
-  await menu('Pin node')
-  await page.keyboard.press('Control+k')
-  await page.locator('.tool-choice').filter({hasText:'Consider narrow layouts'}).first().click()
-  await page.locator('.map-bar').getByRole('button',{name:'Task details'}).click()
-  await details('Consider narrow layouts')
-  await view('map')
-  await task('Consider narrow layouts').click({button:'right'})
-  await act('archive',()=>confirmAction(/Archive this node/,()=>menu('Archive node')))
-  await task('Consider narrow layouts').waitFor({state:'hidden'})
-  await view('history')
-  await page.locator('.history-row').filter({hasText:'Consider narrow layouts'}).click()
-  await act('archive',()=>click('Restore task'))
-  await view('map')
-  await task('Consider narrow layouts').waitFor()
-  await task('Design').click({button:'right'})
-  await menu('Save as template')
-  await page.locator('#workspace-tools input').fill('Study design')
-  await act('graph',()=>click('Save template'))
-  await page.click('#command-search')
-  await page.locator('.tool-choice').filter({hasText:'Use a workflow template'}).click()
-  await page.locator('.tool-template').filter({hasText:'Study design'}).waitFor()
-  await page.keyboard.press('Escape')
-  await page.selectOption('#project','Scratch')
-  await view('files')
-  const tile=page.locator('.files-tile').filter({hasText:'keep.txt'}).first()
-  await tile.click({button:'right'})
-  await act('graph',()=>click('Bookmark file'))
-  await page.click('#command-search')
-  await page.locator('.tool-choice').filter({hasText:'keep.txt'}).first().waitFor()
-  await page.keyboard.press('Escape')
-  await page.selectOption('#project','Kugelbrause')
-  console.log('PASS roadmap, menus, connected note, pin, archive, restore, templates and Files')
+async function workspaceChecks() {
+ await view('timeline')
+ await page.locator('.road-graph').waitFor()
+ await page.locator('.road-dot').first().click()
+ await page.locator('.road-details').waitFor()
+ await view('map')
+ await task('Build interface').click({button: 'right'})
+ const menu = name => page.getByRole('menuitem', {name, exact: true}).click()
+ await menu('Add linked note')
+ assert.equal(await page.inputValue('#node-kind'), 'note')
+ await saveTask('Consider narrow layouts', 'graph')
+ await task('Consider narrow layouts').click({button: 'right'})
+ await menu('Pin node')
+ await page.keyboard.press('Control+k')
+ await page.locator('.tool-choice').filter({hasText: 'Consider narrow layouts'}).first().click()
+ await page.locator('.map-bar').getByRole('button', {name: 'Task details'}).click()
+ await details('Consider narrow layouts')
+ await view('map')
+ await task('Consider narrow layouts').click({button: 'right'})
+ await act('archive', () => confirmAction(/Archive this node/, () => menu('Archive node')))
+ await task('Consider narrow layouts').waitFor({state: 'hidden'})
+ await view('history')
+ await page.locator('.history-row').filter({hasText: 'Consider narrow layouts'}).click()
+ await act('archive', () => click('Restore task'))
+ await view('map')
+ await task('Consider narrow layouts').waitFor()
+ await task('Design').click({button: 'right'})
+ await menu('Save as template')
+ await page.locator('#workspace-tools input').fill('Study design')
+ await act('graph', () => click('Save template'))
+ await page.click('#command-search')
+ await page.locator('.tool-choice').filter({hasText: 'Use a workflow template'}).click()
+ await page.locator('.tool-template').filter({hasText: 'Study design'}).waitFor()
+ await page.keyboard.press('Escape')
+ await page.selectOption('#project', 'Scratch')
+ await view('files')
+ const tile = page.locator('.files-tile').filter({hasText: 'keep.txt'}).first()
+ await tile.click({button: 'right'})
+ await act('graph', () => click('Bookmark file'))
+ await page.click('#command-search')
+ await page.locator('.tool-choice').filter({hasText: 'keep.txt'}).first().waitFor()
+ await page.keyboard.press('Escape')
+ await page.selectOption('#project', 'Kugelbrause')
+ console.log('PASS roadmap, menus, connected note, pin, archive, restore, templates and Files')
 }
 
 async function historyChecks() {
-  const history=await act('history',()=>view('execution'))
-  assert(history.events.some(e=>e.frame?.some(t=>t[2]==='Succeeded')))
-  const slider=page.getByLabel('Select checkpoint')
-  const firstTask=history.events.filter(e=>e.frame).reverse().findIndex(e=>e.frame.length)
-  await page.locator('input[type=range]:enabled').waitFor()
-  await slider.press('Home')
-  for(let i=0;i<firstTask;i++) await slider.press('ArrowRight')
-  await page.locator('.chip').filter({hasText:'Design / Planned'}).waitFor()
-  await click('Replay')
-  await page.waitForFunction(i=>Number(document.querySelector('input[type=range]').value)>i,firstTask)
-  await act('history',()=>click('Live'))
-  await page.locator('.chip').first().waitFor({state:'hidden'})
-  await page.fill('[placeholder="Filter events"]','Build interface')
-  await page.locator('details summary').first().click()
-  assert.match(await page.locator('details pre').first().innerText(),/Build interface/)
-  await act('history',()=>click('Load older'))
-  console.log('PASS timeline checkpoints, playback, live view, filtering and pagination request')
+ const history = await act('history', () => view('execution'))
+ assert(history.events.some(e => e.frame?.some(t => t[2] === 'Succeeded')))
+ const slider = page.getByLabel('Select checkpoint')
+ const firstTask = history.events
+  .filter(e => e.frame)
+  .reverse()
+  .findIndex(e => e.frame.length)
+ await page.locator('input[type=range]:enabled').waitFor()
+ await slider.press('Home')
+ for (let i = 0; i < firstTask; i++) await slider.press('ArrowRight')
+ await page.locator('.chip').filter({hasText: 'Design / Planned'}).waitFor()
+ await click('Replay')
+ await page.waitForFunction(i => Number(document.querySelector('input[type=range]').value) > i, firstTask)
+ await act('history', () => click('Live'))
+ await page.locator('.chip').first().waitFor({state: 'hidden'})
+ await page.fill('[placeholder="Filter events"]', 'Build interface')
+ await page.locator('details summary').first().click()
+ assert.match(await page.locator('details pre').first().innerText(), /Build interface/)
+ await act('history', () => click('Load older'))
+ console.log('PASS timeline checkpoints, playback, live view, filtering and pagination request')
 }
 
 try {
-  await start()
-  browser=await chromium.launch({channel:'msedge',headless:true})
-  const context=await browser.newContext({viewport:{width:1440,height:940},reducedMotion:'reduce'})
-  await context.addInitScript(()=>{
-    Element.prototype.requestPointerLock=()=>Promise.resolve()
-    Document.prototype.exitPointerLock=()=>{}
-    Object.defineProperty(Document.prototype,'pointerLockElement',{get:()=>null})
-  })
-  // Pass through real calls, but fail closed if a control starts an agent.
-  await context.route(origin+'/api',route=>{
-    const {op,privateRepo,root,url,name,githubUrl,board,action}=route.request().postDataJSON()
-    if(op==='preset'){
-      // Team presets are only managed on the isolated Linked fixture project.
-      presetActions.push(action)
-      if(board!=='Linked'){
-        failures.push('Unexpected team preset project: '+board)
-        return route.abort()
-      }
-      return route.continue()
-    }
-    if(op==='connectGitHub'&&!privateRepo&&githubUrl===freshRemote&&board==='New project')return route.continue()
-    if(op==='project'&&(privateRepo||![fresh,repo,extra,linked].includes(root))){
-      failures.push('Unexpected project destination')
-      return route.abort()
-    }
-    if(op==='importGitHub'){
-      if(liveGitHub)return route.continue()
-      if(url!=='https://github.com/orbit-smoke/demo.git'||name!=='Sample import')failures.push('Unexpected import request')
-      return route.fulfill({status:400,json:{error:'Offline fixture'}})
-    }
-    if (['graph','archive','files','roadmap','add','assign','config','coordinator','done','edit','github','history','memory','move','profile','project','remove','reset','resetBudget','settings'].includes(op)) {
-      return route.continue()
-    }
-    failures.push('Unexpected request: '+op)
+ await start()
+ browser = await chromium.launch({channel: 'msedge', headless: true})
+ const context = await browser.newContext({viewport: {width: 1440, height: 940}, reducedMotion: 'reduce'})
+ await context.addInitScript(() => {
+  Element.prototype.requestPointerLock = () => Promise.resolve()
+  Document.prototype.exitPointerLock = () => {}
+  Object.defineProperty(Document.prototype, 'pointerLockElement', {get: () => null})
+ })
+ // Pass through real calls, but fail closed if a control starts an agent.
+ await context.route(origin + '/api', route => {
+  const {op, privateRepo, root, url, name, githubUrl, board, action} = route.request().postDataJSON()
+  if (op === 'preset') {
+   // Team presets are only managed on the isolated Linked fixture project.
+   presetActions.push(action)
+   if (board !== 'Linked') {
+    failures.push('Unexpected team preset project: ' + board)
     return route.abort()
-  })
-  page=await context.newPage()
-  page.setDefaultTimeout(10000)
-  page.on('pageerror',e=>failures.push(e.message))
-  await page.goto(origin)
-  await navigationChecks()
-  await taskChecks()
-  await agentChecks()
-  await projectChecks()
-  await teamChecks()
-  await historyChecks()
-  await page.goto('about:blank')
-  await stop()
-  await start()
-  await page.goto(origin)
-  await status('0 / 2 completed').waitFor()
-  assert.equal(await page.inputValue('#effort'),'medium')
-  await view('chat')
-  assert.equal(await page.inputValue('#coordinator-model'),'claude-sonnet')
-  assert.equal(await page.inputValue('#coordinator-effort'),'high')
-  assert(await page.isChecked('#coordinator-mixed'))
-  assert.equal(await page.inputValue('#model'),'gpt-6.3-astra')
-  await view('map')
-  assert.deepEqual(await page.locator('.step-body b').allTextContents(),['Design','Build interface'])
-  await task('Build interface').filter({hasText:'Inspector'}).waitFor()
-  await view('settings')
-  assert.equal(await page.inputValue('[name=mode]'),'verified')
-  assert.equal(await page.inputValue('[name=budget]'),'9700')
-  assert.equal(await page.inputValue('[name=globalSlots]'),'3')
-  assert(!await page.isChecked('[name=autoRepair]'))
-  await view('memory')
-  assert.equal(await page.inputValue('.views textarea'),'Revised note')
-  await view('agents')
-  await page.locator('.role-line').filter({hasText:'Inspector'}).click()
-  assert.equal(await page.locator('.pair select').first().inputValue(),'claude-opus')
-  assert.equal(await page.inputValue('[name=effort]'),'medium')
-  assert.equal(await page.inputValue('[name=prompt]'),'Check for accessibility regressions')
-  await historyChecks()
-  await workspaceChecks()
-  await teamPersistenceChecks()
-  const sql=new DatabaseSync(path.join(app,'.state-orbit.sqlite'),{readOnly:true})
-  try {
-    const db=JSON.parse(sql.prepare('SELECT doc FROM workspace WHERE id=1').get().doc)
-    assert(db.boards.every(b=>!b.runs.length&&!b.auto.length))
-    assert(db.boards.some(b=>b.name==='Scratch' && b.tasks.length===0))
-    // The saved library, Default and each project's own team after restart.
-    const astraLow={model:'gpt-6.3-astra',effort:'low',mixed:false}
-    assert.deepEqual(db.presets.map(p=>p.id).slice(0,10),presetIds)
-    assert.deepEqual(db.presets.map(p=>p.name),[...builtinPresets,'Linked team','Imported crew'])
-    const base=db.presets[0]
-    assert.deepEqual([base.model,base.effort,base.coordinator],['gpt-6.3-astra','low',astraLow])
-    assert.deepEqual(base.profiles.map(p=>p.name),defaultProfiles)
-    assert.deepEqual([db.model,db.effort,db.coordinator],['gpt-6.3-astra','low',astraLow],'project changes never edit global settings')
-    assert(!JSON.stringify(db).includes('IMPORT_PRIVATE'))
-    const saved=name=>db.boards.find(b=>b.name===name)
-    const linkedTeam=saved('Linked').team
-    assert.deepEqual([linkedTeam.id,linkedTeam.name],[db.presets[10].id,'Linked team'])
-    assert.deepEqual(linkedTeam.coordinator,{model:'claude-fable',effort:'max',mixed:true})
-    assert.deepEqual(routing(linkedTeam.profiles.find(p=>p.name==='Reviewer')),{model:'claude-opus',effort:'high'})
-    assert.equal(linkedTeam.profiles.find(p=>p.name==='Developer').prompt,customPrompt)
-    assert.deepEqual([saved('Kugelbrause').team.id,saved('Kugelbrause').team.coordinator],['default',{model:'claude-sonnet',effort:'high',mixed:true}])
-    for(const name of ['AgentDashboard','Scratch','New project'])assert.deepEqual(saved(name).team,base,name)
-    console.log('PASS saved library, immutable Default and isolated project teams after restart')
-    const store={db,payload:()=>JSON.stringify({resources:{history:[]}})}
-    const added=['Scratch','New project','Linked']
-    if(liveGitHub)added.push('Hello-World')
-    for(const board of added){
-      const {dashboard}=await remoteRequest(store,{}, {op:'dashboard',board})
-      assert.equal(dashboard.board,board)
-      assert.equal(dashboard.boards.find(b=>b.name===board).canRun,false)
-      assert(!JSON.stringify(dashboard).includes('orbit-ui-test-'))
-    }
-    if(liveGitHub)assert.equal(db.imports[0].status,'ready')
-    console.log('PASS newly added projects still visible to Studio after restart')
-    // Remote views of the Linked project expose only the active label and routing.
-    const {dashboard:linkedView}=await remoteRequest(store,{},{op:'dashboard',board:'Linked'})
-    const {state:linkedState}=await remoteRequest(store,{},{op:'state',board:'Linked'})
-    assert.equal(linkedView.team,'Linked team')
-    assert.equal(linkedState.team,'Linked team')
-    assert.deepEqual(linkedView.coordinator,{model:'claude-fable',effort:'max',mixed:true})
-    for(const p of linkedView.profiles)assert.deepEqual(Object.keys(p).sort(),['effort','model','name','role'])
-    for(const text of [JSON.stringify(linkedView),JSON.stringify(linkedState)]){
-      for(const marker of privateMarkers)assert(!text.includes(marker),marker)
-    }
-    const refuse={handle(){failures.push('Remote team preset request reached the engine')}}
-    for(const action of ['apply','reset','save','rename','delete','import']){
-      assert.deepEqual(await remoteRequest(store,refuse,{op:'preset',board:'Linked',action,presetId:'economy',name:'Remote',team:crew()}),{error:'invalid'})
-    }
-    console.log('PASS protected remote views and rejected remote team management')
-    assert.deepEqual(db.boards[0].tasks[1].depends,[db.boards[0].tasks[0].id])
-    assert.equal(db.boards[0].tasks[1].parent,db.boards[0].tasks[0].id)
-  } finally { sql.close() }
-  await engineChecks()
-  assert.deepEqual(failures,[])
-  console.log('PASS restart persistence and zero agent runs')
+   }
+   return route.continue()
+  }
+  if (op === 'connectGitHub' && !privateRepo && githubUrl === freshRemote && board === 'New project') return route.continue()
+  if (op === 'project' && (privateRepo || ![fresh, repo, extra, linked].includes(root))) {
+   failures.push('Unexpected project destination')
+   return route.abort()
+  }
+  if (op === 'importGitHub') {
+   if (liveGitHub) return route.continue()
+   if (url !== 'https://github.com/orbit-smoke/demo.git' || name !== 'Sample import') failures.push('Unexpected import request')
+   return route.fulfill({status: 400, json: {error: 'Offline fixture'}})
+  }
+  if (
+   [
+    'graph',
+    'archive',
+    'files',
+    'roadmap',
+    'add',
+    'assign',
+    'config',
+    'coordinator',
+    'done',
+    'edit',
+    'github',
+    'history',
+    'memory',
+    'move',
+    'profile',
+    'project',
+    'remove',
+    'reset',
+    'resetBudget',
+    'settings'
+   ].includes(op)
+  ) {
+   return route.continue()
+  }
+  failures.push('Unexpected request: ' + op)
+  return route.abort()
+ })
+ page = await context.newPage()
+ page.setDefaultTimeout(10000)
+ page.on('pageerror', e => failures.push(e.message))
+ await page.goto(origin)
+ await navigationChecks()
+ await taskChecks()
+ await agentChecks()
+ await projectChecks()
+ await teamChecks()
+ await historyChecks()
+ await page.goto('about:blank')
+ await stop()
+ await start()
+ await page.goto(origin)
+ await status('0 / 2 completed').waitFor()
+ assert.equal(await page.inputValue('#effort'), 'medium')
+ await view('chat')
+ assert.equal(await page.inputValue('#coordinator-model'), 'claude-sonnet')
+ assert.equal(await page.inputValue('#coordinator-effort'), 'high')
+ assert(await page.isChecked('#coordinator-mixed'))
+ assert.equal(await page.inputValue('#model'), 'gpt-6.3-astra')
+ await view('map')
+ assert.deepEqual(await page.locator('.step-body b').allTextContents(), ['Design', 'Build interface'])
+ await task('Build interface').filter({hasText: 'Inspector'}).waitFor()
+ await view('settings')
+ assert.equal(await page.inputValue('[name=mode]'), 'verified')
+ assert.equal(await page.inputValue('[name=budget]'), '9700')
+ assert.equal(await page.inputValue('[name=globalSlots]'), '3')
+ assert(!(await page.isChecked('[name=autoRepair]')))
+ await view('memory')
+ assert.equal(await page.inputValue('.views textarea'), 'Revised note')
+ await view('agents')
+ await page.locator('.role-line').filter({hasText: 'Inspector'}).click()
+ assert.equal(await page.locator('.pair select').first().inputValue(), 'claude-opus')
+ assert.equal(await page.inputValue('[name=effort]'), 'medium')
+ assert.equal(await page.inputValue('[name=prompt]'), 'Check for accessibility regressions')
+ await historyChecks()
+ await workspaceChecks()
+ await teamPersistenceChecks()
+ const sql = new DatabaseSync(path.join(app, '.state-orbit.sqlite'), {readOnly: true})
+ try {
+  const db = JSON.parse(sql.prepare('SELECT doc FROM workspace WHERE id=1').get().doc)
+  assert(db.boards.every(b => !b.runs.length && !b.auto.length))
+  assert(db.boards.some(b => b.name === 'Scratch' && b.tasks.length === 0))
+  // The saved library, Default and each project's own team after restart.
+  const astraLow = {model: 'gpt-6.3-astra', effort: 'low', mixed: false}
+  assert.deepEqual(db.presets.map(p => p.id).slice(0, 10), presetIds)
+  assert.deepEqual(
+   db.presets.map(p => p.name),
+   [...builtinPresets, 'Linked team', 'Imported crew']
+  )
+  const base = db.presets[0]
+  assert.deepEqual([base.model, base.effort, base.coordinator], ['gpt-6.3-astra', 'low', astraLow])
+  assert.deepEqual(
+   base.profiles.map(p => p.name),
+   defaultProfiles
+  )
+  assert.deepEqual([db.model, db.effort, db.coordinator], ['gpt-6.3-astra', 'low', astraLow], 'project changes never edit global settings')
+  assert(!JSON.stringify(db).includes('IMPORT_PRIVATE'))
+  const saved = name => db.boards.find(b => b.name === name)
+  const linkedTeam = saved('Linked').team
+  assert.deepEqual([linkedTeam.id, linkedTeam.name], [db.presets[10].id, 'Linked team'])
+  assert.deepEqual(linkedTeam.coordinator, {model: 'claude-fable', effort: 'max', mixed: true})
+  assert.deepEqual(routing(linkedTeam.profiles.find(p => p.name === 'Reviewer')), {model: 'claude-opus', effort: 'high'})
+  assert.equal(linkedTeam.profiles.find(p => p.name === 'Developer').prompt, customPrompt)
+  assert.deepEqual([saved('Kugelbrause').team.id, saved('Kugelbrause').team.coordinator], ['default', {model: 'claude-sonnet', effort: 'high', mixed: true}])
+  for (const name of ['AgentDashboard', 'Scratch', 'New project']) assert.deepEqual(saved(name).team, base, name)
+  console.log('PASS saved library, immutable Default and isolated project teams after restart')
+  const store = {db, payload: () => JSON.stringify({resources: {history: []}})}
+  const added = ['Scratch', 'New project', 'Linked']
+  if (liveGitHub) added.push('Hello-World')
+  for (const board of added) {
+   const {dashboard} = await remoteRequest(store, {}, {op: 'dashboard', board})
+   assert.equal(dashboard.board, board)
+   assert.equal(dashboard.boards.find(b => b.name === board).canRun, false)
+   assert(!JSON.stringify(dashboard).includes('orbit-ui-test-'))
+  }
+  if (liveGitHub) assert.equal(db.imports[0].status, 'ready')
+  console.log('PASS newly added projects still visible to Studio after restart')
+  // Remote views of the Linked project expose only the active label and routing.
+  const {dashboard: linkedView} = await remoteRequest(store, {}, {op: 'dashboard', board: 'Linked'})
+  const {state: linkedState} = await remoteRequest(store, {}, {op: 'state', board: 'Linked'})
+  assert.equal(linkedView.team, 'Linked team')
+  assert.equal(linkedState.team, 'Linked team')
+  assert.deepEqual(linkedView.coordinator, {model: 'claude-fable', effort: 'max', mixed: true})
+  for (const p of linkedView.profiles) assert.deepEqual(Object.keys(p).sort(), ['effort', 'model', 'name', 'role'])
+  for (const text of [JSON.stringify(linkedView), JSON.stringify(linkedState)]) {
+   for (const marker of privateMarkers) assert(!text.includes(marker), marker)
+  }
+  const refuse = {
+   handle() {
+    failures.push('Remote team preset request reached the engine')
+   }
+  }
+  for (const action of ['apply', 'reset', 'save', 'rename', 'delete', 'import']) {
+   assert.deepEqual(await remoteRequest(store, refuse, {op: 'preset', board: 'Linked', action, presetId: 'economy', name: 'Remote', team: crew()}), {
+    error: 'invalid'
+   })
+  }
+  console.log('PASS protected remote views and rejected remote team management')
+  assert.deepEqual(db.boards[0].tasks[1].depends, [db.boards[0].tasks[0].id])
+  assert.equal(db.boards[0].tasks[1].parent, db.boards[0].tasks[0].id)
+ } finally {
+  sql.close()
+ }
+ await engineChecks()
+ assert.deepEqual(failures, [])
+ console.log('PASS restart persistence and zero agent runs')
 } catch (error) {
-  console.error(failures)
-  await page?.screenshot({path:path.join(tmp,'failure.png')}).catch(()=>{})
-  throw error
+ console.error(failures)
+ await page?.screenshot({path: path.join(tmp, 'failure.png')}).catch(() => {})
+ throw error
 } finally {
-  try { await browser?.close() } finally { await stop() }
+ try {
+  await browser?.close()
+ } finally {
+  await stop()
+ }
 }
