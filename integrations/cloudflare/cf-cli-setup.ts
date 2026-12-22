@@ -1,29 +1,43 @@
 import {setup, SetupError, type Status} from './cf-setup.ts'
 import type {CF, Plan} from './cloud-types.ts'
 
-type Run = (args: string[], stdin?: string) => Promise<any>
+type Run = (args: string[], stdin?: string) => Promise<unknown>
+type Fields = Record<string, unknown>
+// A Worker's production configuration in trigger form. Build settings are compared by name.
+type Trigger = {
+ productionConfig: true
+ external_script_id: string
+ repo_connection: Fields
+ branch_includes: string[]
+ branch_excludes: string[]
+ [setting: string]: unknown
+}
+const record = (value: unknown): value is Fields => typeof value === 'object' && value !== null
 
 // cf exposes one production configuration per Worker, without trigger UUIDs.
 // Never edit an existing configuration or enable automatic branch previews.
 function transport(cf: CF, run: Run, branch: string): CF {
- let repository: any
- const read = async (tag: string) => {
-  let config
+ let repository: Fields | undefined
+ const read = async (tag: string): Promise<Trigger[]> => {
+  let config: unknown
   try {
    config = await run(['builds', 'workers', 'get', tag])
-  } catch (error: any) {
-   if (Number(error?.code) === 12040) return []
+  } catch (error) {
+   if (record(error) && Number(error.code) === 12040) return []
    throw error
   }
   if (
-   config?.script_tag !== tag ||
+   !record(config) ||
+   config.script_tag !== tag ||
    config.auto_build_enabled !== true ||
    config.previews_enabled !== false ||
-   config.git_repository?.branch !== branch ||
+   !record(config.git_repository) ||
+   config.git_repository.branch !== branch ||
    !config.production_settings
   )
    throw new SetupError('This Worker has different build or preview settings. Review Cloudflare Builds before connecting.')
-  const {build_command, deploy_command, root_directory, path_includes, path_excludes, build_token_uuid} = config.production_settings
+  const production: Fields = record(config.production_settings) ? config.production_settings : {}
+  const {build_command, deploy_command, root_directory, path_includes, path_excludes, build_token_uuid} = production
   return [
    {
     productionConfig: true,

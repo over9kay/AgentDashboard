@@ -34,7 +34,7 @@ function cleanLogs(lines: any[]) {
  const raw = stripVTControlCharacters(lines.map(row => (typeof row?.[1] === 'string' ? row[1] : '')).join('\n'))
  return raw
   .replace(/-----BEGIN [^-]*PRIVATE KEY-----[\s\S]*?(?:-----END [^-]*PRIVATE KEY-----|$)/gi, '[redacted]')
-  .replace(/[\x00-\x08\x0b-\x1f\x7f]/g, '')
+  .replace(/[[\p{Cc}&&\p{ASCII}]--[\t\n]]/gv, '')
   .replace(
    /^.*(?:authorization|cookie|password|passwd|secret|token|api[-_ ]?key|private[-_ ]?key|bearer\s|\b[A-Z_][A-Z_0-9]*=|:\/\/[^/\s]+@|https?:\/\/\S+\?).*$/gim,
    '[redacted]'
