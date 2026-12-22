@@ -5,8 +5,15 @@ import path from 'node:path'
 import {execFile} from 'node:child_process'
 import {promisify} from 'node:util'
 import {DatabaseSync} from 'node:sqlite'
+import type {PeerStatus} from './contract.ts'
 
 type Pair = {root:string, branch:string, peer:string, peerBranch:string}
+// The pinned hook copy in .git runs alone and never evaluates capability descriptors.
+const contract = path.basename(import.meta.filename)==='orbit-local-sync.mts' ? undefined : await import('./contract.ts')
+function requireContract() {
+  if(!contract)throw Error('The Nexus capability contract is unavailable to this copy.')
+  return contract
+}
 type Side = {dir:string, branch:string}
 const filename = '.state-sync.json'
 const exec = promisify(execFile)
@@ -67,11 +74,18 @@ async function checkAddedPaths(dir:string,from:string,to:string){
   }
 }
 
-export async function syncPair(pair:Pair) {
+// write=false only inspects both checkouts and reports their heads.
+export async function syncPair(pair:Pair,write=true) {
   let head:string|undefined, peerHead:string|undefined, lock:DatabaseSync|undefined
   const result=(state:'synced'|'blocked',message:string)=>({...pair,state,message,head,peerHead,checked:Date.now()})
   try{
     const [root,peer]=sides(pair)
+    if(!write){
+      ;[head,peerHead]=await Promise.all([inspect(root),inspect(peer)])
+      if(head!==peerHead)throw Error('The installed sync hooks use an incompatible Nexus contract. Nexus only inspects '+
+        'both branches until local sync is reinstalled.')
+      return result('synced','Both local branches are at '+head.slice(0,10)+'.')
+    }
     // Serialize the service, manual retries and hooks. SQLite releases the
     // lock on process exit even if a hook is interrupted.
     lock=new DatabaseSync(path.join(root.dir,'.git','orbit-sync.sqlite'))
@@ -116,7 +130,8 @@ function hookBody(){
 }
 export async function installPair(pair:Pair,base=import.meta.dirname){
   const files=new Map<string,string>()
-  const config=JSON.stringify(pair,null,2)+'\n'
+  // Record the installing build's path-free descriptor next to the pinned hook program.
+  const config=JSON.stringify({...pair,capabilities:requireContract().describeLocal()},null,2)+'\n'
   for(const {dir} of sides(pair)){
     const meta=path.join(dir,'.git')
     const hooks=path.join(meta,'hooks')
@@ -149,13 +164,19 @@ export function startLocalSync(store:any,base=import.meta.dirname){
   const config=path.join(base,filename)
   for(const b of store.db.boards)delete b.localSync
   if(!fs.existsSync(config))return
-  const pair:Pair=JSON.parse(fs.readFileSync(config,'utf8'))
+  const {capabilities,...pair}:Pair&{capabilities?:unknown}=JSON.parse(fs.readFileSync(config,'utf8'))
   const board=store.db.boards.find(b=>same(b.root,pair.root))
   if(!board)throw Error('Local sync project is missing. Inspect '+filename)
-  board.localSync={...pair,state:'checking',message:'Checking local Git branches…',checked:0}
-  let pending:Promise<Awaited<ReturnType<typeof syncPair>>>|undefined,closed=false
+  // The hooks run the program pinned at install time. Its recorded descriptor decides whether this
+  // service may fast-forward. A legacy install has none and keeps syncing as before.
+  const {peerStatus,supports}=requireContract()
+  const peer:PeerStatus=peerStatus(capabilities)
+  const write=supports(peer,'localSync')
+  board.localSync={...pair,state:'checking',message:'Checking local Git branches…',checked:0,contract:peer}
+  let pending:Promise<Awaited<ReturnType<typeof syncPair>>&{contract:PeerStatus}>|undefined,closed=false
   const run=()=>{
-    if(!pending)pending=syncPair(pair).then(result=>{
+    if(!pending)pending=syncPair(pair,write).then(status=>{
+      const result={...status,contract:peer}
       if(!closed){
         const prev=board.localSync
         board.localSync=result
