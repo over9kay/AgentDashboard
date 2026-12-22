@@ -70,8 +70,14 @@ jobs:
           git config --global user.name "Nexus CI"
           git config --global user.email "fixture@example.invalid"
           # Initialize once before concurrent suites start their own sandboxes.
-          node --test --test-name-pattern "sandbox permits workspace files" tests/git2.test.ts
+          # Use a normal command for startup. The full npm suite below also
+          # checks sibling-write denial and cancellation, which can briefly
+          # hold a Windows handle after the sandbox stops.
+          $env:NEXUS_CI_PROBE = Join-Path $env:LOCALAPPDATA 'startup'
+          New-Item -ItemType Directory -Path $env:NEXUS_CI_PROBE | Out-Null
+          node --input-type=module -e "import {runCheck} from './engine/git/git2.ts'; await runCheck(process.env.NEXUS_CI_PROBE, 'echo ready>ready.txt')"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          if (-not (Test-Path -LiteralPath (Join-Path $env:NEXUS_CI_PROBE 'ready.txt'))) { throw 'Sandbox write failed' }
           npm test
 
       - name: Build
