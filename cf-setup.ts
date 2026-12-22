@@ -93,7 +93,7 @@ export async function setup(cf:CF,plan:Plan,apply:boolean,lookup=github,previewO
  const stop=(message:string)=>({...status,message})
  const keys=[cf.account+'/'+worker,...(domain?['domain/'+domain]:[])]
  if(apply&&keys.some(key=>pending.has(key)))return stop('Worker setup is in progress. Refresh when it finishes.')
- if(apply)keys.forEach(key=>pending.add(key))
+ if(apply)keys.forEach(key=>{pending.add(key)})
  let step='listing Workers'
  try{
   const all=await list(cf,'/workers/workers')
@@ -191,7 +191,7 @@ export async function setup(cf:CF,plan:Plan,apply:boolean,lookup=github,previewO
   if(error instanceof SetupError)return stop(error.message)
   return stop('Cloudflare setup stopped while '+step+'. Check access and refresh before retrying.')
  }finally{
-  if(apply)keys.forEach(key=>pending.delete(key))
+  if(apply)keys.forEach(key=>{pending.delete(key)})
  }
 }
 export class SetupError extends Error {}

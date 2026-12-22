@@ -69,7 +69,7 @@ test('latestPair rejects malformed, ambiguous or split history',()=>{
   [edit(l=>{l[1].versions[0].version_id='latest'}),/single version/],
   [edit(l=>{delete l[0].versions}),/single version/],
  ]
- cases.forEach(([input,message],i)=>assert.throws(()=>latestPair(input),{message},'case '+i))
+ cases.forEach(([input,message],i)=>{assert.throws(()=>latestPair(input),{message},'case '+i)})
 })
 
 test('guardedRollback restores the exact previous version and verifies it is live',async()=>{

@@ -155,7 +155,7 @@ export function validateGraph(tasks:any[]){
    for(const key of parent?(task.parent?[task.parent]:[]):task.depends)visit(key)
    pending.delete(id);seen.add(id)
   }
-  tasks.forEach(t=>visit(t.id))
+  tasks.forEach(t=>{visit(t.id)})
  }
 }
 export function editTask(db:any,b:any,d:any,existing?:any){
