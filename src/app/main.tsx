@@ -287,7 +287,8 @@ function CoordinatorSettings({locked, onPending, expanded = false}: {locked: boo
      value={model}
      onChange={e => {
       const name = e.target.value
-      const choices = models.find(m => m.name === name)!.levels
+      const choices = models.find(m => m.name === name)?.levels
+      if (!choices) return
       save({model: name, effort: choices.includes(effort) ? effort : choices[0], mixed})
      }}>
      {!levels.length && (
