@@ -1,3 +1,22 @@
+// The live board, run and slot fields guidance reads. Other fields are ignored.
+type Run = {
+ id: string
+ task?: string
+ profile: string
+ role: string
+ phase: string
+ attempt: number
+ live?: boolean
+ stop?: string
+ parentRun?: string
+ approvals?: unknown[]
+ backend?: string
+ model?: string
+}
+type Task = {id: string; title: string; archivedAt?: number}
+type Board = {sessionId?: string; runs: Run[]; tasks: Task[]}
+type Agent = {steer?: (text: string) => Promise<unknown>}
+type Slot = {b: Board; r: Run; agent?: Agent; control?: AbortController}
 // One private, short-lived snapshot per owner message. A run ID survives a
 // resume, so also bind it to the actual in-memory slot and attempt.
 type Worker = {
@@ -8,10 +27,12 @@ type Worker = {
  title: string
  phase: string
  attempt: number
- slot: any
- agent: any
- record: any
+ slot: Slot
+ agent: Agent | undefined
+ record: Run
 }
+// A recipient the coordinator selected: an exact run ID and optionally the attempt it saw.
+type Target = {run: string; attempt?: number}
 export type GuidanceReceipt = {
  run: string
  task: string
@@ -19,10 +40,11 @@ export type GuidanceReceipt = {
  status: 'sent' | 'queued' | 'failed' | 'unsupported'
  reason: string
 }
-const workerRole = (r: any) => !r.parentRun && ['Builder', 'Researcher', 'Reviewer'].includes(r.role)
+const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null && !Array.isArray(value)
+const workerRole = (r: Run) => !r.parentRun && ['Builder', 'Researcher', 'Reviewer'].includes(r.role)
 const preparing = new Set(['Starting', 'Creating worktree', 'Preparing worktree'])
 
-export function guidanceSnapshot(b: any, active: ReadonlyMap<string, any>) {
+export function guidanceSnapshot(b: Board, active: ReadonlyMap<string, Slot>) {
  const workers = new Map<string, Worker>()
  for (const r of b.runs) {
   if (!r.live || r.stop || !workerRole(r)) continue
@@ -62,15 +84,13 @@ export function guidancePrompt(snapshot: Snapshot) {
 function failure(reason: string, run = ''): GuidanceReceipt {
  return {run, task: '', profile: 'Worker', status: 'failed', reason}
 }
-function validTarget(item: any) {
+function validTarget(item: unknown): item is Target {
  return (
-  item &&
-  typeof item === 'object' &&
-  !Array.isArray(item) &&
+  isRecord(item) &&
   typeof item.run === 'string' &&
   /^[\w.-]{1,80}$/.test(item.run) &&
   Object.keys(item).every(k => k === 'run' || k === 'attempt') &&
-  (item.attempt === undefined || (Number.isSafeInteger(item.attempt) && item.attempt > 0))
+  (item.attempt === undefined || (typeof item.attempt === 'number' && Number.isSafeInteger(item.attempt) && item.attempt > 0))
  )
 }
 
@@ -84,13 +104,13 @@ export async function deliverGuidance(
  snapshot: Snapshot,
  input: string,
  targets: unknown,
- defer?: (r: any, text: string) => boolean | string
+ defer?: (r: Run, text: string) => boolean | string
 ): Promise<GuidanceReceipt[]> {
  if (targets === undefined || (Array.isArray(targets) && !targets.length)) return []
  if (typeof input !== 'string' || !input.trim() || input.length > 12000 || !Array.isArray(targets) || targets.length > 16 || !targets.every(validTarget))
   return [failure('Invalid guidance. Choose active workers and try again.')]
  const {b, active, workers} = snapshot
- const requested = new Map<string, number>()
+ const requested = new Map<string, number | undefined>()
  for (const {run, attempt} of targets) {
   if (requested.has(run) && attempt !== requested.get(run)) return [failure('Conflicting worker attempts. Choose the active runs again.')]
   requested.set(run, attempt)
@@ -140,7 +160,7 @@ export async function deliverGuidance(
      : receipt('unsupported', 'This worker does not support live guidance.')
    }
    if (!slot.agent?.steer) return receipt('failed', stale)
-   let timer: ReturnType<typeof setTimeout>
+   let timer: ReturnType<typeof setTimeout> | undefined
    try {
     const deadline = new Promise<never>((_, reject) => {
      timer = setTimeout(() => reject(Error()), 8000)

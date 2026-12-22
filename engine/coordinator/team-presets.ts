@@ -24,7 +24,8 @@ const MAX_PROFILES = 40,
 export const MAX_REQUEST = 128000,
  IMPORT_RESERVE = 200
 
-type Scheme = {id: string; name: string; coordinator: string[]; worker: string[]; reviewer: string[]; mixed: boolean; focus: Record<string, string>}
+type Pair = [model: string, effort: string]
+type Scheme = {id: string; name: string; coordinator: Pair; worker: Pair; reviewer: Pair; mixed: boolean; focus: Record<string, string>}
 const SCHEMES: Scheme[] = [
  {
   id: 'quick-fixes',
@@ -157,8 +158,8 @@ const SCHEMES: Scheme[] = [
 ]
 const BUILTIN_IDS = new Set(['default', ...SCHEMES.map(s => s.id)])
 
-const text = (v: any) => (typeof v === 'string' ? v : '')
-const isObject = (v: any) => v !== null && typeof v === 'object' && !Array.isArray(v)
+const text = (v: unknown) => (typeof v === 'string' ? v : '')
+const isObject = (v: unknown): v is Record<string, unknown> => v !== null && typeof v === 'object' && !Array.isArray(v)
 function freeze(value: any) {
  if (value && typeof value === 'object') {
   for (const key of Object.keys(value)) freeze(value[key])
@@ -169,8 +170,8 @@ function freeze(value: any) {
 function snapshot(db: any) {
  const model = text(db.model) || ASTRA,
   effort = text(db.effort) || 'low'
- const list = Array.isArray(db.profiles) ? db.profiles : defaultProfiles()
- const lead = list.find(p => p?.name === 'Coordinator')
+ const list: unknown[] = Array.isArray(db.profiles) ? db.profiles : defaultProfiles()
+ const lead = list.filter(isObject).find(p => p.name === 'Coordinator')
  const c = isObject(db.coordinator) ? db.coordinator : {}
  return {
   id: 'default',
@@ -190,9 +191,9 @@ function specialize(prompt: any, s: Scheme, role: string) {
  return joined.length <= PROMPT ? joined : personal
 }
 function derive(base: any, s: Scheme) {
- const list = (Array.isArray(base.profiles) ? base.profiles : []).filter(isObject).map(p => structuredClone(p))
+ const list = (Array.isArray(base.profiles) ? base.profiles : []).filter(isObject).map((p: Record<string, unknown>) => structuredClone(p))
  const defaults = defaultProfiles()
- for (const [name] of REQUIRED) if (!list.some(p => p.name === name)) list.push(defaults.find(p => p.name === name))
+ for (const [name] of REQUIRED) if (!list.some((p: Record<string, unknown>) => p.name === name)) list.push(defaults.find(p => p.name === name))
  for (const p of list) {
   // Built-in schemes pin only the coordinator and Reviewer. Every other worker follows the
   // scheme default (or mixed routing), while personal prompts and restrictions stay intact.
@@ -214,7 +215,7 @@ function derive(base: any, s: Scheme) {
 // validate a request against the library first and leave db untouched when it is rejected.
 function library(db: any) {
  requireThat(isObject(db), 'Invalid settings')
- const saved = Array.isArray(db.presets) ? db.presets : []
+ const saved: unknown[] = Array.isArray(db.presets) ? db.presets : []
  // Default is captured once. A persisted Default is never regenerated from later settings.
  const base = freeze(saved.find(p => isObject(p) && p.id === 'default') || snapshot(db))
  const builtins = SCHEMES.map(s => {
@@ -291,13 +292,14 @@ function sanitizeTeam(raw: any, choices: any[]) {
  requireThat(typeof c.mixed === 'boolean', 'Choose whether to use mixed worker models')
  requireThat(Array.isArray(raw.profiles) && raw.profiles.length > 0 && raw.profiles.length <= MAX_PROFILES, 'A team needs 1 to ' + MAX_PROFILES + ' profiles')
  const seen = new Set<string>()
- const list = raw.profiles.map(p => {
-  requireThat(isObject(p), 'Invalid profile')
+ const entries: unknown[] = raw.profiles
+ const list = entries.map(p => {
+  if (!isObject(p)) throw new Error('Invalid profile')
   const name = line(p.name, 60),
    key = name.toLowerCase()
   requireThat(!seen.has(key), 'Duplicate profile ' + name)
   seen.add(key)
-  requireThat(ROLES.includes(p.role), 'Invalid role for ' + name)
+  if (typeof p.role !== 'string' || !ROLES.includes(p.role)) throw new Error('Invalid role for ' + name)
   requireThat((p.role === 'Coordinator') === (name === 'Coordinator'), 'Only the Coordinator profile can coordinate')
   const prompt = line(p.prompt, PROMPT)
   const scope = line(p.scope ?? '', 2000, true)
@@ -331,7 +333,7 @@ function sanitizeTeam(raw: any, choices: any[]) {
 function weakened(before: any, after: any) {
  const names: string[] = []
  const key = (p: any) => text(p?.name).trim().toLowerCase()
- const next = (Array.isArray(after?.profiles) ? after.profiles : []).filter(isObject)
+ const next: Record<string, unknown>[] = (Array.isArray(after?.profiles) ? after.profiles : []).filter(isObject)
  for (const p of Array.isArray(before?.profiles) ? before.profiles : []) {
   if (!isObject(p)) continue
   const name = text(p.name).trim()
@@ -343,11 +345,12 @@ function weakened(before: any, after: any) {
    if (!q || q.enforce !== true || !paths.length || !paths.every(x => allowed.some(o => x === o || x.startsWith(o + '/')))) names.push(label)
   }
   if (REQUIRED.some(([n, r]) => n === name && r === p.role) && !next.some(a => text(a.name).trim() === name && a.role === p.role)) names.push(label)
-  if (q && READ_ONLY.includes(p.role) && q.role === 'Builder') names.push(label)
+  if (q && typeof p.role === 'string' && READ_ONLY.includes(p.role) && q.role === 'Builder') names.push(label)
  }
  return [...new Set(names)]
 }
-const NAME_CONTROLS = /[\u0000-\u001f\u007f]/
+// C0 controls U+0000 to U+001F and DEL U+007F, written as every code unit outside the two printable ranges.
+const NAME_CONTROLS = /[^ -~\u0080-￿]/
 function presetName(value: any) {
  const name = line(value, 60)
  requireThat(!NAME_CONTROLS.test(name), 'Remove control characters from the preset name')
