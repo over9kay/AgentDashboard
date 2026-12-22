@@ -1,0 +1,85 @@
+# Recover Nexus on a replacement PC
+
+**Do this now.** Save `Nexus-Recovery-Key.txt` and `cloud.json` from **Documents → Nexus Recovery** in your password manager or another secure place outside this computer. The whole recovery folder can also be copied to an encrypted USB drive kept separately. Anyone who has both the key and an archive can read the entire database. Keep the key out of chat, Git, screenshots and the Cloudflare namespace.
+
+The recovery key is essential. The Windows copy used by scheduled backups is tied to this Windows account. You cannot recover a lost key from the encrypted archives.
+
+## What is protected
+
+- Nexus project records, active and archived tasks, run evidence, project settings, memory, team presets, Nexus conversations and event history, plus the optional Git sync pairing file.
+- Project source files and changes in worktrees live outside this database. Push committed work to its own Git remote and separately protect unfinished local files. Browser preferences, account sessions, local credentials, other apps' chats and Windows registration are outside this backup.
+- To see the last success on each destination, open **Documents → Nexus Recovery → Last backup.txt**. Check any warning or timestamps older than an hour while the PC is awake and signed in.
+
+## Get a recovery copy
+
+Use a private working folder on a trusted PC. Install Node.js 26 for Windows. Put `nexus-backup.mjs`, `Nexus-Recovery-Key.txt` and `cloud.json` there. The script is also in the private AgentDashboard repository under `backup/`. The examples below use PowerShell in this recovery folder. Keep the folder out of Git and cloud sync.
+
+### From Cloudflare
+
+1. Sign in to the Cloudflare account that contains the private Workers KV namespace **nexus-backups-v1**. The backup has no public URL.
+2. Install the same CLI locally in a separate tools folder, then log in with KV access. If the CLI is already installed and authenticated, set `$cli` to that installation's `node_modules\cf\bin\cf` and skip the install and login.
+3. List recovery points. The newest appears first. Restore to a **new folder**. The tool refuses to overwrite an existing folder.
+
+```powershell
+npm.cmd install --prefix .\tools --ignore-scripts --no-audit --no-fund cf@1.1.0
+$cli = '.\tools\node_modules\cf\bin\cf'
+node $cli auth login
+node .\nexus-backup.mjs list .\cloud.json $cli
+node .\nexus-backup.mjs recover-cloud .\cloud.json $cli .\Nexus-Recovery-Key.txt .\Restored
+```
+
+Append an exact `.nxb` name from the list to the last command to restore an earlier point. If a just-written object is missing, wait a minute and refresh. [Cloudflare KV reads can take time to reflect a write](https://developers.cloudflare.com/kv/concepts/how-kv-works/). A missing or corrupt part, incorrect key or failed SQLite check stops recovery.
+
+If you have only the key, find the account ID and the namespace ID for **nexus-backups-v1** in the Cloudflare dashboard. Set the two values below to reconstruct the missing `cloud.json`. This command reads the key locally. It does not print it.
+
+```powershell
+$account = 'YOUR_ACCOUNT_ID'
+$namespace = 'YOUR_NAMESPACE_ID'
+node -e 'const fs=require("node:fs"),crypto=require("node:crypto");const keyId=crypto.createHash("sha256").update(Buffer.from(fs.readFileSync("Nexus-Recovery-Key.txt","utf8").trim(),"base64")).digest("hex");fs.writeFileSync("cloud.json",JSON.stringify({account:process.argv[1],namespace:process.argv[2],keyId}),{flag:"wx"})' $account $namespace
+```
+
+### From the second disk
+
+If the original storage disk survived, choose a file from `D:\Nexus Backups`. No Cloudflare login is required.
+
+```powershell
+$file = Get-ChildItem -LiteralPath 'D:\Nexus Backups' -Filter 'nx1-*.nxb' |
+    Sort-Object Name -Descending | Select-Object -First 1
+node .\nexus-backup.mjs restore $file.FullName .\Nexus-Recovery-Key.txt .\Restored
+```
+
+## Bring the workspace back
+
+1. Successful recovery prints the snapshot date, counts and checksums. Compare them to the intended date and project count. The restored folder contains a readable database. Protect it like the live workspace.
+2. Keep the server and supervisor stopped. On a replacement PC prepare a clean checkout of AgentDashboard and clone the project repositories to their expected locations. Avoid starting Nexus until the copy is in place. On an existing PC, preserve the current database and all matching `-wal` and `-shm` files together in a separate location after shutdown. Never put a recovered database beside an old journal.
+3. Copy the restored `.state-orbit.sqlite` into the inactive installation. On this setup the folder is `C:\AIProjects\AgentDashboard`. Keep `.state-sync.json` aside until you have checked both paths, branches and working trees. Startup can reconcile paired repositories immediately.
+4. Review the saved project paths, queues, connector grants, pending approvals and publishing settings before reconnecting the relay or starting workers. An earlier snapshot may contain approvals since used or revoked. Sign in to providers again and pair the replacement PC following the [main guide](../README.md). Check **Review → Attention** and **Timeline → History**. Resume unfinished work only after checking which local files survived.
+5. Keep the original encrypted recovery points. On a replacement PC, set up a new backup job in a new empty namespace and save its matching new key separately. Verify a cloud restore before retiring the old setup. Remove temporary plaintext copies when no longer needed.
+
+## How the automatic job works
+
+- Windows Task Scheduler runs **Nexus database backup** at sign-in and every 30 minutes for the signed-in user, including while locked. The PC must be awake. Windows is configured to run missed starts when possible and retry failures twice at five-minute intervals. Changes after the last successful snapshot remain at risk.
+- The backup runs from `%LOCALAPPDATA%\NexusBackup` independently of the Nexus service and working tree. Its configuration, status, Windows-protected key and pinned Cloudflare CLI live there. The task runs with limited privileges. It does not open a browser.
+- The tool uses [SQLite online backup](https://nodejs.org/api/sqlite.html#sqlitebackupsourcedb-path-options) through a read-only connection, checks the copy, compresses it, encrypts it with [AES-256-GCM](https://nodejs.org/api/crypto.html) and tests decryption before writing. It verifies the local file and reads back the cloud data. A failure at either destination still lets the other succeed.
+- Each destination keeps the newest points across up to 24 half-hour intervals, 30 days and 8 weeks. These overlap. A 480 MiB target per destination can shorten history as the database grows. The three newest copies are always retained. Rotation happens only after a verified successor. Stored recovery points do not expire just because the PC has gone offline.
+- The scheduled tool splits large encrypted files into parts below the [KV value limit](https://developers.cloudflare.com/kv/platform/limits/). Monitor account usage if project history grows. The local database snapshot must fit in memory. The restore tool limits decompression to 1 GiB.
+- If cloud updates stop, check the internet connection and sign-in of the backup CLI. The task uses the user's separate Cloudflare CLI session. Use `node "$env:LOCALAPPDATA\NexusBackup\node_modules\cf\bin\cf" auth login` if it needs renewal. Check the latest report after starting a manual backup.
+
+```powershell
+Start-ScheduledTask -TaskName 'Nexus database backup'
+Get-ScheduledTaskInfo -TaskName 'Nexus database backup'
+Get-Content "$env:LOCALAPPDATA\NexusBackup\status.json"
+```
+
+## Fresh installation only
+
+The existing PC is already configured. These commands create a **new** key and installation. Use a dedicated empty KV namespace in the intended account with no Worker binding. Have Node 26, the Cloudflare CLI login, a working Nexus checkout, a populated database and the pinned npm packages available offline. The installer refuses to overwrite existing folders. Run as the owner in PowerShell from the dashboard root.
+
+```powershell
+node --test backup/backup.test.mjs
+.\backup\install.ps1 -AccountId $account -NamespaceId $namespace
+node "$env:LOCALAPPDATA\NexusBackup\nexus-backup.mjs" run
+.\backup\schedule.ps1
+```
+
+Store the portable recovery files off the PC and verify a restore to a fresh folder. Updating the repository does not replace the scheduled copy. To update the job, wait until it is idle, update only the tested tool files, preserve the key and configuration, and verify another restore.
