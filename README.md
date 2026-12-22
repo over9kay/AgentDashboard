@@ -1,5 +1,7 @@
 # Nexus 3.6
 
+Returning to this project after a break or starting a new chat? Read the [project handoff](HANDOFF.md) for the current state, recovery steps and code map.
+
 Use [Studio → Nexus](https://stats.liquidbrain.games/nexus) as your everyday dashboard. Windows starts the engine in the background when you sign in. The supervisor restarts a crashed engine. The computer must be awake for local work. Cloudflare checks and rollback continue independently.
 
 - **This PC** gives the owner the complete local dashboard inside Studio. Local folders, approvals, logs, project memory, configuration and patches use the loopback connection. Click the Nexus logo for the Studio menu.
@@ -24,7 +26,7 @@ Hover over the sidebar for labels and use the pin to keep it open. On smaller sc
 | Timeline | Roadmap shows Git and planned work. Execution shows live events and replay. History stores conversations, tasks, runs and changes. |
 | Project | Files, Resources and Memory. Select the CPU, GPU or RAM strip to open Resources. Select a changed file to locate it in the current project. |
 | Search | Ctrl+K or Cmd+K finds tabs, actions, tasks, files and conversations. |
-| Settings | General contains project controls. Appearance adjusts theme, accent, control spacing, text size, graph density and motion. Help & Tutorial includes illustrated, searchable lessons. |
+| Settings | General contains project controls. Deployments manages releases and health checks. Connections manages assistant access on This PC. Appearance adjusts theme, accent, spacing, text size, graph density and motion. Help & Tutorial includes illustrated, searchable lessons. |
 
 Appearance and sidebar preferences apply to this browser and site. Reset appearance returns to the defaults. Studio uses the same navigation with a restricted project summary. Open the local dashboard for private details, permission grants, editing shared memory, reviewing patches and manual merges.
 
@@ -32,7 +34,7 @@ Appearance and sidebar preferences apply to this browser and site. Reset appeara
 
 1. Choose **+ Add project** in the top project list or **Settings → General**. Open an existing folder, import from GitHub or create a new project. Review and commit the files you want to share with agents before starting. Nexus requires a clean branch. Untracked files, ignored dependencies and uncommitted changes do not appear in a new worktree.
 2. **Project → Memory** stores project conventions, design decisions and known issues. Every agent receives those notes. Keep private credentials out of instructions and project files. Use **Agents** to add profiles and configure roles, instructions, effort overrides, maximum runtime and file scope.
-3. Choose the worker model and effort in the header. Set the coordinator separately in **Mission map → Coordinator**. Both default to GPT-6.3 Astra Lite on new installations. These settings apply across projects.
+3. Choose the worker model and effort in the header. Set the coordinator separately in **Mission map → Coordinator**. Both default to GPT-6.3 Astra Lite on new installations. The selected project keeps its own choices. Existing runs retain the settings they started with.
 4. Tell the coordinator what to build. It can answer questions or propose up to 24 new steps. **Start proposed tasks automatically** explicitly authorizes scheduling the resulting plan. Leave it off to inspect first. **Run parallel** schedules independent steps from the plan. **Run in order** starts one worker at a time. Both respect prerequisites and prioritize higher priority numbers. Drag cards on **Mission Control → Task Board** to order equal priorities.
 5. Pan, zoom, filter and fold the **Mission map**. Select a step to edit prerequisites, inspect its criteria or create a subtask. Parent links group steps. A dependency controls when a step can run. Drag a worker profile from the map onto a step to assign or deploy it. A task allows one builder at a time and additional read-only agents. Use child tasks for separate writing assignments.
 6. Select a live run to see its plan, diff and activity, steer the agent or stop the run. Open **Review → Attention** for decisions, blocked work and time-limited permission requests. Approval can allow a one-time exception to the worker sandbox. Review the command first. Background alerts are opt-in and require browser permission and an open page.
@@ -97,7 +99,7 @@ Commit the files you want agents to use. For an empty GitHub repository, make an
 ## Choosing models
 
 - **Agents** lets you pin a model and effort per worker profile, including the independent Reviewer. A pin takes priority over a task choice. Otherwise an assigned worker uses the task choice or the header default. An extra worker from another profile uses its own pin or the default. Resuming a run retains its original model.
-- Enable **Mixed** to let the coordinator select a model and effort per new step from Astra, Claude Sonnet, Claude Opus and the current worker default. Turning this off keeps existing choices. Open a task to inspect its assignment before starting work. A profile change clears that task's choice. Switching the coordinator model clears the old provider thread but keeps recent Nexus chat and project context.
+- Enable **Mixed** to let the coordinator select a model and effort per new step from Astra, Claude Sonnet, Claude Opus, Claude Fable and the current worker default. Turning this off keeps existing choices. Open a task to inspect its assignment before starting work. A profile change clears that task's choice. Switching the coordinator model clears the old provider thread but keeps recent Nexus chat and project context.
 - Claude uses the signed-in native Claude Code installation at `%USERPROFILE%\.local\bin\claude.exe`. Run `claude auth status` locally to check it. Selecting Claude or enabling Mixed can send instructions, recent conversations, project notes, reports, files or patches to Anthropic. Keep secrets out of the workspace and instructions. Claude uses its own account limits. Nexus does not switch providers after an error.
 - Claude receives file search and read tools. Only builders get Edit and Write. The adapter disables shell tools, slash commands, external MCP servers and session persistence. The CLI enforces these permissions without Windows process isolation. Use Codex for tasks requiring commands or live steering. Nexus runs configured verification separately. Claude review requires a complete text patch up to 180,000 bytes. Use a Codex reviewer for binary or larger changes.
 - **Claude Fable** runs through the same signed-in Claude Code installation. The account must have access to Claude Fable. Choose an effort of `low`, `medium`, `high`, `xhigh` or `max`. Higher effort takes longer and uses more quota. Selecting Fable asks for consent to send instructions, conversations and project files to Anthropic. If access is missing or a request fails, the run stops with an explicit error. Nexus never falls back to another model. Fix access or choose a different model, then retry.
@@ -198,7 +200,9 @@ For initial pairing run `.\pair-stats.ps1` under the Windows account that runs N
 
 ### Publishing UI changes to Studio
 
-Run `node studio-build.mjs ../liquidbrain-start` from the dashboard checkout to build the Studio edition from the same React source. The build replaces only `orbit-bundle.js` in the private site checkout. Test and ship that change through the site’s release process. The relay never delivers executable code from this PC. Use the site’s `tools/check-orbit-browser.mjs` to verify the logo, drawer, full-screen map and chat. The Studio transport reads the selected board every two seconds, with a reduced refresh rate for background tabs. It sends task summaries, recent coordinator messages, status events and performance samples. Logs, diffs, permission prompts and execution settings stay on the PC.
+Run `node studio-build.mjs --worker` from the dashboard checkout to build and check the private Studio bundle in `.state-cloud/`. Cloudflare Builds publishes `orbit-studio-private` from `orbit-deploy`. The owner site serves it through the `ORBIT_UI` binding. Check the build result before attempting another deployment. Use `node studio-build.mjs ../liquidbrain-start` only when intentionally replacing the separate website checkout's `orbit-bundle.js`.
+
+The relay never delivers executable code from this PC. Use the site’s `tools/check-orbit-browser.mjs` to verify the logo, drawer, full-screen map and chat. The Studio transport reads the selected board every two seconds, with a reduced refresh rate for background tabs. It sends task summaries, recent coordinator messages, status events and performance samples. Logs, diffs, permission prompts and execution settings stay on the PC.
 
 ## Verification
 
