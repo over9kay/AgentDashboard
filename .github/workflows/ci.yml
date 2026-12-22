@@ -59,12 +59,19 @@ jobs:
         env:
           TEMP: ${{ runner.temp }}
           TMP: ${{ runner.temp }}
-          LOCALAPPDATA: ${{ runner.temp }}\nexus-local
+          CODEX_HOME: ${{ runner.temp }}\nexus-codex
           GIT_CONFIG_GLOBAL: ${{ runner.temp }}\nexus-fixture.gitconfig
         run: |
-          New-Item -ItemType Directory -Path $env:LOCALAPPDATA -Force | Out-Null
+          # git2.test uses LOCALAPPDATA specifically to keep its worktrees
+          # outside TEMP. Match the paired PC's standalone Windows sandbox.
+          $env:LOCALAPPDATA = Join-Path $env:USERPROFILE 'nexus-ci-local'
+          New-Item -ItemType Directory -Path $env:LOCALAPPDATA,$env:CODEX_HOME -Force | Out-Null
+          Set-Content -LiteralPath (Join-Path $env:CODEX_HOME 'config.toml') -Value '[windows]','sandbox = "elevated"' -Encoding utf8NoBOM
           git config --global user.name "Nexus CI"
           git config --global user.email "fixture@example.invalid"
+          # Initialize once before concurrent suites start their own sandboxes.
+          node --test --test-name-pattern "sandbox permits workspace files" tests/git2.test.ts
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           npm test
 
       - name: Build
