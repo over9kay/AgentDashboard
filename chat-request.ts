@@ -1,19 +1,20 @@
 // Explicit recipient selection is transported over the existing Studio chat endpoint.
 // The engine validates all target IDs against the active project and run attempt.
 type Recipient={run:string,attempt:number}
-export function chatRequest(input:string,targets:Recipient[]=[]){
+type ParsedChat={text:string,targets:Recipient[]}
+export function chatRequest(input:string,targets:Recipient[]=[]):string{
  if(targets.length)return '/guide '+targets.map(t=>t.run+'@'+t.attempt).join(',')+'\n'+input
  return input
 }
-export function parseChat(input:string){
+export function parseChat(input:string):ParsedChat{
  const header=/^\/(guide|plan) ([^\n]+)\n([\s\S]*)$/.exec(input)
- if(!header)return {text:input,targets:[] as Recipient[]}
+ if(!header)return {text:input,targets:[]}
  const [,mode,value,body]=header
  const text=body.trim()
  if(!text||value.length>1500)throw Error('Check the message and recipients.')
  // Older open tabs may still send the former plan reference. Ignore it.
- if(mode==='plan')return {text,targets:[] as Recipient[]}
- const targets=value.split(',').map(s=>{
+ if(mode==='plan')return {text,targets:[]}
+ const targets=value.split(',').map((s):Recipient=>{
   const parts=/^([\w.-]{1,80})@([1-9]\d{0,8})$/.exec(s)
   if(!parts)throw Error('Choose an active agent.')
   return {run:parts[1],attempt:Number(parts[2])}
@@ -23,7 +24,7 @@ export function parseChat(input:string){
 }
 
 // These shortcuts only display manual controls. They have no execution authority.
-export function requestsStart(input:string){
+export function requestsStart(input:string):boolean{
  const text=input.trim().toLowerCase().replace(/\s+/g,' ').replace(/[.!]+$/,'')
   .replace(/^(?:yes|yeah|yep|ok|okay|sure|sounds good|looks good|approved)[,.!]? /,'')
   .replace(/^please /,'').replace(/,? please$/,'').replace(/ now$/,'')
@@ -35,7 +36,7 @@ export function requestsStart(input:string){
 
 // A model can choose recipients, never authorize starting a job or turn a
 // question, project material or a status request into a message to agents.
-export function requestsGuidance(text:string){
+export function requestsGuidance(text:string):boolean{
  const clean=text.trim().toLowerCase()
  if(/^(?:don['’]t|do not|never|why|what|how|when|who|should|if)\b|\b(?:tell|ask|let|notify|message|update|send) (?:me|us)\b/.test(clean))return false
  return /^(?:(?:please|also|now|hey|coordinator|could you|can you|would you)[,\s]+)*(?:tell|ask|instruct|remind|have|let|notify|message|guide|direct|update|pass (?:this|that|my|the)|send (?:this|that|my|the)|make sure)\s+(?:the |our |my )?(?:[\s\S]{1,180})/.test(clean)

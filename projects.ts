@@ -3,9 +3,10 @@ import path from 'node:path'
 import {project,requireThat as check} from './core.ts'
 import {cloneGitHub,parseGitHub,GitHubImportError} from './import-github.ts'
 
+type ImportJob={id:string,source:string,name:string,status:'cloning'|'failed'|'ready',error:string}
 const key=(value:string)=>value.toLowerCase()
 const interrupted='Nexus stopped during import. Check your GitHub folder on the PC before retrying.'
-export function displayName(value:unknown){
+export function displayName(value:unknown):string{
  check(typeof value==='string'&&!/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u.test(value),'Enter a project name without control characters')
  const label=(value as string).trim()
  check(label.length<=80&&!/[\\/:*?"<>|@%=#]|\.$|\b(?:github_pat_|gh[pousr]_|bearer\s|www\.|github\.com\b)/i.test(label),
@@ -39,7 +40,7 @@ export function projectImports(store:any,clone=cloneGitHub,onProject?:(board:any
   let title=name||repo.slice(0,80)
   if(!name&&used(title))title=(owner+' · '+repo).slice(0,80)
   check(!used(title),'Project name already in use. Choose another display name.')
-  const job={id:randomUUID(),source,name:title,status:'cloning',error:''}
+  const job:ImportJob={id:randomUUID(),source,name:title,status:'cloning',error:''}
   const signal=new AbortController()
   db.imports.unshift(job)
   if(db.imports.length>8)db.imports.splice(db.imports.findLastIndex(j=>j.status!=='cloning'),1)

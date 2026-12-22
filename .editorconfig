@@ -1,0 +1,22 @@
+# Matches the existing code style. Indentation width is intentionally not fixed:
+# engine modules nest with one space, many UI and test files with two. Keep the
+# width a file already uses. Line endings are left to Git and the checkout.
+root = true
+
+[*]
+charset = utf-8
+indent_style = space
+insert_final_newline = true
+trim_trailing_whitespace = true
+
+[*.md]
+trim_trailing_whitespace = false
+
+[{package.json,package-lock.json,tsconfig*.json,*.yml,*.yaml}]
+indent_size = 2
+
+[*.jsonc]
+indent_size = 1
+
+[*.{cmd,vbs,ps1}]
+trim_trailing_whitespace = false

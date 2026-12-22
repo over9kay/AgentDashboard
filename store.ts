@@ -6,7 +6,7 @@ import {performanceSampler} from './performance.ts'
 
 // Saved workspace document. Team presets, each project's team and the snapshots
 // held by retained runs persist with it. Events live in their own table.
-export function serialize(db:any){
+export function serialize(db:any):string{
  return JSON.stringify({...db,boards:db.boards.map(b=>({...b,events:[]}))})
 }
 // Reload path. Migration is idempotent, keeps persisted teams and initializes missing ones.
@@ -15,7 +15,7 @@ export function restore(doc:string|null,base:string){
 }
 // Owner SSE payload for This PC only. It carries the preset library and every project's
 // effective team. Long evidence is fetched per run to keep broadcasts bounded.
-export function ownerPayload(db:any,choices:any[],resources:any,backupStatus?:any){
+export function ownerPayload(db:any,choices:any[],resources:any,backupStatus?:any):string{
  // Projects added since the last load receive their Default working copy before they are shown.
  for(const b of db.boards)teamOf(db,b)
  const boards=db.boards.map(activeBoard).map(b=>({...b,events:b.events.slice(0,100),runs:b.runs.map(({prompt,checkOutput,result,action,diffText,report,message,setupLog,...r})=>({...r,action:action?.slice(-500),result:result?.slice(0,600)}))}))
@@ -38,7 +38,7 @@ export function openStore(base:string,backupStatus?:()=>any){
  const listeners=new Set<()=>void>()
  const choices=models()
  const performance=performanceSampler()
- let timer:any=null
+ let timer:NodeJS.Timeout|null=null
  function flush(){
   if(timer)clearTimeout(timer)
   timer=null
