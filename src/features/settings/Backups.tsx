@@ -1,4 +1,4 @@
-import {useEffect, useRef, useState} from 'react'
+import {useEffect, useLayoutEffect, useRef, useState} from 'react'
 import {
  ArchiveRestore,
  Bell,
@@ -41,6 +41,8 @@ type Preview = {
  source: 'Local' | 'Cloudflare'
  counts: {projects: number; tasks: number; archivedTasks: number; runs: number; archivedChats: number; messages: number; events: number}
 }
+// A preview the engine verified, or the reason it could not. Failed backup requests resolve to {error}.
+type PreviewReply = (Preview & {error?: undefined}) | {token?: undefined; error?: string} | null
 
 const date = new Intl.DateTimeFormat(undefined, {month: 'short', day: 'numeric', year: 'numeric'})
 const clock = new Intl.DateTimeFormat(undefined, {hour: '2-digit', minute: '2-digit', second: '2-digit'})
@@ -186,11 +188,17 @@ function Restore({point, close}: {point: Point; close: () => void}) {
  const [busy, setBusy] = useState(false)
  const [slow, waiting] = useState(false)
  const [pid, restart] = useState<number>()
+ // The newest request helper, read when the preview starts, so engine updates never reopen the dialog.
+ const latest = useRef(send)
+ useLayoutEffect(() => {
+  latest.current = send
+ })
  useEffect(() => {
   let active = true
   const el = dialog.current
+  if (!el) return
   el.showModal()
-  send('backup', {action: 'preview', id: point.id}).then(result => {
+  latest.current('backup', {action: 'preview', id: point.id}).then((result: PreviewReply) => {
    if (!active) return
    if (result?.token) setPreview(result)
    else warn(result?.error || 'This copy could not be verified. Close this window and refresh the list.')
@@ -242,7 +250,6 @@ function Restore({point, close}: {point: Point; close: () => void}) {
   warn(result?.error || 'The restore was not confirmed. Check the workspace and refresh before trying again.')
   setBusy(false)
  }
- const counts = preview?.counts
  return (
   <dialog className="orbit-modal bk-dialog" ref={dialog} onCancel={e => (busy ? e.preventDefault() : close())} aria-labelledby="bk-dialog-title">
    <div className="stack">
@@ -292,10 +299,10 @@ function Restore({point, close}: {point: Point; close: () => void}) {
      <>
       <div className="bk-counts">
        {[
-        ['Projects', counts.projects],
-        ['Tasks', counts.tasks],
-        ['Runs', counts.runs],
-        ['Messages', counts.messages]
+        ['Projects', preview.counts.projects],
+        ['Tasks', preview.counts.tasks],
+        ['Runs', preview.counts.runs],
+        ['Messages', preview.counts.messages]
        ].map(([label, n]) => (
         <div key={label}>
          <strong>{n.toLocaleString()}</strong>
@@ -307,7 +314,7 @@ function Restore({point, close}: {point: Point; close: () => void}) {
        <summary>Projects and archived data</summary>
        <p>{preview.projects.join(' · ')}</p>
        <small>
-        {counts.archivedTasks} archived tasks · {counts.archivedChats} archived chats · {counts.events.toLocaleString()} events
+        {preview.counts.archivedTasks} archived tasks · {preview.counts.archivedChats} archived chats · {preview.counts.events.toLocaleString()} events
        </small>
       </details>
       <p className="bk-warning gold">
@@ -454,7 +461,20 @@ export function Backups() {
   warn(issue)
   work('')
  }
+ // The newest loader, restore point and operation, read when a refresh is due, so closing a dialog or
+ // finishing an operation never refreshes the list on its own.
+ const latest = useRef({load, selected, operation})
+ useLayoutEffect(() => {
+  latest.current = {load, selected, operation}
+ })
+ // Reconnecting, a new attempt, a failure, a staleness change or a scheduled success refreshes the list.
+ // The last status handled is remembered, so each one refreshes it at most once.
+ const handled = useRef<string | null>(null)
  useEffect(() => {
+  const revision = JSON.stringify([online, signal?.attempt, signal?.failedAt, signal?.stale, signal?.scheduledAt])
+  if (handled.current === revision) return
+  handled.current = revision
+  const {load, selected, operation} = latest.current
   if (!studio && online && !selected && !operation) void load()
  }, [online, signal?.attempt, signal?.failedAt, signal?.stale, signal?.scheduledAt])
  const available = !!data?.available

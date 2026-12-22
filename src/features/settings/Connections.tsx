@@ -1,4 +1,4 @@
-import React, {useState} from 'react'
+import {useState} from 'react'
 import {ArrowUpRight, Bot, Check, Copy, Link2, Monitor, ShieldCheck, Terminal} from 'lucide-react'
 import {Heading, useOrbit} from '../../app/client'
 import {studio} from '../../../integrations/remote/studio'
@@ -6,7 +6,22 @@ import './connections.css'
 
 const endpoint = 'https://stats.liquidbrain.games/nexus/mcp'
 const names = {chatgpt: 'ChatGPT', claude: 'Claude', local: 'Local clients'}
-const when = stamp => new Date(stamp).toLocaleString()
+// Engine payload shapes, limited to the fields this view reads.
+type Client = keyof typeof names
+type Proposal = {
+ id: string
+ client: Client
+ connectionId?: string
+ title: string
+ detail: string
+ created: number
+ status: 'pending' | 'approved' | 'starting' | 'started' | 'rejected' | 'revoked' | 'failed'
+ run?: string
+}
+type AuditEntry = {at: number; client: Client; action: string; id?: string}
+type Run = {id: string; live?: boolean}
+type Profile = {name: string; model?: string; effort?: string}
+const when = (stamp: number) => new Date(stamp).toLocaleString()
 function Snippet({value}: {value: string}) {
  const {notify} = useOrbit()
  const [copied, set] = useState(false)
@@ -41,14 +56,14 @@ export default function Connections() {
 function ProjectConnections() {
  const {db, b, send, online, team} = useOrbit()
  const [busy, setBusy] = useState(false)
- const inbox = b.nexus?.proposals || []
+ const inbox: Proposal[] = b.nexus?.proposals || []
  const active = inbox.filter(
-  p => ['pending', 'approved', 'starting'].includes(p.status) || (p.status === 'started' && b.runs.some(r => r.id === p.run && r.live))
+  p => ['pending', 'approved', 'starting'].includes(p.status) || (p.status === 'started' && b.runs.some((r: Run) => r.id === p.run && r.live))
  )
  const verified = b.mode === 'verified' && !!b.check
  const localPath = db.nexusPath?.replaceAll('\\', '/')
  const locked = !online || busy || !localPath
- const worker = team.profiles.find(p => p.name === 'Developer')
+ const worker = team.profiles.find((p: Profile) => p.name === 'Developer')
  const release = b.publishing?.enabled
   ? b.publishing.deploy
    ? 'Verified changes can merge, push and deploy automatically.'
@@ -183,8 +198,8 @@ function ProjectConnections() {
      {!!b.nexus?.audit?.length && (
       <details>
        <summary>Recent connection activity</summary>
-       {b.nexus.audit.slice(0, 30).map((a, i) => (
-        <p key={i}>
+       {b.nexus.audit.slice(0, 30).map((a: AuditEntry) => (
+        <p key={[a.at, a.client, a.action, a.id].join(':')}>
          {when(a.at)} · {names[a.client] || 'Owner'} · {a.action}
         </p>
        ))}

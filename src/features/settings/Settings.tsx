@@ -1,9 +1,13 @@
-import {useEffect, useId, useState, type FormEvent} from 'react'
+import {useEffect, useId, useRef, useState, type FormEvent} from 'react'
 import {Bot, Plus, FolderGit2, ShieldCheck, ArrowUpRight, Save, Layers, SlidersHorizontal} from 'lucide-react'
 import {Heading, useOrbit, modelName, effortName, confirmWorker, claude, AddProjectButton, useCompatibility} from '../../app/client'
 import {GitHub} from '../projects/GitHub.tsx'
 import TeamPresets from '../agents/TeamPresets'
 export {TeamPresets}
+
+// Engine payload shapes, limited to the fields read in this file.
+type Run = {live?: boolean; profile?: string}
+type Task = {id: string; profile: string; status: string}
 
 function field(label: string, name: string, value: any, min = 0, max = 1440) {
  return (
@@ -276,7 +280,7 @@ export function Profiles() {
          {a.role} · {profileLabel(team, a)}
         </small>
        </span>
-       <i>{b.runs.filter(r => r.live && r.profile === a.name).length || ''}</i>
+       <i>{b.runs.filter((r: Run) => r.live && r.profile === a.name).length || ''}</i>
       </button>
      ))}
      <button aria-pressed={shown === ''} onClick={() => choose('')}>
@@ -352,13 +356,16 @@ const statusLabels = {
  failed: 'Failed',
  stale: 'Needs review'
 }
+// The engine's verification summary for the selected project, limited to the fields read here.
+type Suite = {id: string; label: string; reason: string}
+type VerificationState = {status?: keyof typeof statusLabels; selected?: string; options?: Suite[]; message?: string}
 
 export function Verification() {
  const {b, online, send} = useOrbit()
  const [draft, pick] = useState('')
  const [pending, setPending] = useState('')
  const [error, setError] = useState('')
- const {status, selected = '', options = [], message} = b.verification || {}
+ const {status, selected = '', options = [], message}: VerificationState = b.verification || {}
  const custom = !selected && (b.mode === 'verified' || b.hasCustomCheck || !!b.check || !!b.setup)
  const approved = custom && b.mode === 'verified' && (b.canRun === true || !!b.check?.trim())
  const starters = status === 'none' && b.mode === 'manual' && !custom && !options.some(option => !option.id.startsWith('bootstrap-'))
@@ -372,10 +379,16 @@ export function Verification() {
  const choice = suites.find(option => option.id === draft) || suites.find(option => option.id === selected)
  const bootstrap = choice?.id.startsWith('bootstrap-')
  const setupTask =
-  selected.startsWith('coordinator-') && b.tasks.find(t => t.id === b.verification?.taskId && t.profile === 'Developer' && t.status === 'Planned')
+  selected.startsWith('coordinator-') && b.tasks.find((t: Task) => t.id === b.verification?.taskId && t.profile === 'Developer' && t.status === 'Planned')
  const busy = !!pending || status === 'scanning' || status === 'checking'
  const disabled = busy || !online
+ // A different applied suite or project discards the unsaved choice and its error. The last pair handled
+ // is remembered, so the reset runs once per change.
+ const handled = useRef<string | null>(null)
  useEffect(() => {
+  const target = JSON.stringify([selected, b.name])
+  if (handled.current === target) return
+  handled.current = target
   pick('')
   setError('')
  }, [selected, b.name])
@@ -394,7 +407,7 @@ export function Verification() {
   const result =
    action === 'create'
     ? await send('deploy', {id: setupTask.id, profile: 'Developer'})
-    : await send('verification', action === 'select' ? {action, id: choice.id} : {action})
+    : await send('verification', action === 'select' && choice ? {action, id: choice.id} : {action})
   setPending('')
   if (!result) setError('Could not confirm the request. Check the latest test status before retrying.')
   else if (action === 'scan') pick('')
@@ -407,7 +420,7 @@ export function Verification() {
      Project verification
     </h2>
     <span id="verification-status" role="status" className={status === 'passed' ? 'green' : status === 'failed' ? 'red' : 'gold'}>
-     {pending ? 'Sending request…' : statusLabels[status] || (custom ? 'Custom' : 'Not scanned')}
+     {pending ? 'Sending request…' : (status && statusLabels[status]) || (custom ? 'Custom' : 'Not scanned')}
     </span>
    </div>
    <div className="verify-grid">
@@ -499,7 +512,7 @@ export function Publishing() {
  const {b, send, notify, setView, view} = useOrbit()
  const [busy, setBusy] = useState(false)
  const cfg = b.publishing
- const locked = busy || b.mode !== 'verified' || b.runs.some(r => r.live)
+ const locked = busy || b.mode !== 'verified' || b.runs.some((r: Run) => r.live)
  async function change(enabled: boolean, deploy = false) {
   setBusy(true)
   try {
@@ -574,7 +587,15 @@ export function Publishing() {
 export function Settings() {
  const {db, b, send, notify} = useOrbit()
  const [mode, choose] = useState(b.mode)
- useEffect(() => choose(b.mode), [b.mode, b.name])
+ // Switching projects or saving another merge mode replaces an unsaved choice. The last pair handled is
+ // remembered, so the reset runs once per change.
+ const handled = useRef<string | null>(null)
+ useEffect(() => {
+  const saved = JSON.stringify([b.mode, b.name])
+  if (handled.current === saved) return
+  handled.current = saved
+  choose(b.mode)
+ }, [b.mode, b.name])
  // Uncontrolled fields reinitialize when this project's saved execution settings change.
  const version = JSON.stringify([b.name, b.mode, b.slots, db.slots, b.minutes, b.stall, b.retries, b.budget, b.autoRepair, db.backend, b.setup, b.check])
  async function save(e: any) {
