@@ -1,0 +1,312 @@
+/* Nexus 3.7 design system. Tokens build on the palette in ui.css (--bg, --panel,
+   --surface, --line, --text, --dim, --mint, --blue, --gold, --red) and follow the
+   theme and accent attributes set by Appearance.tsx. Only ds- classes are styled
+   here, so loading this file never changes existing screens. */
+
+:root{
+  /* Type scale: caption 11, label 12, body 13, title 15, heading 18. */
+  --ds-font-ui:"Segoe UI Variable","Segoe UI",sans-serif;
+  --ds-font-mono:var(--mono,Consolas,"Cascadia Mono",monospace);
+  --ds-text-caption:11px;--ds-leading-caption:15px;
+  --ds-text-label:12px;--ds-leading-label:16px;
+  --ds-text-body:13px;--ds-leading-body:20px;
+  --ds-text-title:15px;--ds-leading-title:21px;
+  --ds-text-heading:18px;--ds-leading-heading:24px;
+  --ds-weight-regular:400;--ds-weight-medium:500;--ds-weight-strong:600;
+
+  /* 4px spacing scale. */
+  --ds-space-0:0;--ds-space-half:2px;--ds-space-1:4px;--ds-space-2:8px;--ds-space-3:12px;
+  --ds-space-4:16px;--ds-space-5:20px;--ds-space-6:24px;--ds-space-8:32px;--ds-space-10:40px;--ds-space-12:48px;
+
+  /* Radii and borders, matching inputs (8px), cards (12-14px) and dialogs (16px). */
+  --ds-radius-xs:4px;--ds-radius-sm:6px;--ds-radius-md:8px;--ds-radius-lg:12px;--ds-radius-xl:16px;--ds-radius-pill:999px;
+  --ds-border-width:1px;
+  --ds-border-color:var(--line);
+  --ds-border-control:#303b46;
+  --ds-border-hover:#485967;
+  --ds-border:var(--ds-border-width) solid var(--ds-border-color);
+
+  /* Elevation. Shadows only, so they render identically in Firefox. */
+  --ds-elevation-1:0 3px 15px #0004;
+  --ds-elevation-2:0 12px 32px #0007;
+  --ds-elevation-3:0 25px 120px #000b;
+  --ds-surface-raised:#111922;
+  --ds-surface-hover:#212c36;
+  --ds-scrim:#03060aaa;
+
+  /* Status colors. Each is at least 4.5:1 against --bg, --panel and --surface in
+     every theme, and against the tinted chip fill below. */
+  --ds-status-planned:#a9b6c4;
+  --ds-status-running:#9dbbff;
+  --ds-status-waiting:#8fd8e8;
+  --ds-status-reviewing:#c7b2ff;
+  --ds-status-succeeded:#6ae9c8;
+  --ds-status-failed:#ff8c9a;
+  --ds-status-attention:#ffcb83;
+  --ds-on-accent:#08241e;
+  --ds-on-danger:#2a0910;
+
+  /* Focus ring shared by every ds- control. */
+  --ds-focus-color:var(--mint);
+  --ds-focus-width:2px;
+  --ds-focus-offset:2px;
+  --ds-focus-halo:0 0 0 calc(var(--ds-focus-width) + var(--ds-focus-offset) + 3px) color-mix(in srgb,var(--ds-focus-color) 18%,transparent);
+
+  /* Motion. Reduced motion sets every duration to zero below. */
+  --ds-duration-instant:70ms;--ds-duration-fast:140ms;--ds-duration-base:200ms;--ds-duration-slow:320ms;
+  --ds-ease-standard:cubic-bezier(.2,0,0,1);
+  --ds-ease-enter:cubic-bezier(.16,1,.3,1);
+  --ds-ease-exit:cubic-bezier(.4,0,1,1);
+  --ds-ease-linear:linear;
+
+  /* Density. Comfortable reproduces today's controls: 36px tall, 8px by 11px
+     padding, 12px stacks and 20px panels. */
+  --ds-density-scale:1;
+  --ds-control-height:36px;
+  --ds-control-pad-y:8px;
+  --ds-control-pad-x:11px;
+  --ds-control-gap:7px;
+  --ds-icon-button:32px;
+  --ds-row-height:40px;
+  --ds-row-pad-y:8px;
+  --ds-inline-gap:8px;
+  --ds-stack-gap:12px;
+  --ds-panel-pad:20px;
+  --ds-section-gap:24px;
+  --ds-chip-pad-y:2px;
+  --ds-chip-pad-x:8px;
+}
+:root[data-density=compact]{
+  --ds-density-scale:.8;
+  --ds-control-height:30px;
+  --ds-control-pad-y:5px;
+  --ds-control-pad-x:9px;
+  --ds-control-gap:6px;
+  --ds-icon-button:28px;
+  --ds-row-height:32px;
+  --ds-row-pad-y:4px;
+  --ds-inline-gap:6px;
+  --ds-stack-gap:8px;
+  --ds-panel-pad:14px;
+  --ds-section-gap:16px;
+  --ds-chip-pad-y:1px;
+  --ds-chip-pad-x:6px;
+}
+:root[data-density=spacious]{
+  --ds-density-scale:1.2;
+  --ds-control-height:42px;
+  --ds-control-pad-y:11px;
+  --ds-control-pad-x:14px;
+  --ds-control-gap:8px;
+  --ds-icon-button:38px;
+  --ds-row-height:48px;
+  --ds-row-pad-y:12px;
+  --ds-inline-gap:12px;
+  --ds-stack-gap:16px;
+  --ds-panel-pad:28px;
+  --ds-section-gap:32px;
+  --ds-chip-pad-y:3px;
+  --ds-chip-pad-x:10px;
+}
+:root[data-orbit-theme=contrast]{
+  --ds-border-control:var(--line);
+  --ds-border-hover:#9aa3ad;
+  --ds-surface-raised:#0d0e10;
+}
+@media (prefers-reduced-motion:reduce){
+  :root{--ds-duration-instant:0ms;--ds-duration-fast:0ms;--ds-duration-base:0ms;--ds-duration-slow:0ms}
+}
+:root[data-orbit-motion=reduced]{--ds-duration-instant:0ms;--ds-duration-fast:0ms;--ds-duration-base:0ms;--ds-duration-slow:0ms}
+
+/* Text roles */
+.ds-text-caption{font-size:var(--ds-text-caption);line-height:var(--ds-leading-caption)}
+.ds-text-label{font-size:var(--ds-text-label);line-height:var(--ds-leading-label)}
+.ds-text-body{font-size:var(--ds-text-body);line-height:var(--ds-leading-body)}
+.ds-text-title{font-size:var(--ds-text-title);line-height:var(--ds-leading-title);font-weight:var(--ds-weight-strong)}
+.ds-text-heading{font-size:var(--ds-text-heading);line-height:var(--ds-leading-heading);font-weight:var(--ds-weight-strong);letter-spacing:-.02em}
+.ds-visually-hidden{position:absolute!important;width:1px;height:1px;margin:-1px;padding:0;overflow:hidden;clip-path:inset(50%);white-space:nowrap;border:0}
+
+/* Focus */
+:is(.ds-button,.ds-chip,.ds-tooltip-anchor,.ds-state,.ds-dialog,.ds-toast) :focus-visible,
+:is(.ds-button,.ds-focus):focus-visible{
+  outline:var(--ds-focus-width) solid var(--ds-focus-color);outline-offset:var(--ds-focus-offset);box-shadow:var(--ds-focus-halo)
+}
+
+/* Buttons. The :not(:disabled) selectors outrank the element rules in ui.css. */
+.ds-button{
+  display:inline-flex;align-items:center;justify-content:center;gap:var(--ds-control-gap);position:relative;
+  min-height:var(--ds-control-height);padding:var(--ds-control-pad-y) var(--ds-control-pad-x);
+  border:var(--ds-border-width) solid var(--ds-border-control);border-radius:var(--ds-radius-md);
+  background:var(--surface);color:var(--text);font:var(--ds-weight-medium) var(--ds-text-body)/18px var(--ds-font-ui);
+  white-space:nowrap;cursor:pointer;-webkit-tap-highlight-color:transparent;
+  transition:background-color var(--ds-duration-fast) var(--ds-ease-standard),border-color var(--ds-duration-fast) var(--ds-ease-standard),
+    color var(--ds-duration-fast) var(--ds-ease-standard),box-shadow var(--ds-duration-fast) var(--ds-ease-standard),transform var(--ds-duration-instant) var(--ds-ease-standard)
+}
+.ds-button svg.lucide{width:16px;height:16px}
+.ds-button:not(:disabled,[aria-disabled=true]):hover{background:var(--ds-surface-hover);border-color:var(--ds-border-hover)}
+.ds-button:not(:disabled,[aria-disabled=true]):active{transform:translateY(1px);background:color-mix(in srgb,var(--ds-surface-hover) 70%,var(--bg))}
+.ds-button:disabled,.ds-button[aria-disabled=true]{opacity:.49;cursor:not-allowed;transform:none}
+.ds-button[aria-busy=true]{cursor:progress;opacity:1}
+.ds-button[aria-busy=true]>.ds-button-label{opacity:.82}
+
+.ds-button--primary{background:var(--mint);color:var(--ds-on-accent);border-color:transparent;font-weight:650}
+.ds-button--primary:not(:disabled,[aria-disabled=true]):hover{
+  background:color-mix(in srgb,var(--mint) 76%,white);border-color:transparent;color:var(--ds-on-accent);
+  box-shadow:0 0 0 1px color-mix(in srgb,var(--mint) 30%,transparent),0 0 18px color-mix(in srgb,var(--mint) 28%,transparent)
+}
+.ds-button--primary:not(:disabled,[aria-disabled=true]):active{background:color-mix(in srgb,var(--mint) 86%,black);box-shadow:none}
+.ds-button--primary[aria-busy=true]{background:color-mix(in srgb,var(--mint) 82%,var(--panel))}
+
+.ds-button--quiet,.ds-button--icon{background:transparent;border-color:transparent;color:var(--dim)}
+.ds-button--quiet:not(:disabled,[aria-disabled=true]):hover,.ds-button--icon:not(:disabled,[aria-disabled=true]):hover{
+  background:var(--surface);border-color:var(--line);color:var(--text)
+}
+.ds-button--quiet:not(:disabled,[aria-disabled=true]):active,.ds-button--icon:not(:disabled,[aria-disabled=true]):active{background:var(--panel)}
+
+.ds-button--danger{color:var(--red);border-color:color-mix(in srgb,var(--red) 32%,var(--ds-border-control));background:color-mix(in srgb,var(--red) 6%,var(--surface))}
+.ds-button--danger:not(:disabled,[aria-disabled=true]):hover{
+  background:#361e29;border-color:#662e41;color:color-mix(in srgb,var(--red) 80%,white);
+  box-shadow:0 0 16px color-mix(in srgb,var(--red) 18%,transparent)
+}
+.ds-button--danger:not(:disabled,[aria-disabled=true]):active{background:#2b1720}
+.ds-button--danger.ds-button--solid{background:var(--red);color:var(--ds-on-danger);border-color:transparent;font-weight:650}
+.ds-button--danger.ds-button--solid:not(:disabled,[aria-disabled=true]):hover{background:color-mix(in srgb,var(--red) 80%,white);color:var(--ds-on-danger)}
+
+.ds-button--icon{width:var(--ds-icon-button);height:var(--ds-icon-button);min-height:0;padding:0;flex:none;border-radius:var(--ds-radius-md)}
+/* Icon buttons keep a 24px minimum target even when compact (WCAG 2.5.8). */
+.ds-button--icon::after{content:"";position:absolute;inset:min(0px,calc((var(--ds-icon-button) - 24px) / 2))}
+
+.ds-spin{animation:ds-spin .9s linear infinite}
+@keyframes ds-spin{to{transform:rotate(360deg)}}
+
+/* Status chip */
+.ds-chip{
+  --ds-tone:var(--ds-status-planned);
+  display:inline-flex;align-items:center;gap:6px;max-width:100%;min-width:0;vertical-align:middle;
+  padding:var(--ds-chip-pad-y) var(--ds-chip-pad-x);border-radius:var(--ds-radius-pill);
+  border:var(--ds-border-width) solid color-mix(in srgb,var(--ds-tone) 42%,var(--line));
+  background:color-mix(in srgb,var(--ds-tone) 10%,var(--panel));color:var(--ds-tone);
+  font:600 var(--ds-text-caption)/var(--ds-leading-caption) var(--ds-font-mono);letter-spacing:.05em;text-transform:uppercase;white-space:nowrap
+}
+.ds-chip>.ds-chip-text{min-width:0;overflow:hidden;text-overflow:ellipsis}
+.ds-chip svg.lucide{width:12px;height:12px;flex:none;stroke-width:2.2}
+.ds-chip-dot{width:6px;height:6px;flex:none;border-radius:50%;background:currentColor;box-shadow:0 0 6px currentColor}
+.ds-chip[data-status=planned]{--ds-tone:var(--ds-status-planned)}
+.ds-chip[data-status=running]{--ds-tone:var(--ds-status-running)}
+.ds-chip[data-status=waiting]{--ds-tone:var(--ds-status-waiting)}
+.ds-chip[data-status=reviewing]{--ds-tone:var(--ds-status-reviewing)}
+.ds-chip[data-status=succeeded]{--ds-tone:var(--ds-status-succeeded)}
+.ds-chip[data-status=failed]{--ds-tone:var(--ds-status-failed)}
+.ds-chip[data-status=attention]{--ds-tone:var(--ds-status-attention)}
+.ds-chip[data-status=planned] .ds-chip-dot{background:transparent;box-shadow:inset 0 0 0 1.5px currentColor}
+.ds-chip[data-status=running] .ds-chip-dot{animation:ds-breathe 2.4s ease-in-out infinite}
+.ds-chip[data-status=attention],.ds-chip[data-status=failed]{box-shadow:0 0 12px color-mix(in srgb,var(--ds-tone) 16%,transparent)}
+@keyframes ds-breathe{
+  0%,100%{box-shadow:0 0 3px currentColor;opacity:.7}
+  50%{box-shadow:0 0 10px currentColor,0 0 0 3px color-mix(in srgb,currentColor 16%,transparent);opacity:1}
+}
+
+/* Tooltip */
+.ds-tooltip-anchor{position:relative;display:inline-flex;max-width:100%}
+.ds-tooltip{
+  position:absolute;z-index:40;left:50%;bottom:calc(100% + 8px);translate:-50% 0;
+  width:max-content;max-width:min(260px,calc(100vw - 24px));padding:6px 10px;border-radius:var(--ds-radius-sm);
+  background:#24303b;color:#fff;border:var(--ds-border-width) solid #3a4855;box-shadow:var(--ds-elevation-1);
+  font:var(--ds-weight-regular) var(--ds-text-label)/var(--ds-leading-label) var(--ds-font-ui);
+  white-space:normal;overflow-wrap:anywhere;text-align:left;
+  opacity:1;transition:opacity var(--ds-duration-fast) var(--ds-ease-enter)
+}
+.ds-tooltip[hidden]{display:none}
+.ds-tooltip[data-side=bottom]{bottom:auto;top:calc(100% + 8px)}
+.ds-tooltip[data-align=start]{left:0;translate:none}
+.ds-tooltip[data-align=end]{left:auto;right:0;translate:none}
+@starting-style{.ds-tooltip{opacity:0}}
+
+/* State block: loading, empty and error */
+.ds-state{
+  --ds-tone:var(--dim);
+  display:grid;justify-items:center;gap:var(--ds-space-2);text-align:center;min-width:0;
+  padding:var(--ds-panel-pad);border:1px dashed #283541;border-radius:var(--ds-radius-lg);color:var(--dim)
+}
+.ds-state[data-kind=error]{--ds-tone:var(--ds-status-failed);border-style:solid;border-color:color-mix(in srgb,var(--ds-tone) 34%,var(--line));background:color-mix(in srgb,var(--ds-tone) 5%,var(--panel))}
+.ds-state[data-kind=loading]{--ds-tone:var(--ds-status-running)}
+.ds-state-icon{display:grid;place-items:center;width:36px;height:36px;border-radius:var(--ds-radius-pill);color:var(--ds-tone);background:color-mix(in srgb,var(--ds-tone) 10%,transparent)}
+.ds-state-icon svg.lucide{width:18px;height:18px}
+.ds-state-title{margin:0;color:var(--text);font-size:var(--ds-text-title);line-height:var(--ds-leading-title);font-weight:var(--ds-weight-strong);overflow-wrap:anywhere}
+.ds-state-detail{margin:0;max-width:60ch;color:var(--dim);font-size:var(--ds-text-body);line-height:var(--ds-leading-body);white-space:pre-wrap;overflow-wrap:anywhere}
+.ds-state-error{
+  margin:var(--ds-space-1) 0 0;width:100%;max-width:72ch;max-height:9.5em;overflow:auto;text-align:left;
+  padding:var(--ds-space-2) var(--ds-space-3);border-radius:var(--ds-radius-md);border:var(--ds-border);background:var(--bg);
+  color:#e8c3c9;font:var(--ds-text-label)/var(--ds-leading-label) var(--ds-font-mono);white-space:pre-wrap;overflow-wrap:anywhere
+}
+.ds-state-actions{display:flex;flex-wrap:wrap;justify-content:center;align-items:center;gap:var(--ds-inline-gap);margin-top:var(--ds-space-1)}
+.ds-state-copy-status{font-size:var(--ds-text-label);color:var(--dim)}
+.ds-state-copy-status[data-tone=failed]{color:var(--gold)}
+
+/* Confirm dialog. Uses the native <dialog> styles from ui.css as a base. */
+.ds-dialog{
+  width:min(440px,calc(100vw - 24px));max-width:calc(100vw - 24px);max-height:calc(100dvh - 24px);overflow:auto;
+  padding:var(--ds-space-6);border:1px solid #384550;border-radius:var(--ds-radius-xl);background:var(--panel);color:var(--text);
+  box-shadow:var(--ds-elevation-3);
+  animation:ds-dialog-in var(--ds-duration-base) var(--ds-ease-enter)
+}
+.ds-dialog::backdrop{background:var(--ds-scrim)}
+@supports ((-webkit-backdrop-filter:blur(4px)) or (backdrop-filter:blur(4px))){
+  .ds-dialog::backdrop{-webkit-backdrop-filter:blur(4px);backdrop-filter:blur(4px)}
+}
+.ds-dialog[data-danger=true]{border-color:color-mix(in srgb,var(--red) 38%,#384550);box-shadow:var(--ds-elevation-3),0 0 0 1px color-mix(in srgb,var(--red) 12%,transparent)}
+.ds-dialog-head{display:flex;align-items:flex-start;gap:var(--ds-space-3)}
+.ds-dialog-head>svg.lucide{width:20px;height:20px;margin-top:2px;color:var(--red)}
+.ds-dialog-title{margin:0;font-size:var(--ds-text-heading);line-height:var(--ds-leading-heading);font-weight:var(--ds-weight-strong);overflow-wrap:anywhere}
+.ds-dialog-body{margin:var(--ds-space-3) 0 0;color:#b4c1ce;font-size:var(--ds-text-body);line-height:var(--ds-leading-body);white-space:pre-wrap;overflow-wrap:anywhere}
+.ds-dialog-actions{display:flex;justify-content:flex-end;flex-wrap:wrap;gap:var(--ds-inline-gap);margin-top:var(--ds-space-6)}
+@keyframes ds-dialog-in{from{opacity:0;transform:translateY(6px) scale(.98)}}
+
+/* Toast */
+.ds-toast-region{
+  position:fixed;z-index:60;right:max(16px,env(safe-area-inset-right));bottom:max(16px,env(safe-area-inset-bottom));
+  display:flex;flex-direction:column;align-items:flex-end;gap:var(--ds-space-2);
+  width:min(420px,calc(100vw - 32px));pointer-events:none
+}
+.ds-toast{
+  pointer-events:auto;display:flex;align-items:center;gap:var(--ds-space-2);width:100%;min-width:0;
+  padding:var(--ds-space-2) var(--ds-space-2) var(--ds-space-2) var(--ds-space-4);
+  border:1px solid #384550;border-radius:var(--ds-radius-lg);background:var(--ds-surface-raised);color:var(--text);
+  box-shadow:var(--ds-elevation-2);font-size:var(--ds-text-body);line-height:var(--ds-leading-body);
+  animation:ds-toast-in var(--ds-duration-base) var(--ds-ease-enter)
+}
+.ds-toast[data-tone=failed]{border-color:color-mix(in srgb,var(--red) 40%,#384550)}
+.ds-toast-message{flex:1;min-width:0;overflow-wrap:anywhere}
+.ds-toast .ds-button--quiet{color:var(--mint);font-weight:600}
+@keyframes ds-toast-in{from{opacity:0;transform:translateY(8px)}}
+
+/* Reduced motion: the system setting and Appearance's "Reduced" choice. */
+@media (prefers-reduced-motion:reduce){
+  :is(.ds-spin,.ds-chip-dot,.ds-dialog,.ds-toast){animation:none!important}
+  :is(.ds-button,.ds-tooltip){transition:none}
+  .ds-button:not(:disabled,[aria-disabled=true]):active{transform:none}
+}
+:root[data-orbit-motion=reduced] :is(.ds-spin,.ds-chip-dot,.ds-dialog,.ds-toast){animation:none!important}
+:root[data-orbit-motion=reduced] :is(.ds-button,.ds-tooltip){transition:none}
+:root[data-orbit-motion=reduced] .ds-button:not(:disabled,[aria-disabled=true]):active{transform:none}
+
+/* Small screens, down to 360px wide */
+@media (max-width:480px){
+  .ds-dialog{padding:var(--ds-space-4);width:calc(100vw - 16px);max-width:calc(100vw - 16px)}
+  .ds-dialog-actions{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr)}
+  .ds-dialog-actions .ds-button{white-space:normal}
+  .ds-toast-region{right:8px;left:8px;bottom:max(8px,env(safe-area-inset-bottom));width:auto}
+  .ds-toast{padding-left:var(--ds-space-3)}
+  .ds-state{padding:var(--ds-space-4) var(--ds-space-3)}
+  .ds-state-actions .ds-button{white-space:normal}
+}
+@media (max-width:380px){
+  .ds-dialog-actions{grid-template-columns:minmax(0,1fr)}
+}
+
+@media (forced-colors:active){
+  .ds-button,.ds-chip,.ds-tooltip,.ds-toast,.ds-dialog{border:1px solid CanvasText}
+  .ds-button:disabled,.ds-button[aria-disabled=true]{color:GrayText;border-color:GrayText}
+  :is(.ds-button,.ds-focus):focus-visible{outline-color:Highlight}
+  .ds-chip-dot{background:CanvasText;box-shadow:none}
+}
