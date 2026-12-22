@@ -1,4 +1,4 @@
-import {Fragment, useEffect, useRef, useState} from 'react'
+import {Fragment, useEffect, useLayoutEffect, useRef, useState} from 'react'
 import {
  ArrowUp,
  Bookmark,
@@ -20,7 +20,7 @@ import {
 import {useOrbit} from '../../app/client'
 import './files.css'
 
-const tones = {
+const tones: Record<string, string> = {
  Code: '#63dfc3',
  Images: '#bb9cff',
  Models: '#fc9fb8',
@@ -47,8 +47,36 @@ const parent = (p: string) => p.split('/').slice(0, -1).join('/')
 const stamp = (time: number) =>
  new Date(time).toLocaleString(undefined, {month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit', second: '2-digit'})
 type Item = {path: string; type: string; size: number; count: number; modified: number; group?: string; parts?: Record<string, number>}
-type Block = {size: number; type: string}
+// Files keep their path. The rest of a folder is grouped by type.
+type Block = {size: number; type: string; path?: string}
 type Rect = {x: number; y: number; w: number; h: number}
+// Engine payload shapes, limited to the fields this file reads.
+type Group = 'dependencies' | 'build' | 'git'
+type Summary = {at: number; size: number; count: number; worktrees: number}
+type Overview = Summary & {
+ totals: Record<Group, number>
+ partial: boolean
+ treesPartial: boolean
+ trees: {id: string; size: number}[]
+ history: Summary[]
+}
+type View = {
+ overview: Overview
+ folder: string
+ size: number
+ count: number
+ breakdown: Record<string, number>
+ tiles: Item[]
+ remainder: number
+ largest: Item[]
+ recent: Item[]
+ entries: Item[]
+ total: number
+ offset: number
+ pageSize: number
+}
+type Pin = {kind: string; id: string}
+type Run = {id: string; profile?: string}
 const bySize = (a: Block, b: Block) => b.size - a.size
 function parts(item: Item): Block[] {
  return item.parts
@@ -108,13 +136,15 @@ function layout<T extends Block>(rows: T[], width: number, height: number) {
 }
 const position = ({x, y, w, h}: Rect) => ({left: x, top: y, width: w, height: h})
 
-function Treemap({data, inspect, go, more}) {
+function Treemap({data, inspect, go, more}: {data: View; inspect: (item: Item) => void; go: (path: string) => void; more: () => void}) {
  const ref = useRef<HTMLDivElement>(null)
  const [box, resize] = useState([800, 400]),
-  [hover, setHover] = useState<Item>(null)
+  [hover, setHover] = useState<Item | null>(null)
  useEffect(() => {
+  const el = ref.current
+  if (!el) return
   const observer = new ResizeObserver(([entry]) => resize([entry.contentRect.width, entry.contentRect.height]))
-  observer.observe(ref.current)
+  observer.observe(el)
   return () => observer.disconnect()
  }, [])
  const rows: Item[] = data.tiles.slice()
@@ -149,8 +179,8 @@ function Treemap({data, inspect, go, more}) {
          inspect(item)
         }
        }}>
-       {blocks.map(({item: block, rect: area}, i) => (
-        <i key={i} style={{...position(area), backgroundColor: tones[block.type]}} />
+       {blocks.map(({item: block, rect: area}) => (
+        <i key={block.path ?? block.type} style={{...position(area), backgroundColor: tones[block.type]}} />
        ))}
        {padded && (
         <span className={'files-caption' + (large ? ' large' : '')}>
@@ -187,14 +217,15 @@ function Treemap({data, inspect, go, more}) {
  )
 }
 
-function FileActions({file, close, reveal}) {
+function FileActions({file, close, reveal}: {file: Item; close: () => void; reveal: (item: Item) => void}) {
  const {b, send, notify} = useOrbit()
  const dialog = useRef<HTMLDialogElement>(null)
  const [busy, setBusy] = useState(false)
- const pinned = b.pins?.some(p => p.kind === 'file' && p.id === file.path)
+ const pinned = b.pins?.some((p: Pin) => p.kind === 'file' && p.id === file.path)
  const scopeOK = !/[,;]/.test(file.path) && file.path.trim() === file.path
  useEffect(() => {
   const el = dialog.current
+  if (!el) return
   el.showModal()
   return () => el.close()
  }, [])
@@ -264,7 +295,7 @@ function FileActions({file, close, reveal}) {
  )
 }
 
-function Storage({overview}) {
+function Storage({overview}: {overview: Overview}) {
  const {b, openRun} = useOrbit()
  const {size, count, history, worktrees, trees, treesPartial} = overview
  const [baseline, setBaseline] = useState('')
@@ -328,7 +359,7 @@ function Storage({overview}) {
        {previous ? ' · ' + delta(worktrees - previous.worktrees) : ''}
       </summary>
       {trees.map(tree => {
-       const run = b.runs.find(r => r.id === tree.id)
+       const run = b.runs.find((r: Run) => r.id === tree.id)
        return (
         <button key={tree.id} className="row spread" disabled={!run} onClick={() => openRun(tree.id)}>
          <span className="truncate">
@@ -349,13 +380,17 @@ function Storage({overview}) {
 }
 
 const defaults = {path: '', type: '', query: '', offset: 0, dependencies: false, build: false, git: false}
-const groupNames = {dependencies: 'Dependencies', build: 'Build output', git: 'Git storage'}
+const groupNames: [Group, string][] = [
+ ['dependencies', 'Dependencies'],
+ ['build', 'Build output'],
+ ['git', 'Git storage']
+]
 function FileBrowser() {
  const {b, send, notify, fileFocus, setFileFocus} = useOrbit()
  const [settings, set] = useState(defaults)
  const [search, query] = useState('')
- const [data, show] = useState<any>()
- const [file, inspect] = useState<Item>()
+ const [data, show] = useState<View>()
+ const [file, inspect] = useState<Item | null>(null)
  const [status, setStatus] = useState('Scanning files…')
  const [tab, pick] = useState('Largest')
  const [revision, refresh] = useState(0)
@@ -366,15 +401,20 @@ function FileBrowser() {
   const timer = setTimeout(() => set(s => (s.query === search ? s : {...s, query: search, offset: 0})), 210)
   return () => clearTimeout(timer)
  }, [search])
+ // Read by the scan below when it runs, so new results and board updates alone do not re-run it.
+ const latest = useRef({send, data})
+ useLayoutEffect(() => {
+  latest.current = {send, data}
+ })
  useEffect(() => {
   let stale = false,
    timer: ReturnType<typeof setTimeout>
   const focus = fileFocus || ''
   const rescan = scanned.current !== revision
   scanned.current = revision
-  setStatus(rescan || !data ? 'Scanning files…' : 'Updating…')
+  setStatus(rescan || !latest.current.data ? 'Scanning files…' : 'Updating…')
   async function load(refresh = false) {
-   const answer = await send('files', {action: 'view', ...settings, focus, refresh})
+   const answer = await latest.current.send('files', {action: 'view', ...settings, focus, refresh})
    if (stale) return
    if (!answer?.overview) {
     if (answer?.scanning) {
@@ -399,7 +439,7 @@ function FileBrowser() {
    stale = true
    clearTimeout(timer)
   }
- }, [settings, revision, fileFocus])
+ }, [settings, revision, fileFocus, notify, setFileFocus])
  function change(values: Partial<typeof defaults>) {
   set(s => ({...s, offset: 0, ...values}))
  }
@@ -419,7 +459,7 @@ function FileBrowser() {
  }
  const rows: Item[] = data ? (tab === 'Largest' ? data.largest : tab === 'Recent' ? data.recent : data.entries) : []
  const folder = data?.folder || ''
- const crumbs = folder ? folder.split('/') : []
+ const crumbs = folder ? folder.split('/').map((name, i, all) => ({name, path: all.slice(0, i + 1).join('/')})) : []
  const categories = data ? Object.keys(data.breakdown).sort((a, b) => data.breakdown[b] - data.breakdown[a]) : []
  if (settings.type && !categories.includes(settings.type)) categories.push(settings.type)
  return (
@@ -430,7 +470,7 @@ function FileBrowser() {
      <h1>Files</h1>
     </div>
     <div className="row">
-     <small role="status">{status || 'Scanned ' + stamp(data.overview.at)}</small>
+     <small role="status">{status || (data && 'Scanned ' + stamp(data.overview.at))}</small>
      <button disabled={status.endsWith('…')} onClick={() => refresh(n => n + 1)}>
       <RefreshCw className={status.endsWith('…') ? 'spinning' : ''} />
       Rescan
@@ -453,7 +493,7 @@ function FileBrowser() {
         onChange={e => query(e.target.value)}
        />
       </label>
-      {Object.entries(groupNames).map(([group, text]) => (
+      {groupNames.map(([group, text]) => (
        <button key={group} aria-pressed={settings[group]} onClick={() => change({[group]: !settings[group], path: ''})}>
         <span>{settings[group] && <Check />}</span>
         {text}
@@ -472,10 +512,10 @@ function FileBrowser() {
           <FolderOpen />
           Project
          </button>
-         {crumbs.map((name, i) => (
-          <Fragment key={i}>
+         {crumbs.map(({name, path}) => (
+          <Fragment key={path}>
            <ChevronRight />
-           <button className="ghost" title={name} onClick={() => go(crumbs.slice(0, i + 1).join('/'))}>
+           <button className="ghost" title={name} onClick={() => go(path)}>
             <span className="truncate">{name}</span>
            </button>
           </Fragment>

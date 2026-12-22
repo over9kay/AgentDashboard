@@ -1,4 +1,4 @@
-import {useEffect, useRef} from 'react'
+import {useEffect, useLayoutEffect, useRef} from 'react'
 import {studio} from '../../../integrations/remote/studio'
 import {useOrbit, Heading} from '../../app/client'
 import * as chart from 'echarts/core'
@@ -6,14 +6,58 @@ import {GridComponent, TooltipComponent} from 'echarts/components'
 import {BarChart} from 'echarts/charts'
 import {CanvasRenderer} from 'echarts/renderers'
 chart.use([GridComponent, TooltipComponent, BarChart, CanvasRenderer])
+// Engine payload shapes, limited to the fields this file reads.
+type Run = {
+ id: string
+ role: string
+ profile?: string
+ status: string
+ task?: string
+ time: number
+ finished?: number | null
+ tokens?: number
+ live?: boolean
+ parentRun?: string
+ conversationTurn?: unknown
+ merge?: string
+ mode?: string
+ checkStatus?: string
+ reviewStatus?: string
+}
+type Done = Run & {finished: number}
+type Board = {runs: Run[]; tasks: {id: string; title: string}[]; used: number; budget: number; limits?: {text: string}}
+type Sample = {at: number; cpu: number | null; gpu: number | null; ram: number; total: number}
+type Orbit = {
+ db: {resources: Sample; boards: Board[]; slots: number}
+ b: Board
+ send: (op: string) => unknown
+ setView: (view: string) => void
+ inspectRun: (run: Run) => void
+}
 const gib = (n: number) => (n / 2 ** 30).toFixed(1) + ' GB'
-const fmt = (n: number) => Math.round(n || 0).toLocaleString()
-function Bars({runs}) {
+const fmt = (n: number | undefined) => Math.round(n || 0).toLocaleString()
+// The value from the committed render in which key last changed. Effects that
+// depend on it run again exactly when they would with key itself as their
+// dependency, and read the value of that render.
+function useKeyed<T>(key: string, value: T): T {
+ const committed = useRef<{key: string; value: T} | null>(null)
+ const last = committed.current
+ const entry = last && last.key === key ? last : {key, value}
+ useLayoutEffect(() => {
+  committed.current = entry
+ }, [entry])
+ return entry.value
+}
+function Bars({runs}: {runs: Run[]}) {
  const ref = useRef<HTMLDivElement>(null)
+ // Redraw when runs are added or report tokens, not on every board update.
+ const shown = useKeyed(runs.map(r => r.id + ':' + r.tokens).join(), runs)
  useEffect(() => {
+  const el = ref.current
+  if (!el) return
   const byAgent = new Map<string, number>()
-  for (const r of runs) byAgent.set(r.profile || r.role, (byAgent.get(r.profile || r.role) || 0) + (r.tokens || 0))
-  const instance = chart.init(ref.current)
+  for (const r of shown) byAgent.set(r.profile || r.role, (byAgent.get(r.profile || r.role) || 0) + (r.tokens || 0))
+  const instance = chart.init(el)
   instance.setOption({
    tooltip: {trigger: 'axis', renderMode: 'richText'},
    grid: {top: 8, left: 130, right: 80, bottom: 24},
@@ -30,18 +74,18 @@ function Bars({runs}) {
    ]
   })
   const observer = new ResizeObserver(() => instance.resize())
-  observer.observe(ref.current)
+  observer.observe(el)
   return () => {
    observer.disconnect()
    instance.dispose()
   }
- }, [runs.map(r => r.id + ':' + r.tokens).join()])
+ }, [shown])
  return <div ref={ref} style={{height: Math.max(145, new Set(runs.map(r => r.profile)).size * 36 + 40)}} />
 }
 export default function Resources() {
- const {db, b, send, setView, inspectRun} = useOrbit()
+ const {db, b, send, setView, inspectRun}: Orbit = useOrbit()
  const s = db.resources
- const done = b.runs.filter(r => r.finished)
+ const done = b.runs.filter((r): r is Done => !!r.finished)
  const merges = b.runs.filter(r => r.role === 'Builder' && r.merge?.trim())
  const verified = merges.filter(r => r.mode === 'verified' && r.checkStatus === 'passed' && r.reviewStatus === 'passed')
  const active = db.boards.flatMap(b => b.runs).filter(r => r.live && !r.parentRun && !r.conversationTurn)
