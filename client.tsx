@@ -103,7 +103,7 @@ function lazyView(loader:()=>Promise<{default:any}>){
 class ViewBoundary extends React.Component<{children:any},{failed:boolean,error:any}>{
  state={failed:false,error:null}
  static getDerivedStateFromError(error:any){return {failed:true,error}}
- retry=()=>{reloads.forEach(reload=>reload());this.setState({failed:false,error:null})}
+ retry=()=>{reloads.forEach(reload=>{reload()});this.setState({failed:false,error:null})}
  render(){
   if(!this.state.failed)return this.props.children
   return <StateBlock kind="error" title="Could not load this view." error={this.state.error} action={{label:'Try again',run:this.retry}}/>
