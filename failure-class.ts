@@ -1,0 +1,143 @@
+// Pure failure classification and bounded recovery for stopped runs.
+// Imports nothing and has no side effects. Classification depends only on its input,
+// never repeats raw provider diagnostics and answers 'unknown' instead of guessing.
+
+export type FailureKind='stall'|'provider'|'permission'|'verification'|'interrupted'|'unknown'
+export type Recovery={id:'retry'|'resume'|'request-approval'|'rerun-checks'|'inspect',label:string,automatic:boolean}
+export type Failure={kind:FailureKind,summary:string,at:number,attempts:number,recovery:Recovery[]}
+export type FailureInput={
+ status?:string,exitCode?:number|null,error?:string,lastEventAt?:number,now:number,stallMs:number,
+ verification?:{passed:boolean,reason?:string}|null,approvalDenied?:boolean,interrupted?:boolean,attempts?:number
+}
+
+export const SUMMARY_LIMIT=240
+// Matches the scheduler's own retry ceiling, so a caller cannot widen automatic recovery further.
+export const AUTOMATIC_CEILING=5
+
+const LABELS:Record<Recovery['id'],string>={
+ retry:'Retry the attempt',
+ resume:'Resume the preserved attempt',
+ 'request-approval':'Request operator approval',
+ 'rerun-checks':'Rerun the configured checks',
+ inspect:'Inspect the run output'
+}
+const option=(id:Recovery['id'],automatic=false):Recovery=>({id,label:LABELS[id],automatic})
+// Only these are idempotent and preserve existing work, so only these may ever run without an operator.
+const AUTOMATIC_SAFE=new Set<Recovery['id']>(['retry','resume'])
+const NEVER_AUTOMATIC=new Set<FailureKind>(['verification','permission'])
+
+// Provider wording mirrors the diagnostics the runtimes surface. Order is fixed so results are deterministic.
+const PROVIDER:{pattern:RegExp,summary:string,transient:boolean}[]=[
+ {pattern:/authentication_(?:error|failed)|permission_error|billing_error|unauthori[sz]ed|invalid api key|\b40[13]\b|forbidden|access denied|denied access|\/login\b|sign in again|not signed in|(?:do|does|did) not have access|don'?t have access/i,
+  summary:'The provider rejected authentication or account access for this run.',transient:false},
+ {pattern:/rate[ _-]?limit|too many requests|\b429\b|usage limit|quota exceeded/i,
+  summary:'The provider rate limit was reached before the run could finish.',transient:true},
+ {pattern:/overload|\b529\b|\b503\b|service unavailable|temporarily unavailable|over capacity|internal server error/i,
+  summary:'The provider was overloaded or temporarily unavailable during the run.',transient:true},
+ {pattern:/not_found_error|model_not_found|issue with the selected model|(?:invalid|unknown|unsupported) model|model\b[^.\n]{0,80}\b(?:not found|does not exist|unavailable|not available|not supported)|is unavailable to this/i,
+  summary:'The selected model is unavailable to this provider account or installation.',transient:false}
+]
+const PERMISSION=/denied a required permission|permission denied|permission_denials|approval (?:expired|was declined|was denied|denied)|declined the (?:request|approval)|sandbox (?:exception|denied|blocked|violation)|blocked by (?:the )?sandbox|operation not permitted|\bEACCES\b|\bEPERM\b/i
+const STALL=/no agent activity|stall limit/i
+const LIVE=new Set(['','Running'])
+const FAILED=new Set(['Failed','Blocked','Stopped','Interrupted','Needs review'])
+
+const count=(n:unknown)=>typeof n==='number'&&Number.isFinite(n)?Math.max(0,Math.floor(n)):0
+
+function duration(ms:number){
+ const s=Math.floor(ms/1000)
+ return s<120?s+' seconds':Math.floor(s/60)+' minutes'
+}
+function firstSentence(text:string){
+ const flat=redactSummary(text)
+ const m=/^(.*?[.!?])(?:\s|$)/.exec(flat)
+ return (m?m[1]:flat).replace(/[\s.!?:;,]+$/,'')
+}
+function sentence(text:string){
+ const flat=text.replace(/\s+/g,' ').trim()
+ return redactSummary(/[.!?…]$/.test(flat)?flat:flat+'.')
+}
+
+// Removes absolute paths, home directories, tokens, keys and e-mail addresses, flattens the text to one
+// line and caps it at SUMMARY_LIMIT characters.
+export function redactSummary(text:string):string{
+ let s=String(text??'')
+ s=s.replace(/[A-Z0-9._%+-]+@[A-Z0-9-]+(?:\.[A-Z0-9-]+)*\.[A-Z]{2,}/gi,'[email]')
+ s=s.replace(/\b(Bearer|Basic|Token)\s+[A-Za-z0-9._~+\/=-]{6,}/g,'$1 [token]')
+ s=s.replace(/\bbearer\s+[A-Za-z0-9._~+\/=-]{6,}/gi,'Bearer [token]')
+ s=s.replace(/\b((?:x-)?(?:api[_-]?key|access[_-]?key(?:[_-]?id)?|secret[_-]?(?:access[_-]?)?key|client[_-]?secret|access[_-]?token|refresh[_-]?token|auth[_-]?token|token|secret|password|passwd|pwd)\b["']?\s*[:=]\s*)["']?[^\s"',;]+["']?/gi,'$1[redacted]')
+ s=s.replace(/\b(?:sk|pk|rk)-[A-Za-z0-9_-]{8,}/g,'[key]')
+ s=s.replace(/\bgh[pousr]_[A-Za-z0-9]{20,}|\bgithub_pat_[A-Za-z0-9_]{20,}|\bxox[abprs]-[A-Za-z0-9-]{10,}|\bAKIA[0-9A-Z]{16}\b|\bAIza[0-9A-Za-z_-]{30,}/g,'[key]')
+ s=s.replace(/\beyJ[A-Za-z0-9_-]{5,}\.[A-Za-z0-9_-]{5,}(?:\.[A-Za-z0-9_-]+)?/g,'[token]')
+ // Windows drive and UNC paths, then home-directory variables and tilde paths, then POSIX absolute paths.
+ s=s.replace(/(?<![A-Za-z0-9])[A-Za-z]:[\\\/][^\s"'<>|]*/g,'[path]')
+ s=s.replace(/\\\\[^\s"'<>|]+/g,'[path]')
+ s=s.replace(/(?:\$HOME\b|\$\{HOME\}|\$env:USERPROFILE\b|%USERPROFILE%|%HOMEPATH%|%HOMEDRIVE%)[^\s"'<>|]*/gi,'[path]')
+ s=s.replace(/(^|[\s"'(=,;:\[])~[\w.-]*[\\\/][^\s"'<>|]*/g,'$1[path]')
+ s=s.replace(/(^|[\s"'(=,;:\[])\/[^\s"'<>|\/]+(?:\/[^\s"'<>|]*)?/g,'$1[path]')
+ // Long opaque strings that mix letters and digits are treated as keys.
+ s=s.replace(/(?<![A-Za-z0-9_-])(?=[A-Za-z0-9_-]*\d)(?=[A-Za-z0-9_-]*[A-Za-z])[A-Za-z0-9_-]{32,}(?![A-Za-z0-9_-])/g,'[key]')
+ s=s.replace(/\s+/g,' ').trim()
+ return s.length>SUMMARY_LIMIT?s.slice(0,SUMMARY_LIMIT-1).trimEnd()+'…':s
+}
+
+// Precedence is fixed: interrupted, approval denied, failed verification, provider error, permission
+// error, stall, then 'unknown' when any failure signal was observed. Returns null when nothing failed.
+export function classifyFailure(input:FailureInput):Failure|null{
+ const status=typeof input?.status==='string'?input.status:''
+ const error=typeof input?.error==='string'?input.error:''
+ const now=typeof input?.now==='number'&&Number.isFinite(input.now)?input.now:0
+ const attempts=count(input?.attempts)
+ const exitCode=typeof input?.exitCode==='number'&&Number.isInteger(input.exitCode)?input.exitCode:null
+ const make=(kind:FailureKind,summary:string,recovery:Recovery[]):Failure=>({kind,summary:sentence(summary),at:now,attempts,recovery})
+
+ if(input?.interrupted===true||status==='Interrupted')
+  return make('interrupted','The run was interrupted before it finished, so resume it to keep the existing work',
+   [option('resume',true),option('retry'),option('inspect')])
+ if(input?.approvalDenied===true)
+  return make('permission','A required permission or approval was denied, so the run could not continue',
+   [option('request-approval'),option('inspect')])
+ const v=input?.verification
+ if(v&&v.passed===false){
+  const reason=typeof v.reason==='string'&&v.reason.trim()?firstSentence(v.reason):''
+  return make('verification',reason?'Verification failed: '+reason:'Verification failed without a reported reason',
+   [option('rerun-checks'),option('inspect')])
+ }
+ if(error){
+  for(const p of PROVIDER)if(p.pattern.test(error))
+   return make('provider',p.summary,p.transient?[option('retry',true),option('inspect')]:[option('inspect'),option('retry')])
+  if(PERMISSION.test(error))
+   return make('permission','A sandbox or permission check blocked a required action',
+    [option('request-approval'),option('inspect')])
+ }
+ const stallMs=typeof input?.stallMs==='number'&&Number.isFinite(input.stallMs)&&input.stallMs>0?input.stallMs:0
+ const last=typeof input?.lastEventAt==='number'&&Number.isFinite(input.lastEventAt)?input.lastEventAt:null
+ // Elapsed time only proves a stall while the run is still live; a finished run's last event is naturally old.
+ const idle=last!==null&&stallMs>0&&LIVE.has(status)?now-last:-1
+ // Strictly greater than the threshold, matching the scheduler's `now-r.last>stall` check.
+ const stalled=stallMs>0&&idle>stallMs
+ if(stalled||STALL.test(error))
+  return make('stall',stalled?'No agent activity was observed for '+duration(idle)+', which exceeds the stall limit':
+   'The run stopped after exceeding the stall limit without agent activity',
+   [option('resume',true),option('retry'),option('inspect')])
+ if(error.trim()||(exitCode!==null&&exitCode!==0)||FAILED.has(status))
+  return make('unknown',exitCode!==null&&exitCode!==0?'The run ended with exit code '+exitCode+' and no recognised cause':
+   'The run failed for a reason that could not be classified',
+   [option('inspect'),option('retry')])
+ return null
+}
+
+// Attempts count every run already made, including the failed one, matching the scheduler's
+// `attempts<=retries` rule. Returns the first eligible automatic recovery while within the limit,
+// otherwise the first listed recovery as a manual action, or null when nothing is offered.
+export function nextRecovery(failure:Failure,limits:{maxAutomatic:number}):Recovery|null{
+ const list=Array.isArray(failure?.recovery)?failure.recovery.filter(r=>r&&Object.hasOwn(LABELS,r.id)):[]
+ if(!list.length)return null
+ const max=Math.min(AUTOMATIC_CEILING,count(limits?.maxAutomatic))
+ const used=Math.max(0,count(failure.attempts)-1)
+ if(used<max&&!NEVER_AUTOMATIC.has(failure.kind)){
+  const auto=list.find(r=>r.automatic===true&&AUTOMATIC_SAFE.has(r.id))
+  if(auto)return option(auto.id,true)
+ }
+ return option(list[0].id,false)
+}
