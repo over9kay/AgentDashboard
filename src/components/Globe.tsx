@@ -52,6 +52,10 @@ function meridians(turn: number) {
 const lines = parallels(),
  start = meridians(0)
 
+// Worker dots are interchangeable, so each one is identified by its slot on the ring: another
+// worker adds the last slot, and the other dots keep their elements and only turn.
+const workerSlots = (count: number) => Array.from({length: count}, (_, slot) => ({id: 'slot-' + slot, angle: (slot * 360) / count - 90}))
+
 // The globe follows the user and system motion setting. A caller can also ask
 // it to hold still; it then shows the static frame and starts no animation loop.
 // It also holds still, keeping its current pose, while nothing is running
@@ -87,17 +91,17 @@ export default memo(function Orb({planning, workers, reduced = false}: {planning
    stopped = false
   function paint(angle: number) {
    const grid = meridians(angle * 0.4)
-   back.current.setAttribute('d', grid[0])
-   front.current.setAttribute('d', grid[1])
+   back.current?.setAttribute('d', grid[0])
+   front.current?.setAttribute('d', grid[1])
    const degrees = (angle * 360) / tau
-   outer.current.setAttribute('transform', 'rotate(' + fmt(degrees) + ')')
-   inner.current.setAttribute('transform', 'rotate(' + fmt(-degrees * 0.7) + ')')
+   outer.current?.setAttribute('transform', 'rotate(' + fmt(degrees) + ')')
+   inner.current?.setAttribute('transform', 'rotate(' + fmt(-degrees * 0.7) + ')')
    const a = 2.7 + angle * 1.1,
     b = 0.6 - angle * 0.8
-   gold.current.setAttribute('cx', fmt(119 * Math.cos(a)))
-   gold.current.setAttribute('cy', fmt(33 * Math.sin(a)))
-   mint.current.setAttribute('cx', fmt(113 * Math.cos(b)))
-   mint.current.setAttribute('cy', fmt(43 * Math.sin(b)))
+   gold.current?.setAttribute('cx', fmt(119 * Math.cos(a)))
+   gold.current?.setAttribute('cy', fmt(33 * Math.sin(a)))
+   mint.current?.setAttribute('cx', fmt(113 * Math.cos(b)))
+   mint.current?.setAttribute('cy', fmt(43 * Math.sin(b)))
   }
   function tick(now: number) {
    if (stopped || !globe.current) return
@@ -116,11 +120,14 @@ export default memo(function Orb({planning, workers, reduced = false}: {planning
    previous = 0
    if (!stopped && visible && !document.hidden && !reducedMotion && !idle) frame = requestAnimationFrame(tick)
   }
+  // Without the rendered svg there is nothing to watch or turn, so nothing is started.
+  const svg = globe.current
+  if (!svg) return
   const observer = new IntersectionObserver(([entry]) => {
    visible = entry.isIntersecting
    refresh()
   })
-  observer.observe(globe.current)
+  observer.observe(svg)
   document.addEventListener('visibilitychange', refresh)
   return () => {
    stopped = true
@@ -169,8 +176,8 @@ export default memo(function Orb({planning, workers, reduced = false}: {planning
     <circle r="105" opacity=".33" strokeWidth=".7" strokeDasharray="1 3" />
     <g ref={outer}>
      <circle r="138" strokeDasharray="34 160 8 450 16 206" opacity=".85" />
-     {Array.from({length: workers}, (_, i) => (
-      <g key={i} transform={'rotate(' + ((i * 360) / workers - 90) + ')'} className="worker-dot">
+     {workerSlots(workers).map(dot => (
+      <g key={dot.id} transform={'rotate(' + dot.angle + ')'} className="worker-dot">
        <path d="M136 -23A138 138 0 0 1 138 0" strokeWidth="2.4" strokeLinecap="round" />
        <circle cx="138" r="10" stroke="none" fill="#57fddd" opacity=".22" />
        <circle cx="138" r="4.3" stroke="white" fill="#64ffe8" />

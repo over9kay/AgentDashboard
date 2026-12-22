@@ -1,4 +1,4 @@
-import {Component, Suspense, lazy, useEffect, useMemo, useRef, useState, type ComponentType, type ReactNode, type FormEvent} from 'react'
+import {Component, Suspense, lazy, useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentType, type ReactNode, type FormEvent} from 'react'
 import {createRoot} from 'react-dom/client'
 import {MotionConfig, motion} from 'motion/react'
 import {
@@ -48,9 +48,32 @@ import ActivityDrawer from '../features/mission-map/ActivityDrawer'
 import {boardProfiles, buildAgentRows, quickAction} from '../features/mission-map/activity-drawer.ts'
 import PlanningStatus from '../features/mission-map/PlanningStatus'
 import {ConfirmDialog, StateBlock, Tooltip} from '../components/ui-kit'
-const nodeKinds = {task: 'Task', note: 'Note', group: 'Group', decision: 'Decision', verification: 'Verification', milestone: 'Milestone'}
-const executable = t => !t.kind || t.kind === 'task'
-const passive = t => ['group', 'note'].includes(t.kind)
+const nodeKinds: Record<string, string> = {
+ task: 'Task',
+ note: 'Note',
+ group: 'Group',
+ decision: 'Decision',
+ verification: 'Verification',
+ milestone: 'Milestone'
+}
+// Fields this shell reads from the board snapshot. useOrbit() delivers the snapshot untyped, so
+// these describe the engine's task, run, pin and import records without validating them.
+type TaskNode = {id: string; kind?: string; status?: string}
+type RunInfo = {
+ id: string
+ task?: string
+ role?: string
+ profile?: string
+ live?: boolean
+ merge?: unknown
+ commit?: unknown
+ files?: unknown
+ workingFiles?: string[]
+}
+type BoardPin = {kind: string; id: string}
+type ImportJob = {id: string; name: string; status: string; error?: string}
+const executable = (t: TaskNode) => !t.kind || t.kind === 'task'
+const passive = (t: TaskNode) => t.kind === 'group' || t.kind === 'note'
 function action(name: string, info: any = {}) {
  window.dispatchEvent(new CustomEvent('orbit-action', {detail: {action: name, ...info}}))
 }
@@ -161,7 +184,7 @@ function ConfirmHost() {
  )
 }
 
-const labels = {direct: 'Automatic merge', manual: 'Approval required', verified: 'Verified merge'}
+const labels: Partial<Record<string, string>> = {direct: 'Automatic merge', manual: 'Approval required', verified: 'Verified merge'}
 function policy(b: any) {
  return b.mode === 'manual'
   ? 'Builder changes require your approval before merging.'
@@ -192,17 +215,22 @@ function CoordinatorSettings({locked, onPending, expanded = false}: {locked: boo
  const [error, setError] = useState('')
  const saved: Routing = team.coordinator
  const {model, effort, mixed} = pending || saved
- const models: {name: string; levels: string[]}[] = (db.models || []).filter(m => m.levels?.length)
+ const models: {name: string; levels: string[]}[] = (db.models || []).filter((m: {levels?: string[]}) => m.levels?.length)
  const levels = models.find(m => m.name === model)?.levels || []
  const disabled = locked || !online || !!pending || !models.length
  const confirmed = pending && saved.model === pending.model && saved.effort === pending.effort && !!saved.mixed === pending.mixed
  // Applying a preset or switching projects replaces the team, so an unconfirmed choice is dropped.
+ // Each reset remembers its project and team, so a new onPending callback alone resets nothing.
+ const resetFor = useRef<{board: string; team: string} | null>(null)
  useEffect(() => {
+  const last = resetFor.current
+  if (last && last.board === b.name && last.team === team.id) return
+  resetFor.current = {board: b.name, team: team.id}
   request.current++
   setPending(null)
   setError('')
   onPending(false)
- }, [b.name, team.id])
+ }, [b.name, team.id, onPending])
  useEffect(() => {
   if (!pending) return
   if (confirmed) {
@@ -259,7 +287,8 @@ function CoordinatorSettings({locked, onPending, expanded = false}: {locked: boo
      value={model}
      onChange={e => {
       const name = e.target.value
-      const choices = models.find(m => m.name === name)!.levels
+      const choices = models.find(m => m.name === name)?.levels
+      if (!choices) return
       save({model: name, effort: choices.includes(effort) ? effort : choices[0], mixed})
      }}>
      {!levels.length && (
@@ -324,7 +353,7 @@ function CoordinatorSettings({locked, onPending, expanded = false}: {locked: boo
 function CoordinatorDialog({close}: {close: () => void}) {
  const {b, team} = useOrbit()
  const [saving, setSaving] = useState(false)
- const running = b.runs.some(run => run.live && run.role === 'Coordinator')
+ const running = b.runs.some((run: RunInfo) => run.live && run.role === 'Coordinator')
  return (
   <Modal id="coordinator-options" title="Coordinator model and effort" close={close}>
    <div className="stack">
@@ -539,7 +568,7 @@ function TeamChip() {
 
 function MapBar() {
  const {b, send, setView, selected, mission} = useOrbit()
- const work = b.tasks.filter(t => !passive(t))
+ const work: TaskNode[] = b.tasks.filter((t: TaskNode) => !passive(t))
  const planned = work.some(t => (executable(t) || t.kind === 'verification') && t.status === 'Planned')
  const complete = work.filter(t => t.status === 'Succeeded').length
  // Planned work only starts after this explicit confirmation. Chat messages never start it.
@@ -592,7 +621,7 @@ function MapBar() {
       </button>
      </>
     )}
-    {selected && b.tasks.some(t => t.id === selected) && (
+    {selected && b.tasks.some((t: TaskNode) => t.id === selected) && (
      <button
       className="ghost"
       onClick={() => {
@@ -677,8 +706,8 @@ function AddProject() {
  const [error, setError] = useState('')
  const [slow, setSlow] = useState(false)
  const imports = db.imports || []
- const job = imports.find(item => item.id === id)
- const ready = job?.status === 'ready' && db.boards.some(board => board.name === job.name)
+ const job = imports.find((item: ImportJob) => item.id === id)
+ const ready = job?.status === 'ready' && db.boards.some((board: {name: string}) => board.name === job.name)
  const pending = submitting || !!id
  const close = () => {
   setImportOpen(false)
@@ -696,8 +725,15 @@ function AddProject() {
    setSlow(false)
   }
  }, [id])
+ // The latest handlers and choices, read under the same names when an import finishes. The effect
+ // below still runs only when the tracked job changes, never because a handler was recreated.
+ const latest = useRef({close, send, setView, notify, setupCloud, importOpen})
+ useLayoutEffect(() => {
+  latest.current = {close, send, setView, notify, setupCloud, importOpen}
+ })
  useEffect(() => {
   if (!id || !online || (!ready && job?.status !== 'failed')) return
+  const {close, send, setView, notify, setupCloud, importOpen} = latest.current
   rememberImport('')
   track('')
   if (ready) {
@@ -826,7 +862,7 @@ function AddProject() {
    {imports.length > 0 && (
     <div className="recent-imports stack">
      <h3>Recent imports</h3>
-     {imports.slice(0, 8).map(item => (
+     {imports.slice(0, 8).map((item: ImportJob) => (
       <div key={item.id}>
        <div className="row spread">
         <b>{item.name}</b>
@@ -844,11 +880,19 @@ function AddProject() {
 }
 
 type EditState = {id?: string; parent?: string; profile?: string; kind?: string; position?: any; before?: string; insert?: any; depends?: string[]}
+// Shown under the node type for every kind except plain tasks.
+const kindHelp: Record<string, string> = {
+ note: 'The linked agent receives this note as context. Notes never run.',
+ group: 'Group related nodes and fold them together on the map.',
+ decision: 'Queued dependents wait for your approval.',
+ verification: 'Run the project’s saved verification suite in an isolated worktree.',
+ milestone: 'Mark this goal complete after its prerequisites finish.'
+}
 function Editor({draft, close}: {draft: EditState; close: () => void}) {
  const {b, team, send, select, setView, view} = useOrbit()
  const task = b.tasks.find((t: any) => t.id === draft.id) || draft
  const options = b.tasks.filter((t: any) => t.id !== draft.id)
- const [kind, change] = useState(task.kind || 'task')
+ const [kind, change] = useState<string>(task.kind || 'task')
  const special = kind !== 'task'
  const nonRunnable = ['note', 'group'].includes(kind)
  const [busy, setBusy] = useState(false)
@@ -871,7 +915,7 @@ function Editor({draft, close}: {draft: EditState; close: () => void}) {
   if (graph) {
    values.kind = kind
    if (values.priority !== undefined) values.priority = Number(values.priority)
-   for (const field of ['id', 'before', 'insert', 'position']) if (draft[field]) values[field] = draft[field]
+   for (const field of ['id', 'before', 'insert', 'position'] satisfies (keyof EditState)[]) if (draft[field]) values[field] = draft[field]
    if (draft.id && studio) {
     for (const key of ['detail', 'scope', 'criteria']) if (values[key] === (task[key] || '')) delete values[key]
    }
@@ -909,19 +953,7 @@ function Editor({draft, close}: {draft: EditState; close: () => void}) {
       </label>
      )}
     </div>
-    {special && (
-     <small>
-      {
-       {
-        note: 'The linked agent receives this note as context. Notes never run.',
-        group: 'Group related nodes and fold them together on the map.',
-        decision: 'Queued dependents wait for your approval.',
-        verification: 'Run the project’s saved verification suite in an isolated worktree.',
-        milestone: 'Mark this goal complete after its prerequisites finish.'
-       }[kind]
-      }
-     </small>
-    )}
+    {special && <small>{kindHelp[kind]}</small>}
     <label>
      {nodeKinds[kind]} title
      <input autoFocus id="title" name="title" defaultValue={task.title} required maxLength={240} placeholder="What needs to change?" />
@@ -994,7 +1026,7 @@ function Editor({draft, close}: {draft: EditState; close: () => void}) {
        <fieldset>
         <legend>Run after</legend>
         {options
-         .filter(t => !passive(t))
+         .filter((t: TaskNode) => !passive(t))
          .map((t: any) => (
           <label className="row" key={t.id}>
            <input type="checkbox" name="depends" value={t.id} defaultChecked={task.depends?.includes(t.id)} />
@@ -1203,7 +1235,7 @@ function Details({task: t, edit, deploy}: {task: any; edit: (draft: EditState) =
      <button
       className="icon"
       aria-label="Bookmark node"
-      aria-pressed={!!b.pins?.some(p => p.kind === 'task' && p.id === t.id)}
+      aria-pressed={!!b.pins?.some((p: BoardPin) => p.kind === 'task' && p.id === t.id)}
       onClick={() => send('graph', {action: 'pin', kind: 'task', id: t.id})}>
       <Pin />
      </button>
@@ -1272,8 +1304,8 @@ function Details({task: t, edit, deploy}: {task: any; edit: (draft: EditState) =
     </div>
    )}
    {runs
-    .filter(r => r.live && r.workingFiles?.length)
-    .map(r => (
+    .filter((r: RunInfo) => r.live && r.workingFiles?.length)
+    .map((r: RunInfo & {workingFiles: string[]}) => (
      <div key={r.id}>
       <h3>Changed files · {r.profile}</h3>
       {r.workingFiles.map((file: string) => (
@@ -1389,9 +1421,15 @@ function Workspace({edit, deploy, act, reduced}: any) {
  )
 }
 
+const toolTitles: Record<string, string> = {
+ palette: 'Search and bookmarks',
+ templateSave: 'Save workflow',
+ templates: 'Workflow templates',
+ manage: 'Manage nodes'
+}
 function Shell() {
  const {view, b, selected} = useOrbit()
- const task = b.tasks.find(t => t.id === selected)
+ const task = b.tasks.find((t: TaskNode) => t.id === selected)
  const {reducedMotion} = useAppearance()
  const [draft, edit] = useState<EditState | null>(null)
  const [deployment, deploy] = useState<DeployState | null>(null)
@@ -1399,7 +1437,7 @@ function Shell() {
  const [dialog, open] = useState<any>()
  const [suggestion, suggest] = useState('')
  const act = async (action: string, info: any = {}) => {
-  const t = b.tasks.find(t => t.id === info.id)
+  const t = b.tasks.find((t: TaskNode) => t.id === info.id)
   switch (action) {
    // An explicit details request also opens the task panel on narrow screens.
    case 'details':
@@ -1476,7 +1514,7 @@ function Shell() {
     showHistory(t ? 'tasks' : 'conversations', t?.id)
     return
    case 'changes': {
-    const run = b.runs.find(r => r.task === info.id && r.role === 'Builder' && (r.merge || r.commit || r.files))
+    const run = b.runs.find((r: RunInfo) => r.task === info.id && r.role === 'Builder' && (r.merge || r.commit || r.files))
     if (run) showHistory('changes', run.id)
     else showHistory('changes', '', t?.title?.slice(0, 200))
     return
@@ -1520,7 +1558,12 @@ function Shell() {
    window.removeEventListener('keydown', key)
   }
  })
+ // Switching projects closes the open dialogs and drops the chat suggestion. The project of the
+ // last reset is remembered, so the reset runs on mount and once per project change.
+ const shownBoard = useRef<string | null>(null)
  useEffect(() => {
+  if (shownBoard.current === b.name) return
+  shownBoard.current = b.name
   edit(null)
   deploy(null)
   open(null)
@@ -1572,10 +1615,7 @@ function Shell() {
      <CoordinatorDialog key={b.name} close={() => open(null)} />
     ) : (
      dialog && (
-      <Modal
-       id="workspace-tools"
-       title={{palette: 'Search and bookmarks', templateSave: 'Save workflow', templates: 'Workflow templates', manage: 'Manage nodes'}[dialog.action]}
-       close={() => open(null)}>
+      <Modal id="workspace-tools" title={toolTitles[dialog.action]} close={() => open(null)}>
        <LazyTools dialog={dialog} act={act} close={() => open(null)} />
       </Modal>
      )
