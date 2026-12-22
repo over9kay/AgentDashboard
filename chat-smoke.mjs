@@ -15,6 +15,7 @@ const origin='https://nexus-chat.invalid'
 const requestPlan='Plan a faster way to search the catalog, with keyboard navigation.'
 const typedStart='Go ahead and implement the plan.'
 const manualReply='Use Run parallel or Run in order on the Map to start planned tasks.'
+const autoStart='Plan a printable price list for the catalog.'
 const relay='Tell the developer to match complete words first.'
 const single='Keep focus in the search field when results change.'
 const broadcast='Use the same labels on desktop and mobile.'
@@ -74,6 +75,8 @@ function fixture(){
 async function check(browser,studio){
  const {store,engine,sent,name,launches}=fixture()
  let confirmed=false
+ // Chat 'Send and start' requests (chat with auto:true). Recorded here, never passed to the engine.
+ const starts=[]
  const errors=[]
  const page=await browser.newPage({viewport:{width:1440,height:1040},serviceWorkers:'block',reducedMotion:'reduce'})
  page.setDefaultTimeout(7500)
@@ -87,6 +90,29 @@ async function check(browser,studio){
   if(answer==='accept')confirmed=true
   await dialog.getByRole('button',{name:answer==='accept'?'Start tasks':'Cancel',exact:true}).click()
   await dialog.waitFor({state:'detached'})
+ }
+ const settle=()=>page.evaluate(()=>new Promise(next=>requestAnimationFrame(()=>requestAnimationFrame(next))))
+ const cancelFocused=dialog=>dialog.getByRole('button',{name:'Cancel',exact:true}).evaluate(el=>el===document.activeElement)
+ // Real keyboard input on the focused opener of a launch confirmation: Enter held down (later
+ // keyboard.down calls carry repeat:true) opens the dialog on Cancel and its auto-repeat and release
+ // confirm nothing. Then one fresh Enter at that default focus cancels.
+ const heldEnter=async(text,started)=>{
+  const dialog=page.locator('dialog.ds-dialog[open]')
+  await page.keyboard.down('Enter')
+  await dialog.waitFor()
+  assert.ok((await dialog.innerText()).includes(text))
+  for(let i=0;i<5;i++)await page.keyboard.down('Enter')
+  await settle()
+  assert.equal(await dialog.count(),1)
+  assert.ok(await cancelFocused(dialog))
+  assert.equal(started(),0)
+  await page.keyboard.up('Enter')
+  await settle()
+  assert.equal(await dialog.count(),1)
+  assert.ok(await cancelFocused(dialog))
+  await page.keyboard.press('Enter')
+  await dialog.waitFor({state:'detached'})
+  assert.equal(started(),0)
  }
  await page.routeWebSocket('**/*',ws=>ws.onMessage(()=>errors.push('Unexpected socket message')))
  if(!studio)await page.addInitScript(()=>{
@@ -112,6 +138,10 @@ async function check(browser,studio){
   if(studio&&p==='/orbit/monitor')return route.fulfill({json:{events:[]}})
   if(p===(studio?'/orbit/action':'/api')&&req.method()==='POST'){
    const msg=req.postDataJSON()
+   if(msg.board===name&&msg.op==='chat'&&msg.auto===true){
+    starts.push(msg)
+    return route.fulfill({json:studio?{ok:true}:{}})
+   }
    if(msg.board===name&&(msg.op==='chat'||msg.op==='queue'&&confirmed&&msg.parallel===true)){
     if(msg.op==='queue')confirmed=false
     const json=studio?await remoteRequest(store,engine,msg):await engine.handle(msg)
@@ -155,6 +185,28 @@ async function check(browser,studio){
   await page.getByText(manualReply,{exact:true}).waitFor()
   assert.deepEqual(await page.locator('.cf-step .cf-status').allTextContents(),['Planned','Planned','Planned'])
   assert.equal(launches.length,0)
+  // Send and start: a held Enter in the composer opens the confirmation on Cancel and starts nothing.
+  const startToggle=page.getByRole('checkbox',{name:'Start proposed tasks automatically'})
+  await startToggle.check()
+  await input.fill(autoStart)
+  await heldEnter('Start the proposed plan automatically in '+name+'?',()=>starts.length)
+  assert.equal(await input.inputValue(),autoStart)
+  assert.deepEqual(await page.locator('.cf-step .cf-status').allTextContents(),['Planned','Planned','Planned'])
+  assert.equal(launches.length,0)
+  // Reopened, Tab moves from Cancel to Send and start, and one fresh Enter starts exactly once.
+  await input.press('Enter')
+  const startDialog=page.locator('dialog.ds-dialog[open]')
+  await startDialog.waitFor()
+  assert.ok(await cancelFocused(startDialog))
+  await page.keyboard.press('Tab')
+  assert.ok(await startDialog.getByRole('button',{name:'Send and start',exact:true}).evaluate(el=>el===document.activeElement))
+  await page.keyboard.press('Enter')
+  await startDialog.waitFor({state:'detached'})
+  await page.waitForFunction(()=>document.querySelector('#message')?.value==='')
+  assert.equal(starts.length,1)
+  assert.equal(starts[0].text,autoStart)
+  assert.equal(launches.length,0)
+  await startToggle.uncheck()
   await page.getByRole('button',{name:'Review on Map'}).click()
   await page.locator('#parallel').waitFor()
   assert.ok(await page.locator('#parallel').isEnabled())
@@ -175,6 +227,10 @@ async function check(browser,studio){
   await bar.click()
   assert.equal(await bar.getAttribute('aria-expanded'),'false')
   assert.equal(launches.length,0)
+  // Map Start tasks: a held Enter on Run parallel opens the confirmation on Cancel and starts nothing.
+  await page.locator('#parallel').focus()
+  await heldEnter('Run independent tasks in parallel in '+name+'?',()=>launches.length)
+  assert.equal(confirmed,false)
   await page.locator('#parallel').click()
   await confirmLaunch('cancel')
   assert.equal(confirmed,false)
@@ -300,6 +356,7 @@ async function check(browser,studio){
   }
   assert.equal(sent.length,actions.length)
   assert.equal(launches.length,1)
+  assert.equal(starts.length,1)
   assert.deepEqual(errors,[])
   console.log('PASS',studio?'Studio':'Local','chat, draft, confirmed manual Map start, guidance receipts, search and mobile task details')
  }catch(error){if(errors.length)console.error(errors);throw error}

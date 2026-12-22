@@ -232,6 +232,9 @@ function ConfirmDialogPanel({title,body,confirmLabel,cancelLabel='Cancel',danger
   const bodyId=useId()
   const handlers=useRef({onConfirm,onCancel})
   const lastCancel=useRef(0)
+  // Set by a fresh Enter or Space keydown inside this open dialog. A key already held when the
+  // dialog opened has no such keydown, so its release cannot press either button.
+  const armed=useRef(false)
   useLayoutEffect(()=>{handlers.current={onConfirm,onCancel}})
   // Escape can arrive as keydown, a cancel event, or a native close; report it once.
   const cancel=useCallback(()=>{
@@ -248,7 +251,9 @@ function ConfirmDialogPanel({title,body,confirmLabel,cancelLabel='Cancel',danger
     let modal=false
     try{if(typeof node.showModal==='function'){node.showModal();modal=true}}catch{/* Fall back to an open, trapped dialog. */}
     if(!modal)node.setAttribute('open','')
-    ;(danger?cancelButton:confirmButton).current?.focus()
+    armed.current=false
+    // Cancel takes first focus, so a held or doubled Enter from the opener never confirms.
+    cancelButton.current?.focus()
     function onCancelEvent(event:Event){
       event.preventDefault()
       cancel()
@@ -267,10 +272,11 @@ function ConfirmDialogPanel({title,body,confirmLabel,cancelLabel='Cancel',danger
       node.removeEventListener('cancel',onCancelEvent)
       node.removeEventListener('close',onClose)
       document.removeEventListener('focusin',onFocusIn)
+      armed.current=false
       try{if(node.open)node.close()}catch{node.removeAttribute('open')}
       if(previous?.isConnected)try{previous.focus({preventScroll:true})}catch{/* The opener may be gone. */}
     }
-    // The dialog is mounted once per opening; danger only picks the first focus.
+    // The dialog is mounted once per opening.
   },[])
 
   function onKeyDown(event:ReactKeyboardEvent<HTMLDialogElement>){
@@ -278,6 +284,13 @@ function ConfirmDialogPanel({title,body,confirmLabel,cancelLabel='Cancel',danger
       event.preventDefault()
       event.stopPropagation()
       cancel()
+      return
+    }
+    // Auto-repeat never activates a button: preventing it stops the browser's synthesized click.
+    // Only a fresh press made inside the open dialog arms keyboard activation.
+    if(event.key==='Enter'||event.key===' '){
+      if(event.repeat)event.preventDefault()
+      else armed.current=true
       return
     }
     if(event.key!=='Tab'||!dialog.current)return
@@ -289,9 +302,14 @@ function ConfirmDialogPanel({title,body,confirmLabel,cancelLabel='Cancel',danger
     else if(!event.shiftKey&&(active===last||!dialog.current.contains(active))){event.preventDefault();first.focus()}
   }
 
+  // Releasing Enter or Space that was pressed before the dialog opened activates nothing.
+  function onKeyUp(event:ReactKeyboardEvent<HTMLDialogElement>){
+    if((event.key==='Enter'||event.key===' ')&&!armed.current)event.preventDefault()
+  }
+
   return <dialog ref={dialog} className="ds-dialog" data-danger={danger||undefined}
     role={danger?'alertdialog':undefined} aria-modal="true" aria-labelledby={titleId} aria-describedby={bodyId}
-    onKeyDown={onKeyDown}>
+    onKeyDown={onKeyDown} onKeyUp={onKeyUp}>
     <div className="ds-dialog-head">
       {danger&&<CircleAlert aria-hidden="true"/>}
       <h2 className="ds-dialog-title" id={titleId}>{title}</h2>
