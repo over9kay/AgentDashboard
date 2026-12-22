@@ -31,6 +31,24 @@ export function tabStorageKey(board:string, section:Section) {
   return 'orbit.tab.'+section.key+'.'+board
 }
 
+// Mission Control has no separate tab row. Map, Task Board and Chat each show a
+// compact switcher in their own page header instead.
+export function headerSwitcher(section:Section) {
+  return section.key==='mission'
+}
+
+// Roving tabindex for every tab list: Left/Right wrap, Home/End jump. Other keys return null.
+export function rovingIndex(key:string, index:number, count:number):number|null {
+  if(count<1)return null
+  switch(key){
+    case 'ArrowLeft':return (index+count-1)%count
+    case 'ArrowRight':return (index+1)%count
+    case 'Home':return 0
+    case 'End':return count-1
+    default:return null
+  }
+}
+
 // Only the rail restores a previous tab. Direct links and tab clicks always open their exact target.
 export function railTarget(section:Section, remembered:string|null, pending:number):View {
   if(section.key==='review' && pending>0)return 'attention'

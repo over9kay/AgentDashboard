@@ -15,10 +15,12 @@ p {color:#b4c1ce;white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.6}
 small {font-size:12px;color:var(--dim)}
 svg {flex:none}
 svg.lucide {width:16px;height:16px;stroke-width:1.8}
-input,select,textarea,button {border:1px solid #303b46;border-radius:8px;color:inherit;background:var(--surface);font:inherit;padding:8px 11px;min-width:0}
+/* Spacing reads the html[data-density] tokens from design-system.css. Each fallback, and the
+   Comfortable default, equals the original value, so the default layout is unchanged. */
+input,select,textarea,button {border:1px solid #303b46;border-radius:8px;color:inherit;background:var(--surface);font:inherit;padding:var(--ds-control-pad-y,8px) var(--ds-control-pad-x,11px);min-width:0}
 input,select,textarea {background:#0b1016;max-width:100%}
 button,select {cursor:pointer;font-size:13px;font-weight:500;transition:background .16s,border-color .16s,color .16s}
-button {display:inline-flex;align-items:center;justify-content:center;gap:7px;line-height:18px;white-space:nowrap}
+button {display:inline-flex;align-items:center;justify-content:center;gap:var(--ds-control-gap,7px);line-height:18px;white-space:nowrap}
 button:not(:disabled):hover,select:hover {background:#212c36;border-color:#485967}
 :focus-visible {outline:2px solid var(--mint);outline-offset:2px}
 button:disabled,select:disabled {opacity:.49;cursor:default}
@@ -26,17 +28,17 @@ textarea {resize:vertical;display:block}
 input[type=checkbox] {margin:0;accent-color:var(--mint);width:15px;height:15px;flex:none}
 label {font-size:13px;color:#c1ced9}
 label:not(.row)>:is(input:not([type=checkbox]),textarea,select) {display:block;width:100%;margin-top:5px;color:var(--text)}
-dialog {color:inherit;border:1px solid #384550;border-radius:16px;background:var(--panel);box-shadow:0 25px 120px #000b;padding:22px;max-width:94vw;max-height:90dvh}
+dialog {color:inherit;border:1px solid #384550;border-radius:16px;background:var(--panel);box-shadow:0 25px 120px #000b;padding:calc(22px * var(--ds-density-scale,1));max-width:94vw;max-height:90dvh}
 dialog::backdrop {background:#03060aaa;backdrop-filter:blur(4px)}
 .primary {color:#08241e;background:var(--mint);border-color:transparent;font-weight:650}
 .primary:not(:disabled):hover {background:#91f9db;border-color:transparent;color:#051b16}
 .ghost,.icon {background:transparent;border-color:transparent;color:var(--dim)}
-.icon {width:32px;height:32px;flex:none;padding:0}
+.icon {width:var(--ds-icon-button,32px);height:var(--ds-icon-button,32px);flex:none;padding:0}
 .icon.primary {background:var(--mint);color:#08241e}
 .danger,.red {color:var(--red)}
 .danger:not(:disabled):hover {background:#361e29;border-color:#662e41}
-.row,.stack {display:flex;align-items:center;gap:8px;min-width:0}
-.stack {flex-direction:column;align-items:stretch;gap:12px}
+.row,.stack {display:flex;align-items:center;gap:var(--ds-inline-gap,8px);min-width:0}
+.stack {flex-direction:column;align-items:stretch;gap:var(--ds-stack-gap,12px)}
 .spread {justify-content:space-between} .end {justify-content:flex-end}
 .space {flex:1;min-width:0}
 .muted {color:var(--dim)}.green {color:var(--mint)}.gold {color:var(--gold)}.blue {color:var(--blue)}
@@ -82,8 +84,8 @@ dialog::backdrop {background:#03060aaa;backdrop-filter:blur(4px)}
 .rail button:is(:hover,:focus-visible):after {content:attr(data-label);position:absolute;left:calc(100% + 10px);background:#24303b;color:white;padding:6px 10px;border-radius:6px;box-shadow:0 5px 15px #0006}
 .extras,.workspace {overflow:auto;min-width:0;min-height:0}
 .workspace {display:grid;grid-template-columns:minmax(0,1fr);grid-template-rows:minmax(580px,1fr);overflow-x:hidden}
-.map-column,#inspector,.feed section {display:flex;flex-direction:column;min-width:0;min-height:0}
-.map-bar {height:62px;padding:0 19px;border-bottom:1px solid var(--line);background:var(--panel);flex:none}
+.map-column,#inspector {display:flex;flex-direction:column;min-width:0;min-height:0}
+.map-bar {height:62px;padding:0 calc(19px * var(--ds-density-scale,1));border-bottom:1px solid var(--line);background:var(--panel);flex:none}
 .map-bar h1 {margin-right:6px}
 .map-bar button {font-size:12px;padding:7px 10px}
 #stats {font-size:12px}
@@ -171,33 +173,20 @@ dialog::backdrop {background:#03060aaa;backdrop-filter:blur(4px)}
 .profile-list button {flex:none;font-size:12px;background:#161e27;border-color:#2d3944;cursor:grab;padding:5px 10px}
 .profile-list button:active {cursor:grabbing}
 
-.feed {display:grid;grid-template-columns:1.55fr 1fr;height:clamp(155px,22vh,298px);min-height:0;background:#0d1218}
-.feed.closed {height:44px}
-.feed.closed :is(#trace,#runs) {display:none}
-.feed section+section {border-left:1px solid var(--line)}
-.feed-bar {padding:0 12px 0 18px;height:44px;flex:none;color:var(--dim);gap:8px}
-.feed-bar h2 {font-size:14px;color:var(--text);letter-spacing:0}
-.feed-bar button {font-size:12px;padding:4px 6px}
-.feed-bar .icon {width:22px;margin-left:-6px}
-#trace,#runs {flex:1;overflow:auto;min-height:0;padding:0 10px 8px}
-.empty {color:var(--dim);font-size:13px;margin:12px 10px;padding:13px;gap:12px;border:1px dashed #283541;border-radius:8px}
-#trace button {display:grid;grid-template-columns:67px minmax(64px,18%) 1fr;gap:10px;width:100%;padding:6px 9px;border:0;text-align:left;background:transparent;font:12px/1.5 var(--mono);color:#bfccd5}
-#trace button:hover {background:#182029}
-#trace time {color:var(--dim)}
-#trace b {color:#81d1be;font-weight:400}
+.empty {color:var(--dim);font-size:13px;margin:12px 10px;padding:calc(13px * var(--ds-density-scale,1));gap:12px;border:1px dashed #283541;border-radius:8px}
 .run-wrap {border-top:1px solid #202831}
 .run {flex:1;align-items:stretch;flex-direction:column;text-align:left;gap:3px;background:transparent;border:none;font-size:12px;padding:8px}
 .run .lucide {color:var(--mint)}
 #inspector {background:var(--panel);border-left:1px solid var(--line);overflow:hidden}
-.task-info {padding:22px;overflow:auto;flex:1;overflow-wrap:anywhere;gap:16px}
+.task-info {padding:calc(22px * var(--ds-density-scale,1));overflow:auto;flex:1;overflow-wrap:anywhere;gap:calc(16px * var(--ds-density-scale,1))}
 .task-info h2 {font-size:22px}
 .task-info>* {flex-shrink:0}
 .task-info h3 {margin-bottom:4px}
 .task-info p {font-size:13px}
 .task-actions {flex-wrap:wrap}
-.assignment {padding:14px;border:1px solid var(--line);border-radius:12px;background:#151e26}
+.assignment {padding:calc(14px * var(--ds-density-scale,1));border:1px solid var(--line);border-radius:12px;background:#151e26}
 .orbit-modal {width:min(528px,94vw)}
-.modal-bar {margin-bottom:16px}
+.modal-bar {margin-bottom:calc(16px * var(--ds-density-scale,1))}
 .modal-bar h2 {font-size:20px}
 .orbit-modal fieldset {border:1px solid var(--line);border-radius:8px;max-height:140px;overflow:auto;padding:8px 12px;min-width:0}
 .orbit-modal fieldset label {padding:4px 0;overflow-wrap:anywhere}
@@ -208,14 +197,9 @@ dialog::backdrop {background:#03060aaa;backdrop-filter:blur(4px)}
 }
 @media (max-width:1130px) {
   .topbar {padding-right:14px;gap:10px}
-  .map-bar {padding:0 12px;gap:6px}
+  .map-bar {padding:0 calc(12px * var(--ds-density-scale,1));gap:6px}
   .map-bar h1 {font-size:16px}
   .map-bar button {padding:7px}
-  .feed {grid-template-columns:1.15fr 1fr}
-  .feed-bar {padding:0 6px 0 12px;gap:4px}
-  .feed-bar h2 {font-size:13px}
-  .feed-bar>svg {display:none}
-  #trace button {grid-template-columns:58px 70px 1fr;gap:6px;padding-inline:3px;font-size:11px}
 }
 @media (max-width:1010px) {
   #stats {display:none}
@@ -254,14 +238,8 @@ dialog::backdrop {background:#03060aaa;backdrop-filter:blur(4px)}
   .map-bar .space {display:none}
   .map-bar .team-chip {flex:1 1 100%;max-width:100%;justify-content:flex-start;min-height:36px}
   .profile-strip {padding:0 10px;gap:10px}
-  .feed {display:flex;flex-direction:column;height:242px}
-  .feed section {flex:1}
-  .feed section+section {border-top:1px solid var(--line)}
-  .feed.closed section+section {display:none}
-  .feed-bar {height:38px}
-  .feed-bar>svg {display:inline-block}
   .empty {margin:5px}
-  .task-info {padding:16px}
+  .task-info {padding:calc(16px * var(--ds-density-scale,1))}
 }
 @media (max-height:560px) and (min-width:771px) {
   .rail {overflow:auto}
@@ -341,7 +319,7 @@ button.performance-strip:not(:disabled):hover {background:var(--surface);border-
 @media(max-width:395px) {
   .topbar .online {font-size:0;gap:0;min-width:14px}
 }
-.coord-settings {flex:none;padding:12px 16px 0}
+.coord-settings {flex:none;padding:calc(12px * var(--ds-density-scale,1)) calc(16px * var(--ds-density-scale,1)) 0}
 .coord-settings .row {gap:6px}
 .coord-settings select {height:32px;padding:4px 5px;font-size:12px}
 .coord-settings label {font-size:12px;cursor:pointer}

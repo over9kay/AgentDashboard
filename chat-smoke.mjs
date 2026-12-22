@@ -73,20 +73,21 @@ function fixture(){
 
 async function check(browser,studio){
  const {store,engine,sent,name,launches}=fixture()
- let confirmation='',confirmed=false
+ let confirmed=false
  const errors=[]
  const page=await browser.newPage({viewport:{width:1440,height:1040},serviceWorkers:'block',reducedMotion:'reduce'})
  page.setDefaultTimeout(7500)
  page.on('pageerror',err=>errors.push(err.message))
- page.on('dialog',async d=>{
-  const answer=confirmation
-  confirmation=''
-  if(answer&&d.type()==='confirm'&&d.message().startsWith('Run independent tasks in parallel in '+name+'?')){
-   if(answer==='accept'){confirmed=true;return d.accept()}
-   return d.dismiss()
-  }
-  errors.push('Unexpected prompt '+d.message());await d.dismiss()
- })
+ // Starting planned work is confirmed in the in-app dialog. Any native prompt is unexpected.
+ page.on('dialog',async d=>{errors.push('Unexpected prompt '+d.message());await d.dismiss()})
+ const confirmLaunch=async answer=>{
+  const dialog=page.locator('dialog.ds-dialog[open]')
+  await dialog.waitFor()
+  assert.ok((await dialog.innerText()).includes('Run independent tasks in parallel in '+name+'?'))
+  if(answer==='accept')confirmed=true
+  await dialog.getByRole('button',{name:answer==='accept'?'Start tasks':'Cancel',exact:true}).click()
+  await dialog.waitFor({state:'detached'})
+ }
  await page.routeWebSocket('**/*',ws=>ws.onMessage(()=>errors.push('Unexpected socket message')))
  if(!studio)await page.addInitScript(()=>{
   // The local client subscribes once. Emit the next owner payload after each action.
@@ -159,12 +160,27 @@ async function check(browser,studio){
   assert.ok(await page.locator('#parallel').isEnabled())
   assert.ok(await page.locator('#queue').isEnabled())
   assert.equal(await page.locator('#inspector,#chat').count(),0)
-  confirmation='cancel'
-  await page.locator('#parallel').click()
-  assert.equal(confirmation,'')
+  // The Activity drawer's Agents tab offers every worker role of the working team, including on
+  // Studio where the team comes from the redacted remote profile list rather than the board.
+  const drawer=page.locator('.map-column>.activity-drawer')
+  const bar=drawer.locator('.ad-bar')
+  assert.equal(await bar.getAttribute('aria-expanded'),'false')
+  await bar.click()
+  await drawer.getByRole('tab',{name:'Agents',exact:true}).click()
+  await drawer.locator('.ad-agent').first().waitFor()
+  const roles=await drawer.locator('.ad-agent .ad-drag b').allTextContents()
+  for(const role of ['Developer','Frontend','QA Engineer'])assert.ok(roles.includes(role),role+' in the Agents tab')
+  assert.ok(!roles.includes('Coordinator'))
+  assert.equal(await drawer.locator('.ad-agent .ad-drag[draggable=true]').count(),roles.length)
+  await bar.click()
+  assert.equal(await bar.getAttribute('aria-expanded'),'false')
   assert.equal(launches.length,0)
-  confirmation='accept'
   await page.locator('#parallel').click()
+  await confirmLaunch('cancel')
+  assert.equal(confirmed,false)
+  assert.equal(launches.length,0)
+  await page.locator('#parallel').click()
+  await confirmLaunch('accept')
   await page.locator('#parallel').waitFor({state:'detached'})
   assert.equal(launches.length,1)
   assert.equal(launches[0].parallel,true)
@@ -191,21 +207,68 @@ async function check(browser,studio){
   await page.locator('.cf-receipt').nth(3).waitFor()
   assert.deepEqual(await page.locator('.cf-receipt .cf-status').allTextContents(),['Sent','Sent','Sent','Queued'])
   assert.doesNotMatch(await page.locator('.cf-stream').innerText(),/\/(guide|plan) /)
-  await page.getByTitle('Search conversation').click()
+  await page.getByRole('button',{name:'Search conversation',exact:true}).click()
   const search=page.getByLabel('Search this conversation')
   await search.fill('focus')
   assert.equal(await page.locator('.cf-message').count(),1)
   assert.equal(await page.locator('.cf-message mark').textContent(),'focus')
   await search.press('Escape')
-  await page.getByTitle('Close task details').click()
+  const closeDetails=page.getByRole('button',{name:'Close task details',exact:true})
+  await closeDetails.click()
   await page.setViewportSize({width:390,height:844})
   await page.locator('.cf-receipt').last().scrollIntoViewIfNeeded()
   await layout()
   await snap('mobile')
   await page.locator('.cf-step').first().click()
   await page.locator('#inspector .task-info').waitFor()
+  // The header switcher stays reachable above the task details on a phone.
+  await page.locator('.mc-top #tab-map').waitFor()
   await layout()
-  await page.getByTitle('Close task details').click()
+  await closeDetails.click()
+  // Narrow Chat starts usable: a remembered desktop "details open" choice and a selected task never
+  // hide the conversation and composer when Chat opens on a phone.
+  await page.setViewportSize({width:1440,height:1040})
+  const toggle=page.locator('.mc-top .mc-toggle')
+  await toggle.click()
+  assert.equal(await toggle.getAttribute('aria-expanded'),'true')
+  await page.setViewportSize({width:390,height:844})
+  await page.locator('#tab-map').click()
+  await page.locator('#tab-chat').click()
+  await page.locator('.mc-shell[data-panel="false"]').waitFor()
+  assert.ok(await input.isVisible())
+  await layout()
+  if(studio){
+   // Planning-only Studio project: every role entry point on the Map (a real drop on a task, a
+   // shelf click and the drawer's Assign) shows the verification hint, opens no Assign agent
+   // dialog and sends nothing.
+   store.db.boards[0].check=''
+   await page.setViewportSize({width:1440,height:1040})
+   await page.reload()
+   await page.locator('#tab-map').click()
+   const hint=(await page.locator('.planning-notice .space').innerText()).trim()
+   assert.ok(hint)
+   const notice=async()=>{
+    const toast=page.locator('.toast2').filter({hasText:hint})
+    await toast.waitFor()
+    assert.equal(await page.locator('dialog#deploy').count(),0)
+    await toast.click()
+    await toast.waitFor({state:'detached'})
+   }
+   const target=page.locator('.step-body').filter({hasText:'Check keyboard navigation'})
+   const role=page.locator('.profile-list button').filter({hasText:/^Developer$/})
+   await role.dragTo(target)
+   await notice()
+   await role.click()
+   await notice()
+   const drawer=page.locator('.map-column>.activity-drawer')
+   await drawer.locator('.ad-bar').click()
+   await drawer.getByRole('tab',{name:'Agents',exact:true}).click()
+   const developer=drawer.locator('.ad-agent').filter({has:page.locator('.ad-drag b',{hasText:/^Developer$/})})
+   await developer.locator('select').selectOption({label:'Check keyboard navigation'})
+   await developer.getByRole('button',{name:'Assign',exact:true}).click()
+   await notice()
+   await drawer.locator('.ad-bar').click()
+  }
   assert.equal(sent.length,actions.length)
   assert.equal(launches.length,1)
   assert.deepEqual(errors,[])

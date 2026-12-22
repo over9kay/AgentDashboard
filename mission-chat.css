@@ -1,9 +1,12 @@
 .mc-shell{display:flex;height:100%;min-height:0;position:relative;overflow:hidden}
 .mc-main{--chat-width:840px;--chat-gutter:clamp(14px,3vw,34px);display:flex;flex-direction:column;flex:1;min-width:0;container:chat / inline-size}
 .mc-shell #inspector{width:clamp(320px,26vw,422px);height:auto;flex:none}
-.mc-top,.mc-side-title,.mc-find{flex:none;padding:10px 19px;min-height:60px;border-bottom:1px solid var(--line);gap:7px}
+/* Spacing follows html[data-density]; at the default scale of 1 every value matches the original layout. */
+.mc-top,.mc-side-title,.mc-find{flex:none;padding:calc(10px * var(--ds-density-scale,1)) 19px;min-height:calc(60px * var(--ds-density-scale,1));border-bottom:1px solid var(--line);gap:7px}
 .mc-top button,.mc-side-title button{font-size:12px;padding:6px 9px}
 .mc-top h1,.mc-side-title h2{font-size:16px}
+.mc-top h1{flex:0 1 auto}
+.mc-top .view-switcher{margin-left:6px}
 .mc-side-title h2 svg,.mc-logo,.mc-workers h3 svg{color:var(--mint)}
 .mc-logo{display:flex;align-items:center;margin-right:3px}
 .mc-logo svg.lucide{width:23px;height:23px}
@@ -21,8 +24,8 @@
 .mc-starters button svg{color:var(--mint)}
 .mc-starters button:nth-child(2) svg{color:var(--blue)}
 .mc-starters button:nth-child(3) svg{color:var(--gold)}
-.mc-main #chat{flex:none;width:min(var(--chat-width),100% - var(--chat-gutter)*2);margin:0 auto;padding:10px 0 16px}
-.mc-composer{background:var(--panel);border:1px solid color-mix(in srgb,var(--line),var(--dim) 23%);border-radius:16px;padding:14px 14px 10px;box-shadow:0 6px 20px #0001}
+.mc-main #chat{flex:none;width:min(var(--chat-width),100% - var(--chat-gutter)*2);margin:0 auto;padding:calc(10px * var(--ds-density-scale,1)) 0 calc(16px * var(--ds-density-scale,1))}
+.mc-composer{background:var(--panel);border:1px solid color-mix(in srgb,var(--line),var(--dim) 23%);border-radius:16px;padding:calc(14px * var(--ds-density-scale,1)) calc(14px * var(--ds-density-scale,1)) calc(10px * var(--ds-density-scale,1));box-shadow:0 6px 20px #0001}
 .mc-composer:focus-within{border-color:color-mix(in srgb,var(--mint) 70%,var(--line))}
 .mc-composer #message{background:transparent;outline:0;border:0;width:100%;min-height:49px;max-height:18dvh;resize:none;padding:0 2px;color:var(--text);line-height:1.55;font-size:1.04rem}
 .mc-main #chat label,.mc-main #chat small,.mc-actions .coord-settings select{color:var(--dim);font-size:12px}
@@ -46,7 +49,7 @@
 .mc-notice button{padding:4px;font-size:12px}
 .mc-notice b{font-weight:550;color:var(--text)}
 .mc-work{overflow:auto;min-height:0}
-.mc-progress,.mc-workers{padding:19px;border-bottom:1px solid var(--line)}
+.mc-progress,.mc-workers{padding:calc(19px * var(--ds-density-scale,1));border-bottom:1px solid var(--line)}
 .mc-progress>.row:last-child{gap:14px;color:var(--dim);font-size:12px}
 .mc-progress strong{color:var(--mint);font:600 13px var(--mono)}
 .mc-progress button.ghost{padding:0;font-size:12px;color:var(--gold)}
@@ -64,13 +67,19 @@
 .mc-search input{border:0;background:transparent;font-size:13px;width:100%;padding:4px}
 .mc-list{padding:2px 10px 16px}
 .mc-list p{padding:12px;font-size:13px;color:var(--dim)}
-.mc-list button{display:flex;width:100%;text-align:left;gap:10px;padding:11px 9px;white-space:normal}
-.mc-list button span{display:grid;flex:1;min-width:0;gap:4px;overflow-wrap:anywhere}
-.mc-list button b{font-weight:550;color:var(--text)}
+.mc-list>button{display:flex;width:100%;text-align:left;gap:10px;padding:calc(11px * var(--ds-density-scale,1)) 9px;white-space:normal}
+.mc-list>button span{display:grid;flex:1;min-width:0;gap:4px;overflow-wrap:anywhere}
+.mc-list>button b{font-weight:550;color:var(--text)}
+.mc-list .mc-state{margin:8px 2px}
+.mc-list .mc-state p{padding:0}
+.mc-list .mc-state .ds-state-title{color:var(--text)}
 @container chat (max-width:670px){
- .mc-top{padding:6px 10px;gap:3px;min-height:48px}
+ .mc-top{padding:calc(6px * var(--ds-density-scale,1)) 10px;gap:3px;min-height:calc(48px * var(--ds-density-scale,1));flex-wrap:wrap}
  .mc-top button span{display:none}
  .mc-top button{padding:6px}
+ /* The view switcher takes its own full-width row so the header never scrolls sideways. */
+ .mc-top .view-switcher{order:10;flex:1 1 100%;width:100%;margin:3px 0 0}
+ .mc-top .view-switcher button{flex:1 1 0;min-width:0;padding:4px}
  .mc-intro>div{max-width:340px}
  .mc-starters{display:grid;margin-top:16px}
  .mc-starters button{justify-content:flex-start;padding:8px 14px}
@@ -87,9 +96,13 @@
  .mc-notice{font-size:11px;gap:6px}
 }
 @media(max-width:1000px){
- .mc-shell[data-panel=true] .mc-main{display:none}
+ /* With task details open, only the chat header stays above them, so the view switcher remains reachable. */
+ .mc-shell[data-panel=true]{flex-direction:column}
+ .mc-shell[data-panel=true] .mc-main{flex:none}
+ .mc-shell[data-panel=true] .mc-main>:not(.mc-top){display:none}
  .mc-shell #inspector{width:100%;border:0}
- .mc-side-title{min-height:49px;padding-block:6px}
+ .mc-shell[data-panel=true] #inspector{flex:1;min-height:0}
+ .mc-side-title{min-height:calc(49px * var(--ds-density-scale,1));padding-block:6px}
 }
 @media(max-height:650px){
  .mc-intro .orb{display:none}

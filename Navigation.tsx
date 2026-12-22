@@ -1,7 +1,8 @@
 import {Fragment, useEffect, useRef, useState, type KeyboardEvent} from 'react'
+import {createPortal} from 'react-dom'
 import {Activity, FolderGit2, GitPullRequest, Network, Pin, PinOff, Search, Settings2, Users} from 'lucide-react'
 import {useOrbit} from './client'
-import {railTarget, sectionFor, sections, tabStorageKey, type Section, type View} from './sections'
+import {headerSwitcher, railTarget, rovingIndex, sectionFor, sections, tabStorageKey, type Section, type View} from './sections'
 import './navigation.css'
 
 const icons={mission:Network,agents:Users,review:GitPullRequest,timeline:Activity,project:FolderGit2,settings:Settings2}
@@ -23,8 +24,17 @@ function useNavigate(){
       if(view==='files')setFileFocus('')
       setView(view)
     }
-    // The map and task board mount their tab strips in different toolbars.
-    if(focusTab)requestAnimationFrame(()=>document.getElementById('tab-'+view)?.focus({preventScroll:true}))
+    // Map, Task Board and Chat mount their switchers in their own page headers, and the Task Board
+    // switcher joins its heading a moment after the page renders, so wait a few frames for the tab.
+    if(focusTab){
+      let frames=0
+      const focus=()=>{
+        const tab=document.getElementById('tab-'+view)
+        if(tab)tab.focus({preventScroll:true})
+        else if(++frames<12)requestAnimationFrame(focus)
+      }
+      requestAnimationFrame(focus)
+    }
   }
 }
 
@@ -85,39 +95,75 @@ export function Rail({onSearch}:{onSearch:()=>void}){
   </div>
 }
 
-export function SectionTabs(){
+// controls: the panel the tabs switch. Header switchers sit inside that panel, so they omit it.
+function TabList({section,className,label,controls}:{section:Section,className:string,label:string,controls?:string}){
   const {view,pending,b}=useOrbit()
   const proposals=b.nexus?.proposals?.filter(p=>p.status==='pending').length||0
-  const section=sectionFor(view)
   const navigate=useNavigate()
 
   function move(event:KeyboardEvent<HTMLButtonElement>,index:number){
-    const count=section.tabs.length
-    let next:number
-    switch(event.key){
-      case 'ArrowLeft':next=(index+count-1)%count;break
-      case 'ArrowRight':next=(index+1)%count;break
-      case 'Home':next=0;break
-      case 'End':next=count-1;break
-      default:return
-    }
+    const next=rovingIndex(event.key,index,section.tabs.length)
+    if(next===null)return
     event.preventDefault()
     if(next!==index)navigate(section.tabs[next].view,true)
   }
 
+  return <div className={className} role="tablist" aria-label={label}>
+    {section.tabs.map((tab,index)=>{
+      const selected=tab.view===view
+      const badge=tab.view==='attention'?pending:tab.view==='connections'?proposals:0
+      return <button key={tab.view} id={'tab-'+tab.view} role="tab" data-view={tab.view}
+        aria-controls={controls} aria-selected={selected} tabIndex={selected?0:-1}
+        aria-description={badge?badge+' pending':undefined}
+        onClick={()=>{if(!selected)navigate(tab.view,true)}} onKeyDown={event=>move(event,index)}>
+        {tab.label}<PendingCount count={badge}/>
+      </button>
+    })}
+  </div>
+}
+
+// The tab row above a section's panel. Mission Control has none: its views use ViewSwitcher.
+export function SectionTabs(){
+  const {view}=useOrbit()
+  const section=sectionFor(view)
+  if(headerSwitcher(section))return null
   return <div className="section-switcher">
     <strong aria-hidden="true">{section.label}</strong>
-    <div className="section-tabs" role="tablist" aria-label={section.label}>
-      {section.tabs.map((tab,index)=>{
-        const selected=tab.view===view
-        const badge=tab.view==='attention'?pending:tab.view==='connections'?proposals:0
-        return <button key={tab.view} id={'tab-'+tab.view} role="tab" data-view={tab.view}
-          aria-controls="section-panel" aria-selected={selected} tabIndex={selected?0:-1}
-          aria-description={badge?badge+' pending':undefined}
-          onClick={()=>{if(!selected)navigate(tab.view,true)}} onKeyDown={event=>move(event,index)}>
-          {tab.label}<PendingCount count={badge}/>
-        </button>
-      })}
-    </div>
+    <TabList section={section} className="section-tabs" label={section.label} controls="section-panel"/>
   </div>
+}
+
+// Compact Map / Task Board / Chat switcher, rendered inside each of those page headers.
+export function ViewSwitcher(){
+  const {view}=useOrbit()
+  const section=sectionFor(view)
+  if(!headerSwitcher(section))return null
+  return <TabList section={section} className="section-tabs view-switcher" label={section.label+' views'}/>
+}
+
+// Places the ViewSwitcher inside the existing `.heading` of a page rendered elsewhere (the Task
+// Board heading comes from client.tsx), so the page keeps its own header and gains no extra row.
+// The slot is created and removed here; the heading's own children are never touched.
+export function HeadingSwitcher({panel}:{panel:string}){
+  const [host,setHost]=useState<HTMLElement|null>(null)
+  useEffect(()=>{
+    const root=document.getElementById(panel)
+    if(!root)return
+    let slot:HTMLElement|null=null
+    const attach=()=>{
+      const heading=root.querySelector<HTMLElement>('.views>.heading')
+      if(!heading||slot?.parentElement===heading)return
+      slot?.remove()
+      slot=document.createElement('div')
+      slot.className='heading-switcher'
+      heading.prepend(slot)
+      setHost(slot)
+    }
+    attach()
+    // The page may render after this effect (lazy views, Suspense), so wait for its heading.
+    const observer=new MutationObserver(attach)
+    observer.observe(root,{childList:true,subtree:true})
+    return ()=>{observer.disconnect();slot?.remove();setHost(null)}
+  },[panel])
+  return host?createPortal(<ViewSwitcher/>,host):null
 }

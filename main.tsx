@@ -1,11 +1,11 @@
-import { useEffect, useRef, useState, type ReactNode, type FormEvent } from 'react'
+import { useEffect, useMemo, useRef, useState, type ReactNode, type FormEvent } from 'react'
 import { createRoot } from 'react-dom/client'
 import { MotionConfig, motion } from 'motion/react'
 import {
-  Activity, ArrowDown, ArrowLeft, ArrowRight, ArrowUp, Bot, Boxes, BrainCircuit,
-  ChevronDown, ChevronRight, CircleCheck, CirclePlus, CircuitBoard, Clock3, FileText, FolderGit2, GitMerge,
-  Layers, ListChecks, ListOrdered, Network, Pause, PencilLine, Play, Plus, Rocket,
-  ShieldCheck, Square, Terminal, Trash2, Users, X, Archive, Pin,
+  ArrowDown, ArrowLeft, ArrowUp, Bot, BrainCircuit,
+  ChevronDown, ChevronRight, CircleCheck, CirclePlus, CircuitBoard, FileText, FolderGit2,
+  Layers, ListOrdered, Pause, PencilLine, Play, Plus, Rocket,
+  ShieldCheck, Square, Trash2, X, Archive, Pin,
 } from 'lucide-react'
 import { Extras, Provider, useOrbit, claude, disclosure, modelName, effortName, useWorkerModel, planningHelp, verificationHint } from './client'
 import {studio,hosted,toggleStudio} from './studio'
@@ -14,17 +14,61 @@ import MonitorStrip from './MonitorStrip'
 import {ProjectChoices,LocalProjectForm,type ProjectChoice} from './AddProject'
 import MissionMap, { tone } from './Map'
 import '@xyflow/react/dist/style.css'
+// Design tokens (spacing, density, focus) load once here, before the app styles that use them.
+import './design-system.css'
 import './ui.css'
-import {Rail, SectionTabs} from './Navigation'
+import {HeadingSwitcher, Rail, SectionTabs, ViewSwitcher} from './Navigation'
+import {headerSwitcher, sectionFor} from './sections'
 import {useAppearance} from './Appearance'
 import Tools from './Tools'
 import './workspace.css'
 import MissionChat from './MissionChat'
 import {BackupWarning} from './BackupWarning'
+import ActivityDrawer from './ActivityDrawer'
+import {boardProfiles,buildAgentRows} from './activity-drawer.ts'
+import {ConfirmDialog, StateBlock, Tooltip} from './ui-kit'
 const nodeKinds={task:'Task',note:'Note',group:'Group',decision:'Decision',verification:'Verification',milestone:'Milestone'}
 const executable=t=>!t.kind||t.kind==='task'
 const passive=t=>['group','note'].includes(t.kind)
 function action(name:string,info:any={}){window.dispatchEvent(new CustomEvent('orbit-action',{detail:{action:name,...info}}))}
+
+// In-app confirmations. ask() resolves true only when the person presses the confirm button;
+// Escape, Cancel, a newer request or an unmounted host all resolve false.
+type Ask={title:string,body:ReactNode,confirmLabel:string,danger?:boolean}
+type Pending=Ask&{id:number,resolve:(ok:boolean)=>void}
+let present:((request:Pending)=>void)|null=null
+let asked=0
+function ask(options:Ask):Promise<boolean>{
+  return new Promise(resolve=>{
+    if(present)present({...options,id:++asked,resolve})
+    else resolve(false)
+  })
+}
+function ConfirmHost(){
+  const [request,setRequest]=useState<Pending|null>(null)
+  const current=useRef<Pending|null>(null)
+  useEffect(()=>{
+    present=next=>{
+      current.current?.resolve(false)
+      current.current=next
+      setRequest(next)
+    }
+    return ()=>{
+      present=null
+      current.current?.resolve(false)
+      current.current=null
+    }
+  },[])
+  function finish(ok:boolean){
+    const done=current.current
+    if(!done)return
+    current.current=null
+    setRequest(null)
+    done.resolve(ok)
+  }
+  return <ConfirmDialog key={request?.id||0} open={!!request} title={request?.title||''} body={request?.body}
+    confirmLabel={request?.confirmLabel||'Confirm'} danger={request?.danger} onConfirm={()=>finish(true)} onCancel={()=>finish(false)}/>
+}
 
 const labels = {direct:'Automatic merge',manual:'Approval required',verified:'Verified merge'}
 function policy(b:any) {
@@ -83,9 +127,11 @@ function CoordinatorSettings({locked,onPending,expanded=false}:{locked:boolean,o
   },[pending,confirmed,onPending])
   async function save(next:Routing){
     const enableMixed=next.mixed&&!mixed
-    if((enableMixed||claude(next.model)&&!claude(model))&&!confirm(
-      (enableMixed?routingHelp+'\n\n':'')+disclosure+'\n\nApply this setting to the working team of '+b.name+'? Other projects keep their own teams.'
-    ))return
+    if((enableMixed||claude(next.model)&&!claude(model))&&!await ask({
+      title:enableMixed?'Turn on Mixed worker models?':'Use '+modelName(next.model)+' for the coordinator?',
+      body:(enableMixed?routingHelp+'\n\n':'')+disclosure+'\n\nApply this setting to the working team of '+b.name+'? Other projects keep their own teams.',
+      confirmLabel:'Apply setting',
+    }))return
     setError('')
     setPending(next)
     onPending(true)
@@ -172,8 +218,10 @@ function Connection({online}:{online:boolean}){
       <div className="stack">
         <strong>{desktop?'This PC · Full local access':'Remote · Limited access'}</strong>
         <p>{desktop?'Files, permission decisions and project settings stay on this PC. Nexus starts in the background when you sign in to Windows.':'On the paired PC, connect to use local folders, approvals, patches and all settings. Your browser may ask to allow access to this PC.'}</p>
-        <button onClick={()=>{
-          if(desktop){if(confirm('Switch to remote controls? Unsaved edits in this view will close.'))tellStudio('orbit:remote')}
+        <button onClick={async()=>{
+          if(desktop){
+            if(await ask({title:'Switch to remote controls?',body:'Unsaved edits in this view will close.',confirmLabel:'Switch to remote'}))tellStudio('orbit:remote')
+          }
           else{setMessage('Checking for your paired engine…');tellStudio('orbit:connect')}
         }}>{desktop?'Switch to remote controls':'Connect this PC'}</button>
         {message&&<small role="status">{message}</small>}
@@ -241,17 +289,18 @@ function TeamChip(){
 }
 
 function MapBar(){
-  const {b,send,setView,selected}=useOrbit()
+  const {b,send,setView,selected,mission}=useOrbit()
   const work=b.tasks.filter(t=>!passive(t))
   const planned = work.some(t=>(executable(t)||t.kind==='verification')&&t.status==='Planned')
   const complete = work.filter(t=>t.status==='Succeeded').length
-  function queue(parallel:boolean) {
+  // Planned work only starts after this explicit confirmation. Chat messages never start it.
+  async function queue(parallel:boolean) {
     const question=(parallel?'Run independent tasks in parallel':'Run planned tasks in order')+' in '+b.name+'? '+policy(b)
-    if(confirm(question))send('queue',{parallel})
+    if(await ask({title:'Start planned tasks?',body:question,confirmLabel:'Start tasks'}))send('queue',{parallel})
   }
   return <>{planningOnly(b)&&<div className="planning-notice"><ShieldCheck/><span className="space">{verificationHint(b)}</span><button id="verification-open" onClick={()=>setView('settings')}>Settings</button></div>}
   <div className="map-bar row">
-    <SectionTabs/>
+    <ViewSwitcher/>
     <span className="muted" id="stats">{complete} / {work.length} completed</span>
     <TeamChip/>
     <div className="space"/>
@@ -266,7 +315,7 @@ function MapBar(){
         <button id="queue" disabled={!planned||planningOnly(b)} onClick={()=>queue(false)}><ListOrdered/>Run in order</button>
         <button id="parallel" className="run-parallel" disabled={!planned||planningOnly(b)} onClick={()=>queue(true)}><Play/>Run parallel</button>
       </>}
-    {selected&&b.tasks.some(t=>t.id===selected)&&<button className="ghost" onClick={()=>setView('chat')}><FileText/>Task details</button>}
+    {selected&&b.tasks.some(t=>t.id===selected)&&<button className="ghost" onClick={()=>{mission.current.showDetails=true;setView('chat')}}><FileText/>Task details</button>}
   </div></>
 }
 
@@ -279,9 +328,9 @@ function Modal({children,close,title,id,back,busy}:{children:ReactNode,close:()=
   },[])
   return <dialog id={id} ref={dialog} onCancel={e=>busy?e.preventDefault():close()} className="orbit-modal" aria-label={title}>
     <div className="row modal-bar">
-      {back&&<button className="ghost icon" title="Back" aria-label="Back" disabled={busy} onClick={back}><ArrowLeft/></button>}
+      {back&&<Tooltip content="Back"><button className="ghost icon" aria-label="Back" disabled={busy} onClick={back}><ArrowLeft/></button></Tooltip>}
       <h2 className="space">{title}</h2>
-      <button className="ghost icon" title="Close" disabled={busy} onClick={close}><X/></button>
+      <Tooltip content="Close" align="end"><button className="ghost icon" aria-label="Close" disabled={busy} onClick={close}><X/></button></Tooltip>
     </div>
     {children}
   </dialog>
@@ -381,7 +430,9 @@ function AddProject(){
         onChange={event=>setSetupCloud(event.target.checked)}/>Open Cloudflare deployment setup after import</label>
       <div className="import-note"><ShieldCheck/><span>{planningHelp}</span></div>
       {!online&&<small className="gold" role="status">Waiting for the PC to reconnect…</small>}
-      {pending&&<p role="status" className="green">{submitting?'Requesting import…':job?.status==='cloning'?'Cloning '+job.name+'…':'Waiting for the project to appear…'} You can close this window.</p>}
+      {pending&&<StateBlock kind="loading" className="import-state"
+        title={submitting?'Requesting import…':job?.status==='cloning'?'Cloning '+job.name+'…':'Waiting for the project to appear…'}
+        detail="You can close this window."/>}
       {slow&&!job&&online&&<button type="button" onClick={()=>{rememberImport('');track('')}}>Stop tracking this request</button>}
       {error&&<p className="red" role="alert">{error}</p>}
       <button className="primary" type="submit" disabled={pending||!online}><FolderGit2/>Import repository</button>
@@ -389,7 +440,7 @@ function AddProject(){
     {imports.length>0&&<div className="recent-imports stack"><h3>Recent imports</h3>
       {imports.slice(0,8).map(item=><div key={item.id}>
         <div className="row spread"><b>{item.name}</b><small className={item.status==='ready'?'green':item.status==='failed'?'red':'gold'}>{item.status}</small></div>
-        {item.status==='failed'&&item.error&&<small>{item.error}</small>}
+        {item.status==='failed'&&item.error&&<StateBlock kind="error" className="import-state" title={'Couldn’t import '+item.name} error={item.error}/>}
       </div>)}
     </div>}
   </Modal>
@@ -535,45 +586,12 @@ function RunRow({run:r}:{run:any}){
       </span>
       <span className="truncate muted">{b.tasks.find((t:any)=>t.id===r.task)?.title||r.model}</span>
     </button>
-    {r.live && <button className="icon danger" title={'Stop '+(r.profile||r.role)} onClick={()=>{
-      if(confirm('Stop this run?'))send('stop',{id:r.id})
-    }}><Square/></button>}
-  </div>
-}
-
-function LiveFeed(){
-  const {b,db,openRun,select,setView}=useOrbit()
-  const active=db.boards.flatMap((board:any)=>board.runs).filter((r:any)=>r.live&&!r.parentRun&&!r.conversationTurn).length
-  const [shut,setShut]=useState(false)
-  const trace=b.events.filter(ev=>ev.time>=(b.feedSince||0)&&(!ev.task||b.tasks.some(t=>t.id===ev.task)))
-  const runs=[...b.runs].sort((a,c)=>Number(c.live)-Number(a.live))
-  return <div className={'feed'+(shut?' closed':'')}>
-    <section>
-      <div className="row feed-bar">
-        <button className="ghost icon" title={shut?'Expand activity':'Collapse activity'} onClick={()=>setShut(!shut)}>
-          {shut?<ChevronRight/>:<ChevronDown/>}
-        </button>
-        <Terminal/><h2>Execution trace</h2>
-        <span className="space"/>
-        <button className="ghost" onClick={()=>setView('execution')}>Execution<ArrowRight/></button>
-      </div>
-      <div id="trace">
-        {trace.length ? trace.map((ev:any,i:number)=><button key={ev.seq||i} className="trace-line"
-          onClick={()=>ev.run?openRun(ev.run):b.tasks.some((t:any)=>t.id===ev.task)?select(ev.task):setView('execution')} title={ev.msg}>
-          <time>{new Date(ev.time).toTimeString().slice(0,8)}</time><b className="truncate">{ev.title}</b><span className="truncate">{ev.msg}</span>
-        </button>):<div className="empty row"><Activity/>Commands and results will appear here.</div>}
-      </div>
-    </section>
-    <section>
-      <div className="row feed-bar">
-        <Users/><h2>Agent runs</h2>
-        <span className="space"/>
-        <button className="ghost" title="View active runs" onClick={()=>setView('active')}>{active} / {db.slots} slots<ArrowRight/></button>
-      </div>
-      <div id="runs">
-        {runs.length ? runs.map(r=><RunRow key={r.id} run={r}/>):<div className="empty row"><Clock3/>No agents deployed yet.</div>}
-      </div>
-    </section>
+    {r.live && <Tooltip content={'Stop '+(r.profile||r.role)} align="end">
+      <button className="icon danger" aria-label={'Stop '+(r.profile||r.role)} onClick={async()=>{
+        if(await ask({title:'Stop this run?',body:(r.profile||r.role)+' stops working on '+(b.tasks.find((t:any)=>t.id===r.task)?.title||'this task')+'.',confirmLabel:'Stop run',danger:true}))
+          send('stop',{id:r.id})
+      }}><Square/></button>
+    </Tooltip>}
   </div>
 }
 
@@ -589,9 +607,9 @@ function Details({task:t,edit,deploy}:{task:any,edit:(draft:EditState)=>void,dep
     <div className="row">
       <span className="label" style={{color:tone(t.status)}}>{t.status}</span>
       <span className="space"/>
-      <button className="icon ghost" title="Move earlier" disabled={studio||!index} onClick={()=>move(index-1)}><ArrowUp/></button>
+      <Tooltip content="Move earlier"><button className="icon ghost" aria-label="Move earlier" disabled={studio||!index} onClick={()=>move(index-1)}><ArrowUp/></button></Tooltip>
       <span className="mono muted">{index+1} / {tasks.length}</span>
-      <button className="icon ghost" title="Move later" disabled={studio||index===tasks.length-1} onClick={()=>move(index+1)}><ArrowDown/></button>
+      <Tooltip content="Move later" align="end"><button className="icon ghost" aria-label="Move later" disabled={studio||index===tasks.length-1} onClick={()=>move(index+1)}><ArrowDown/></button></Tooltip>
     </div>
     <h2>{t.title}</h2>
     {t.detail && <p>{t.detail}</p>}
@@ -599,12 +617,13 @@ function Details({task:t,edit,deploy}:{task:any,edit:(draft:EditState)=>void,dep
       <button disabled={running} onClick={()=>edit({id:t.id})}><PencilLine/>Edit</button>
       {executable(t)&&!studio&&<button disabled={running} onClick={()=>send(done?'reset':'done',{id:t.id})}><CircleCheck/>{done?'Reopen':'Mark done'}</button>}
       <button disabled={running} title="Archive node" onClick={()=>action('archive',{id:t.id})}><Archive/>Archive</button>
-      <button className="icon" title="Bookmark node" aria-pressed={!!b.pins?.some(p=>p.kind==='task'&&p.id===t.id)} onClick={()=>send('graph',{action:'pin',kind:'task',id:t.id})}><Pin/></button>
-      {!studio&&<>
-      <button className="icon danger" disabled={running} title="Remove task" onClick={async()=>{
-        if(confirm('Remove this task?') && await send('remove',{id:t.id}))select(null)
+      <Tooltip content="Bookmark node"><button className="icon" aria-label="Bookmark node" aria-pressed={!!b.pins?.some(p=>p.kind==='task'&&p.id===t.id)} onClick={()=>send('graph',{action:'pin',kind:'task',id:t.id})}><Pin/></button></Tooltip>
+      {!studio&&<Tooltip content="Remove task">
+      <button className="icon danger" disabled={running} aria-label="Remove task" onClick={async()=>{
+        if(await ask({title:'Remove this task?',body:t.title+' will be deleted permanently. Archive it instead to keep a restorable copy.',confirmLabel:'Remove',danger:true})
+          && await send('remove',{id:t.id}))select(null)
       }}><Trash2/></button>
-      </>}
+      </Tooltip>}
     </div>
     {t.due&&<small>Target · {t.due}</small>}
     {['decision','milestone'].includes(t.kind)&&<button className="primary" onClick={()=>action('approve',{id:t.id})}>{done?'Reopen':t.kind==='decision'?'Approve decision':'Complete milestone'}</button>}
@@ -633,18 +652,42 @@ function Details({task:t,edit,deploy}:{task:any,edit:(draft:EditState)=>void,dep
   </motion.div>
 }
 
-function Workspace({edit,deploy,act}:any){
-  const {b,select,setView,notify,mission}=useOrbit()
+// The drawer lists display-safe profile names (activity-drawer.ts trims and shortens them). Map a
+// listed or dragged name back to the team's own profile name; an ambiguous label stays as is and
+// the Assign agent dialog then asks for the profile.
+function teamProfileName(team:any,name:string){
+  if(workerProfiles(team).some((p:any)=>p.name===name))return name
+  const listed=boardProfiles({team})||[]
+  const matches=buildAgentRows({team}).flatMap((row,index)=>row.name===name?[index]:[])
+  return matches.length===1&&typeof listed[matches[0]]?.name==='string'?listed[matches[0]].name:name
+}
+
+function Workspace({edit,deploy,act,reduced}:any){
+  const {b,team,select,setView,mission,notify}=useOrbit()
+  // The drawer's Agents tab lists the same effective team as the map's role shelf, including
+  // older and Studio boards that only report the global team. Remote boards stay redacted upstream.
+  const board=useMemo(()=>b.team===team?b:{...b,team},[b,team])
   const openChat=()=>{
     if(planningOnly(b)){setView('settings');return}
     mission.current.focusChat=true
     select(null);setView('chat')
   }
+  // The map's role shelf keeps its own quick actions (Map.tsx): a click with no assignable task
+  // starts a new task through onNew, otherwise it and a role dropped on a task open the Assign
+  // agent dialog. The Activity drawer is an additional entry point: its Assign button and role drags
+  // open the same dialog. Nothing is sent until the person confirms there. Planning-only projects
+  // keep the original verification hint instead of an Assign dialog that cannot deploy.
+  const assign=(id:string,profile:string):void=>{
+    if(planningOnly(b)){notify(verificationHint(b));return}
+    deploy({id,profile:teamProfileName(team,profile)})
+  }
   return <div className="map-column">
     <MapBar/>
     <MissionMap onAction={act} onChat={openChat} onSettings={()=>setView('agents')}
-      onNew={profile=>edit({profile})} onDeploy={(id,profile)=>planningOnly(b)?notify(verificationHint(b)):deploy({id,profile})}/>
-    <LiveFeed/>
+      onNew={profile=>edit({profile})} onDeploy={assign}/>
+    {/* Docked below the graph and the role shelf, outside the React Flow viewport, so map transforms never move it. */}
+    <ActivityDrawer board={board} storageKey={'orbit.activity.'+b.name} reduced={reduced}
+      onOpenTask={id=>act('details',{id})} onAssign={assign}/>
   </div>
 }
 
@@ -654,27 +697,38 @@ function Shell(){
   const {reducedMotion}=useAppearance()
   const [draft,edit]=useState<EditState|null>(null)
   const [deployment,deploy]=useState<DeployState|null>(null)
-  const {send,notify,showHistory,select,setView}=useOrbit()
+  const {send,notify,showHistory,select,setView,mission}=useOrbit()
   const [dialog,open]=useState<any>()
   const [suggestion,suggest]=useState('')
   const act=async(action:string,info:any={})=>{
     const t=b.tasks.find(t=>t.id===info.id)
     switch(action){
-      case 'details':select(info.id);setView('chat');return
+      // An explicit details request also opens the task panel on narrow screens.
+      case 'details':mission.current.showDetails=true;select(info.id);setView('chat');return
       case 'new':edit({...info,kind:info.kind||'task'});return
       case 'edit':edit({id:info.id});return
       case 'run':case 'deploy':case 'assign':
         if(planningOnly(b)){notify(verificationHint(b));return}
         if(t?.kind==='verification'){
-          if(confirm('Run the configured check on a clean copy of '+b.name+'?'))await send('graph',{action:'verify',id:t.id})
+          if(await ask({title:'Run verification?',body:'Runs the configured check on a clean copy of '+b.name+'.',confirmLabel:'Run check'}))
+            await send('graph',{action:'verify',id:t.id})
         }else deploy({id:t?.id||'',profile:t?.profile||'Developer'})
         return
-      case 'approve':
-        if(t&&confirm((t.status==='Succeeded'?'Reopen ':t.kind==='decision'?'Approve ':'Complete ')+t.title+'? Queued work may continue.'))
+      case 'approve':{
+        if(!t)return
+        const verb=t.status==='Succeeded'?'Reopen':t.kind==='decision'?'Approve':'Complete'
+        if(await ask({title:verb+' '+t.title+'?',body:'Queued work may continue.',confirmLabel:verb}))
           await send('graph',{action:t.status==='Succeeded'?'reopen':'complete',id:t.id})
         return
+      }
       case 'archive':case 'completed':case 'fresh':{
-        if(!confirm(action==='fresh'?'Save this conversation in History and start a new one?':action==='completed'?'Archive completed tasks? Pinned and active work will stay visible.':'Archive this node? You can restore it from History.'))return
+        if(action==='archive'&&!t)return
+        const question=action==='fresh'?
+          {title:'Start a new conversation?',body:'This conversation is saved in History before the new one starts.',confirmLabel:'Start new conversation'}:
+          action==='completed'?
+          {title:'Archive completed tasks?',body:'Pinned and active work will stay visible.',confirmLabel:'Archive completed'}:
+          {title:'Archive this node?',body:t.title+' moves to History, where you can restore it.',confirmLabel:'Archive'}
+        if(!await ask(question))return
         const result=await send('archive',action==='archive'?{action:'archiveTask',id:t.id}:{action})
         if(result){
           select(null)
@@ -684,11 +738,14 @@ function Shell(){
         return
       }
       case 'delete':
+        if(!t)return
         if(studio){
-          if(t&&confirm('Archive this node? You can restore it in History. Permanent deletion is available on the PC.'))await send('archive',{action:'archiveTask',id:t.id})
+          if(await ask({title:'Archive this node?',body:'You can restore it in History. Permanent deletion is available on the PC.',confirmLabel:'Archive'}))
+            await send('archive',{action:'archiveTask',id:t.id})
           return
         }
-        if(t&&confirm('Permanently remove this node? Archive it instead to keep a restorable copy.')&&await send('remove',{id:t.id}))select(null)
+        if(await ask({title:'Permanently remove this node?',body:t.title+' will be deleted. Archive it instead to keep a restorable copy.',confirmLabel:'Delete permanently',danger:true})
+          &&await send('remove',{id:t.id}))select(null)
         return
       case 'history':showHistory(t?'tasks':'conversations',t?.id);return
       case 'changes':{
@@ -724,13 +781,22 @@ function Shell(){
     <AddProject/>
     <div key={b.name} className="section-shell">
       <BackupWarning/>
-      {view!=='map'&&<SectionTabs/>}
-      <main id="section-panel" role="tabpanel" aria-labelledby={'tab-'+view} key={view} className={view==='map'?'workspace':'extras'}>
-        {view==='map'?<Workspace edit={edit} deploy={deploy} act={act}/>:view==='chat'?
-          <MissionChat key={b.sessionId||'initial'} settings={CoordinatorSettings} suggestion={suggestion} reset={suggest} act={act}
-           policy={policy(b)} details={task&&<Details task={task} edit={edit} deploy={deploy}/>}/>:<Extras/>}
+      {/* Other sections keep their tab row. Map, Task Board and Chat carry a switcher in their own header. */}
+      <SectionTabs/>
+      {/* With a tab row, main is that row's tabpanel. Header switchers sit inside main, so there it
+          is a plain landmark named after the current view. */}
+      <main id="section-panel" key={view} className={view==='map'?'workspace':'extras'}
+        {...(headerSwitcher(sectionFor(view))?{'aria-label':sectionFor(view).tabs.find(tab=>tab.view===view)?.label}:{role:'tabpanel','aria-labelledby':'tab-'+view})}>
+        {view==='map'?<Workspace edit={edit} deploy={deploy} act={act} reduced={reducedMotion}/>:view==='chat'?
+          <MissionChat key={b.sessionId||'initial'} settings={CoordinatorSettings} suggestion={suggestion} reset={suggest} act={act} confirm={ask}
+           policy={policy(b)} details={task&&<Details task={task} edit={edit} deploy={deploy}/>}/>:<>
+          {/* Task Board's switcher joins the board's existing page heading; no separate row. */}
+          {view==='tasks'&&<HeadingSwitcher panel="section-panel"/>}
+          <Extras/>
+        </>}
       </main>
     </div>
+    <ConfirmHost/>
     {dialog?.action==='coordinatorSettings'?<CoordinatorDialog key={b.name} close={()=>open(null)}/>:dialog&&<Modal id="workspace-tools" title={{palette:'Search and bookmarks',templateSave:'Save workflow',templates:'Workflow templates',manage:'Manage nodes'}[dialog.action]} close={()=>open(null)}>
       <Tools dialog={dialog} act={act} close={()=>open(null)}/>
     </Modal>}
