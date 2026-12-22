@@ -41,7 +41,7 @@ export function MapMenu({point,title,choices,close,searchable=false}:{
       el.style.top=Math.max(top+8,Math.min(point.y,height+top-el.offsetHeight-8))+'px'
     }
     const outside=(e:Event)=>{if(!el.contains(e.target as Node))close()}
-    const escape=(e:globalThis.KeyboardEvent)=>{
+    const onEscape=(e:globalThis.KeyboardEvent)=>{
       if(e.key!=='Escape')return
       e.preventDefault()
       e.stopPropagation()
@@ -52,13 +52,13 @@ export function MapMenu({point,title,choices,close,searchable=false}:{
     el.querySelector<HTMLElement>('input,[role=menuitem]:enabled')?.focus({preventScroll:true})
     document.addEventListener('pointerdown',outside,true)
     document.addEventListener('focusin',outside,true)
-    document.addEventListener('keydown',escape,true)
+    document.addEventListener('keydown',onEscape,true)
     window.addEventListener('resize',reposition)
     window.visualViewport?.addEventListener('resize',reposition)
     return ()=>{
       document.removeEventListener('pointerdown',outside,true)
       document.removeEventListener('focusin',outside,true)
-      document.removeEventListener('keydown',escape,true)
+      document.removeEventListener('keydown',onEscape,true)
       window.removeEventListener('resize',reposition)
       window.visualViewport?.removeEventListener('resize',reposition)
     }

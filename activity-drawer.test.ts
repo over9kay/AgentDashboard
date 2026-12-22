@@ -301,7 +301,7 @@ test('built rows contain no path-like fields or values',()=>{
       visit(inner,where+'.'+key)
     }
   }
-  rows.forEach((row,i)=>visit(row,'row'+i))
+  rows.forEach((row,i)=>{visit(row,'row'+i)})
   const text=JSON.stringify(rows)
   for(const secret of ['someone','Users','home/','recovery'])assert.ok(!text.includes(secret),secret)
 })
