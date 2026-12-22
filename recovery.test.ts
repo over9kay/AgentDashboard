@@ -101,3 +101,105 @@ test('failed sandboxed check returns to same worker, then new combined snapshot 
   assert.equal(b.tasks[1].status,'Succeeded')
  }finally{c.shutdown()}
 })
+
+function repository(prefix:string){
+ const root=fs.mkdtempSync(path.join(os.tmpdir(),prefix))
+ const git=(...args:string[])=>execFileSync('git.exe',args,{cwd:root,windowsHide:true,encoding:'utf8'}).trim()
+ git('init','-b','main')
+ fs.writeFileSync(path.join(root,'item.txt'),'initial\r\n')
+ git('add','item.txt');git('commit','-m','Initial')
+ return {root,git}
+}
+const content=(dir:string)=>fs.readFileSync(path.join(dir,'item.txt'),'utf8')
+
+test('a failed check without auto-repair records a verification failure, keeps the worktree and never retries or merges',async()=>{
+ const {root,git}=repository('orbit-gate-')
+ const db=migrate({boards:[project('gate',root)]},root),b=db.boards[0]
+ b.mode='verified';b.check='findstr correct item.txt';b.autoRepair=false;b.retries=3
+ const jobs:any[]=[]
+ const c=controller({db,log(){},flush(){},choices:[{name:db.model,levels:['low']}]},opts=>{
+  jobs.push(opts)
+  fs.writeFileSync(path.join(opts.cwd,'item.txt'),'wrong\r\n')
+  return {result:Promise.resolve({text:'DONE',backend:'app-server'}),stop(){}}
+ })
+ try{
+  await c.handle({op:'add',board:'gate',title:'change'})
+  await c.handle({op:'queue',board:'gate',parallel:false})
+  const builder=()=>b.runs.find(r=>r.role==='Builder')
+  for(let n=0;n<600&&!['Needs review','Failed','Succeeded'].includes(builder()?.status);n++)await wait(100)
+  const r=builder()
+  assert.equal(r.status,'Needs review',r.result)
+  assert.equal(r.checkStatus,'failed')
+  assert.equal(r.failure.kind,'verification')
+  assert.deepEqual(r.failure.recovery.map(x=>x.id),['rerun-checks','inspect'])
+  assert.ok(r.failure.recovery.every(x=>x.automatic===false))
+  assert.equal(b.tasks[0].status,'Needs review')
+  assert.ok(!b.tasks[0].retryAt&&!b.auto.includes(b.tasks[0].id))
+  c.monitor()
+  await wait(100)
+  assert.equal(jobs.length,1)
+  // The merge gate held: the project did not advance, and the attempt's worktree and edit remain.
+  assert.equal(git('rev-list','--count','HEAD'),'1')
+  assert.equal(git('show','HEAD:item.txt'),'initial')
+  assert.ok(r.dir&&fs.existsSync(r.dir))
+  assert.equal(content(r.dir),'wrong\r\n')
+ }finally{c.shutdown()}
+})
+
+test('a restart-interrupted builder keeps its worktree and partial edit, resumes there only when asked and merges through the gate',async()=>{
+ const {root,git}=repository('orbit-interrupted-')
+ const db=migrate({boards:[project('resume',root)]},root),b=db.boards[0]
+ b.mode='verified';b.check='findstr correct item.txt'
+ const choices=[{name:db.model,levels:['low']}]
+ const first:any[]=[]
+ const c1=controller({db,log(){},flush(){},choices},opts=>{
+  first.push(opts)
+  fs.writeFileSync(path.join(opts.cwd,'item.txt'),'partial\r\n')
+  opts.onEvent({type:'thread',text:'turn-1'})
+  const job=Promise.withResolvers()
+  return {result:job.promise,stop:()=>job.reject(Error('Stopped'))}
+ })
+ let saved:any
+ try{
+  await c1.handle({op:'add',board:'resume',title:'change'})
+  await c1.handle({op:'queue',board:'resume',parallel:false})
+  for(let n=0;n<600&&!first.length;n++)await wait(100)
+  assert.equal(first.length,1)
+  // The saved state of a process that stopped while the builder was still running.
+  saved=structuredClone(db)
+ }finally{c1.shutdown()}
+ await wait(50)
+ const restored=migrate(saved,root),rb=restored.boards[0]
+ const r=rb.runs.find(x=>x.role==='Builder'),dir=r.dir
+ assert.equal(r.status,'Interrupted')
+ assert.ok(dir&&fs.existsSync(dir))
+ assert.equal(content(dir),'partial\r\n')
+ const jobs:any[]=[]
+ const c2=controller({db:restored,log(){},flush(){},choices},opts=>{
+  jobs.push({...opts,content:content(opts.cwd)})
+  if(opts.write)fs.writeFileSync(path.join(opts.cwd,'item.txt'),'correct\r\n')
+  return {result:Promise.resolve({text:opts.write?'DONE':'Checked\nAPPROVE',backend:'app-server'}),stop(){}}
+ })
+ try{
+  assert.equal(r.failure.kind,'interrupted')
+  assert.equal(r.failure.recovery[0].id,'resume')
+  assert.ok(r.failure.recovery.every(x=>x.automatic===false))
+  c2.monitor()
+  await wait(100)
+  assert.equal(jobs.length,0,'interrupted work is never resumed automatically after a restart')
+  assert.equal(content(dir),'partial\r\n')
+  await c2.handle({op:'resume',board:'resume',id:r.id,text:'Continue the change.'})
+  for(let n=0;n<600&&r.status!=='Succeeded';n++){
+   await wait(100)
+   if(['Needs review','Failed','Blocked'].includes(r.status))assert.fail(r.result)
+  }
+  assert.equal(jobs[0].cwd,dir)
+  assert.equal(jobs[0].content,'partial\r\n')
+  assert.equal(jobs[0].threadId,'turn-1')
+  assert.deepEqual([jobs[0].model,jobs[0].effort],[r.model,r.effort])
+  assert.equal(r.status,'Succeeded')
+  assert.equal('failure' in r,false,'a later successful attempt clears the failure')
+  assert.equal(rb.runs.filter(x=>x.role==='Builder').length,1)
+  assert.equal(git('show','HEAD:item.txt'),'correct')
+ }finally{c2.shutdown()}
+})

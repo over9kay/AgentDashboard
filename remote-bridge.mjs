@@ -10,6 +10,7 @@ import {validAction} from './verification.ts'
 import {teamFor} from './team-presets.ts'
 import {nexusRpc} from './nexus-mcp.ts'
 import {describeLocal,peerStatus,supports} from './contract.ts'
+import {redactSummary} from './failure-class.ts'
 
 const endpoint='wss://stats.liquidbrain.games/orbit/device'
 const projects=new Map([
@@ -34,6 +35,18 @@ const identifier=value=>typeof value==='string'&&/^[\w.-]{1,80}$/.test(value)?va
 const clean=(value,n=100)=>typeof value==='string'?value.slice(0,n)
  .replace(/(?:file:\/\/\/|\b[a-z]:[\\/]|\\\\|(?<![\w/:])(?:~|\.\.?)?\/)[^\r\n"<>]*/gi,'[path]')
  .replace(/(?<![\w./\\-])(?:\.\.?\\|[\w.-]+[\\/])[\w.\\/-]+/g,'[path]'):''
+// A run's failure reaches Remote as its kind and a redacted summary only: no recovery list, attempts or times.
+const failureKinds=new Set(['stall','provider','permission','verification','interrupted','unknown'])
+function remoteFailure(f){
+ if(!f||typeof f!=='object')return
+ return {kind:failureKinds.has(f.kind)?f.kind:'unknown',summary:clean(redactSummary(typeof f.summary==='string'?f.summary:''),240)}
+}
+// The recorded model and effort, and whether the provider reported them or they are the resolved request.
+function remoteActual(a){
+ if(!a||typeof a!=='object')return
+ const source=s=>s==='provider'?'provider':'requested'
+ return {model:identifier(a.model),effort:identifier(a.effort),modelSource:source(a.modelSource),effortSource:source(a.effortSource)}
+}
 const phases=new Set(['Starting','Creating worktree','Installing npm dependencies','Waiting for npm installer','Retrying npm after a Windows file lock','Resolving public npm dependencies','Downloading missing npm packages','Preparing Python dependencies','Preparing worktree','Implementing','Planning','Inspecting',
  'Waiting for integration','Preparing combined revision','Preparing test environment','Testing combined revision',
  'Independent review','Configured check passed','Awaiting approval'])
@@ -112,7 +125,8 @@ function dashboard(store,allowed,selected){
    time:num(r.time),last:num(r.last),finished:num(r.finished),tokens:num(r.tokens),attempt:num(r.attempt),
    model:clean(r.model),effort:clean(r.effort),mode:identifier(r.mode),merge:shortHash(r.merge),
    checkStatus:identifier(r.checkStatus),reviewStatus:identifier(r.reviewStatus),dismissed:!!r.dismissed,
-   approvalCount:Array.isArray(r.approvals)?r.approvals.length:0,approvals:[]
+   approvalCount:Array.isArray(r.approvals)?r.approvals.length:0,approvals:[],
+   ...(r.failure?{failure:remoteFailure(r.failure)}:{}),...(r.actual?{actual:remoteActual(r.actual)}:{})
   }))
   board.events=trace(b,new Map(board.runs.map(r=>[r.id,r])),new Map(board.tasks.map(t=>[t.id,t])))
   remaining=120000

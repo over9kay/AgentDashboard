@@ -6,7 +6,7 @@ import {setImmediate} from 'node:timers/promises'
 import {runAgent, type RuntimeEvent, type RuntimeOptions} from './runtime.ts'
 
 // Simulate the two line protocols without launching processes or spending quota.
-function fixture(settings: Partial<RuntimeOptions> = {}, badInit = false, busy = false) {
+function fixture(settings: Partial<RuntimeOptions> = {}, badInit = false, busy = false, reported: object = {}) {
   const events: RuntimeEvent[] = [], launches: string[][] = [], requests: any[] = []
   const opts: RuntimeOptions = {cwd:process.cwd(), model:'test-model', prompt:'test', write:true,
     backend:'auto', effort:'low', onEvent:e => events.push(e), ...settings}
@@ -30,7 +30,7 @@ function fixture(settings: Partial<RuntimeOptions> = {}, badInit = false, busy =
           if (method === 'thread/resume' && busy) return push({id,error:{message:'thread '+params.threadId+' already has an active writer'}})
           if (method === 'thread/resume') push({method:'thread/tokenUsage/updated', params:{threadId:'thread', turnId:'old',
             tokenUsage:{total:{totalTokens:100}, last:{totalTokens:30}}}})
-          return push({id, result:{...params, thread:{id:'thread'}, sandbox:opts.write ?
+          return push({id, result:{...params, ...reported, thread:{id:'thread'}, sandbox:opts.write ?
             {type:'workspaceWrite', networkAccess:false, writableRoots:[], excludeTmpdirEnvVar:true, excludeSlashTmp:true} :
             {type:'readOnly', networkAccess:false}}})
         case 'turn/start': return push({id, result:{turn:{id:'turn'}}})
@@ -147,6 +147,34 @@ test('a disconnect after starting a turn never replays work through the CLI', as
   end()
   await assert.rejects(agent.result, /disconnected/)
   assert.equal(launches.length, 1)
+})
+
+test('the app server reported model and effort are passed on for recording', async () => {
+  const {agent, events, notify, done} = fixture({write:false}, false, false, {reasoningEffort:'medium'})
+  await setImmediate()
+  assert.deepEqual(events.filter(e => e.type === 'model'),
+    [{type:'model', text:'Codex model', data:{model:'test-model', effort:'medium'}}])
+  notify('item/completed', {item:{type:'agentMessage', text:'ok'}})
+  done()
+  assert.equal((await agent.result).text, 'ok')
+})
+
+test('a different reported model fails before any turn and never falls back to the CLI', async () => {
+  const {agent, requests, launches, events} = fixture({}, false, false, {model:'other-model'})
+  await assert.rejects(agent.result, /never falls back to another model/)
+  assert.ok(!requests.some(r => r.method === 'turn/start'))
+  assert.equal(launches.length, 1)
+  assert.ok(!events.some(e => e.type === 'model'))
+})
+
+test('the CLI reports no model, so nothing claims a provider-reported value', async () => {
+  const {agent, events, push, end} = fixture({backend:'cli'})
+  await setImmediate()
+  push({type:'thread.started', thread_id:'thread'})
+  push({type:'item.completed', item:{type:'agent_message', text:'ok'}})
+  end()
+  assert.equal((await agent.result).backend, 'cli')
+  assert.ok(!events.some(e => e.type === 'model'))
 })
 
 test('an unfinished commentary message cannot pass as a final answer', async () => {

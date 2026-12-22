@@ -338,6 +338,13 @@ export function runAgent(options: RuntimeOptions, launch: Launch = launchCodex):
           (write && (actual.writableRoots?.length || !actual.excludeTmpdirEnvVar || !actual.excludeSlashTmp)) ||
           info.approvalPolicy !== approvalPolicy || (write && info.approvalsReviewer !== 'user') ||
           path.relative(cwd, info.cwd) !== '') throw Error('Codex did not apply the requested sandbox and approval settings')
+      // Record what the server reports. A different model is never accepted as a fallback.
+      const reportedModel = typeof info.model === 'string' && info.model ? info.model : ''
+      const reportedEffort = typeof info.reasoningEffort === 'string' && info.reasoningEffort ? info.reasoningEffort : ''
+      if (reportedModel && reportedModel !== model)
+        throw Error('Codex reported a model other than the requested one. Nexus never falls back to another model.')
+      if (reportedModel || reportedEffort) emit('model', 'Codex model', {
+        ...(reportedModel ? {model:reportedModel} : {}), ...(reportedEffort ? {effort:reportedEffort} : {})})
       setThread(info.thread.id)
       if (stopped || finished) return
       const result = await call('turn/start', {threadId, input:textInput(prompt), cwd, model, effort,

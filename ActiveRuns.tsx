@@ -13,6 +13,40 @@ function elapsed(start:number,now:number){
   return (hours?hours+'h ':'')+minutes+'m '+seconds%60+'s'
 }
 
+const failureKinds:Record<string,string>={stall:'Stalled',provider:'Provider',permission:'Permission',
+  verification:'Verification',interrupted:'Interrupted',unknown:'Unclassified'}
+
+// The recorded model and effort, preferring what the provider reported over the request.
+function RunModel({r}:{r:any}){
+  const a=r.actual&&typeof r.actual==='object'?r.actual:null
+  const model=a?.model || r.model, effort=a?.effort || r.effort
+  const source=!a?'':a.modelSource==='provider'&&a.effortSource==='provider'?'Reported by provider':
+    a.modelSource==='provider'?'Model reported · effort as requested':'As requested'
+  return <div className="stack">
+    <span>{modelName(model) || (r.role==='Verification'?'Configured check':'Model unavailable')}</span>
+    {effort && <small>{effortName(r.model,effort)} effort</small>}
+    {source && <small className="active-source">{source}</small>}
+  </div>
+}
+
+// Failure kind, safe summary and recovery options. Only options with an existing action are buttons.
+function FailureNote({r}:{r:any}){
+  const {inspectRun,setView}=useOrbit()
+  const f=r.failure
+  if(!f || typeof f!=='object')return null
+  const kind=Object.hasOwn(failureKinds,f.kind)?f.kind:'unknown'
+  const recovery=Array.isArray(f.recovery)?f.recovery.filter(x=>x && typeof x.label==='string'):[]
+  return <div className="active-failure stack">
+    <span className="row"><span className={'failure-chip '+kind}>{failureKinds[kind]}</span>
+      {typeof f.summary==='string' && <span>{f.summary}</span>}</span>
+    {recovery.length>0 && <div className="row active-recovery" aria-label="Recovery options">
+      {recovery.map(x=>x.id==='inspect'?<button key={x.id} onClick={()=>inspectRun(r)}>{x.label}</button>:
+        x.id==='request-approval' && !studio?<button key={x.id} onClick={()=>setView('attention')}>{x.label}</button>:
+        <small key={x.id}>{x.label}{x.automatic?' · automatic':''}</small>)}
+    </div>}
+  </div>
+}
+
 function LiveRuns({runs}:{runs:any[]}){
   const {b,online,openRun,setView}=useOrbit()
   const [now,setNow]=useState(Date.now)
@@ -42,10 +76,7 @@ function LiveRuns({runs}:{runs:any[]}){
           {!!pending && (studio?<small>Review on the PC</small>:
             <button onClick={()=>setView('attention')}>Review permission<ArrowRight/></button>)}
         </div>
-        <div className="stack">
-          <span>{modelName(r.model) || (r.role==='Verification'?'Configured check':'Model unavailable')}</span>
-          {r.effort && <small>{effortName(r.model,r.effort)} effort</small>}
-        </div>
+        <RunModel r={r}/>
         <div className="stack">
           <span className="row mono" role="timer" aria-label="Elapsed time"><Clock3/>{elapsed(r.time,now)}</span>
           {r.tokens!=null && <small>{r.tokens.toLocaleString()} tokens</small>}
@@ -55,6 +86,7 @@ function LiveRuns({runs}:{runs:any[]}){
           {work && <p>{work}</p>}
           <ChangedFiles files={files}/>
         </div>}
+        {r.failure && <div className="active-work stack"><small>Previous attempt</small><FailureNote r={r}/></div>}
       </article>
     })}
   </div>
@@ -86,10 +118,14 @@ export default function ActiveRuns(){
         <button onClick={()=>setView('attention')}><ListChecks/>Open Attention<ArrowRight/></button>
       </div>
       <div className="active-list">
-        {pending.slice(0,3).map(r=><button className="active-issue" key={r.id} onClick={()=>inspectRun(r)}>
-          <span className="stack"><strong>{titleOf(b,r)}</strong><small>{r.profile || r.role}</small></span>
-          <span className={['Failed','Blocked'].includes(r.status)?'red':'gold'}>{r.status}</span><ChevronRight/>
-        </button>)}
+        {pending.slice(0,3).map(r=><div className="active-issue-item stack" key={r.id}>
+          <button className="active-issue" onClick={()=>inspectRun(r)}>
+            <span className="stack"><strong>{titleOf(b,r)}</strong>
+              <small>{r.profile || r.role}{r.actual?.model?' · '+modelName(r.actual.model)+(r.actual.effort?' · '+effortName(r.model,r.actual.effort)+' effort':''):''}</small></span>
+            <span className={['Failed','Blocked'].includes(r.status)?'red':'gold'}>{r.status}</span><ChevronRight/>
+          </button>
+          <FailureNote r={r}/>
+        </div>)}
       </div>
     </section>}
   </section>
