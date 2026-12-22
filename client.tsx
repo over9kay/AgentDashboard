@@ -3,7 +3,7 @@ import {createPortal} from 'react-dom'
 import {AlertCircle,ArrowRight,CheckCircle2,Play,Pause,Plus,ChevronRight,Clock3,ShieldCheck,Save,FolderGit2,Link2,History,Settings2,Bell} from 'lucide-react'
 import {Review,RunDetail} from './Review'
 import './extras.css'
-import Tutorial from './Tutorial'
+import {StateBlock} from './ui-kit'
 import Appearance from './Appearance'
 import ActiveRuns from './ActiveRuns'
 import {Profiles,Settings,Verification,Publishing,TeamPresets,TeamSummary,VersionCompatibility} from './Settings'
@@ -15,9 +15,6 @@ function saved(key:string,value?:string){
  try{if(value!==undefined)localStorage.setItem(key,value);return localStorage.getItem(key)}
  catch{return null}
 }
-import CloudHealth from './CloudHealth'
-import Connections from './Connections'
-import {Backups} from './Backups'
 
 const Orbit=createContext<any>(null)
 export const useOrbit=()=>useContext(Orbit)
@@ -91,11 +88,36 @@ function CompatibilityNotice({status}:{status:CompatibilityStatus}){
   <button type="button" onClick={()=>hide(true)}>Hide</button>
  </div>
 }
-const HistoryView=lazy(()=>import('./History'))
-const FilesView=lazy(()=>import('./Files'))
-const Roadmap=lazy(()=>import('./ProjectRoadmap'))
-const Resources=lazy(()=>import('./Resources'))
-const Deployments=lazy(()=>import('./Deployments'))
+// Deferred views keep their loader. React.lazy caches a rejected import, so Try again replaces the
+// lazy component of each view whose chunk failed, and its next render imports the chunk again.
+const reloads=new Set<()=>void>()
+function lazyView(loader:()=>Promise<{default:any}>){
+ let failed=false
+ const load=()=>loader().catch(error=>{failed=true;throw error})
+ let current=lazy(load)
+ reloads.add(()=>{if(failed){failed=false;current=lazy(load)}})
+ function View(props:any){const Current=current;return <Current {...props}/>}
+ return View
+}
+// Shows a deferred view that failed to load or render. Nothing retries until the person asks.
+class ViewBoundary extends React.Component<{children:any},{failed:boolean,error:any}>{
+ state={failed:false,error:null}
+ static getDerivedStateFromError(error:any){return {failed:true,error}}
+ retry=()=>{reloads.forEach(reload=>reload());this.setState({failed:false,error:null})}
+ render(){
+  if(!this.state.failed)return this.props.children
+  return <StateBlock kind="error" title="Could not load this view." error={this.state.error} action={{label:'Try again',run:this.retry}}/>
+ }
+}
+const HistoryView=lazyView(()=>import('./History'))
+const FilesView=lazyView(()=>import('./Files'))
+const Roadmap=lazyView(()=>import('./ProjectRoadmap'))
+const Resources=lazyView(()=>import('./Resources'))
+const Deployments=lazyView(()=>import('./Deployments'))
+const Tutorial=lazyView(()=>import('./Tutorial'))
+const CloudHealth=lazyView(()=>import('./CloudHealth'))
+const Connections=lazyView(()=>import('./Connections'))
+const Backups=lazyView(()=>import('./Backups').then(m=>({default:m.Backups})))
 const stamp=(time:number)=>new Date(time).toLocaleString()
 const friendly=(r:any)=>r.profile||r.role
 const titleOf=(b:any,r:any)=>b.tasks.find(t=>t.id===r.task)?.title||friendly(r)
@@ -256,7 +278,7 @@ export function Provider({children}){
     <small>On the paired Windows PC you can also run Start Dashboard.cmd in the AgentDashboard folder. Cloud monitoring stays online.</small>
    </div>}
    <button onClick={()=>relay.current?.refresh()}>Reconnect</button>
-   <CloudHealth standalone/>
+   <ViewBoundary><Suspense fallback={<small role="status">Loading cloud monitoring…</small>}><CloudHealth standalone/></Suspense></ViewBoundary>
  </div>
  if(!b||!team)return <div style={{margin:60,color:'#9fe9d9'}}>Connecting to Nexus…</div>
  return <Orbit.Provider value={{db,b,team,send,view,setView,selected,select,online,notify,openRun,pending,importOpen,setImportOpen,historyTarget,setHistoryTarget,showHistory,fileFocus,setFileFocus,showFile,inspectRun,mission}}>
@@ -385,7 +407,7 @@ export function Extras(){
   timeline:RoadmapView,execution:Execution,history:HistoryView,files:FilesView,resources:Resources,memory:Memory,
   settings:Settings,deployments:Deployments,backups:Backups,connections:Connections,appearance:Appearance,help:Tutorial,
  } as any)[view]
- return <div key={view==='history'?historyTarget.revision||0:view} className="views"><Suspense fallback={<p>Loading…</p>}><Contents/></Suspense></div>
+ return <div key={view==='history'?historyTarget.revision||0:view} className="views"><ViewBoundary><Suspense fallback={<StateBlock kind="loading" title="Loading view…"/>}><Contents/></Suspense></ViewBoundary></div>
 }
 export function Heading({children,caption}:{children:any,caption:string}){
  const {b}=useOrbit()
