@@ -31,12 +31,25 @@ test('only canonical registry tarballs with complete SHA-512 digests pass',windo
  }
 })
 
+test('published workspace metadata is inert, but project workspaces and local dependencies stay blocked',windows,()=>{
+ const workspaces=['packages/*']
+ const published={...pkg,workspaces}
+ assert.deepEqual(lockedNpmArchives(manifest,lock(published)),[{url,integrity}])
+ const tree=lock(published)
+ assert.throws(()=>lockedNpmArchives({...manifest,workspaces},tree))
+ assert.throws(()=>lockedNpmArchives(manifest,{...tree,workspaces}))
+ assert.throws(()=>lockedNpmArchives(manifest,{...tree,packages:{...tree.packages,'':{...manifest,workspaces}}}))
+ for(const change of [{link:true},{integrity:undefined},{resolved:'file:packages/lib'},
+  {dependencies:{lib:'workspace:*'}},{devDependencies:{lib:'file:../lib'}}]){
+  assert.throws(()=>lockedNpmArchives(manifest,lock({...published,...change})))
+ }
+})
+
 test('reject unsafe direct, nested and legacy references before starting any request',windows,()=>{
  for(const spec of ['file:../folder','https://example.com','git+ssh://example/repo.git','owner/repo','workspace:*','npm:demo@file:../../']){
   assert.throws(()=>lockedNpmArchives({dependencies:{lib:spec}},lock()))
   assert.throws(()=>lockedNpmArchives(manifest,lock({...pkg,optionalDependencies:{lib:spec}})))
  }
- assert.throws(()=>lockedNpmArchives({...manifest,workspaces:['*']},lock()))
  const v2={...lock(),lockfileVersion:2,dependencies:{'@demo/example':pkg}}
  assert.deepEqual(lockedNpmArchives(manifest,v2),[{url,integrity}])
  assert.throws(()=>lockedNpmArchives(manifest,{...v2,dependencies:{nested:{...pkg,dependencies:{lib:{...pkg,resolved:'file:local'}}}}}))
@@ -127,7 +140,7 @@ test('offline Arborist resolves only sanitized public metadata and rejects unsaf
   assert.deepEqual(Object.keys(options.headers),['accept'])
   calls.push(address)
   const name=child?'child':'@demo/example'
-  const version={name,version:'1.0.0',scripts:{install:'private-command'},
+  const version={name,version:'1.0.0',workspaces:['packages/*'],scripts:{install:'private-command'},
    dependencies:child?{}:{child:childSpec},dist:{integrity,tarball:child?'https://registry.npmjs.org/child/-/child-1.0.0.tgz':tarball}}
   const doc={name,versions:{'1.0.0':version},'dist-tags':{latest:'1.0.0'}}
   queueMicrotask(()=>respond(Object.assign(Readable.from([Buffer.from(JSON.stringify(doc))]),{statusCode:status})))
@@ -138,7 +151,7 @@ test('offline Arborist resolves only sanitized public metadata and rejects unsaf
  assert.equal(tree.lockfileVersion,3)
  assert.equal(tree.packages['node_modules/child'].integrity,integrity)
  assert.equal(tree.packages['node_modules/@demo/example'].resolved,url)
- assert.doesNotMatch(JSON.stringify(tree),/private-command/)
+ assert.doesNotMatch(JSON.stringify(tree),/private-command|workspaces/)
  assert.equal(calls.length,2)
  for(childSpec of ['git+ssh://example.invalid/repo','file:../folder','https://other.invalid/example.tgz']){
   calls.length=0

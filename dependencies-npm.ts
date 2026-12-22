@@ -29,7 +29,7 @@ function validateArchive({url,integrity}:Archive){
   Buffer.from(integrity.slice(7),'base64').toString('base64')===integrity.slice(7))
 }
 
-function metadata(pkg:unknown):asserts pkg is Json{
+function metadata(pkg:unknown,source:'project'|'registry'='project'):asserts pkg is Json{
  const semver=requireInstalled(npmModules+'semver')
  function specs(map:unknown){
   if(map===undefined)return
@@ -43,7 +43,10 @@ function metadata(pkg:unknown):asserts pkg is Json{
    ensure(!/[\\/:#%]/.test(range)&&semver.validRange(range))
   }
  }
- ensure(object(pkg)&&!pkg.link&&!pkg.inBundle&&!pkg.workspaces&&!pkg.overrides&&!pkg.bundleDependencies&&!pkg.bundledDependencies)
+ ensure(object(pkg)&&!pkg.link&&!pkg.inBundle&&!pkg.overrides&&!pkg.bundleDependencies&&!pkg.bundledDependencies)
+ // Published packages can describe their own source workspaces (e.g. ESLint).
+ // Only the project root activates workspaces. Still check every dependency edge.
+ ensure(source==='registry'||!pkg.workspaces)
  for(const key of ['dependencies','devDependencies','optionalDependencies','peerDependencies'])specs(pkg[key])
 }
 
@@ -62,7 +65,7 @@ export function lockedNpmArchives(manifest:unknown,lock:unknown):Archive[]{
   ensure(names.shift()===''&&names.length>0&&names.length<=64)
   const leaf=names.pop()
   ensure(packageName(leaf)&&names.every(n=>n.endsWith('/')&&packageName(n.slice(0,-1))))
-  metadata(pkg)
+  metadata(pkg,'registry')
   const name=pkg.name??leaf
   ensure(packageName(name)&&typeof pkg.version==='string'&&/^[0-9][a-z0-9.+-]{0,127}$/i.test(pkg.version)&&semver.valid(pkg.version))
   const url=registry+name+'/-/'+name.split('/').at(-1)+'-'+pkg.version+'.tgz'
@@ -203,7 +206,7 @@ export async function resolveNpmTree(dir:string){
     try{
      ensure(object(value)&&value.name===name&&value.version===version&&!value._hasShrinkwrap)
      const fields=dependencyFields(value)
-     metadata({...value,devDependencies:undefined})
+     metadata({...value,devDependencies:undefined},'registry')
      const {tarball,integrity}=value.dist
      ensure(tarball===registry+name+'/-/'+name.split('/').at(-1)+'-'+version+'.tgz')
      validateArchive({url:tarball,integrity})
