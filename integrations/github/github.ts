@@ -31,6 +31,8 @@ async function cli(args: string[]) {
 }
 
 function checks(items: unknown) {
+ // As before, a falsy length means no checks and any other non-array is malformed.
+ if (!Array.isArray(items) && (typeof items === 'string' || record(items)) && items.length) throw Error('Invalid pull request')
  if (!Array.isArray(items) || !items.length) return 'No checks'
  const states = items.map((c: Check) => text(c.conclusion || c.state || c.status))
  if (states.some(s => ['ERROR', 'FAILURE', 'CANCELLED', 'TIMED_OUT', 'ACTION_REQUIRED', 'STARTUP_FAILURE', 'STALE'].includes(s))) return 'Failed'
