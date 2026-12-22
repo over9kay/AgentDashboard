@@ -76,7 +76,10 @@ export function buildActivityIndex(board: any, at = Date.now()): ActivityIndex {
  const runs = Array.isArray(board?.runs) ? board.runs : []
  const track = (id: string) => {
   let t = tracks.get(id)
-  if (!t) tracks.set(id, (t = {times: [], starts: [], marks: [], untimed: 0, runs: []}))
+  if (!t) {
+   t = {times: [], starts: [], marks: [], untimed: 0, runs: []}
+   tracks.set(id, t)
+  }
   return t
  }
  const owner = new Map<string, string>()

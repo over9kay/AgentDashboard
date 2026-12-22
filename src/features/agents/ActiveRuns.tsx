@@ -13,6 +13,21 @@ function elapsed(start: number, now: number) {
  return (hours ? hours + 'h ' : '') + minutes + 'm ' + (seconds % 60) + 's'
 }
 
+// Engine fields this view reads. Runs arrive as JSON from the engine on This PC or from Studio Remote.
+type Recovery = {id: string; label: string; automatic?: boolean}
+type PlanItem = {status: string; step?: string; text?: string}
+type ActiveRun = {
+ id: string
+ role?: string
+ profile?: string
+ status: string
+ model: string
+ live?: boolean
+ parentRun?: string
+ conversationTurn?: boolean
+ actual?: {model?: string; effort?: string} | null
+}
+
 const failureKinds: Record<string, string> = {
  stall: 'Stalled',
  provider: 'Provider',
@@ -51,7 +66,7 @@ function FailureNote({r}: {r: any}) {
  const f = r.failure
  if (!f || typeof f !== 'object') return null
  const kind = Object.hasOwn(failureKinds, f.kind) ? f.kind : 'unknown'
- const recovery = Array.isArray(f.recovery) ? f.recovery.filter(x => x && typeof x.label === 'string') : []
+ const recovery: Recovery[] = Array.isArray(f.recovery) ? f.recovery.filter((x: Partial<Recovery> | null) => x && typeof x.label === 'string') : []
  // Mirrors the run view's resume conditions so the button never promises a missing form.
  const resumable = !studio && !r.live && !r.parentRun && !r.merge && !r.cleaned && r.role !== 'Coordinator' && b.tasks.some((t: any) => t.id === r.task)
  return (
@@ -101,7 +116,7 @@ function LiveRuns({runs}: {runs: any[]}) {
     const stopping = !studio && !!r.stop
     const status = stopping ? 'Stopping' : pending ? 'Permission requested' : r.status
     const files = runFiles(r)
-    const step = studio ? null : r.plan?.find(item => ['inProgress', 'in_progress'].includes(item.status))
+    const step = studio ? null : r.plan?.find((item: PlanItem) => ['inProgress', 'in_progress'].includes(item.status))
     const work = studio ? '' : step?.step || step?.text || r.action
     return (
      <article className="active-run" key={r.id}>
@@ -162,8 +177,8 @@ function LiveRuns({runs}: {runs: any[]}) {
 
 export default function ActiveRuns() {
  const {b, online, inspectRun, setView} = useOrbit()
- const live = b.runs.filter(r => r.live)
- const pending = issues(b).filter(r => !r.live)
+ const live: ActiveRun[] = b.runs.filter((r: ActiveRun) => r.live)
+ const pending: ActiveRun[] = issues(b).filter((r: ActiveRun) => !r.live)
  // Independent review runs share their builder's slot.
  const occupied = live.filter(r => !r.parentRun && !r.conversationTurn).length
  return (

@@ -1,5 +1,5 @@
 import {useEffect, useId, useLayoutEffect, useMemo, useRef, useState} from 'react'
-import type {DragEvent, KeyboardEvent, PointerEvent, SyntheticEvent} from 'react'
+import type {DragEvent, KeyboardEvent, PointerEvent, ReactNode, SyntheticEvent} from 'react'
 import {Activity, Bot, ChevronDown, CircleAlert, Clock3, Search, Terminal, Users, X} from 'lucide-react'
 import {effortName, modelName} from '../../app/client'
 import {
@@ -41,7 +41,7 @@ import {
 import './activity-drawer.css'
 
 type Props = {
- board: any
+ board: unknown
  storageKey: string
  onOpenTask: (taskId: string) => void
  onAssign: (taskId: string, profile: string) => void | Promise<void>
@@ -51,6 +51,7 @@ type Props = {
  /** Quick action for a role (click, Enter or Space). Without it a role is only a drag source. */
  onRole?: (profile: string) => void
 }
+type DrawerRow = RunRow | TraceRow | AgentRow
 
 // Same wording as the former map role shelf tooltip.
 const routeLabel = (model: string, effort: string) => (model ? modelName(model) + ' · ' + effortName(model, effort) : 'Not set')
@@ -104,7 +105,7 @@ function Row({
  label: string
  onOpenTask: (id: string) => void
  className: string
- children: any
+ children: ReactNode
 }) {
  return (
   <li className={'nx-activity-item ' + className}>
@@ -198,17 +199,28 @@ function AgentItem({
  const valid = tasks.some(t => t.id === choice)
  const select = useId()
  const described = useId()
+ // Counts assignments. Unmounting bumps it too, so only the latest assignment of a mounted row
+ // reports its result.
+ const attempt = useRef(0)
+ useEffect(() => {
+  const counter = attempt
+  return () => {
+   counter.current += 1
+  }
+ }, [])
  async function assign() {
   if (!valid || busy) return
+  attempt.current += 1
+  const own = attempt.current
   setBusy(true)
   setProblem('')
   try {
    await onAssign(choice, row.name)
-   setChoice('')
+   if (attempt.current === own) setChoice('')
   } catch {
-   setProblem('Assignment did not complete.')
+   if (attempt.current === own) setProblem('Assignment did not complete.')
   } finally {
-   setBusy(false)
+   if (attempt.current === own) setBusy(false)
   }
  }
  // Drag source for the map: same MIME type and payload as the former role shelf, accepted by the
@@ -351,11 +363,18 @@ export default function ActivityDrawer({board, storageKey, onOpenTask, onAssign,
   return () => clearInterval(tick)
  }, [state.open, tab, hasLive])
 
- useEffect(() => setOffset(0), [tab, status, query, storageKey])
+ // Paging restarts at the newest rows when the tab, status filter, search or workspace changes.
+ // Adjusted while rendering, like `stored` above, so a stale page is never drawn.
+ const pageKey = JSON.stringify([tab, status, query, storageKey])
+ const [pagedFor, setPagedFor] = useState(pageKey)
+ if (pagedFor !== pageKey) {
+  setPagedFor(pageKey)
+  setOffset(0)
+ }
 
- const [rows, failed] = useMemo(() => {
-  if (loading) return [[], false] as [any[], boolean]
-  return safely<any[]>(() => (tab === 'runs' ? buildRunRows(board) : tab === 'trace' ? buildTraceRows(board) : buildAgentRows(board)), [])
+ const [rows, failed] = useMemo((): [DrawerRow[], boolean] => {
+  if (loading) return [[], false]
+  return safely<DrawerRow[]>(() => (tab === 'runs' ? buildRunRows(board) : tab === 'trace' ? buildTraceRows(board) : buildAgentRows(board)), [])
  }, [board, tab, loading])
  const tasks = useMemo(() => (tab === 'agents' && !loading ? safely(() => eligibleTasks(board), [])[0] : []), [board, tab, loading])
  const profilesKnown = tab !== 'agents' || loading || !!safely(() => boardProfiles(board), null)[0]
@@ -574,7 +593,7 @@ export default function ActivityDrawer({board, storageKey, onOpenTask, onAssign,
          </button>
         )}
         <ul className="nx-activity-list" aria-label={TAB_LABELS[tab]}>
-         {page.rows.map((row: any) =>
+         {page.rows.map(row =>
           row.kind === 'run' ? (
            <RunItem key={row.key} row={row} now={now} onOpenTask={onOpenTask} />
           ) : row.kind === 'trace' ? (

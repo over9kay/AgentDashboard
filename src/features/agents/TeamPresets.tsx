@@ -39,8 +39,19 @@ const roleLabels: Record<string, string> = {
  Reviewer: 'Reviewer · read-only'
 }
 const roleOrder: Record<string, number> = {Coordinator: 0, Builder: 1, Researcher: 2, Reviewer: 3}
-const controls = /[\u0000-\u001f\u007f]/
-const multilineControls = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/
+// Control characters U+0000–U+001F and U+007F, checked per UTF-16 code unit like the former regular
+// expressions. Multiline text may also contain tab (U+0009), line feed (U+000A) and carriage return (U+000D).
+const controlCheck = (allowed: number[]) => ({
+ test: (value: string) => {
+  for (let i = 0; i < value.length; i++) {
+   const code = value.charCodeAt(i)
+   if ((code <= 0x1f || code === 0x7f) && !allowed.includes(code)) return true
+  }
+  return false
+ }
+})
+const controls = controlCheck([])
+const multilineControls = controlCheck([0x09, 0x0a, 0x0d])
 // Known token formats, plus a labelled assignment only when the value looks like a real key:
 // 12 or more key characters that include both letters and digits. Ordinary prose such as
 // "never print the password: ask the user" is not treated as a credential.
@@ -54,6 +65,19 @@ const PROTECTED = [
 ]
 
 const text = (value: any) => (typeof value === 'string' ? value : '')
+// The message of a caught value, read the way `e?.message` reads it, without assuming an Error.
+const messageOf = (e: unknown) => (((typeof e === 'object' && e !== null) || typeof e === 'function') && 'message' in e ? e.message : undefined)
+// False once the component has unmounted, so results of async work that arrive later are dropped.
+function useAlive() {
+ const alive = useRef(true)
+ useEffect(() => {
+  alive.current = true
+  return () => {
+   alive.current = false
+  }
+ }, [])
+ return alive
+}
 // scopeList and scopeKey come from client.tsx and match the engine's scopePaths(). Paths stay case
 // sensitive. The mission map and team summary use the same functions, so every status agrees.
 const covered = (paths: string[], allowed: string[]) => paths.length > 0 && paths.every(x => allowed.some(o => x === o || x.startsWith(o + '/')))
@@ -123,6 +147,10 @@ function readProfile(raw: any): Profile {
   enforce: raw?.enforce === true
  }
 }
+// A record with the team fields always reads as a team. Anything else, including engine data typed
+// `any`, may not be one.
+function readTeam(raw: {model: unknown; effort: unknown; coordinator: unknown; profiles: unknown}): Team
+function readTeam(raw: unknown): Team | null
 function readTeam(raw: any): Team | null {
  if (!raw || typeof raw !== 'object') return null
  const model = text(raw.model),
@@ -510,6 +538,14 @@ function TeamTable({team, caption}: {team: Team; caption: string}) {
 function ChangeList({changes, empty}: {changes: Change[]; empty: string}) {
  if (!changes.length) return <p className="tp-note">{empty}</p>
  const review = changes.filter(c => c.sensitive).length
+ // Change keys name the setting and profile. A team with duplicate profile names repeats a key, so a
+ // repeat gets its occurrence count instead of the list position.
+ const seen = new Map<string, number>()
+ const keyed = changes.map(c => {
+  const count = seen.get(c.key) ?? 0
+  seen.set(c.key, count + 1)
+  return {c, key: count ? c.key + '#' + count : c.key}
+ })
  return (
   <div className="stack tp-gap">
    <p className="tp-note" role="note">
@@ -517,8 +553,8 @@ function ChangeList({changes, empty}: {changes: Change[]; empty: string}) {
     {review ? ' · ' + review + ' to review' : ''}
    </p>
    <ul className="tp-changes" aria-label="Changes">
-    {changes.map((c, i) => (
-     <li key={c.key + ':' + i} data-sensitive={c.sensitive ? 'true' : undefined}>
+    {keyed.map(({c, key}) => (
+     <li key={key} data-sensitive={c.sensitive ? 'true' : undefined}>
       <div className="tp-change-head">
        <b>{c.area}</b>
        <span>{c.label}</span>
@@ -619,6 +655,7 @@ function PresetDialog({
 }) {
  const nameId = useId(),
   hintId = useId()
+ const alive = useAlive()
  // Acknowledgements belong to the exact content they were given for. If the working team, the
  // preset or the list of confirmations changes, the basis changes and every box is cleared.
  const [acks, setAcks] = useState<{basis: string; keys: Record<string, boolean>}>({basis: '', keys: {}})
@@ -830,8 +867,11 @@ function PresetDialog({
  async function submit(e: FormEvent) {
   e.preventDefault()
   setTouched(true)
-  if (!ready || busy) return
-  if (await run(payload, done, failure)) close()
+  // `ready` already requires a payload; checking it again lets TypeScript see that.
+  if (!ready || busy || !payload) return
+  const ok = await run(payload, done, failure)
+  // A dialog that closed while the request ran must not close whatever is open now.
+  if (ok && alive.current) close()
  }
  const showName = naming && (touched || name !== '') && nameIssue
  return (
@@ -930,13 +970,20 @@ export default function TeamPresets() {
  const [status, setStatus] = useState('')
  const [paste, setPaste] = useState('')
  const fileRef = useRef<HTMLInputElement>(null)
+ const alive = useAlive()
+ // Counts file selections, so only the latest selected file opens an import.
+ const reads = useRef(0)
  const project = text(b?.name) || 'this project'
- useEffect(() => {
+ // A different project starts without the previous project's dialog and messages. Adjusted while
+ // rendering, so nothing from the previous project is drawn for the new one.
+ const [shownFor, setShownFor] = useState<unknown>(b?.name)
+ if (!Object.is(shownFor, b?.name)) {
+  setShownFor(b?.name)
   setPending(null)
   setError('')
   setDetails([])
   setStatus('')
- }, [b?.name])
+ }
 
  const local = !studio
  const available = Array.isArray(db?.presets)
@@ -968,7 +1015,9 @@ export default function TeamPresets() {
   if (pending && 'preset' in pending && available && !presetIds.split('\n').includes(pending.preset.id)) setPending(null)
  }, [pending, presetIds, available])
 
+ // Results of a request or file read can arrive after the panel closed. They are dropped then.
  function fail(message: string, list: string[] = []) {
+  if (!alive.current) return
   setStatus('')
   setError(message)
   setDetails(list)
@@ -999,14 +1048,14 @@ export default function TeamPresets() {
     fail(failure + ' ' + String(result.error))
     return false
    }
-   setStatus(done)
+   if (alive.current) setStatus(done)
    notify(done)
    return true
   } catch (e) {
-   fail(failure + ' ' + (e?.message || ''))
+   fail(failure + ' ' + (messageOf(e) || ''))
    return false
   } finally {
-   setBusy('')
+   if (alive.current) setBusy('')
   }
  }
  function open(next: Pending) {
@@ -1023,15 +1072,18 @@ export default function TeamPresets() {
   const file = e.target.files?.[0]
   e.target.value = ''
   if (!file) return
+  reads.current += 1
+  const own = reads.current
   if (file.size > MAX_FILE_BYTES)
    return fail('Import rejected. The file is too large. Team presets must fit Nexus’s ' + limitText + '-character request limit.')
   let content = ''
   try {
    content = await file.text()
   } catch {
-   return fail('Could not read ' + file.name + '.')
+   if (reads.current === own) fail('Could not read ' + file.name + '.')
+   return
   }
-  startImport(content, file.name)
+  if (reads.current === own && alive.current) startImport(content, file.name)
  }
  function duplicate(preset: Preset) {
   const {team: clean, errors} = sanitizeTeam(plainTeam(preset), choices)

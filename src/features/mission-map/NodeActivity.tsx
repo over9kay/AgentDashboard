@@ -47,9 +47,10 @@ function Spark({a}: {a: ActivitySummary}) {
  // A floor of four events per bucket keeps a single event small instead of full height.
  const scale = Math.max(4, a.peak)
  const y = (v: number) => BOTTOM - (v / scale) * (BOTTOM - TOP)
- const lines: string[] = [],
-  areas: string[] = []
+ // One segment per stretch of known buckets, identified by the bucket it starts at.
+ const segments: {start: number; line: string; area: string}[] = []
  let run: [number, number][] = []
+ let start = 0
  const flush = () => {
   if (!run.length) return
   const pts: [number, number][] =
@@ -60,13 +61,16 @@ function Spark({a}: {a: ActivitySummary}) {
       ]
     : run
   const d = pts.map(([px, py], i) => (i ? 'L' : 'M') + px.toFixed(2) + ' ' + py.toFixed(2)).join('')
-  lines.push(d)
-  areas.push(d + 'L' + pts.at(-1)[0].toFixed(2) + ' ' + BOTTOM + 'L' + pts[0][0].toFixed(2) + ' ' + BOTTOM + 'Z')
+  // pts is never empty here: it holds two points or the non-empty run.
+  segments.push({start, line: d, area: d + 'L' + pts[pts.length - 1][0].toFixed(2) + ' ' + BOTTOM + 'L' + pts[0][0].toFixed(2) + ' ' + BOTTOM + 'Z'})
   run = []
  }
  a.buckets.forEach((v, i) => {
   if (v === null) flush()
-  else run.push([x(i), y(v)])
+  else {
+   if (!run.length) start = i
+   run.push([x(i), y(v)])
+  }
  })
  flush()
  const firstKnown = a.buckets.findIndex(v => v !== null)
@@ -83,17 +87,20 @@ function Spark({a}: {a: ActivitySummary}) {
    {a.starts.map(i => (
     <line key={i} className="node-activity-start" x1={x(i)} x2={x(i)} y1={TOP} y2={H} />
    ))}
-   {areas.map((d, i) => (
-    <path key={'a' + i} fill={'url(#' + fill + ')'} d={d} />
+   {segments.map(s => (
+    <path key={'a' + s.start} fill={'url(#' + fill + ')'} d={s.area} />
    ))}
-   {lines.map((d, i) => (
-    <path key={'l' + i} className="node-activity-line" d={d} />
+   {segments.map(s => (
+    <path key={'l' + s.start} className="node-activity-line" d={s.line} />
    ))}
   </svg>
  )
 }
 
 type Props = {board: any; task: any; status: string; reduced: boolean}
+// The engine fields the context card reads from board tasks and runs. Everything else is ignored.
+type TaskEntry = {archivedAt?: unknown}
+type RunEntry = {live?: unknown; task?: unknown}
 
 function NodeActivity({board, task, status, reduced}: Props) {
  const [, redraw] = useState(0)
@@ -148,8 +155,8 @@ export default memo(NodeActivity)
 // Context cards report relationships, never a fabricated event rate. Include
 // folded work in group totals, but not containers and notes that cannot finish.
 export const ContextActivity = memo(function ContextActivity({board, task, status, reduced}: Props) {
- const tasks: any[] = (board?.tasks || []).filter(t => !t.archivedAt)
- const live = new Set((board?.runs || []).filter(r => r.live).map(r => r.task))
+ const tasks: any[] = (board?.tasks || []).filter((t: TaskEntry) => !t.archivedAt)
+ const live = new Set((board?.runs || []).filter((r: RunEntry) => r.live).map((r: RunEntry) => r.task))
  const active = (t: any) => t && (live.has(t.id) || t.status === 'Running' || t.status === 'Reviewing')
  const group = task.kind === 'group',
   note = task.kind === 'note',
