@@ -155,10 +155,12 @@ const opFeatures=new Map(Object.entries({
  cloud:'workspace',graph:'workspace',files:'workspace',roadmap:'workspace',archive:'workspace',
  importGitHub:'importGitHub',nexusMcp:'nexusMcp',desktop:'desktopProof'
 }))
-// Read access never depends on the peer's contract. Cloud detect/advice/inspect and publishing
-// inspect only read (inspect configures nothing). Verification actions all change its state.
+// Read access never depends on the peer's contract. Cloud detect/history/logs/inspect and publishing
+// inspect only read (inspect configures nothing). Cloud advice starts a Coordinator model run and
+// cloud health persists the project's cloud alert, so both are operations. Verification actions all
+// change its state.
 const readActions=new Map([['archive',['list','detail']],['roadmap',['page','tasks','commit']],['files',['view','search']],
- ['graph',['templates']],['cloud',['history','logs','health','detect','advice','inspect']],['publishing',['inspect']]])
+ ['graph',['templates']],['cloud',['history','logs','detect','inspect']],['publishing',['inspect']]])
 const reads=msg=>msg.op==='state'||msg.op==='dashboard'||!!readActions.get(msg.op)?.includes(msg.action)
 // Requests without a handshake keep their existing behavior. Otherwise refuse only what the peer cannot support.
 function unsupported(peer,msg){

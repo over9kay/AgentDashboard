@@ -445,13 +445,13 @@ test('an incompatible or malformed peer keeps read access but cannot run operati
   assert.deepEqual(await peerSend({op:'dashboard'},peer),await send({op:'dashboard'}))
   // Every read-only action passes through unchanged.
   const readOnly=[{op:'files',board,action:'view'},{op:'publishing',board,action:'inspect'},{op:'cloud',board,action:'detect'},
-   {op:'cloud',board,action:'advice'},{op:'cloud',board,action:'history'},
+   {op:'cloud',board,action:'history'},{op:'cloud',board,action:'logs',id:'build'},
    {op:'cloud',board,action:'inspect',worker:'site',domain:'',private:false,existing:false,preview:false,template:'auto',autoRollback:false}]
   for(const msg of readOnly)assert.equal((await peerSend(msg,peer)).ok,true,msg.op+' '+msg.action)
   for(const msg of [{op:'chat',text:'Plan'},{op:'add',title:'Example',profile:'Developer'},{op:'deploy',id:task.id,profile:'Developer'},
    {op:'queue'},{op:'pause'},{op:'resumeQueue'},{op:'stop',id:'run'},{op:'coordinator',model:'fixture',effort:'low',mixed:false},
    {op:'workerModel',profile:'Developer',model:'',effort:''},{op:'verification',action:'scan'},{op:'publishing',action:'off'},
-   {op:'cloud',action:'redeploy'},{op:'importGitHub',url:'https://github.com/example/project'},{op:'archive',action:'fresh'},
+   {op:'cloud',action:'redeploy'},{op:'cloud',action:'advice'},{op:'cloud',action:'health'},{op:'importGitHub',url:'https://github.com/example/project'},{op:'archive',action:'fresh'},
    {op:'preset',action:'reset'},{op:'nexusMcp',client:'claude',rpc:{}},{op:'desktop',challenge:'x'}]){
    assert.deepEqual(await peerSend({board,...msg},peer),{error:'unsupported'},msg.op)
   }
