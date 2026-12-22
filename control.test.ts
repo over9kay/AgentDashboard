@@ -782,6 +782,45 @@ test('a restart-interrupted run is classified once, keeps its work and is never 
   assert.equal(board.tasks[0].status,'Interrupted')
 })
 
+test('a failed run resumed and then interrupted by a restart drops the stale prior failure', async t => {
+  const {b, db, jobs, send, add} = fixture(t)
+  db.backend = 'cli'
+  b.retries = 1
+  await add('stale')
+  await send('queue')
+  const run = b.runs[0]
+  jobs[0].fail('API Error: status 503 overloaded')
+  await setImmediate()
+  assert.equal(b.tasks[0].status,'Retrying')
+  assert.equal(run.failure.kind,'provider')
+  assert.ok(run.failure.recovery.some((x:any) => x.automatic === true))
+  await send('resume',{id:run.id,text:'Try again'})
+  assert.equal(run.live,true)
+  assert.equal(run.failure.kind,'provider')
+  const restored = migrate(structuredClone(db),process.cwd())
+  const launches:any[] = []
+  const start = () => {
+    const c = controller({db:restored,log(){},flush(){},choices:[{name:restored.model,levels:[restored.effort]}]},(options:any) => {
+      launches.push(options)
+      return {result:new Promise(() => {}),stop(){}}
+    })
+    t.after(() => c.shutdown())
+    return c
+  }
+  start()
+  const again = restored.boards[0].runs.find((r:any) => r.id === run.id)
+  assert.equal(again.status,'Interrupted')
+  assert.equal(again.failure.kind,'interrupted')
+  assert.ok(again.failure.at >= again.time)
+  assert.ok(manualOnly(again))
+  assert.equal(restored.boards[0].paused,true)
+  // A second restart keeps the current classification instead of re-deriving it.
+  const first = again.failure
+  start().monitor()
+  assert.equal(again.failure,first)
+  assert.equal(launches.length,0)
+})
+
 test('automatic recovery reuses the same attempt and stops at the fixed limit with manual options left', async t => {
   const {b, db, c, jobs, send, add} = fixture(t)
   db.backend = 'cli'

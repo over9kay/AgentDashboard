@@ -87,9 +87,11 @@ export function controller(store:any,launch:any=runAgent,clone?:typeof import('.
  cloudTimer.unref()
  let cursor=0,closing=false
  // Runs that a restart interrupted are classified once. Their worktrees and output stay as they are,
- // and they recover only manually because the restored queue starts paused.
+ // and they recover only manually because the restored queue starts paused. A failure kept from an
+ // earlier attempt (occupy keeps it for display) is stale once a later attempt was interrupted.
  for(const b of db.boards||[])for(const r of b.runs||[]){
-  if(r.status!=='Interrupted'||r.live||r.failure)continue
+  if(r.status!=='Interrupted'||r.live)continue
+  if(r.failure?.kind==='interrupted'&&!(Number(r.failure.at)<Number(r.time||0)))continue
   const failure=classifyFailure({status:'Interrupted',now:r.finished||Date.now(),stallMs:0,attempts:r.attempt})
   if(failure){manual(failure);r.failure=failure}
  }

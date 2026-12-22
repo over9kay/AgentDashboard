@@ -342,7 +342,7 @@ export function runAgent(options: RuntimeOptions, launch: Launch = launchCodex):
       const reportedModel = typeof info.model === 'string' && info.model ? info.model : ''
       const reportedEffort = typeof info.reasoningEffort === 'string' && info.reasoningEffort ? info.reasoningEffort : ''
       if (reportedModel && reportedModel !== model)
-        throw Error('Codex reported a model other than the requested one. Nexus never falls back to another model.')
+        throw Error('The requested model is unavailable from Codex, which reported a different model. Nexus never falls back to another model.')
       if (reportedModel || reportedEffort) emit('model', 'Codex model', {
         ...(reportedModel ? {model:reportedModel} : {}), ...(reportedEffort ? {effort:reportedEffort} : {})})
       setThread(info.thread.id)

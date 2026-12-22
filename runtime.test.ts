@@ -4,6 +4,7 @@ import {PassThrough} from 'node:stream'
 import test from 'node:test'
 import {setImmediate} from 'node:timers/promises'
 import {runAgent, type RuntimeEvent, type RuntimeOptions} from './runtime.ts'
+import {classifyFailure} from './failure-class.ts'
 
 // Simulate the two line protocols without launching processes or spending quota.
 function fixture(settings: Partial<RuntimeOptions> = {}, badInit = false, busy = false, reported: object = {}) {
@@ -161,10 +162,16 @@ test('the app server reported model and effort are passed on for recording', asy
 
 test('a different reported model fails before any turn and never falls back to the CLI', async () => {
   const {agent, requests, launches, events} = fixture({}, false, false, {model:'other-model'})
-  await assert.rejects(agent.result, /never falls back to another model/)
+  const error = await agent.result.then(() => assert.fail('resolved'), (e: Error) => e)
+  assert.match(error.message, /never falls back to another model/)
   assert.ok(!requests.some(r => r.method === 'turn/start'))
   assert.equal(launches.length, 1)
   assert.ok(!events.some(e => e.type === 'model'))
+  // The mismatch is a provider failure that is never retried automatically.
+  const failure = classifyFailure({status:'Failed', error:error.message, now:1, stallMs:0, attempts:1})
+  assert.equal(failure?.kind, 'provider')
+  assert.match(failure!.summary, /model is unavailable/)
+  assert.ok(failure!.recovery.every(x => !x.automatic))
 })
 
 test('the CLI reports no model, so nothing claims a provider-reported value', async () => {

@@ -103,7 +103,7 @@ export function runClaude(opts:RuntimeOptions,launch:Launch=launchCli):AgentRun{
    if(!problem){problem=reason;current?.kill()}
   }
   const restricted='Claude Code did not confirm the requested tool and permission restrictions'
-  const mismatch='Claude Code reported a model outside the requested '+family.label+' family. Nexus never falls back to another model.'
+  const mismatch='Claude Code reported a model outside the requested '+family.label+' family, so the requested model is unavailable. Nexus never falls back to another model.'
   // Optional identifiers are validated whenever the CLI reports them.
   const matches=(id:unknown)=>id===undefined||reportedModel(model.name,id)
   const note=(value:unknown)=>{

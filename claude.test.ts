@@ -178,7 +178,8 @@ test('mismatched and misleading model reports fail closed without fallback for e
      else f.push({...result,modelUsage:{[family.id]:{},[id]:{}}})
     }
     await assert.rejects(f.agent.result,(error:Error)=>error.message.includes('outside the requested '+family.label+' family')&&
-     error.message.includes('never falls back')&&!/private-|evil/.test(error.message))
+     error.message.includes('never falls back')&&!/private-|evil/.test(error.message)&&
+     classifyFailure({status:'Failed',error:error.message,now:1,stallMs:0,attempts:1})?.kind==='provider')
     assert.equal(f.kills(),1)
     assert.equal(f.calls.length,2)
    }
