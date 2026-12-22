@@ -1,0 +1,50 @@
+/* Coordinator planning status pill. Every rule is scoped to .planning-status. */
+.planning-status {
+  position:relative;display:inline-flex;flex-wrap:wrap;align-items:center;gap:4px 10px;
+  max-width:100%;min-width:0;padding:6px 12px;
+  border:1px solid var(--line,#26313a);border-radius:999px;
+  background:var(--panel,#10151b);color:var(--text,#e6eef4);
+  font-size:12.5px;line-height:18px;
+  box-shadow:0 0 0 1px #ffcb8322,0 0 14px #ffcb831f;
+}
+.planning-status .planning-status-icon {position:relative;display:inline-flex;color:var(--gold,#ffcb83)}
+.planning-status .planning-status-icon svg {width:15px;height:15px;stroke-width:1.9}
+.planning-status .planning-status-dot {
+  position:absolute;right:-2px;bottom:-2px;width:6px;height:6px;border-radius:50%;
+  background:var(--gold,#ffcb83);box-shadow:0 0 0 0 #ffcb8366;
+  animation:planning-status-pulse 2.4s ease-out infinite;
+}
+@keyframes planning-status-pulse {
+  0% {box-shadow:0 0 0 0 #ffcb8366}
+  70% {box-shadow:0 0 0 5px #ffcb8300}
+  100% {box-shadow:0 0 0 0 #ffcb8300}
+}
+.planning-status .planning-status-label {font-weight:600;white-space:nowrap}
+.planning-status .planning-status-phase {color:var(--gold,#ffcb83);font-weight:500;min-width:0;overflow-wrap:anywhere}
+.planning-status .planning-status-model {
+  color:var(--dim,#95a4b3);font-family:var(--mono,Consolas,monospace);font-size:12px;
+  min-width:0;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap
+}
+.planning-status .planning-status-time {color:var(--text,#e6eef4);font-variant-numeric:tabular-nums;white-space:nowrap}
+.planning-status .planning-status-counts {color:var(--dim,#95a4b3);white-space:nowrap}
+.planning-status .planning-status-sr {
+  position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0 0 0 0);clip-path:inset(50%);white-space:nowrap;border:0
+}
+.planning-status[data-phase=unknown] .planning-status-phase {color:var(--dim,#95a4b3)}
+.planning-status[data-phase=unknown] .planning-status-dot {background:var(--dim,#95a4b3)}
+
+@media (prefers-reduced-motion:reduce) {
+  .planning-status .planning-status-dot {animation:none}
+}
+:root[data-orbit-motion=reduced] .planning-status .planning-status-dot {animation:none}
+
+/* Narrow screens: become a rounded bar, let details wrap, then drop the least important ones. */
+@media (max-width:520px) {
+  .planning-status {display:flex;border-radius:12px}
+  .planning-status .planning-status-model {flex-basis:100%;order:5}
+  .planning-status .planning-status-counts {order:6}
+}
+@media (max-width:380px) {
+  .planning-status {padding:6px 10px;gap:3px 8px}
+  .planning-status .planning-status-counts {display:none}
+}
