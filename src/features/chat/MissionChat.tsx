@@ -1,4 +1,4 @@
-import {useEffect, useLayoutEffect, useRef, useState, type FormEvent, type ReactNode} from 'react'
+import {useCallback, useEffect, useLayoutEffect, useRef, useState, type ComponentProps, type FormEvent, type ReactNode} from 'react'
 import {
  Activity,
  ArrowLeft,
@@ -32,6 +32,12 @@ import {readPref, writePref} from '../../shared/ui-prefs'
 import './mission-chat.css'
 
 type Confirm = (options: {title: string; body: ReactNode; confirmLabel: string; danger?: boolean}) => Promise<boolean>
+// The board as this view reads it. useOrbit() is untyped, so the shape is stated here, built on the
+// conversation feed's board so the two stay compatible. Runs add the worker details shown here.
+type FeedBoard = ComponentProps<typeof ConversationFeed>['b']
+type Task = FeedBoard['tasks'][number]
+type Run = FeedBoard['runs'][number] & {profile: string; phase?: string; task?: string; parentRun?: string; attempt?: number}
+type Board = Omit<FeedBoard, 'runs'> & {runs: Run[]; canRun?: boolean; mode?: string; publishing?: {enabled?: boolean; deploy?: boolean}}
 // Whether the task details panel is open, remembered per project. Only explicit toggles are saved.
 const panelKey = (board: string) => 'chat.details.' + board
 const wide = () => window.innerWidth > 1000
@@ -41,21 +47,23 @@ const starters = [
  ['Plan a new feature', 'Plan the following feature and identify which tasks can run in parallel. ', Network],
  ['Review recent changes', 'Review recent changes and summarize any risks.', ShieldCheck]
 ] as const
-const worker = (r: any) => r.live && !r.parentRun && r.task && ['Builder', 'Researcher', 'Reviewer'].includes(r.role)
-const recipient = (r: any) => ({run: r.id, attempt: r.attempt || 1})
-const targetKey = (r: any) => r.id + '@' + (r.attempt || 1)
-const stage = (task: any, b: any) => (b.auto.includes(task.id) ? 'Queued' : task.status)
-const review = (task: any) => ['Needs review', 'Blocked', 'Failed', 'Awaiting approval', 'Interrupted'].includes(task.status)
+const worker = (r: Run) => r.live && !r.parentRun && r.task && ['Builder', 'Researcher', 'Reviewer'].includes(r.role)
+const recipient = (r: Run) => ({run: r.id, attempt: r.attempt || 1})
+const targetKey = (r: Run) => r.id + '@' + (r.attempt || 1)
+const stage = (task: Task, b: Board) => (b.auto.includes(task.id) ? 'Queued' : task.status)
+const review = (task: Task) => ['Needs review', 'Blocked', 'Failed', 'Awaiting approval', 'Interrupted'].includes(task.status)
 
-function WorkList({show, focus}: any) {
- const {b, openRun, setView} = useOrbit()
+function WorkList({show, focus}: {show: (id: string) => void; focus: (r?: Run) => void}) {
+ const orbit = useOrbit()
+ const b: Board = orbit.b
+ const {openRun, setView} = orbit
  const active = b.runs.filter(worker)
  const [filter, search] = useState('')
- const tasks = b.tasks.filter(t => !['note', 'group'].includes(t.kind))
+ const tasks = b.tasks.filter(t => !['note', 'group'].includes(t.kind ?? ''))
  const done = tasks.filter(t => t.status === 'Succeeded').length
  const todo = tasks.filter(t => t.status === 'Planned' && !b.auto.includes(t.id)).length
  const ordered = [...b.tasks].reverse().sort((a, c) => rank(a) - rank(c))
- function rank(t: any) {
+ function rank(t: Task) {
   return t.status === 'Running' ? 0 : review(t) ? 1 : b.auto.includes(t.id) ? 2 : t.status === 'Planned' ? 3 : 4
  }
  const visible = ordered.filter(t => (t.title + ' ' + t.profile).toLowerCase().includes(filter.toLowerCase()))
@@ -165,7 +173,9 @@ export default function MissionChat({
  policy: string
  confirm: Confirm
 }) {
- const {b, online, send, mission, selected, select, setView, openRun} = useOrbit()
+ const orbit = useOrbit()
+ const b: Board = orbit.b
+ const {online, send, mission, selected, select, setView, openRun} = orbit
  const {reducedMotion} = useAppearance()
  const key = b.sessionId || 'initial'
  const [text, setText] = useState<string>(mission.current.drafts?.[key] || '')
@@ -194,7 +204,7 @@ export default function MissionChat({
  const locked = studio && b.canRun === false
  const step = b.tasks.find(t => t.id === selected)
  const proposal = b.chat.findLast(m => m.planIds?.length)
- const pending = proposal?.planIds.some(id =>
+ const pending = proposal?.planIds?.some(id =>
   b.tasks.some(t => t.id === id && t.status === 'Planned' && (!t.kind || ['task', 'verification'].includes(t.kind)) && !b.auto.includes(id))
  )
  const destinations = target === 'all' ? workers : workers.filter(r => targetKey(r) === target)
@@ -214,21 +224,31 @@ export default function MissionChat({
   setPanel(open)
   if (wide()) writePref(panelKey(b.name), open)
  }
- function focus(r?: any) {
+ // Reads only state setters and refs, so it keeps one identity while Chat is open.
+ const frame = useRef(0)
+ const focus = useCallback((r?: Run) => {
   route(r ? targetKey(r) : '')
   if (window.innerWidth <= 1000) setPanel(false)
-  requestAnimationFrame(() => input.current?.focus())
- }
+  frame.current = requestAnimationFrame(() => input.current?.focus())
+ }, [])
+ // A focus still waiting for the next frame is dropped when Chat closes.
+ useEffect(() => () => cancelAnimationFrame(frame.current), [])
  function draft(value: string) {
   setText(value)
   mission.current.drafts ??= {}
   mission.current.drafts[key] = value
  }
+ // The effects below run only when a suggestion arrives or once on mount, never while the owner
+ // types. They read the values of the render they run for from here, as their closures did.
+ const latest = useRef({text, draft, toast, reset, mission})
+ useLayoutEffect(() => {
+  latest.current = {text, draft, toast, reset, mission}
+ })
  // A suggested request replaces the draft right away. The previous draft stays on this
  // device, so the toast can restore it without asking first.
  useEffect(() => {
   if (!suggestion) return
-  const previous = text
+  const {text: previous, draft, toast, reset} = latest.current
   setAuto(false)
   draft(suggestion)
   focus()
@@ -241,20 +261,24 @@ export default function MissionChat({
     }
    })
   reset('')
- }, [suggestion])
+ }, [suggestion, focus])
+ // Fit the composer to each new text, including drafts set without typing.
+ const sized = useRef<string | null>(null)
  useLayoutEffect(() => {
   const el = input.current
-  if (el) {
+  if (el && sized.current !== text) {
+   sized.current = text
    el.style.height = 'auto'
    el.style.height = Math.min(el.scrollHeight + 2, 155) + 'px'
   }
  }, [text])
  useEffect(() => {
+  const {mission} = latest.current
   if (mission.current.focusChat) {
    mission.current.focusChat = false
    focus()
   }
- }, [])
+ }, [focus])
  async function submit(e: FormEvent<HTMLFormElement>) {
   e.preventDefault()
   if (disabled || !text.trim() || text.length > max) return
