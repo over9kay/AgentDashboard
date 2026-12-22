@@ -524,6 +524,122 @@ test('a relay session tracks its own handshake and exposes a path-free UI status
  assert.deepEqual(calls.map(c=>c.op),['pause','resumeQueue','pause'])
 })
 
+const newer={...local,contract:CONTRACT_VERSION+1}
+// Read-only requests an incompatible peer keeps, as in the incompatible peer test above.
+const readOnly=[{op:'files',board,action:'view'},{op:'publishing',board,action:'inspect'},{op:'cloud',board,action:'detect'},
+ {op:'cloud',board,action:'history'},{op:'cloud',board,action:'logs',id:'build'},
+ {op:'cloud',board,action:'inspect',worker:'site',domain:'',private:false,existing:false,preview:false,template:'auto',autoRollback:false}]
+
+test('a later hello on the same connection never lifts an incompatible restriction',async()=>{
+ for(const first of [newer,{...local,root}]){
+  const {store,calls}=seeded()
+  const engine={async handle(d:any){calls.push(d)}}
+  const session:any=remoteSession(store,engine)
+  await session.handle({op:'hello',capabilities:first})
+  const peerContract=session.contract().peerContract
+  // A bare legacy hello, a malformed descriptor, a matching descriptor and a repeat of the first.
+  for(const later of [{op:'hello'},{op:'hello',capabilities:{contract:'x'}},{op:'hello',capabilities:local},{op:'hello',capabilities:first}]){
+   const reply:any=await session.handle(later)
+   assert.deepEqual([reply.ok,reply.compatibility.level,reply.compatibility.legacy],[true,'incompatible',false])
+   assert.deepEqual([session.contract().level,session.contract().peerContract],['incompatible',peerContract])
+   for(const msg of [{op:'pause'},{op:'add',title:'Example',profile:'Developer'},{op:'publishing',action:'off'}]){
+    assert.deepEqual(await session.handle({board,...msg}),{error:'unsupported'},msg.op)
+   }
+   assert.equal((await session.handle({op:'files',board,action:'view'})).ok,true)
+  }
+  assert.deepEqual(calls.map(c=>c.op+':'+c.action),Array(4).fill('files:view'))
+ }
+})
+
+test('a later hello on the same connection can tighten its status but never widen it',async()=>{
+ const {store,calls}=seeded()
+ const engine={async handle(d:any){calls.push(d)}}
+ const session:any=remoteSession(store,engine)
+ assert.equal((await session.handle({op:'hello',capabilities:local})).compatibility.level,'match')
+ assert.deepEqual(await session.handle({op:'pause',board}),{ok:true})
+ const without=(f:string)=>({...local,features:local.features.filter(x=>x!==f)})
+ assert.deepEqual((await session.handle({op:'hello',capabilities:without('publishing')})).compatibility.missingFeatures,['publishing'])
+ assert.deepEqual(await session.handle({op:'publishing',board,action:'off'}),{error:'unsupported'})
+ // A descriptor missing another feature adds that refusal and keeps the earlier one.
+ assert.deepEqual((await session.handle({op:'hello',capabilities:without('chat')})).compatibility.missingFeatures,['chat','publishing'])
+ // A full descriptor or a bare legacy hello afterwards restores neither feature. The legacy hello adds its own.
+ const laterHellos:[any,string,string[]][]=[[{op:'hello',capabilities:local},'match',['chat','publishing']],
+  [{op:'hello'},'degraded',[...newFeatures,'chat','publishing']]]
+ for(const [later,level,missing] of laterHellos){
+  const reply:any=await session.handle(later)
+  assert.deepEqual([reply.compatibility.level,reply.compatibility.missingFeatures],[level,missing])
+  assert.deepEqual(await session.handle({op:'publishing',board,action:'off'}),{error:'unsupported'})
+  assert.deepEqual(await session.handle({op:'chat',board,text:'Plan'}),{error:'unsupported'})
+ }
+ assert.deepEqual(await session.handle({op:'resumeQueue',board}),{ok:true})
+ assert.equal((await session.handle({op:'hello',capabilities:newer})).compatibility.level,'incompatible')
+ assert.equal(session.contract().level,'incompatible')
+ assert.deepEqual(await session.handle({op:'pause',board}),{error:'unsupported'})
+ assert.equal((await session.handle({op:'files',board,action:'view'})).ok,true)
+ assert.deepEqual(calls.map(c=>c.op),['pause','resumeQueue','files'])
+})
+
+test('repeated legacy hellos on a never incompatible connection keep a usable legacy peer',async()=>{
+ const {b,store,calls}=seeded()
+ const engine={async handle(d:any){calls.push(d)}}
+ const session:any=remoteSession(store,engine)
+ const {id,profile}=makeTask('Example')
+ b.tasks.push({...makeTask('Task'),id})
+ b.runs.push({id:'run',live:true})
+ const expected=[
+  {op:'chat',board,text:'Plan',auto:true},{op:'add',board,title:'Example',profile},{op:'deploy',board,id,profile,text:'Read first'},
+  {op:'queue',board,parallel:false},{op:'pause',board},{op:'resumeQueue',board},{op:'stop',board,id:'run'}
+ ]
+ for(let i=0;i<3;i++){
+  const reply:any=await session.handle({op:'hello'})
+  assert.deepEqual(reply,{ok:true,capabilities:local,compatibility:{level:'degraded',legacy:true,missingFeatures:newFeatures}})
+  assert.deepEqual([session.contract().level,session.contract().legacy,session.contract().missingFeatures],['degraded',true,newFeatures])
+  for(const d of expected)assert.equal((await session.handle(d)).ok,true,d.op)
+ }
+ assert.deepEqual(calls,[...expected,...expected,...expected])
+})
+
+test('each connection keeps its own restrictions and a new connection is evaluated fresh',async()=>{
+ const {store,calls}=seeded()
+ const engine={async handle(d:any){calls.push(d)}}
+ const first:any=remoteSession(store,engine),second:any=remoteSession(store,engine)
+ await first.handle({op:'hello',capabilities:newer})
+ await second.handle({op:'hello'})
+ assert.deepEqual([first.contract().level,second.contract().level,second.contract().legacy],['incompatible','degraded',true])
+ assert.deepEqual(await second.handle({op:'pause',board}),{ok:true})
+ assert.deepEqual(await first.handle({op:'pause',board}),{error:'unsupported'})
+ await second.handle({op:'hello'})
+ assert.deepEqual(await second.handle({op:'resumeQueue',board}),{ok:true})
+ // An updated peer recovers by reconnecting: the new connection is evaluated only on its own hello.
+ const third:any=remoteSession(store,engine)
+ assert.equal(third.contract(),null)
+ assert.equal((await third.handle({op:'hello',capabilities:local})).compatibility.level,'match')
+ assert.deepEqual(await third.handle({op:'stop',board,id:'r'}),{ok:true})
+ assert.equal(first.contract().level,'incompatible')
+ assert.deepEqual(await first.handle({op:'resumeQueue',board}),{error:'unsupported'})
+ assert.deepEqual(calls.map(c=>c.op),['pause','resumeQueue','stop'])
+})
+
+test('read actions and redaction output are unchanged after any sequence of hellos',async()=>{
+ const {store,calls,send}=seeded()
+ const before={state:await send({op:'state'}),dashboard:await send({op:'dashboard'})}
+ const engine={async handle(d:any){calls.push(d)}}
+ const sequences=[[{op:'hello'},{op:'hello'}],[{op:'hello',capabilities:local},{op:'hello',capabilities:newer}],
+  [{op:'hello',capabilities:{...local,root}},{op:'hello'}],[{op:'hello',capabilities:newer},{op:'hello',capabilities:local}]]
+ for(const hellos of sequences){
+  const session:any=remoteSession(store,engine)
+  for(const hello of hellos){
+   await session.handle(hello)
+   const level=session.contract().level
+   assert.deepEqual({state:await session.handle({op:'state'}),dashboard:await session.handle({op:'dashboard'})},before,level)
+   for(const msg of readOnly)assert.equal((await session.handle(msg)).ok,true,level+' '+msg.op+' '+msg.action)
+  }
+ }
+ assert.equal(calls.length,sequences.length*2*readOnly.length)
+ assert.deepEqual(new Set(calls.map(c=>c.op+':'+c.action)),new Set(readOnly.map(m=>m.op+':'+m.action)))
+ assert.deepEqual({state:await send({op:'state'}),dashboard:await send({op:'dashboard'})},before)
+})
+
 test('a contract status inside local sync never reaches the remote dashboard',async()=>{
  const {b,send}=seeded()
  const before:any=await send({op:'dashboard'})

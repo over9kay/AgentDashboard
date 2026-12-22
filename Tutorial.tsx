@@ -760,7 +760,7 @@ const compatibility:Lesson={
     <Line><b>Engine</b><small>Nexus · contract 1</small></Line>
     <Line><Chip tone="active"><Check/>Dashboard and engine are compatible</Chip></Line>
   </Example>,
-  caption:'This PC and Remote use the same check. A mismatch notice can be hidden and never blocks the dashboard.',
+  caption:'This PC and Remote use the same check. A mismatch notice can be hidden, but incompatible Remote connections stay read-only.',
   steps:[
     <>Open <b>Settings → General</b> on This PC or in Remote and find <b>Version and compatibility</b>. It compares this browser’s dashboard with the engine on This PC and lists missing features and any models or efforts it does not recognize.</>,
     <><b>Some features are not available</b> names what is missing. <b>Engine version not reported</b> means an older engine, and everything works as before.</>,

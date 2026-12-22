@@ -188,22 +188,36 @@ function unsupported(peer,msg){
 }
 // The relay opens a connection with hello. Capabilities hold only versions, model ids, efforts and
 // feature names. A peer that sends none is a legacy, degraded peer rather than an error.
+const helloReply=status=>({ok:true,capabilities:describeLocal(),
+ compatibility:{level:status.level,legacy:status.legacy,missingFeatures:[...status.missingFeatures]}})
 export function handshake(request){
  const status=peerStatus(request?.capabilities)
- return {status,reply:{ok:true,capabilities:describeLocal(),
-  compatibility:{level:status.level,legacy:status.legacy,missingFeatures:status.missingFeatures}}}
+ return {status,reply:helloReply(status)}
+}
+// The most restrictive of two statuses on one connection. A later hello may tighten a status but never
+// lift a refusal: an incompatible peer stays incompatible and a missing feature stays missing.
+const rank={match:0,degraded:1,incompatible:2}
+function stricter(prev,next){
+ if(!prev||next.level==='incompatible'&&prev.level!=='incompatible')return next
+ if(prev.level==='incompatible')return prev
+ const missingFeatures=[...new Set([...next.missingFeatures,...prev.missingFeatures])]
+ const level=rank[prev.level]>rank[next.level]?prev.level:next.level
+ if(level===next.level&&missingFeatures.length===next.missingFeatures.length)return next
+ if(level===prev.level&&missingFeatures.length===prev.missingFeatures.length)return prev
+ return {...next,level,reasons:[...new Set([...prev.reasons,...next.reasons])],missingFeatures}
 }
 
 // One relay connection. Its handshake status starts empty, so requests before hello keep their
 // existing behavior. contract() is the small UI status of the peer, or null before its handshake.
+// Every later hello keeps the most restrictive status seen on this connection, so a peer evaluated as
+// incompatible stays restricted until the connection closes. A new connection starts a new session.
 export function remoteSession(store,engine){
  let peer
  return {
   async handle(request){
    if(request?.op!=='hello')return remoteRequest(store,engine,request,peer)
-   const shake=handshake(request)
-   peer=shake.status
-   return shake.reply
+   peer=stricter(peer,handshake(request).status)
+   return helloReply(peer)
   },
   contract:()=>peer?structuredClone(peer):null
  }

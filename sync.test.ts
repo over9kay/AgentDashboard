@@ -219,3 +219,40 @@ for(const [name,capabilities] of [['newer',{...describeLocal(),contract:CONTRACT
     assert.equal((await sync()).state,'synced')
   })
 }
+
+const newer={...describeLocal(),contract:CONTRACT_VERSION+1}
+
+test('an incompatible service is inspect-only on every check and never fetches the other checkout',async t=>{
+  const pair=fixture(t)
+  const before=head(pair.root)
+  const next=commit(pair.peer,'extra.txt','later change')
+  const {board,sync}=service(t,pair,{...pair,capabilities:newer})
+  for(let i=0;i<2;i++){
+    const result=await sync()
+    assert.equal(result.state,'blocked')
+    assert.match(result.message,/only inspects/)
+    assert.deepEqual([result.head,result.peerHead],[before,next])
+    assert.equal(board.localSync.contract.level,'incompatible')
+  }
+  assert.throws(()=>git(pair.root,'cat-file','-e',next+'^{commit}'))
+  assert.equal(head(pair.root),before)
+  assert.equal(git(pair.root,'status','--porcelain'),'')
+  assert.equal(fs.existsSync(path.join(pair.root,'.git','orbit-sync.sqlite')),false)
+})
+
+test('an incompatible service leaves hook copies installed by an earlier build running until reinstalled',async t=>{
+  const pair=fixture(t),base=path.dirname(pair.root)
+  for(const dir of [pair.root,pair.peer])git(dir,'config','core.hooksPath',path.join(dir,'.git','hooks'))
+  await installPair(pair,base)
+  const installed=()=>[pair.root,pair.peer].flatMap(dir=>
+    ['hooks/post-commit','hooks/post-merge','orbit-local-sync.mts','orbit-local-sync.json'].map(file=>read(path.join(dir,'.git'),file)))
+  const copies=installed()
+  const {board,sync}=service(t,pair,{...pair,capabilities:newer})
+  assert.equal((await sync()).state,'synced')
+  assert.equal(board.localSync.contract.level,'incompatible')
+  // The pinned hook copy does not evaluate descriptors and still fast-forwards the other checkout.
+  const next=commit(pair.peer,'shared.txt','hook still runs')
+  assert.equal(head(pair.root),next)
+  assert.equal((await sync()).state,'synced')
+  assert.deepEqual(installed(),copies)
+})
