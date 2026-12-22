@@ -9,7 +9,7 @@ import {validWorkspaceAction} from './orbit-actions.js'
 import {validAction} from './verification.ts'
 import {teamFor} from './team-presets.ts'
 import {nexusRpc} from './nexus-mcp.ts'
-import {describeLocal,peerStatus,supports} from './contract.ts'
+import {describeLocal,describeEngine,peerStatus,supports} from './contract.ts'
 import {redactSummary} from './failure-class.ts'
 
 const endpoint='wss://stats.liquidbrain.games/orbit/device'
@@ -159,7 +159,10 @@ function dashboard(store,allowed,selected){
  }))
  return {board:selected.name,boards,team:teamLabel(team),profiles,model,effort,models,coordinator,imports,slots:num(db.slots),
   backups:store.backups?.remote(),
-  resources:{...sample(s),total:num(s.total),history:s.history.slice(-31).map(sample)}}
+  resources:{...sample(s),total:num(s.total),history:s.history.slice(-31).map(sample)},
+  // The engine's descriptor, built only from the redacted model list above, so the Remote bundle can
+  // check compatibility without the relay hello. Versions, model ids, efforts and feature names only.
+  engineContract:describeEngine(models)}
 }
 
 // Each remote operation needs one contract feature from the handshaken peer.

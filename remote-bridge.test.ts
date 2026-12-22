@@ -1,7 +1,8 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {remoteRequest,handshake,remoteSession} from './remote-bridge.mjs'
-import {CONTRACT_VERSION,LEGACY_CONTRACT,describeLocal,featuresAt} from './contract.ts'
+import {CONTRACT_VERSION,LEGACY_CONTRACT,describeLocal,featuresAt,describeEngine,compatibilityStatus,validateDescriptor} from './contract.ts'
+import {claudeModels} from './claude.ts'
 import {controller} from './control.ts'
 import {project,makeTask} from './core.ts'
 import {teamFor} from './team-presets.ts'
@@ -573,5 +574,64 @@ test('redaction output is unchanged for every peer status',async()=>{
   assert.deepEqual({state:await peerSend({op:'state'},peer),dashboard:await peerSend({op:'dashboard'},peer)},before,peer.level)
  }
  assert.deepEqual({state:await send({op:'state'}),dashboard:await send({op:'dashboard'})},before)
- assert.doesNotMatch(JSON.stringify(before.dashboard),/private-|AIProjects|threadId|checkOutput|diffText|capabilit|contract/)
+ // No peer status reaches the dashboard. Its only contract data is the engine's own descriptor field.
+ const {engineContract,...rest}=(before.dashboard as any).dashboard
+ assert.doesNotMatch(JSON.stringify(rest),/private-|AIProjects|threadId|checkOutput|diffText|capabilit|contract/)
+ assert.deepEqual(engineContract,describeEngine(rest.models))
+})
+
+const DASHBOARD_KEYS=['board','boards','team','profiles','model','effort','models','coordinator','imports','slots','backups','resources']
+test('the Remote dashboard carries one redacted engine descriptor built from its own model list',async()=>{
+ const {store,send}=seeded()
+ const offered=[{name:'gpt-6.3-astra',levels:['low','medium','high','xhigh','max','ultra']},{name:'gpt-6.4-sol',levels:['low','high']},
+  ...claudeModels(),{name:'C:\\Users\\owner\\model',levels:['low']},{name:'Private-Model',levels:['low','/private-effort']}]
+ ;(store as any).choices=offered
+ const {dashboard}=await send({op:'dashboard'})
+ assert.deepEqual(Object.keys(dashboard),[...DASHBOARD_KEYS,'engineContract'])
+ const d=dashboard.engineContract
+ assert.deepEqual(validateDescriptor(d),{ok:true,descriptor:d})
+ assert.deepEqual(Object.keys(d),['contract','app','models','efforts','features'])
+ // Only ids the redacted models list already exposes, in its order. Rejected entries are left out, not renamed.
+ const exposed=dashboard.models.map((m:any)=>m.name).filter((n:string)=>/^[a-z0-9][a-z0-9.-]*$/.test(n))
+ assert.deepEqual(d.models,exposed)
+ assert.deepEqual(d.models,['gpt-6.3-astra','gpt-6.4-sol','claude-sonnet','claude-opus','claude-fable'])
+ assert.deepEqual(d.efforts,[...new Set(dashboard.models.flatMap((m:any)=>m.levels))])
+ assert.doesNotMatch(JSON.stringify(d),/[\\/@]|AIProjects|Kugelbrause|AgentDashboard|Users|owner|private|Private|fixture-host/)
+ const status=compatibilityStatus(describeLocal(),d)
+ assert.deepEqual([status.level,status.unknownModels,status.unknownEfforts],['match',[],[]])
+ // Every model stays offered on Remote exactly as before.
+ assert.deepEqual(dashboard.models.map((m:any)=>m.name),['gpt-6.3-astra','gpt-6.4-sol','claude-sonnet','claude-opus','claude-fable','Private-Model'])
+})
+
+test('existing redaction fixtures produce the same dashboard apart from the new descriptor',async()=>{
+ const {send}=seeded()
+ const {dashboard}=await send({op:'dashboard'})
+ const {engineContract,...rest}=dashboard
+ assert.deepEqual(Object.keys(rest),DASHBOARD_KEYS)
+ // Without store.choices the dashboard exposes the team routing only; the descriptor mirrors exactly that.
+ assert.equal(rest.models[0].name,'fixture')
+ assert.deepEqual(engineContract.models,rest.models.map((m:any)=>m.name))
+ assert.deepEqual(engineContract.efforts,[...new Set(rest.models.flatMap((m:any)=>m.levels))])
+ assert.doesNotMatch(JSON.stringify(engineContract),/private-|AIProjects|Kugelbrause|Users|[\\/]/)
+ assert.deepEqual((await send({op:'dashboard'})).dashboard,dashboard)
+})
+
+test('a hello without capabilities causes no error and no incompatibility on the Remote dashboard',async()=>{
+ const {store,calls}=seeded()
+ ;(store as any).choices=[{name:'gpt-6.3-astra',levels:['low','high']},...claudeModels()]
+ const engine={async handle(d:any){calls.push(d)}}
+ const session:any=remoteSession(store,engine)
+ const reply:any=await session.handle({op:'hello'})
+ assert.equal(reply.ok,true)
+ assert.notEqual(session.contract().level,'incompatible')
+ const result:any=await session.handle({op:'dashboard'})
+ assert.equal(result.error,undefined)
+ const status=compatibilityStatus(describeLocal(),result.dashboard.engineContract)
+ assert.deepEqual([status.level,status.engineVersion,status.action],['match',CONTRACT_VERSION,null])
+ // A dashboard without the field, as an older engine sends it, reads as legacy and stays usable.
+ const {engineContract,...older}=result.dashboard
+ const legacy=compatibilityStatus(describeLocal(),(older as any).engineContract)
+ assert.deepEqual([legacy.level,legacy.engineVersion,legacy.action],['legacy',null,null])
+ assert.deepEqual(await session.handle({op:'pause',board}),{ok:true})
+ assert.deepEqual(calls.map(c=>c.op),['pause'])
 })

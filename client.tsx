@@ -6,9 +6,10 @@ import './extras.css'
 import Tutorial from './Tutorial'
 import Appearance from './Appearance'
 import ActiveRuns from './ActiveRuns'
-import {Profiles,Settings,Verification,Publishing,TeamPresets,TeamSummary} from './Settings'
+import {Profiles,Settings,Verification,Publishing,TeamPresets,TeamSummary,VersionCompatibility} from './Settings'
 import {studio,hosted,watchStudio,studioAction,toggleStudio} from './studio'
 import {monitorRequest,tellStudio} from './desktop'
+import {compatibilityStatus,describeLocal,type CompatibilityStatus} from './contract.ts'
 // Third-party storage can be disabled when the local app runs in Studio.
 function saved(key:string,value?:string){
  try{if(value!==undefined)localStorage.setItem(key,value);return localStorage.getItem(key)}
@@ -69,6 +70,26 @@ function labelRemote(value:any){
  if(!value||!Array.isArray(value.boards))return value
  const label=str(value.team).trim()
  return {...value,boards:value.boards.map(board=>board?.name===value.board?{...board,preset:label}:board)}
+}
+// The engine's capability descriptor travels as engineContract inside the payload each surface
+// already receives: the owner payload on This PC and the dashboard object on Remote.
+export const engineCompatibility=(payload:any):CompatibilityStatus=>
+ compatibilityStatus(describeLocal(),payload&&typeof payload==='object'?payload.engineContract:undefined)
+const contractKey=(payload:any)=>{try{return JSON.stringify(payload?.engineContract??null)}catch{return ''}}
+// Same status on both surfaces, recomputed only when the engine's descriptor changes.
+export function useCompatibility():CompatibilityStatus{
+ const {db}=useOrbit()
+ return React.useMemo(()=>engineCompatibility(db),[contractKey(db)])
+}
+// Only an incompatible engine is announced outside Settings. The notice can be hidden and blocks nothing.
+function CompatibilityNotice({status}:{status:CompatibilityStatus}){
+ const [hidden,hide]=useState(false)
+ if(hidden)return null
+ return <div role="status" className="compat-notice">
+  <AlertCircle aria-hidden="true"/>
+  <p><b>Version mismatch: {status.title}.</b> {status.detail} <strong>{status.action}</strong></p>
+  <button type="button" onClick={()=>hide(true)}>Hide</button>
+ </div>
 }
 const HistoryView=lazy(()=>import('./History'))
 const FilesView=lazy(()=>import('./Files'))
@@ -166,6 +187,7 @@ export function Provider({children}){
  },[])
  const b=db?.boards.find(b=>b.name===(studio?db.board:project))||db?.boards[0]
  const team=React.useMemo(()=>effectiveTeam(db,b),[db,b])
+ const compat=React.useMemo(()=>engineCompatibility(db),[contractKey(db)])
  async function send(op:string,data:any={}):Promise<any>{
   try{
    if(op==='switch'){
@@ -239,6 +261,7 @@ export function Provider({children}){
  if(!b||!team)return <div style={{margin:60,color:'#9fe9d9'}}>Connecting to Nexus…</div>
  return <Orbit.Provider value={{db,b,team,send,view,setView,selected,select,online,notify,openRun,pending,importOpen,setImportOpen,historyTarget,setHistoryTarget,showHistory,fileFocus,setFileFocus,showFile,inspectRun,mission}}>
   {children}
+  {compat.level==='incompatible'&&<CompatibilityNotice key={compat.title+'·'+compat.engineVersion} status={compat}/>}
   {run&&(studio?<StudioRun key={run} id={run} close={()=>openRun('')}/>:<RunModal key={run} id={run} close={()=>openRun('')}/>)}
   {toast&&createPortal(<button role="alert" className="toast2" onClick={()=>setToast('')}>{toast}</button>,document.querySelector('dialog[open]')||document.body)}
  </Orbit.Provider>
@@ -348,7 +371,7 @@ function StudioInfo({view}){
  }
  const [heading,caption]=captions[view]
  return <><Heading caption={caption}>{heading}</Heading>
-  {view==='settings'&&<><Verification/><Publishing key={b.name}/><TeamSummary/><div className="panel stack"><b>{b.name} · {b.mode} merge</b><p>{modelName(team.model)} · {effortName(team.model,team.effort)} · {b.slots} project slots</p>
+  {view==='settings'&&<><Verification/><Publishing key={b.name}/><TeamSummary/><VersionCompatibility/><div className="panel stack"><b>{b.name} · {b.mode} merge</b><p>{modelName(team.model)} · {effortName(team.model,team.effort)} · {b.slots} project slots</p>
    {b.localSync&&<p>Git {b.localSync.state} · {b.localSync.message}</p>}
    <AddProjectButton/></div></>}
   {view==='agents'&&<div className="stack"><TeamPresets/>{team.profiles.filter(a=>a.role!=='Coordinator').map(a=><StudioWorker key={a.name} profile={a}/>)}</div>}
@@ -366,7 +389,7 @@ export function Extras(){
 }
 export function Heading({children,caption}:{children:any,caption:string}){
  const {b}=useOrbit()
- return <div className="heading"><span className="eyebrow">{b.name} / Nexus 3.6</span><h1>{children}</h1><p>{caption}</p></div>
+ return <div className="heading"><span className="eyebrow">{b.name} / Nexus 3.7</span><h1>{children}</h1><p>{caption}</p></div>
 }
 const hue=(status:string)=>status==='Succeeded'?'green':status==='Planned'?'blue':status==='Running'||status==='Retrying'?'gold':'red'
 function Tasks(){

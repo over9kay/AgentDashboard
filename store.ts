@@ -3,6 +3,7 @@ import {DatabaseSync} from 'node:sqlite'
 import fs from 'node:fs'
 import {migrate,migrateTeams,models,teamOf} from './core.ts'
 import {performanceSampler} from './performance.ts'
+import {describeEngine} from './contract.ts'
 
 // Saved workspace document. Team presets, each project's team and the snapshots
 // held by retained runs persist with it. Events live in their own table.
@@ -19,7 +20,10 @@ export function ownerPayload(db:any,choices:any[],resources:any,backupStatus?:an
  // Projects added since the last load receive their Default working copy before they are shown.
  for(const b of db.boards)teamOf(db,b)
  const boards=db.boards.map(activeBoard).map(b=>({...b,events:b.events.slice(0,100),runs:b.runs.map(({prompt,checkOutput,result,action,diffText,report,message,setupLog,...r})=>({...r,action:action?.slice(-500),result:result?.slice(0,600)}))}))
- return JSON.stringify({...db,boards,models:choices,resources,backupStatus,nexusPath:import.meta.dirname+'/nexus-stdio.mjs'})
+ // engineContract is this engine's capability descriptor for the browser's compatibility check:
+ // versions, the offered model ids and efforts, and feature names only.
+ return JSON.stringify({...db,boards,models:choices,resources,backupStatus,nexusPath:import.meta.dirname+'/nexus-stdio.mjs',
+  engineContract:describeEngine(choices)})
 }
 
 export function openStore(base:string,backupStatus?:()=>any){

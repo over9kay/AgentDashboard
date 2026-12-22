@@ -1,6 +1,6 @@
 import {useEffect,useId,useState,type FormEvent} from 'react'
 import {Bot,Plus,FolderGit2,ShieldCheck,ArrowUpRight,Save,Layers,SlidersHorizontal} from 'lucide-react'
-import {Heading,useOrbit,modelName,effortName,confirmWorker,claude,AddProjectButton} from './client'
+import {Heading,useOrbit,modelName,effortName,confirmWorker,claude,AddProjectButton,useCompatibility} from './client'
 import {GitHub} from './GitHub.tsx'
 import TeamPresets from './TeamPresets'
 export {TeamPresets}
@@ -45,6 +45,26 @@ export function TeamSummary(){
   <dl className="team-facts">{facts.map(([term,value])=><div key={term}><dt>{term}</dt><dd>{value}</dd></div>)}</dl>
   {anthropic&&<small className="gold">Claude routes in this team send prompts and project data to Anthropic.</small>}
   <button type="button" onClick={()=>setView('agents')}>{team.remote?'View team':'Manage team and presets'} <ArrowUpRight/></button>
+ </section>
+}
+
+// Versions of this browser bundle and of the engine, read through the same helper on both surfaces.
+export function VersionCompatibility(){
+ const status=useCompatibility()
+ const headingId=useId()
+ const facts:[string,string][]=[
+  ['Dashboard (browser bundle)','Nexus · contract '+status.bundleVersion],
+  ['Engine',status.engineVersion===null?'Not reported':'Nexus · contract '+status.engineVersion],
+  ['Status',status.title],
+ ]
+ if(status.missingFeatures.length)facts.push(['Missing features',status.missingFeatures.join(', ')])
+ if(status.unknownModels.length)facts.push(['Models this dashboard does not recognize',status.unknownModels.join(', ')])
+ if(status.unknownEfforts.length)facts.push(['Efforts this dashboard does not recognize',status.unknownEfforts.join(', ')])
+ if(status.level==='incompatible'&&status.action)facts.push(['What to do',status.action])
+ return <section className="panel stack" aria-labelledby={headingId} data-compat={status.level}>
+  <h2 id={headingId} className="row"><ShieldCheck/>Version and compatibility</h2>
+  <p>{status.detail}</p>
+  <dl className="team-facts">{facts.map(([term,value])=><div key={term}><dt>{term}</dt><dd>{value}</dd></div>)}</dl>
  </section>
 }
 
@@ -298,6 +318,7 @@ export function Settings(){
   <TeamSummary/>
   <AddProjectButton/>
   <GitHub/>
+  <VersionCompatibility/>
   <div className="panel stack"><h2>Coordinator session</h2><p>Starting fresh saves this conversation to History and keeps your tasks and run reports.</p>
    <button onClick={()=>confirm('Save this chat to History and start a new one?')&&send('fresh')}>New conversation</button></div>
  </div></div></>
