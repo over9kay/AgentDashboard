@@ -6,14 +6,14 @@ This change adds `tsconfig.strict.json`, `.github/workflows/ci.yml` and `.editor
 
 ### Sources
 
-This document combines two sources:
+Everything in this document describes **staged snapshot `0e3fda4` on `codex/nexus-3.7`**, recorded 2026-12-22. It combines two sources:
 
-- **Baseline:** files read directly from the retained worktree at commit `f6e7ce2`. The source map, import graph and code-level findings come from this.
-- **Integrated state:** facts the operator confirmed after other changes were merged. These files are **not visible in the retained worktree**, so their contents were not read for this document: `scripts/checks.mjs`, the updated `package.json` and `tsconfig.json`, `biome.json`, `.github/dependabot.yml`, and the new root modules listed in section 3. Where the two sources disagree, the integrated state wins.
+- **Read by the author:** files read directly from the retained worktree, which predates 3.7 (baseline `f6e7ce2`). The 153 baseline rows of the move table, the baseline import graph and the code-level findings come from this.
+- **Confirmed by the operator for `0e3fda4`:** facts from the independent review of that snapshot, which the operator confirmed. They cover `scripts/checks.mjs`, `package.json` (scripts, `engines`), `tsconfig.json` (`include`, `exclude`), `biome.json` (file includes, indent width, line width), `.github/dependabot.yml`, the 16 root files added since the baseline, and their import edges. These files are not present in the retained worktree, so the author did not re-read them; they are marked **confirmed by the operator** below. Where the two sources disagree, the operator-confirmed snapshot wins.
 
-The operator finalizes the move table and import graph against the merged tree after migration.
+Paths added after `0e3fda4` are not in this document. The operator adds them in a separate final mapping.
 
-## 1. Entry points (integrated state)
+## 1. Entry points (snapshot 0e3fda4)
 
 ### Scripts (`package.json`)
 
@@ -22,7 +22,8 @@ The operator finalizes the move table and import graph against the merged tree a
 | `check` | `tsc --noEmit` | Type checks with `tsconfig.json`. |
 | `test` | `node scripts/checks.mjs` | Unit tests. See discovery below. |
 | `test:list` | `node scripts/checks.mjs --list` | Lists the discovered test files without running them. |
-| `build` | `vite build` (run with `--logLevel error`) | Local UI build into `dist/`, which `server.mjs` serves. |
+| `build` | `vite build` (`package.json:6`) | Local UI build into `dist/`, which `server.mjs` serves. |
+| `verify` | see `package.json:18` | Project verify script. Not used by `ci.yml`. |
 | `lint` | Biome | Lint. |
 | `format` / `format:check` | Biome | Formats the code, or checks formatting without writing. |
 | `start` | `node server.mjs` | Engine and local UI server on `127.0.0.1:4782`. |
@@ -30,24 +31,24 @@ The operator finalizes the move table and import graph against the merged tree a
 | `test:live` / `test:workflow` | `node integration.mjs [--workflow]` | Live agent tests. These spend account quota. |
 | `remote` | `node remote.mjs` | SSH tunnel helper for a second machine. |
 
-`package.json` declares `engines.node: ^26.13.1`. The operator will pin `@biomejs/biome` at `2.6.11`. The exact Biome arguments for each script are in `package.json`.
+All script rows are **confirmed by the operator**. `package.json:23-25` declares `engines.node: ^26.13.1`. The operator will pin `@biomejs/biome` at `2.6.11`. The exact Biome and `verify` arguments are in `package.json`.
 
 ### Type checking
 
 - In the baseline, `tsconfig.json` sets `target: ES2024`, `module: ESNext`, `moduleResolution: bundler`, `jsx: react-jsx`, `strict: false`, `allowJs: true`, `checkJs: false`, `allowImportingTsExtensions: true`, `noEmit: true`, `skipLibCheck: true`, `esModuleInterop: true` and `types: ["node", "vite/client"]`.
-- In the integrated state, `include` covers:
+- In snapshot `0e3fda4`, `include` covers (**confirmed by the operator**, `tsconfig.json:8-11`):
   - root `*.ts` and `*.tsx` files
   - every `.ts` and `.tsx` file under `src/`, `engine/`, `integrations/` and `tests/`
   - `.ts` files under `scripts/`
 
-  There is also an `exclude` list.
+  The `exclude` list (`tsconfig.json:11`) does not match `src/features/*` or `src/shared` (**confirmed by the operator**).
 - `monitor/` and `backup/` contain only `.mjs` files. Because `checkJs` is `false`, type errors in them are not reported.
 - The compiler is `typescript` 7.1.2. Its executable comes from a platform package such as `@typescript/typescript-win32-x64`.
 - New in this change: `tsconfig.strict.json` (see section 5).
 
 ### Test discovery
 
-- `npm test` runs `node scripts/checks.mjs`. The script collects `*.test.ts` and `*.test.mjs` files from:
+- `npm test` runs `node scripts/checks.mjs` (**confirmed by the operator**, `scripts/checks.mjs:27`). The script collects `*.test.ts` and `*.test.mjs` files from:
   - the repository root
   - recursively, from `backup/`, `monitor/`, `scripts/`, `src/`, `engine/`, `integrations/` and `tests/`
 
@@ -103,7 +104,7 @@ If one of them must move anyway, leave a thin shim at the root, for example `imp
 
   Nothing in shared imports a feature.
 - **`src/features/engine/`** holds every Node-side module reachable from `control.ts` and `store.ts`. `control.ts` imports almost all of them. Splitting them by UI feature instead would create folder-level cycles, for example `core.ts`↔`team-presets.ts` and `control.ts`↔`graph.ts`.
-  - The integrated tree already has a top-level `engine/` folder. It is a separate location, and this proposal does not change it. The operator decides whether to merge `src/features/engine/` into `engine/` at migration time. Both are already covered by the test and type-check discovery.
+  - Snapshot `0e3fda4` already has a top-level `engine/` folder. It is a separate location, and this proposal does not change it. The operator decides whether to merge `src/features/engine/` into `engine/` at migration time. Both are already covered by the test and type-check discovery.
 - **`src/features/remote/`** depends on engine. Engine does not import remote.
 - **UI features** (`map`, `visualizers`, `chat`, `review`, `settings`, `backup`) import `src/client.tsx`, `src/shared/` and their own files. `Map.tsx` also imports from `visualizers`.
 - **Stays at root:**
@@ -113,17 +114,16 @@ If one of them must move anyway, leave a thin shim at the root, for example `imp
   - smoke and integration scripts that `package.json` calls by name
 - **Unchanged directories:** `backup/`, `monitor/`, `scripts/`, `engine/`, `integrations/` and `tests/` keep their paths. Installed backup and monitor files are provisioned from `backup/` and `monitor/`.
 
-### Move table: every root source file exactly once
+### Move table: Staged snapshot 0e3fda4 on codex/nexus-3.7
 
-This is the baseline at `f6e7ce2` plus the new root modules from the integrated state. If the new path equals the old path, the file stays.
+Inventory of every root source file (`*.ts`, `*.tsx`, `*.mjs`, `*.js`, `*.css`) in staged snapshot `0e3fda4` on `codex/nexus-3.7`, recorded 2026-12-22. Each file appears exactly once. If the new path equals the old path, the file stays.
 
-Counts:
+Counts: **169 files**: 33 `.tsx`, 92 `.ts`, 17 `.mjs`, 1 `.js` and 26 `.css`.
 
-- **Baseline:** 153 files: 30 `.tsx`, 82 `.ts`, 17 `.mjs`, 1 `.js` and 23 `.css`.
-- **New modules confirmed by the operator:** 16 files, marked †. They were not readable in the retained worktree. Their placement is proposed from their names and their neighbours.
-- **Assumed test files:** 2, marked ‡. The operator confirmed that `contract.ts` and `failure-class.ts` have tests, but did not give the file names.
+- **153 baseline files** (30 `.tsx`, 82 `.ts`, 17 `.mjs`, 1 `.js`, 23 `.css`), read in the retained worktree.
+- **16 files added since the baseline**, marked †, **confirmed by the operator** for `0e3fda4`: 3 `.tsx`, 10 `.ts` (5 modules and their 5 tests) and 3 `.css`. Every † file exists in the snapshot; none is assumed.
 
-The operator finalizes this table against `npm run test:list` and a root directory listing after merging.
+To reproduce the inventory, list the snapshot root non-recursively and filter by extension, for example `git ls-tree --name-only 0e3fda4 | Select-String '\.(tsx?|mjs|js|css)$'`. The author could not run this command. Files added after `0e3fda4` are not listed; the operator adds them in the separate final mapping and compares `npm run test:list` before and after the move.
 
 | Old path | New path |
 | --- | --- |
@@ -151,7 +151,6 @@ The operator finalizes this table against `npm run test:list` and a root directo
 | `ui.css` | `src/ui.css` |
 | `workspace.css` | `src/workspace.css` |
 | `extras.css` | `src/extras.css` |
-| `design-system.css` † | `src/design-system.css` |
 | **Shared** | |
 | `Appearance.tsx` | `src/shared/Appearance.tsx` |
 | `appearance.css` | `src/shared/appearance.css` |
@@ -174,6 +173,7 @@ The operator finalizes this table against `npm run test:list` and a root directo
 | `guidance.test.ts` | `src/shared/guidance.test.ts` |
 | `cloud-types.ts` | `src/shared/cloud-types.ts` |
 | `ui-kit.tsx` † | `src/shared/ui-kit.tsx` |
+| `design-system.css` † | `src/shared/design-system.css` |
 | `ui-prefs.ts` † | `src/shared/ui-prefs.ts` |
 | `ui-prefs.test.ts` † | `src/shared/ui-prefs.test.ts` |
 | **map** | |
@@ -305,19 +305,19 @@ The operator finalizes this table against `npm run test:list` and a root directo
 | `cf-ops.test.ts` | `src/features/engine/cf-ops.test.ts` |
 | `cf-cli-ops.ts` | `src/features/engine/cf-cli-ops.ts` |
 | `orbit-actions.js` | `src/features/engine/orbit-actions.js` |
-| `contract.ts` † | `src/features/engine/contract.ts` |
-| `contract.test.ts` ‡ | `src/features/engine/contract.test.ts` |
 | `failure-class.ts` † | `src/features/engine/failure-class.ts` |
-| `failure-class.test.ts` ‡ | `src/features/engine/failure-class.test.ts` |
+| `failure-class.test.ts` † | `src/features/engine/failure-class.test.ts` |
 
-Placement of the † modules is provisional, because the author could not read their imports:
+Placement of the † files, settled from the import edges **confirmed by the operator** (section 3, import graph):
 
-- `ui-kit.tsx`, `ui-prefs.ts` and `design-system.css` are shared UI foundations.
-- `ActivityDrawer`, `activity-drawer.*` and `visualizer-scope.*` sit next to `activity.ts` and the visualizers.
-- `PlanningStatus` and `planning-status.*` relate to the coordinator's planning state shown in chat.
-- `contract.ts` and `failure-class.ts` are assumed to be engine-side.
+- `visualizer-scope.*` → visualizers, because its only importer is `VisualizerDock.tsx`.
+- `ActivityDrawer.tsx` and `activity-drawer.*` → visualizers, beside `activity.ts`. They import only each other, and no root module mounts the drawer yet.
+- `PlanningStatus.tsx` and `planning-status.*` → chat. They import only each other, and no root module mounts the component yet.
+- `ui-kit.tsx` → shared. No root module imports it yet. `design-system.css` moves with it into `src/shared/`, because `ui-kit.tsx` is its importer and CSS side-effect imports move with their component.
+- `ui-prefs.*` → shared, with the other UI foundations. Its import edges are not part of the confirmed findings; the operator records them in the final mapping.
+- `failure-class.*` → engine. Only its own test imports `failure-class.ts`.
 
-If a module's imports contradict this placement, move it to the feature it imports, or to `src/shared/` if more than one feature uses it.
+When a future module starts importing one of these, keep the module beside its feature importer, or move it to `src/shared/` if more than one feature uses it.
 
 The following root files are not source files and stay where they are:
 
@@ -381,14 +381,13 @@ This graph comes from the baseline at `f6e7ce2`. UI files import the API client 
   - `Globe.tsx` imports `Appearance`.
   - `Navigation.tsx` imports `client` and `sections`. `Tools.tsx` imports the same two, plus `studio`.
   - `chat-request.ts`, `task-ink.ts`, `mapGraph.ts`, `guidance.ts` and `cloud-types.ts` have no local imports.
-- **New modules (†):** their imports were not readable in the retained worktree. These are the edges to record at migration time:
-  - `ui-kit.tsx`, `ui-prefs.ts` and `design-system.css`, and which components import them
-  - `ActivityDrawer.tsx` → `activity-drawer.ts` and `activity-drawer.css`, and who mounts the drawer
-  - `visualizer-scope.ts` and the visualizers that import it
-  - `PlanningStatus.tsx` → `planning-status.ts` and `planning-status.css`, and who mounts the component
-  - `contract.ts` and `failure-class.ts`, and the engine modules that import them
-
-  If any of these modules imports from more than one feature, it belongs in `src/shared/`.
+- **Added since the baseline (†), confirmed by the operator for `0e3fda4`:**
+  - `VisualizerDock.tsx:12` imports `./visualizer-scope`.
+  - `PlanningStatus.tsx:3` imports `./planning-status`.
+  - `ActivityDrawer.tsx:11-12` imports `./activity-drawer.ts` and `./activity-drawer.css`.
+  - `ui-kit.tsx:7` imports `./design-system.css`.
+  - `failure-class.ts` is imported only by `failure-class.test.ts`.
+  - `ActivityDrawer`, `PlanningStatus` and `ui-kit` are not imported by any root module yet.
 - **Module cycles that already exist:** `core.ts`↔`team-presets.ts` and `runtime.ts`↔`claude.ts`. The move does not create them, and both stay inside engine.
 
 ## 4. What must change with the move
@@ -399,7 +398,7 @@ The bulk move is not just a rename. Apply all of the following in the same commi
    - `scripts/` stays at the root, and `scripts/checks.mjs` needs no edit.
    - Do **not** edit the `package.json` `test` script.
    - Compare `npm run test:list` before and after the move. The output should list the same tests under their new paths, with no file listed twice. Read section 2 before adding any shim.
-2. **`tsconfig.json`: no change.** `include` already covers `src/**/*.ts` and `src/**/*.tsx`. Check that the existing `exclude` list does not match any of the new `src/features/*` or `src/shared` paths. **To confirm by operator.**
+2. **`tsconfig.json`: no change.** `include` already covers `src/**/*.ts` and `src/**/*.tsx`, and the `exclude` list (`tsconfig.json:11`) does not match `src/features/*` or `src/shared`. **Confirmed by the operator.**
 3. **`tsconfig.strict.json` include.** This is the only TypeScript config that lists root paths. Change it to `src/shared/task-ink.ts`, `src/shared/chat-request.ts` and `src/features/engine/publishing.ts`.
 4. **`index.html` entry.** Change `src="/main.tsx"` to `src="/src/main.tsx"`. `index.html` stays at the root, because Vite and `studio-build.mjs` both use the repository root as the Vite root.
 5. **`studio-build.mjs`: no change**, as long as `index.html` and `orbit-worker.mjs` stay at the root. `root: import.meta.dirname` and `import('./orbit-worker.mjs')` keep working. Recheck the `assets/` filename assertion after the first build.
@@ -428,8 +427,8 @@ The bulk move is not just a rename. Apply all of the following in the same commi
    - **`cf-setup.ts` and `github.ts`:** the `cwd` for child processes.
    - **`sync.ts`:** the `base` default and `orbit-local-sync.json`, which it reads from the module folder. `sync.ts` also copies `import.meta.filename` into a pair. That use still works after the move.
    - **`dependencies-npm.ts`:** probably needs no change. `createRequire(import.meta.url)` walks up to the root `node_modules`, and `import.meta.filename` re-runs the file itself. **To confirm by operator.**
-   - **New modules (†):** grep them for `import.meta.dirname`, `import.meta.filename` and `import.meta.url` as well.
-9. **`biome.json`.** If its file includes or ignores list root paths, update them. Then run `npm run lint` and `npm run format:check` once to confirm the moved files are still covered. **To confirm by operator**, because the author could not read `biome.json`.
+   - **Files added since the baseline (†):** grep them for `import.meta.dirname`, `import.meta.filename` and `import.meta.url` as well.
+9. **`biome.json`: no change.** Its file includes (`biome.json:12-41`) already cover `src/**`, so moved files stay linted and formatted. **Confirmed by the operator.**
 10. **Outside the code.** These depend only on root files that do not move:
     - `wrangler.jsonc` (`main: orbit-worker.mjs`)
     - `supervisor.mjs` (`server.mjs`)
@@ -495,7 +494,7 @@ To check locally, run `npx tsc -p tsconfig.strict.json --noEmit`. **It was not r
 
 ## 7. Lint, format and dependency review
 
-These tools already exist in the integrated tree:
+These tools already exist in snapshot `0e3fda4` (**confirmed by the operator**):
 
 - **Biome** is configured in `biome.json` and runs through the `lint`, `format` and `format:check` scripts. The operator is pinning `@biomejs/biome` at `2.6.11`.
 - **Dependabot** is configured in `.github/dependabot.yml` and opens grouped weekly pull requests for `npm` and `github-actions`.
@@ -505,7 +504,7 @@ Do not add ESLint or Prettier. They would duplicate Biome.
 The following are recommendations only. The operator decides whether to apply them, and nothing below exists yet.
 
 - **Lint and format in CI:** add `npm run lint` and `npm run format:check` steps after `npm run check`. Wait until the Biome pin has landed in `package-lock.json` and both commands pass on the main branch. They are left out of `ci.yml` for now, because this retained worktree's `package.json` does not have those scripts yet.
-- **`.editorconfig` and Biome:** `.editorconfig` covers only charset, final newline, trailing whitespace and the indent style (spaces). It deliberately leaves indent width per file. If `biome.json` sets a fixed `indentWidth` or `lineEnding`, align `.editorconfig` with it so editors and Biome agree. **To confirm by operator.**
+- **`.editorconfig` and Biome (done in this change):** `biome.json:47-51` sets `indentWidth: 1` and `lineWidth: 160` for every `.ts`, `.tsx`, `.mjs` and `.js` file (**confirmed by the operator**). `.editorconfig` now uses the same values (`indent_size = 1`, `max_line_length = 160`) for those files. Some UI and test files currently nest with two spaces; `npm run format` rewrites them to one space, which is the configured style.
 - **Dependency review on pull requests:** add `actions/dependency-review-action` with a pinned major version and `contents: read` permission. It reviews the lockfile diff in Dependabot pull requests and other pull requests. It needs the repository dependency graph, and private repositories may need GitHub Code Security. **To confirm by operator.**
 - **Registry signatures:** add `npm audit signatures` after `npm ci` in CI. It verifies registry signatures and provenance for the installed tree.
 - **Known vulnerabilities:** run `npm audit --omit=dev` as a non-blocking report until a baseline has been triaged.
@@ -526,7 +525,7 @@ The following are recommendations only. The operator decides whether to apply th
 1. `npm ci`, using the committed lockfile
 2. `npm run check`
 3. `npx --no -- tsc -p tsconfig.strict.json --noEmit`, which uses only the locally installed compiler
-4. `npm test`, which runs `scripts/checks.mjs` in the integrated tree
+4. `npm test`, which runs `scripts/checks.mjs` in snapshot `0e3fda4`
 5. `npm run build`
 
 **Risks.** These are untested and **to confirm by operator** on the first run:
