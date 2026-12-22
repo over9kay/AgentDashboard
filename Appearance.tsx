@@ -7,11 +7,16 @@ const themes={orbit:'Nexus',dusk:'Dusk',contrast:'Contrast'}
 const accents={Mint:'#6ae9c8',Sky:'#80ceff',Iris:'#c1acff',Rose:'#ffa9cd',Amber:'#ffd28b'}
 const sizes={compact:'Compact',default:'Default',roomy:'Roomy'}
 const fonts={small:'Small',default:'Default',large:'Large'}
-const density={sparse:'Sparse',default:'Default',dense:'Dense'}
+const graphDensity={sparse:'Sparse',default:'Default',dense:'Dense'}
 const animation={system:'System',reduced:'Reduced'}
-const choices={theme:themes,accent:accents,scale:sizes,font:fonts,grid:density,motion:animation}
+// Interface density drives the design-system spacing tokens through
+// html[data-density]. Comfortable matches the original layout, so saved
+// preferences from before this option load unchanged.
+const densities={compact:'Compact',comfortable:'Comfortable',spacious:'Spacious'}
+const choices={theme:themes,accent:accents,scale:sizes,font:fonts,grid:graphDensity,motion:animation,density:densities}
 type Options={[K in keyof typeof choices]:keyof typeof choices[K]}
-const defaults:Options={theme:'orbit',accent:'Mint',scale:'default',font:'default',grid:'default',motion:'system'}
+export type Density=Options['density']
+const defaults:Options={theme:'orbit',accent:'Mint',scale:'default',font:'default',grid:'default',motion:'system',density:'comfortable'}
 const optionKeys=Object.keys(choices) as (keyof Options)[]
 const storageKey='orbit.appearance.v1'
 const systemMotion=window.matchMedia('(prefers-reduced-motion: reduce)')
@@ -62,7 +67,7 @@ export function useAppearanceSettings(){
 
 export function useAppearance(){
   const settings=useAppearanceSettings()
-  const {theme,accent,scale,font,grid,reducedMotion}=settings
+  const {theme,accent,scale,font,grid,density,reducedMotion}=settings
   useLayoutEffect(()=>{
     function refresh(event:StorageEvent){
       if(event.key===storageKey||event.key===null)publish(read())
@@ -74,14 +79,14 @@ export function useAppearance(){
     const root=document.documentElement
     Object.assign(root.dataset,{
       orbitTheme:theme,orbitAccent:accent,orbitScale:scale,orbitFont:font,
-      orbitGrid:grid,orbitMotion:reducedMotion?'reduced':'full'
+      orbitGrid:grid,orbitMotion:reducedMotion?'reduced':'full',density
     })
     root.style.setProperty('--mint',accents[accent])
-  },[theme,accent,scale,font,grid,reducedMotion])
+  },[theme,accent,scale,font,grid,density,reducedMotion])
   return settings
 }
 
-function OptionRow({prefs,name,title,detail}:{prefs:Options,name:'scale'|'font'|'motion'|'grid',title:string,detail:string}){
+function OptionRow({prefs,name,title,detail}:{prefs:Options,name:'scale'|'font'|'motion'|'grid'|'density',title:string,detail:string}){
   const value=prefs[name]
   return <div className="appearance-option">
     <div><h3>{title}</h3><small>{detail}</small></div>
@@ -126,6 +131,7 @@ export default function Appearance(){
       </section>
       <section className="panel appearance-layout">
         <h2 className="row"><SlidersHorizontal/>Layout &amp; motion</h2>
+        <OptionRow prefs={settings} name="density" title="Density" detail="Fit more on screen or add breathing room between rows and controls."/>
         <OptionRow prefs={settings} name="scale" title="Interface scale" detail="Adjust control sizes and panel spacing."/>
         <OptionRow prefs={settings} name="font" title="Font size" detail="Resize dashboard text and labels."/>
         <OptionRow prefs={settings} name="grid" title="Graph density" detail="Change the dot spacing on Map and Roadmap."/>

@@ -67,6 +67,15 @@
 .appearance-option small{display:block;line-height:1.45;margin-top:3px}
 .appearance-switch{gap:2px;background:var(--bg);border-radius:10px;padding:3px;border:1px solid var(--line)}
 .appearance-grid .appearance-switch button{min-height:34px;padding-inline:3px}
+/* Density previews on this page. Comfortable keeps the values above, which
+   design-system.css also uses as its comfortable baseline. */
+:root[data-density=compact] .appearance-option{padding-block:11px}
+:root[data-density=compact] .appearance-grid .appearance-switch button{min-height:30px}
+:root[data-density=compact] .appearance-palette h3{margin-block:18px 8px}
+:root[data-density=spacious] .appearance-option{padding-block:23px}
+:root[data-density=spacious] .appearance-grid .appearance-switch button{min-height:40px}
+:root[data-density=spacious] .appearance-palette h3{margin-block:30px 12px}
+:root[data-density] .appearance-option:last-child{padding-bottom:0}
 @container appearance (max-width:980px){
   .appearance-grid{grid-template-columns:minmax(0,1fr)}
 }
