@@ -1,5 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import fs from 'node:fs'
 import {EFFORTS} from '../src/shared/contract.ts'
 import {
  STAGES,
@@ -157,6 +158,7 @@ test('stageOfPhase maps every known label and returns null for others', () => {
   ['Preparing worktree', 'install'],
   ['Installing npm dependencies', 'install'],
   ['Waiting for npm installer', 'install'],
+  ['Waiting for a matching dependency install', 'install'],
   ['Retrying npm after a Windows file lock', 'install'],
   ['Resolving public npm dependencies', 'install'],
   ['Downloading missing npm packages', 'install'],
@@ -187,6 +189,15 @@ test('stageOfPhase maps every known label and returns null for others', () => {
  assert.equal(stageOfPhase(42), null)
  assert.equal(stageOfPhase(PHASES.queued), 'queue')
  assert.equal(stageOfPhase(PHASES.publishing), 'publish')
+})
+
+test('every progress label of the dependency install modules is in the install stage', () => {
+ for (const file of ['dependency-store.ts', 'dependencies.ts']) {
+  const source = fs.readFileSync(new URL(`../engine/verification/${file}`, import.meta.url), 'utf8')
+  const labels = [...source.matchAll(/\bprogress\(\s*(['"`])(.*?)\1/g)].map(match => match[2])
+  assert.ok(labels.length > 0, `${file} should report progress labels`)
+  for (const label of labels) assert.equal(stageOfPhase(label), 'install', `${file}: ${label}`)
+ }
 })
 
 test('parseDelivery accepts DELIVERY_DEFAULTS and an empty object', () => {

@@ -137,6 +137,7 @@ const PHASE_GROUPS: readonly (readonly [Stage, readonly string[]])[] = [
    'Preparing worktree',
    'Installing npm dependencies',
    'Waiting for npm installer',
+   'Waiting for a matching dependency install',
    'Retrying npm after a Windows file lock',
    'Resolving public npm dependencies',
    'Downloading missing npm packages',
