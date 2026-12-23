@@ -5,6 +5,8 @@ import fs from 'node:fs'
 import net from 'node:net'
 import path from 'node:path'
 
+/** @import {ChildProcess, SpawnOptions} from 'node:child_process' */
+
 const DIR = import.meta.dirname,
  LOG = path.join(DIR, '.state-server.log')
 const PIPE = '\\\\.\\pipe\\orbit-engine-supervisor' // \\.\pipe\ names are machine-wide => one supervisor per PC
@@ -15,13 +17,16 @@ const BASE_DELAY_MS = 1_000,
  MAX_DELAY_MS = 60_000,
  STABLE_MS = 60_000 // 1s,2s,4s..60s; reset after 60s up
 const GRACE_MS = 15_000 // on shutdown, server.mjs gets this long to exit on its own before it is terminated
-let child = null,
- startedAt = 0,
+/** @type {ChildProcess | null} */
+let child = null
+/** @type {NodeJS.Timeout | null} */
+let timer = null
+let startedAt = 0,
  failures = 0,
- timer = null,
  stopping = false,
  waiting = false
 
+/** @param {string} msg */
 function log(msg) {
  const line = `${new Date().toISOString()} [supervisor ${process.pid}] ${msg}\n`
  try {
@@ -36,16 +41,24 @@ function log(msg) {
  }
 }
 
+// Thrown values are untrusted. Their fields are read as property access would, without assuming an Error.
+/**
+ * @param {unknown} e
+ * @returns {e is object}
+ */
+const isObject = e => (typeof e === 'object' && e !== null) || typeof e === 'function'
+
 // Probes resolve '' if the port is free, else a reason. They only bind/connect briefly and never touch the owner.
 const probeBind = () =>
  new Promise(resolve => {
-  const s = net.createServer(c => c.resetAndDestroy()).once('error', e => resolve(`bind ${e.code}`))
+  const s = net.createServer(c => c.resetAndDestroy()).once('error', e => resolve(`bind ${'code' in e ? e.code : undefined}`))
   s.listen({host: HOST, port: PORT}, () => s.close(() => resolve('')))
  })
 const probeConnect = () =>
  new Promise(resolve => {
   // also detects 0.0.0.0/:: listeners Windows would let us bind over
   const s = net.connect({host: HOST, port: PORT, timeout: 5_000})
+  /** @param {string} reason */
   const done = reason => {
    s.destroy()
    resolve(reason)
@@ -66,18 +79,20 @@ async function launch() {
  }
  if (waiting) log(`${HOST}:${PORT} is free again`)
  waiting = false
- let out = 'ignore',
-  c
+ /** @type {'ignore' | number} */
+ let out = 'ignore'
+ let c
  try {
   out = fs.openSync(LOG, 'a')
  } catch (e) {
-  log(`cannot open log (${e.code}); server output dropped`)
+  log(`cannot open log (${isObject(e) && 'code' in e ? e.code : undefined}); server output dropped`)
  }
+ /** @type {SpawnOptions} */
  const opts = {cwd: DIR, env: {...process.env, ORBIT_PORT: String(PORT)}, windowsHide: true, stdio: ['ignore', out, out, 'ipc']} // stdout+stderr append to LOG
  try {
   c = child = spawn(process.execPath, ['server.mjs'], opts)
  } catch (e) {
-  return scheduleRestart(0, `spawn failed: ${e.message}`)
+  return scheduleRestart(0, `spawn failed: ${isObject(e) && 'message' in e ? e.message : undefined}`)
  } finally {
   if (typeof out === 'number') fs.closeSync(out)
  } // the child keeps its own duplicate of the handle
@@ -90,6 +105,11 @@ async function launch() {
  if (c.pid !== undefined) log(`server.mjs started (pid ${c.pid})`)
 }
 
+/**
+ * @param {ChildProcess} c
+ * @param {number | null} code
+ * @param {NodeJS.Signals | null} signal
+ */
 function onExit(c, code, signal) {
  if (child !== c) return // 'error' and 'exit' may both fire for the same child
  child = null
@@ -100,6 +120,10 @@ function onExit(c, code, signal) {
  scheduleRestart(Date.now() - startedAt, `server.mjs exited unexpectedly (${code ?? signal ?? 'spawn error'})`)
 }
 
+/**
+ * @param {number} ranMs
+ * @param {string} why
+ */
 function scheduleRestart(ranMs, why) {
  if (ranMs >= STABLE_MS) failures = 0 // it ran healthy for a while: start the backoff over
  const delay = Math.min(MAX_DELAY_MS, BASE_DELAY_MS * 2 ** failures++)
@@ -107,11 +131,15 @@ function scheduleRestart(ranMs, why) {
  timer = setTimeout(launch, delay)
 }
 
+/**
+ * @param {string} reason
+ * @param {number} [code]
+ */
 function shutdown(reason, code = 0) {
  if (stopping) return
  stopping = true
  process.exitCode = code
- clearTimeout(timer)
+ if (timer) clearTimeout(timer)
  log(`shutting down: ${reason}`)
  const c = child
  if (!c) return process.exit()
@@ -125,8 +153,9 @@ function shutdown(reason, code = 0) {
 }
 
 for (const sig of ['SIGINT', 'SIGTERM', 'SIGBREAK', 'SIGHUP']) process.on(sig, () => shutdown(sig))
+/** @param {unknown} e */
 const fatal = e => {
- log(`fatal: ${e?.stack ?? e}`)
+ log(`fatal: ${(isObject(e) && 'stack' in e ? e.stack : undefined) ?? e}`)
  shutdown('fatal error', 1)
 }
 process.on('uncaughtException', fatal).on('unhandledRejection', fatal)
@@ -135,8 +164,8 @@ process.on('uncaughtException', fatal).on('unhandledRejection', fatal)
 const lock = net.createServer(conn => conn.destroy()) // accepts no commands: every connection is dropped
 lock.on('error', e => {
  if (lock.listening) return log(`lock pipe error: ${e.message}`)
- log(e.code === 'EADDRINUSE' ? 'another ORBIT supervisor is running; exiting' : `lock pipe failed: ${e.message}`)
- process.exit(e.code === 'EADDRINUSE' ? 0 : 1)
+ log('code' in e && e.code === 'EADDRINUSE' ? 'another ORBIT supervisor is running; exiting' : `lock pipe failed: ${e.message}`)
+ process.exit('code' in e && e.code === 'EADDRINUSE' ? 0 : 1)
 })
 lock.listen(PIPE, () => {
  log(`supervisor started (node ${process.version}, ${DIR})`)
