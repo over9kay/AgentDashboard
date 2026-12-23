@@ -1104,3 +1104,251 @@ test('a hello without capabilities causes no error and no incompatibility on the
   ['pause']
  )
 })
+
+// Delivery fields (3.8). Remote receives only validated numbers and enumerated ids, rebuilt field by field.
+type DeliveryField = 'timings' | 'wait' | 'route' | 'install'
+const LEGACY_RUN_KEYS = [
+ 'id',
+ 'task',
+ 'parentRun',
+ 'profile',
+ 'role',
+ 'conversationTurn',
+ 'status',
+ 'live',
+ 'phase',
+ 'main',
+ 'time',
+ 'last',
+ 'finished',
+ 'tokens',
+ 'attempt',
+ 'model',
+ 'effort',
+ 'mode',
+ 'merge',
+ 'checkStatus',
+ 'reviewStatus',
+ 'dismissed',
+ 'approvalCount',
+ 'approvals'
+]
+const at = 1_800_000_000_000
+const span = {stage: 'active', start: at, end: at + 1000, attempt: 1}
+const delivery = {
+ timings: {spans: [span, {stage: 'queue', start: at + 1000, attempt: 1}]},
+ wait: {reason: 'integration-queue', since: at + 1000, position: 2, of: 3},
+ route: {
+  rule: 'sensitive-review',
+  source: 'adaptive',
+  effort: 'max',
+  floor: 'high',
+  sensitive: ['sandbox', 'credentials'],
+  mismatch: {wanted: 'ultra', used: 'max', why: 'not-offered'}
+ },
+ install: {source: 'store-hit', ms: 1200, waitedMs: 300, retries: 1, warmed: true}
+}
+// Path-like strings in every form Remote redacts, plus out-of-range numbers, nested objects and arrays.
+const hostileValues: unknown[] = [
+ 'C:\\Users\\private-user\\repo',
+ String.raw`\\private-host\share`,
+ '~/private-home',
+ '/home/private-user/x',
+ 'src/private-file.ts',
+ 'unknown-rule',
+ -1,
+ -0.5,
+ 1e300,
+ Number.MAX_SAFE_INTEGER + 2,
+ Infinity,
+ NaN,
+ null,
+ {nested: 'C:\\Users\\private-user'},
+ ['C:\\Users\\private-user']
+]
+function hostileDelivery() {
+ const out: [DeliveryField, unknown][] = []
+ const {wait, route, install} = delivery
+ for (const bad of hostileValues) {
+  for (const key of Object.keys(span)) out.push(['timings', {spans: [{...span, [key]: bad}]}])
+  out.push(['timings', {spans: bad}], ['timings', bad])
+  for (const key of Object.keys(wait)) out.push(['wait', {...wait, [key]: bad}])
+  out.push(['wait', bad])
+  for (const key of Object.keys(route)) out.push(['route', {...route, [key]: bad}])
+  for (const key of Object.keys(route.mismatch)) out.push(['route', {...route, mismatch: {...route.mismatch, [key]: bad}}])
+  out.push(['route', {...route, sensitive: [bad]}], ['route', bad])
+  for (const key of Object.keys(install)) out.push(['install', {...install, [key]: bad}])
+  out.push(['install', bad])
+ }
+ // An oversized span list and arrays where objects are expected.
+ out.push(['timings', {spans: Array.from({length: 49}, (_, i) => ({stage: 'active', start: i, end: i + 1, attempt: 1}))}])
+ for (const field of ['timings', 'wait', 'route', 'install'] as const) out.push([field, [delivery[field]]])
+ out.push(['route', {...route, mismatch: [route.mismatch]}], ['route', {...route, rule: 'unknown-rule'}])
+ return out
+}
+
+test('valid delivery fields reach the Remote dashboard with exactly the allow-listed keys', async () => {
+ const {b, send} = fixture()
+ const t = makeTask('Fixture')
+ b.tasks.push(t)
+ // Each saved record also holds private extras that must never be forwarded.
+ b.runs.push({
+  id: 'r',
+  task: t.id,
+  role: 'Builder',
+  profile: 'Developer',
+  live: true,
+  status: 'Running',
+  phase: 'Waiting for integration',
+  timings: {...delivery.timings, spans: delivery.timings.spans.map(s => ({...s, label: 'private-label'})), note: 'private-note'},
+  wait: {...delivery.wait, note: 'C:\\Users\\private-user\\repo'},
+  route: {...delivery.route, reason: 'private-reason', path: 'src/private-file.ts', mismatch: {...delivery.route.mismatch, detail: 'private-detail'}},
+  install: {...delivery.install, cache: '/home/private-user/cache', command: 'private-command'}
+ })
+ const {dashboard} = await send({op: 'dashboard'})
+ assert.ok(dashboard)
+ const run: any = dashboard.boards[0].runs[0]
+ assert.deepEqual(Object.keys(run), [...LEGACY_RUN_KEYS, 'timings', 'wait', 'route', 'install'])
+ assert.deepEqual(run.timings, delivery.timings)
+ assert.deepEqual(Object.keys(run.timings.spans[0]), ['stage', 'start', 'end', 'attempt'])
+ assert.deepEqual(Object.keys(run.timings.spans[1]), ['stage', 'start', 'attempt'])
+ assert.deepEqual(run.wait, delivery.wait)
+ assert.deepEqual(run.route, delivery.route)
+ assert.deepEqual(run.install, delivery.install)
+ assert.equal(run.phase, 'Waiting for integration')
+ assert.equal(dashboard.boards[0].waitingToIntegrate, 1)
+ assert.doesNotMatch(JSON.stringify(dashboard.boards[0].runs), /private-|Users|home|[\\]|"(?:label|note|path|detail|cache|command)"/)
+ // Optional fields stay absent when the saved record has none, and the full 48 spans are kept.
+ const spans = Array.from({length: 48}, (_, i) => ({stage: 'test', start: i, end: i + 1, attempt: 2}))
+ b.runs[0] = {
+  id: 'r',
+  live: true,
+  timings: {spans},
+  wait: {reason: 'review-slot', since: 5},
+  route: {rule: 'qa', source: 'team', effort: 'high'},
+  install: {source: 'npm', ms: 0, waitedMs: 0, retries: 0, warmed: false}
+ }
+ const next: any = (await send({op: 'dashboard'})).dashboard?.boards[0]
+ assert.deepEqual(next.runs[0].timings, {spans})
+ assert.deepEqual(next.runs[0].wait, {reason: 'review-slot', since: 5})
+ assert.deepEqual(next.runs[0].route, {rule: 'qa', source: 'team', effort: 'high'})
+ assert.deepEqual(next.runs[0].install, {source: 'npm', ms: 0, waitedMs: 0, retries: 0, warmed: false})
+ assert.equal('waitingToIntegrate' in next, false)
+})
+
+test('hostile delivery values are dropped and leave the Remote dashboard unchanged', async () => {
+ const {b, send} = fixture()
+ const legacy: FixtureRun = {id: 'h', live: true, status: 'Running', phase: 'Implementing'}
+ b.runs = [{...legacy}]
+ const before = (await send({op: 'dashboard'})).dashboard
+ assert.ok(before)
+ const variants = hostileDelivery()
+ assert.ok(variants.length > 400)
+ for (const [field, value] of variants) {
+  const run: FixtureRun = {...legacy}
+  run[field] = value
+  b.runs = [run]
+  const {dashboard} = await send({op: 'dashboard'})
+  assert.deepEqual(dashboard, before, field)
+  assert.doesNotMatch(JSON.stringify(dashboard?.boards[0].runs), /private-|unknown-rule|nested|e\+300|Infinity/, field)
+ }
+})
+
+test('a legacy run and a legacy board keep the projection they had before the delivery fields', async () => {
+ const {b, store, send} = seeded()
+ const {dashboard} = await send({op: 'dashboard'})
+ assert.ok(dashboard)
+ const selected: any = dashboard.boards[0]
+ assert.deepEqual(Object.keys(selected.runs[0]), LEGACY_RUN_KEYS)
+ assert.equal('waitingToIntegrate' in selected, false)
+ // Invalid delivery records on every run change nothing, on the dashboard or in the state reply.
+ const state = await send({op: 'state'})
+ for (const r of b.runs) Object.assign(r, {timings: [], wait: {reason: 'private-reason', since: 1}, route: {rule: 'private-rule'}, install: 'private-install'})
+ assert.deepEqual((await send({op: 'dashboard'})).dashboard, dashboard)
+ assert.deepEqual(await send({op: 'state'}), state)
+ // Another paired board keeps its minimal live summary, whatever delivery data its runs hold.
+ const other = store.db.boards[2]
+ other.root = 'C:\\AIProjects\\AgentDashboard'
+ other.runs.push({id: 'o', live: true, profile: 'Other agent', ...delivery}, {id: 'p', live: true, wait: {reason: 'integration-queue', since: 1}})
+ const both = (await send({op: 'dashboard'})).dashboard
+ assert.ok(both)
+ assert.deepEqual(both.boards[1].runs, [
+  {live: true, parentRun: ''},
+  {live: true, parentRun: ''}
+ ])
+ assert.equal('waitingToIntegrate' in both.boards[1], false)
+})
+
+test('waitingToIntegrate counts only live runs with a valid integration-queue wait', async () => {
+ const {b, send} = fixture()
+ const queued = {reason: 'integration-queue', since: at}
+ b.runs.push(
+  {id: 'a', live: true, wait: queued},
+  {id: 'b', live: true, wait: {...queued, position: 1, of: 2}},
+  {id: 'c', live: false, wait: queued},
+  {id: 'd', live: true, wait: {reason: 'review-slot', since: at}},
+  {id: 'e', live: true, wait: {...queued, reason: 'C:\\Users\\private-user'}},
+  {id: 'f', live: true, wait: {...queued, since: -1}},
+  {id: 'g', live: true, wait: {...queued, position: 1e300}},
+  {id: 'h', live: true, wait: [queued]},
+  {id: 'i', live: true, wait: {nested: queued}},
+  {id: 'j', live: true}
+ )
+ const {dashboard} = await send({op: 'dashboard'})
+ assert.ok(dashboard)
+ assert.equal(dashboard.boards[0].waitingToIntegrate, 2)
+ assert.deepEqual(
+  dashboard.boards[0].runs.filter(r => r.wait).map(r => r.id),
+  ['a', 'b', 'c', 'd']
+ )
+})
+
+test('board delivery settings, batch and publication records never reach Remote', async () => {
+ const {b, send} = seeded()
+ const before = {dashboard: await send({op: 'dashboard'}), state: await send({op: 'state'})}
+ Object.assign(b, {
+  delivery: {
+   review: {parallel: 3},
+   batch: {enabled: true, max: 4},
+   effort: {
+    enabled: true,
+    table: {'routine-review': 'medium', implementation: 'high', qa: 'high', architecture: 'max', 'sensitive-review': 'max'},
+    sensitivePaths: ['kx9leak-keys/secrets']
+   }
+  },
+  batches: [{id: 'kx9leak-batch', base: 'a'.repeat(40), tip: 'b'.repeat(40), runs: ['r'], mode: 'tip', status: 'advanced', created: 1}],
+  publications: [{tip: 'c'.repeat(40), base: 'd'.repeat(40), branch: 'kx9leak-branch', at: 1, push: 'pushed', release: 'none'}]
+ })
+ const after = {dashboard: await send({op: 'dashboard'}), state: await send({op: 'state'})}
+ assert.deepEqual(after, before)
+ assert.doesNotMatch(JSON.stringify(after), /kx9leak|"delivery"|sensitivePaths|"batches"|"publications"|routine-review/)
+})
+
+test('the delivery phases reach Remote while a phase holding a path or commit falls back to the status', async () => {
+ const {b, send} = fixture()
+ const labels = [
+  'Waiting for integration',
+  'Waiting for a review slot',
+  'Preparing combined revision',
+  'Testing combined batch',
+  'Reviewing combined batch',
+  'Rebuilding candidate on a new base',
+  'Splitting batch',
+  'Publishing verified merge',
+  'Reconciling after restart'
+ ]
+ const withheld = ['Publishing verified merge C:\\Users\\private-user\\repo', 'Splitting batch /home/private-user/x', 'Publishing verified merge abcdef1234']
+ b.runs = [...labels, ...withheld].map((phase, i) => ({id: 'r' + i, live: true, status: 'Running', phase}))
+ b.events = [...labels, ...withheld].map((msg, i) => ({seq: i, time: i, type: 'phase', msg}))
+ const {dashboard} = await send({op: 'dashboard'})
+ assert.ok(dashboard)
+ assert.deepEqual(
+  dashboard.boards[0].runs.map(r => r.phase),
+  [...labels, 'Running', 'Running', 'Running']
+ )
+ assert.deepEqual(
+  dashboard.boards[0].events.map(e => e.msg),
+  [...labels, 'Phase changed', 'Phase changed', 'Phase changed']
+ )
+ assert.doesNotMatch(JSON.stringify(dashboard.boards[0]), /private-|abcdef1234/)
+})

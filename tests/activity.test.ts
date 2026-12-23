@@ -517,6 +517,52 @@ test('Studio Remote phases bound to a task are read from the label only, never t
  assert.equal(buildTimeline(local, resolveScope(local, []), T + 200).rows.find(r => r.key === 'r')?.segments[1].label, 'Implementing · Fix review panel')
 })
 
+test('Studio Remote forwards the 3.8 delivery phases and still withholds unknown labels', () => {
+ const labels = [
+  'Waiting for integration',
+  'Waiting for a review slot',
+  'Preparing combined revision',
+  'Testing combined batch',
+  'Reviewing combined batch',
+  'Rebuilding candidate on a new base',
+  'Splitting batch',
+  'Publishing verified merge',
+  'Reconciling after restart'
+ ]
+ for (const label of labels) {
+  assert.equal(remotePhase(label), label)
+  assert.equal(remotePhase(label + ' · Private task title'), label)
+ }
+ for (const msg of [
+  'Publishing verified merge abcdef1234',
+  'Publishing verified merge C:\\Users\\private-user\\repo',
+  'Splitting batch /home/private-user/x',
+  'Splitting batches',
+  'Merging candidate',
+  'Publishing'
+ ])
+  assert.equal(remotePhase(msg), REMOTE_WITHHELD, msg)
+})
+
+test('phaseKind classifies the delivery phases, checking waits before reviews', () => {
+ assert.deepEqual(
+  [
+   'Waiting for integration',
+   'Waiting for a review slot',
+   'Rebuilding candidate on a new base',
+   'Splitting batch',
+   'Testing combined batch',
+   'Reviewing combined batch'
+  ].map(phaseKind),
+  ['wait', 'wait', 'wait', 'wait', 'test', 'review']
+ )
+ // Existing labels keep their kinds.
+ assert.deepEqual(
+  ['Independent review', 'Testing combined revision', 'Awaiting approval', 'Implementing', 'Starting'].map(phaseKind),
+  ['review', 'test', 'wait', 'work', 'start']
+ )
+})
+
 test('task limit keeps the newest tasks and reports truncation', () => {
  const m = normalizeBoard({tasks: [task('t0'), task('t1'), task('t2')], runs: [{id: 'r', task: 't0', role: 'Builder', time: T}]}, false, {...LIMITS, tasks: 2})
  assert.deepEqual(
