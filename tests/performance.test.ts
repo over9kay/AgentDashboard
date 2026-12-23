@@ -2,6 +2,9 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import {appendSample, cpuUsage, freshGpu, gpuUsage, performanceSampler} from '../engine/system/performance.ts'
 
+// The sample list appendSample keeps.
+type History = Parameters<typeof appendSample>[0]
+
 test('CPU is measured over a valid interval', () => {
  const start = {total: 10, idle: 5}
  assert.equal(cpuUsage(start, start), null)
@@ -23,7 +26,7 @@ test('GPU sums process time only on the same physical adapter and engine', () =>
  assert.equal(freshGpu(1000, 30, 7000), null)
 })
 test('history retains one minute and clears on clock rollback', () => {
- const history = []
+ const history: History = []
  for (let at = 0; at <= 120000; at += 2000) appendSample(history, {at, cpu: null, gpu: null, ram: 100})
  assert.equal(history.length, 31)
  assert.equal(history[0].at, 60000)
@@ -36,6 +39,7 @@ test('initial snapshot exposes memory and no fabricated percentages', () => {
  const sampler = performanceSampler()
  try {
   const s = sampler.snapshot()
+  assert.ok(typeof s.ram === 'number', 'the snapshot reports memory in use')
   assert.ok(s.total >= s.ram && s.ram > 0 && s.rss > 0)
   assert.equal(s.cpu, null)
   assert.equal(s.gpu, null)
