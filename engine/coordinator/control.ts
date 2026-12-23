@@ -504,14 +504,19 @@ export function controller(
  // Whether dispatch would start this step as a new builder. Retries of an existing run, checks and other roles are never held.
  const newBuilder = (b: ControlBoard, t: ControlTask) =>
   t.kind !== 'verification' && !(t.retryAt && find(b, t.retryRun)) && profile(b, t.profile)?.role === 'Builder'
+ // Whether retained work has to wait before it is integrated again, because another run such as a reader is live on its step.
+ const retryWaits = (b: ControlBoard, t: ControlTask) => !!(t.retryMerge && t.retryAt && find(b, t.retryRun)) && b.runs.some(r => r.live && r.task === t.id)
  // The next step to start. While builders are held, work that is never held still starts from the same queue.
  function nextTask(b: ControlBoard): ControlTask | undefined {
-  const t: ControlTask | undefined = readyTask(db, b)
+  // A waiting retry stays in the queue and never keeps the other steps from starting. The end of that run dispatches again.
+  const waits = b.tasks.filter(a => retryWaits(b, a)).map(a => a.id)
+  const auto = b.auto.filter(id => !waits.includes(id))
+  const t: ControlTask | undefined = readyTask(db, {...b, auto})
   if (!t || !newBuilder(b, t) || !buildersHeld(b)) return t
   // Display data only. The original time stays while the hold lasts.
   b.hold ??= {reason: 'backpressure', since: Date.now()}
   const free = b.tasks.filter(a => !newBuilder(b, a)).map(a => a.id)
-  return readyTask(db, {...b, auto: b.auto.filter(id => free.includes(id))})
+  return readyTask(db, {...b, auto: auto.filter(id => free.includes(id))})
  }
  // Removes a hold once the queue has cleared or no queued builder is left that could start without it.
  function refreshHold(b: ControlBoard) {
@@ -1798,6 +1803,17 @@ export function controller(
   if (!approved) {
    b.publishStatus =
     'Merged ' + tip.slice(0, 10) + ' before the restart, but its check and review are not both on record, so it was not published. Inspect it before pushing.'
+   log(b, 'Git', b.publishStatus, r, 'info')
+   return
+  }
+  // The head of the configured branch if it contains the tip. Without an answer from Git, publishing decides as usual.
+  const ref = 'refs/heads/' + b.publishing?.branch
+  const head = await publishingGit(b.root, 'for-each-ref', '--contains', tip, '--format=%(objectname)', ref).catch(() => '')
+  if (head && head !== tip) {
+   b.publishStatus =
+    'Merged ' +
+    tip.slice(0, 10) +
+    ' before the restart. The branch has moved on since, so Nexus did not publish it by itself. The next verified merge or a release by you will include it.'
    log(b, 'Git', b.publishStatus, r, 'info')
    return
   }

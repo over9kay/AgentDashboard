@@ -1,7 +1,7 @@
 import test, {type TestContext} from 'node:test'
 import assert from 'node:assert/strict'
 import {execFileSync} from 'node:child_process'
-import {setTimeout as delay} from 'node:timers/promises'
+import {setImmediate, setTimeout as delay} from 'node:timers/promises'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
@@ -10,6 +10,7 @@ import {migrate, project} from '../engine/coordinator/core.ts'
 import {QUEUE_LIMIT} from '../engine/coordinator/run-limits.ts'
 import type {RuntimeOptions, RuntimeResult} from '../engine/providers/runtime.ts'
 import {ci} from '../engine/verification/verification-detect.ts'
+import {PHASES} from '../src/shared/delivery.ts'
 
 // Real Git in a disposable repository. Only the agents are simulated.
 const windows = {skip: process.platform !== 'win32', timeout: 240000}
@@ -41,6 +42,7 @@ function fixture(t: TestContext, {folder = '', choices, runner}: Fixture = {}) {
  const b = db.boards[0]
  b.mode = 'direct'
  const jobs: Job[] = []
+ const logs: string[] = []
  // A builder writes one file named after its run, so no two builders conflict. Every agent answers when the test says so.
  const launch = (options: RuntimeOptions) => {
   if (options.write) {
@@ -54,21 +56,23 @@ function fixture(t: TestContext, {folder = '', choices, runner}: Fixture = {}) {
  }
  const engines: ReturnType<typeof controller>[] = []
  function engine(workspace: any) {
-  const next = controller({db: workspace, log() {}, flush() {}, choices: choices ?? [{name: db.model, levels: ['low']}]}, launch, undefined, runner)
+  const log = (_b: unknown, title: string, msg: string) => logs.push(title + ' · ' + msg)
+  const next = controller({db: workspace, log, flush() {}, choices: choices ?? [{name: db.model, levels: ['low']}]}, launch, undefined, runner)
   engines.push(next)
   return next
  }
  const c = engine(db)
  const idle = () => engines.every(item => !item.active.size && !item.busy)
  // Starts Nexus again on the workspace as it is saved now, with its runs still live, as after a crash. change edits that copy first.
- // The first engine only ends so that nothing of it still works in the repository.
- async function crash(change: (saved: any) => void = () => {}) {
+ // The first engine only ends so that nothing of it still works in the repository. during runs while the new one compares with Git.
+ async function crash(change: (saved: any) => void = () => {}, during: (b: any, c: ReturnType<typeof controller>) => unknown = () => {}) {
   const saved = structuredClone(db)
   c.shutdown()
   await until(idle, 'the first engine to end')
   change(saved.boards[0])
   const workspace = migrate(saved, base)
   const next = engine(workspace)
+  await during(workspace.boards[0], next)
   await until(() => !next.busy, 'the comparison with Git')
   return {b: workspace.boards[0], c: next}
  }
@@ -132,7 +136,7 @@ function fixture(t: TestContext, {folder = '', choices, runner}: Fixture = {}) {
  const merged = () => git('log', '--first-parent', '--merges', '--reverse', '--format=%s').split('\n').filter(Boolean)
  const names = (...runs: any[]) => runs.map(run => 'Merge orbit/' + run.id)
  const step = (run: any) => b.tasks.find((s: any) => s.id === run.task)
- return {b, c, git, jobs, send, openMerge, enqueue, build, place, merged, names, step, crash}
+ return {b, c, git, jobs, logs, send, openMerge, enqueue, build, place, merged, names, step, crash}
 }
 
 test('a waiting merge reports its place, and without a timeouts section a stop takes effect at its turn', windows, async t => {
@@ -1197,6 +1201,25 @@ test('after a restart a landed change without a recorded approval is not publish
  assert.match(b.publishStatus, /was not published/)
 })
 
+test('after a restart an approved merge behind the branch tip is not published and says why', windows, async t => {
+ const {b, git, head, logs, run, candidate} = await interruptReview(t, (saved, f, board) => {
+  land(saved, f, board)
+  f.git('commit', '-q', '--allow-empty', '-m', 'Later')
+  // With the configured origin only the moved branch keeps Nexus from publishing, and it does so before any network access.
+  f.git('remote', 'add', 'origin', publishing.url)
+  board.publishing = publishing
+  saved.reviewStatus = 'passed'
+ })
+ assert.equal(run.status, 'Succeeded', run.result)
+ assert.equal(run.merge, candidate)
+ assert.equal(git('rev-parse', head() + '^1'), candidate)
+ assert.equal('publications' in b, false)
+ assert.ok(b.publishStatus.startsWith('Merged ' + candidate.slice(0, 10) + ' before the restart. The branch has moved on since'), b.publishStatus)
+ assert.match(b.publishStatus, /The next verified merge or a release by you will include it\.$/)
+ assert.equal(logs.filter(line => line === 'Git · ' + b.publishStatus).length, 1)
+ assert.ok(!logs.some(line => line.includes('GitHub origin')))
+})
+
 test('after a restart members that landed together are recorded and published as one range', windows, async t => {
  const f = await verified(t, {review: {parallel: 2}, ...recovery})
  const {git, head, review, lineup, merged, names} = f
@@ -1257,6 +1280,80 @@ test('after a restart committed work is integrated again with a new candidate an
  assert.deepEqual(merged(), names(run))
  assert.equal(jobs.filter(j => j.options.write).length, 1, 'the builder gets no new turn')
  assert.deepEqual([task.status, task.attempts], ['Succeeded', 2])
+})
+
+test('a due retry of retained work waits for a live reader on its step without pausing the queue', windows, async t => {
+ const {b, c, checks, logs, head, merged, names, reviewers, base, run, task} = await interruptReview(t)
+ const send = async (op: string, fields: object) => c.handle({board, op, ...fields}) as Promise<any>
+ const waiting = () => {
+  assert.deepEqual([b.paused, 'pausedBy' in b], [false, false])
+  assert.deepEqual([run.live, task.status, task.retryMerge, b.auto.includes(task.id)], [false, 'Retrying', true, true])
+  assert.ok(!logs.some(line => line.startsWith('Scheduler')))
+ }
+ const {id} = await send('deploy', {id: task.id, profile: 'Researcher'})
+ await until(() => reviewers().length === 2, 'the reader to start')
+ const reader = b.runs.find((r: any) => r.id === id)
+ assert.equal(reader.live, true)
+ task.retryAt = Date.now() - 1
+ c.monitor()
+ waiting()
+ await assert.rejects(send('retryMerge', {id: run.id}), /Task still active/)
+ // The retry comes first in the queue, so the other step starts only if the retry is passed over.
+ const {id: other} = await send('add', {title: 'other', profile: 'Researcher'})
+ b.auto.push(other)
+ c.monitor()
+ await until(() => reviewers().length === 3, 'the other step to start')
+ const step = b.tasks.find((s: any) => s.id === other)
+ assert.equal(step.status, 'Running')
+ waiting()
+ reviewers()[2].finish('Findings')
+ await until(() => step.status === 'Succeeded', 'the other step to end')
+ c.monitor()
+ waiting()
+ assert.equal(reader.live, true)
+ reviewers()[1].finish('Findings')
+ await until(() => reviewers().length === 4, 'the new review')
+ assert.equal(reader.live, false)
+ assert.equal('retryMerge' in task, false)
+ assert.equal(head(), base)
+ reviewers()[3].finish('Checked\nAPPROVE')
+ await until(() => !run.live, 'the merge to end')
+ c.monitor()
+ assert.equal(run.status, 'Succeeded', run.result)
+ assert.equal(head(), run.merge)
+ assert.deepEqual(merged(), names(run))
+ assert.equal(checks.length, 2)
+ assert.equal(reviewers().length, 4)
+ assert.deepEqual([task.status, task.attempts, b.paused, 'pausedBy' in b], ['Succeeded', 2, false, false])
+ assert.ok(!logs.some(line => line.startsWith('Scheduler')))
+})
+
+test('a due retry of retained work that is no longer available still pauses the queue', windows, async t => {
+ const {b, c, logs, run, task} = await interruptReview(t)
+ run.cleaned = true
+ task.retryAt = Date.now() - 1
+ c.monitor()
+ assert.deepEqual([b.paused, b.pausedBy, run.live], [true, 'scheduler', false])
+ assert.ok(logs.includes('Scheduler · No retained builder'))
+})
+
+test('the owner cannot resume a run while Nexus compares it with Git', windows, async t => {
+ const {jobs, build, crash} = await verified(t, recovery)
+ const {run: old} = await build('change')
+ const same = (r: any) => r.id === old.id
+ const {b} = await crash(undefined, async (restored, next) => {
+  const examined = restored.runs.find(same)
+  while (examined.phase !== PHASES.reconciling) {
+   assert.ok(next.busy, 'the comparison ended unseen')
+   await setImmediate()
+  }
+  await assert.rejects(next.handle({board, op: 'resume', id: old.id, text: 'Continue'}), /Nexus is still comparing this run with Git/)
+  assert.equal(examined.live, false)
+ })
+ const run = b.runs.find(same)
+ assert.equal(run.status, 'Interrupted')
+ assert.equal(b.tasks.find((s: any) => s.id === old.task).status, 'Retrying', 'the comparison continues as usual')
+ assert.equal(jobs.length, 1)
 })
 
 test('after a restart unfinished work continues in the same worktree', windows, async t => {
