@@ -476,14 +476,15 @@ test('resumePlan resumes pending work automatically only for interrupted or stal
 test('resumePlan stays inside min(retries, limit, AUTOMATIC_CEILING)', () => {
  for (const retries of [0, 1, 2, 4, 9])
   for (const limit of [0, 1, 3, 5, 99])
-   for (const attempts of [0, 1, 2, 3, 4, 5, 6, 7, 10]) {
-    const max = Math.min(retries, limit, AUTOMATIC_CEILING)
-    const expected = Math.max(0, attempts - 1) < max
-    const r = resumePlan({...plan, retries, limit, attempts})
-    assert.equal(r.automatic, expected, JSON.stringify({retries, limit, attempts}))
-    assert.equal(r.action, 'resume')
-    if (!expected) assert.equal(r.reason, 'The automatic resume limit has been reached.')
-   }
+   for (const attempts of [0, 1, 2, 3, 4, 5, 6, 7, 10])
+    for (const state of ['work-pending', 'integration-pending'] as const) {
+     const max = Math.min(retries, limit, AUTOMATIC_CEILING)
+     const expected = Math.max(0, attempts - 1) < max
+     const r = resumePlan({...plan, state, retries, limit, attempts})
+     assert.equal(r.automatic, expected, JSON.stringify({state, retries, limit, attempts}))
+     assert.equal(r.action, state === 'work-pending' ? 'resume' : 'retry-merge')
+     if (!expected) assert.equal(r.reason, 'The automatic resume limit has been reached.')
+    }
  // The ceiling holds whatever the caller allows.
  assert.equal(resumePlan({...plan, retries: 99, limit: 99, attempts: AUTOMATIC_CEILING}).automatic, true)
  assert.equal(resumePlan({...plan, retries: 99, limit: 99, attempts: AUTOMATIC_CEILING + 1}).automatic, false)

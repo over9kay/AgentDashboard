@@ -12,7 +12,7 @@ test('runs that are not interrupted workers are not reconciled', () => {
   {...builder, status: 'Running'},
   {...builder, status: 'Failed', merge: 'm1'},
   {...builder, status: 'Succeeded'},
-  {id: 'run-2', role: 'Builder'},
+  {id: 'run-2', role: 'Builder', status: ''},
   {...builder, role: 'Coordinator'},
   {...builder, role: 'Verification', commit: 'c1'},
   {...builder, role: 'Coordinator', merge: 'm1'}
@@ -42,16 +42,20 @@ test('a recorded merge is merged and publishes once only when needed', () => {
 })
 
 test('a merge Git already shows is recorded and never repeated', () => {
+ // seen.merged is the run's merge commit on the target branch, which is how publication records are keyed,
+ // so it differs from the builder's own commit.
  const run = {...builder, commit: 'c1'}
- const r = reconcileRun(run, {...seen, merged: 'c1'})
+ const r = reconcileRun(run, {...seen, merged: 'm2'})
  assert.equal(r.state, 'merged-unrecorded')
  assert.deepEqual(r.actions, ['record-merge'])
  assert.equal(r.fresh, false)
- assert.deepEqual(reconcileRun(run, {...seen, merged: 'c1', publishing: true}).actions, ['record-merge', 'publish-once'])
- assert.deepEqual(reconcileRun(run, {...seen, merged: 'c1', publishing: true, published: ['c1']}).actions, ['record-merge'])
+ assert.deepEqual(reconcileRun(run, {...seen, merged: 'm2', publishing: true}).actions, ['record-merge', 'publish-once'])
+ assert.deepEqual(reconcileRun(run, {...seen, merged: 'm2', publishing: true, published: ['m2']}).actions, ['record-merge'])
+ // A record for the builder commit is not a record for the merge commit.
+ assert.deepEqual(reconcileRun(run, {...seen, merged: 'm2', publishing: true, published: ['c1']}).actions, ['record-merge', 'publish-once'])
  for (const worktree of ['present', 'missing', 'dirty'] as const)
-  assert.deepEqual(reconcileRun({...run, cleaned: true}, {...seen, merged: 'c1', worktree, clean: false}).actions, ['record-merge'])
- assert.equal(reconcileRun({...builder, role: 'Reviewer'}, {...seen, merged: 'c1'}).state, 'merged-unrecorded')
+  assert.deepEqual(reconcileRun({...run, cleaned: true}, {...seen, merged: 'm2', worktree, clean: false}).actions, ['record-merge'])
+ assert.equal(reconcileRun({...builder, role: 'Reviewer'}, {...seen, merged: 'm2'}).state, 'merged-unrecorded')
 })
 
 test('a committed builder with a clean worktree retries integration with fresh evidence', () => {
@@ -69,8 +73,7 @@ test('unfinished work resumes with fresh evidence', () => {
   [{...builder, commit: ''}, seen],
   [builder, {...seen, worktree: 'dirty', clean: false}],
   [{...builder, role: 'Reviewer'}, {...seen, worktree: 'missing'}],
-  [{...builder, role: 'QA', cleaned: true}, seen],
-  [{id: 'run-3', status: 'Interrupted'}, seen]
+  [{...builder, role: 'QA', cleaned: true}, seen]
  ]
  for (const [run, s] of cases) {
   const r = reconcileRun(run, s)
@@ -91,11 +94,25 @@ test('a builder whose worktree is missing or cleaned with nothing merged is lost
   const r = reconcileRun(run, s)
   assert.equal(r.state, 'lost', JSON.stringify([run, s]))
   assert.deepEqual(r.actions, ['inspect'])
+  assert.equal(r.fresh, true)
+ }
+})
+
+test('a stored run without a role is inspected, never resumed, unless a merge is known', () => {
+ for (const role of [undefined, null, '', ' ', 7]) {
+  const run: ReconcileRun = {...builder, commit: 'c1'}
+  Object.assign(run, {role})
+  const r = reconcileRun(run, seen)
+  assert.equal(r.state, 'lost', String(role))
+  assert.deepEqual(r.actions, ['inspect'])
+  assert.equal(r.fresh, true)
+  assert.equal(reconcileRun({...run, merge: 'm1'}, seen).state, 'merged', String(role))
+  assert.deepEqual(reconcileRun(run, {...seen, merged: 'm2'}).actions, ['record-merge'], String(role))
  }
 })
 
 test('no input repeats a merge, records it twice or publishes an existing record', () => {
- const roles = ['Builder', 'Reviewer', 'Coordinator', 'Verification', undefined]
+ const roles = ['Builder', 'Reviewer', 'Coordinator', 'Verification', '']
  const statuses = ['Interrupted', 'Failed']
  const tips = [undefined, '', 'm1']
  const commits = [undefined, 'c1']
@@ -106,11 +123,11 @@ test('no input repeats a merge, records it twice or publishes an existing record
    for (const merge of tips)
     for (const commit of commits)
      for (const cleaned of [false, true])
-      for (const merged of [null, 'c1'])
+      for (const merged of [null, 'm2'])
        for (const worktree of ['present', 'missing', 'dirty'] as const)
         for (const clean of [false, true])
          for (const publishing of [false, true])
-          for (const published of [[], ['m1'], ['c1'], ['m1', 'c1']]) {
+          for (const published of [[], ['m1'], ['m2'], ['c1'], ['m1', 'm2', 'c1']]) {
            const run: ReconcileRun = {id: 'secret-run-id', role, status, merge, commit, cleaned, main: 'main', candidate: 'cand'}
            const s: ReconcileSeen = {head: 'h1', clean, merged, worktree, branchExists: true, publishing, published}
            const r = reconcileRun(run, s)
@@ -133,9 +150,10 @@ test('no input repeats a merge, records it twice or publishes an existing record
             const tip = merge || merged
             assert.ok(tip && !published.some(p => p === tip), label)
            }
-           if (r.state === 'work-pending' || r.state === 'integration-pending') assert.equal(r.fresh, true, label)
+           if (r.state === 'work-pending' || r.state === 'integration-pending' || r.state === 'lost') assert.equal(r.fresh, true, label)
            if (r.state === 'merged' || r.state === 'merged-unrecorded' || r.state === 'not-applicable') assert.equal(r.fresh, false, label)
-           assert.doesNotMatch(r.note, /secret-run-id|c1|m1|h1|cand|[\\\/]/, label)
+           if (r.state !== 'not-applicable' && (merge || merged)) assert.ok(r.state === 'merged' || r.state === 'merged-unrecorded', label)
+           assert.doesNotMatch(r.note, /secret-run-id|c1|m1|m2|h1|cand|[\\\/]/, label)
            const known = notes.get(r.state)
            if (known === undefined) notes.set(r.state, r.note)
            else assert.equal(r.note, known, 'one fixed note per state')

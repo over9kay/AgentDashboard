@@ -247,6 +247,6 @@ export function resumePlan(input: ResumeInput): ResumePlan {
  const attempts: unknown = input.attempts
  if (typeof attempts !== 'number' || !Number.isFinite(attempts)) return manual('exhausted')
  const used = Math.max(0, count(attempts) - 1)
- if (used >=Math.min(count(input.retries), count(input.limit), AUTOMATIC_CEILING)) return manual('exhausted')
+ if (used >= Math.min(count(input.retries), count(input.limit), AUTOMATIC_CEILING)) return manual('exhausted')
  return {automatic: true, action, reason: RESUME_REASONS[action]}
 }

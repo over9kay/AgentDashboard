@@ -7,8 +7,8 @@ export type {ReconcileState}
 export type ReconcileAction = 'record-merge' | 'publish-once' | 'discard-evidence' | 'retry-integration' | 'resume-work' | 'inspect'
 export type ReconcileRun = {
  id: string
- role?: string
- status?: string
+ role: string
+ status: string
  stop?: string
  main?: string
  merge?: string
@@ -56,6 +56,8 @@ export function reconcileRun(run: ReconcileRun, seen: ReconcileSeen): Reconcilia
  if (merge) return result('merged', publish(merge), false)
  const merged = text(seen?.merged)
  if (merged) return result('merged-unrecorded', ['record-merge', ...publish(merged)], false)
+ // A stored run without a role matches no worker rule, so an operator inspects it instead of it being resumed.
+ if (!text(role)) return result('lost', ['inspect'], true)
  if (role !== 'Builder') return result('work-pending', ['discard-evidence', 'resume-work'], true)
  const worktree = seen?.worktree
  // Rule 6 is checked before rules 4 and 5 on purpose: cleaned is only set after the worktree was removed, so a cleaned
