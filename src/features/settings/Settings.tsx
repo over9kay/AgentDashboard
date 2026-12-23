@@ -1,6 +1,7 @@
 import {useEffect, useId, useRef, useState, type FormEvent} from 'react'
 import {Bot, Plus, FolderGit2, ShieldCheck, ArrowUpRight, Save, Layers, SlidersHorizontal} from 'lucide-react'
-import {Heading, useOrbit, modelName, effortName, confirmWorker, claude, AddProjectButton, useCompatibility} from '../../app/client'
+import {Heading, useOrbit, modelName, effortName, confirmWorker, claude, AddProjectButton, useCompatibility, ModelOptions} from '../../app/client'
+import {choiceNote} from '../../shared/model-choice'
 import {GitHub} from '../projects/GitHub.tsx'
 import TeamPresets from '../agents/TeamPresets'
 import DeliverySettings from './DeliverySettings'
@@ -190,11 +191,7 @@ function ProfileForm({profile: p, saved}: {profile: any; saved: (name: string) =
          {modelName(model)} · unavailable
         </option>
        )}
-       {models.map((m: any) => (
-        <option key={m.name} value={m.name}>
-         {modelName(m.name)}
-        </option>
-       ))}
+       <ModelOptions models={models} />
       </select>
      </label>
      <label>
@@ -218,7 +215,11 @@ function ProfileForm({profile: p, saved}: {profile: any; saved: (name: string) =
      Mixed routing is on. The coordinator may choose another model, including Claude, for new tasks assigned to this profile. Pin a model to override it.
     </small>
    )}
-   {!coordinator && claude(model) && <small className="gold">{modelName(model)} runs through Claude Code. Prompts and project data go to Anthropic.</small>}
+   {!coordinator && claude(model) && (
+    <small className="gold">
+     {modelName(model)} runs through Claude Code. Prompts and project data go to Anthropic. {choiceNote(model, b.runs)}
+    </small>
+   )}
    <label>
     Instructions
     <textarea name="prompt" defaultValue={p.prompt} rows={6} required maxLength={10000} />
