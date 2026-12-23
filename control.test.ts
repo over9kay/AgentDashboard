@@ -1402,6 +1402,44 @@ test('a restart clears the wait reason of a run that was queued for integration'
  assert.equal('wait' in run, false)
 })
 
+test('backpressure holds a queued builder while readers and other projects start', async t => {
+ const {c, b, db, jobs, send, add} = fixture(t)
+ const other: any = project('other', process.cwd())
+ db.boards.push(other)
+ await send('delivery', {settings: {schedule: {unlockFirst: false, backpressure: 1}}})
+ const waiting: any = {id: 'waiting', role: 'Builder', profile: 'Developer', live: true, attempt: 1, wait: {reason: 'integration-queue', since: Date.now()}}
+ b.runs.push(waiting)
+ // The builder comes first in the queue, so the reader starts only if a hold leaves it alone.
+ const held = await add('build', {profile: 'Developer', priority: 5})
+ const reader = await add('inspect')
+ const remote = ((await c.handle({board: 'other', op: 'add', title: 'inspect', profile: 'Researcher'})) as any).id
+ other.auto = [remote]
+ await send('queue', {parallel: true})
+ const status = (board: any, id: string) => board.tasks.find((s: Task) => s.id === id).status
+ assert.equal(status(b, held), 'Planned')
+ assert.equal(status(b, reader), 'Running')
+ assert.equal(status(other, remote), 'Running')
+ assert.equal(jobs.length, 2)
+ assert.equal(b.paused, false)
+ assert.deepEqual(b.hold, {reason: 'backpressure', since: b.hold.since})
+ assert.equal(typeof b.hold.since, 'number')
+ assert.equal('hold' in other, false)
+ // The hold keeps its original time while it lasts.
+ const since = b.hold.since - 5000
+ b.hold.since = since
+ c.monitor()
+ assert.deepEqual(b.hold, {reason: 'backpressure', since})
+ assert.ok(b.auto.includes(held))
+ // The queued builder leaves before the next dispatch, so no builder starts in this repository.
+ waiting.live = false
+ delete waiting.wait
+ b.auto = b.auto.filter((id: string) => id !== held)
+ c.monitor()
+ assert.equal('hold' in b, false)
+ assert.equal(status(b, held), 'Planned')
+ assert.equal(jobs.length, 2)
+})
+
 test('a damaged timings record is replaced instead of stopping the run', async t => {
  const {b, jobs, send, add} = fixture(t)
  const id = await add('inspect')
