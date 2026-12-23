@@ -55,6 +55,7 @@ type Board = {
  auto: string[]
  used: number
  paused: boolean
+ pausedBy?: string
  sessions?: Session[]
  sessionId?: string
  nexus?: Nexus
@@ -211,6 +212,8 @@ export function migrate(raw: any, base: string) {
     b.nexus.audit.length = Math.min(100, b.nexus.audit.length)
    }
   if (b.auto.length || b.runs.some(r => r.live)) {
+   // A queue that was already paused keeps its reason. An older one has none, so nothing ever resumes it by itself.
+   if (!b.paused) b.pausedBy = 'restart'
    b.paused = true
    for (const r of b.runs)
     if (r.live) {
