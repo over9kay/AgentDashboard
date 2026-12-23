@@ -139,8 +139,15 @@ for (const [name, remote, level, missing] of cases) {
 test('an older peer is degraded with named missing features', () => {
  const result = compatible(local, older)
  assert.equal(result.level, 'degraded')
- assert.ok(result.missingFeatures.includes('capabilityContract'))
- assert.ok(result.reasons.some(r => r.includes('capabilityContract')))
+ // Exactly the features the current contract version introduced, whatever that version is.
+ const added = featuresAt(CONTRACT_VERSION).filter(f => !featuresAt(CONTRACT_VERSION - 1).includes(f))
+ assert.ok(added.length > 0)
+ assert.deepEqual(result.missingFeatures, added)
+ for (const f of added)
+  assert.ok(
+   result.reasons.some(r => r.includes(f)),
+   f
+  )
  const status = peerStatus(undefined)
  assert.deepEqual([status.level, status.legacy, status.peerContract], ['degraded', true, LEGACY_CONTRACT])
  assert.equal(supports(status, 'tasks'), true)
