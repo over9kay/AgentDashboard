@@ -232,7 +232,8 @@ test('promptFor names review and sensitive only when adaptive effort is enabled'
  }
  const plain = prompt()
  assert.doesNotMatch(plain, /"review"|"sensitive"/)
- for (const off of [{}, {cache: {reuse: true}}, {effort: {enabled: false, table, sensitivePaths: []}}, {effort: {enabled: true}}]) assert.equal(prompt(off), plain)
+ for (const off of [{}, {cache: {reuse: true}}, {effort: {enabled: false, table, sensitivePaths: []}}, {effort: {enabled: true}}])
+  assert.equal(prompt(off), plain)
  const lines = prompt({effort: {enabled: true, table, sensitivePaths: []}}).split('\n')
  const added = lines.filter(line => line.includes('"review"'))
  assert.equal(added.length, 1)

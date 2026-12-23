@@ -629,7 +629,10 @@ test('inCandidate retains a modified worktree, keeps callback errors and seriali
   changes.push(count() - before)
   return value
  }
- await assert.rejects(inCandidate(root, commit, AbortSignal.abort(), async () => 'never', warn, serialize), /abort/i)
+ await assert.rejects(
+  inCandidate(root, commit, AbortSignal.abort(), async () => 'never', warn, serialize),
+  /abort/i
+ )
  assert.deepEqual(changes, [])
  assert.equal(await inCandidate(root, commit, undefined, async dir => read(dir, 'beta'), warn, serialize), 'initial')
  assert.deepEqual(changes, [1, -1])

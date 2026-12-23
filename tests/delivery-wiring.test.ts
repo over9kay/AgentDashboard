@@ -1084,7 +1084,7 @@ test('a merge that cannot be staged does not repeat the failure of an earlier at
  assert.deepEqual(merged(), names(run))
 })
 
-test('without the settings the second review starts only after the first merge finished',windows, async t => {
+test('without the settings the second review starts only after the first merge finished', windows, async t => {
  const {b, git, head, reviews, review, lead, enqueue, ended, merged, names} = await verified(t, {})
  const first = await lead()
  const second = await enqueue('second')

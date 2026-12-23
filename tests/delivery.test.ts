@@ -270,7 +270,21 @@ test('parseDelivery rejects out-of-range numbers, unknown keys, wrong types and 
   [{effort: {...effort, sensitivePaths: 'docs'}}, 'effort.sensitivePaths'],
   [{effort: {...effort, sensitivePaths: Array.from({length: 41}, (_, index) => `docs/${index}`)}}, 'effort.sensitivePaths']
  ]
- const unsafe: unknown[] = ['*.ts', 'src/?', 'C:/Windows', 'C:\\Windows', '../secret', 'src/../x', '/etc', '\\\\server\\share', '', '  ', 'a'.repeat(201), 'docs\nx', 42]
+ const unsafe: unknown[] = [
+  '*.ts',
+  'src/?',
+  'C:/Windows',
+  'C:\\Windows',
+  '../secret',
+  'src/../x',
+  '/etc',
+  '\\\\server\\share',
+  '',
+  '  ',
+  'a'.repeat(201),
+  'docs\nx',
+  42
+ ]
  for (const path of unsafe) cases.push([{effort: {...effort, sensitivePaths: [path]}}, 'effort.sensitivePaths[0]'])
  cases.push([{effort: {...effort, sensitivePaths: ['docs', '..']}}, 'effort.sensitivePaths[1]'])
  for (const [raw, field] of cases) {
@@ -349,7 +363,13 @@ test('readDelivery is lenient and keeps the valid sections of a partly invalid v
 })
 
 test('readTimings returns a validated copy or null', () => {
- const stored = {spans: [{stage: 'active', start: 0, end: 5, attempt: 1, note: 'x'}, {stage: 'queue', start: 5, attempt: 1}], extra: true}
+ const stored = {
+  spans: [
+   {stage: 'active', start: 0, end: 5, attempt: 1, note: 'x'},
+   {stage: 'queue', start: 5, attempt: 1}
+  ],
+  extra: true
+ }
  const copy = readTimings(stored)
  assert.deepEqual(copy, {
   spans: [

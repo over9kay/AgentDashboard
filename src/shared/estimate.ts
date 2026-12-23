@@ -353,7 +353,11 @@ function historyOf(runs: readonly RunView[], limit: number): History {
   samples.push({role: run.role, finished: run.finished, index, totals: stageTotals(run.timings, run.finished, last.attempt)})
  }
  samples.sort((a, b) => b.finished - a.finished || a.index - b.index)
- return {Builder: roleHistory(samples, 'Builder', limit), Reviewer: roleHistory(samples, 'Reviewer', limit), Researcher: roleHistory(samples, 'Researcher', limit)}
+ return {
+  Builder: roleHistory(samples, 'Builder', limit),
+  Reviewer: roleHistory(samples, 'Reviewer', limit),
+  Researcher: roleHistory(samples, 'Researcher', limit)
+ }
 }
 
 function cleanLimit(limit: unknown): number {
@@ -825,7 +829,8 @@ export function nextAction(outlook: unknown): string {
   if (waiting) return waiting
   if (stage === 'planned') return field(outlook, 'queued') === false ? 'Add it to the queue to start it' : 'Starts when the scheduler reaches it'
   if (stage === 'blocked') return 'Inspect the run before it continues'
-  if (stage === 'active') return field(outlook, 'role') === 'Builder' ? 'Integration starts when the agent finishes' : 'The report arrives when the agent finishes'
+  if (stage === 'active')
+   return field(outlook, 'role') === 'Builder' ? 'Integration starts when the agent finishes' : 'The report arrives when the agent finishes'
   return (typeof stage === 'string' ? STAGE_NEXT.get(stage) : undefined) ?? UNKNOWN_NEXT
  } catch {
   return UNKNOWN_NEXT

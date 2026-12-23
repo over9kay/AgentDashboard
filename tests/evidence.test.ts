@@ -42,7 +42,12 @@ const evidence = (members: Member[], mode: Evidence['mode'], checks: CheckEviden
 // Mode 'each' with a passed check and an approved member review for every member.
 function eachComplete(members: Member[]): Evidence {
  const checks = members.map(m => check(m.merge, m.parent))
- return evidence(members, 'each', checks, members.map(m => review(m.merge, m.parent)))
+ return evidence(
+  members,
+  'each',
+  checks,
+  members.map(m => review(m.merge, m.parent))
+ )
 }
 // Mode 'tip' with a passed tip check, every member review and, for more than one member, a batch review.
 function tipComplete(members: Member[], batchEffort = 'high'): Evidence {
@@ -248,7 +253,10 @@ test('shrink keeps the prefix member approvals and drops the old tip evidence', 
  const members = chain(3)
  const e = tipComplete(members)
  const s = shrink(e, 2)
- assert.deepEqual(s.members.map(m => m.run), ['run-0', 'run-1'])
+ assert.deepEqual(
+  s.members.map(m => m.run),
+  ['run-0', 'run-1']
+ )
  assert.deepEqual(s.reviews, [review(members[0].merge, members[0].parent), review(members[1].merge, members[1].parent)])
  assert.deepEqual(s.checks, [])
  assert.deepEqual(advanceDecision(s, ok, 1), {

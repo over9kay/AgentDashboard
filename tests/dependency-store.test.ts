@@ -453,7 +453,10 @@ test('copying a large tree emits no listener warning', async t => {
  const second = await worktree()
  assert.equal((await store.materialize(key, second, AbortSignal.timeout(20000), never, quiet)).source, 'store-hit')
  await tick()
- assert.deepEqual(warnings.filter(name => name === 'MaxListenersExceededWarning'), [])
+ assert.deepEqual(
+  warnings.filter(name => name === 'MaxListenersExceededWarning'),
+  []
+ )
 })
 
 test('a destination that existed before the call is never removed', async t => {
@@ -511,7 +514,10 @@ test('a corrupted, truncated, missing or unexpected stored file is set aside and
   const listed = await names(root)
   assert.equal(listed.length, 2, name)
   assert.ok(listed.includes(key), name)
-  assert.ok(listed.some(entry => entry.startsWith(key + '.bad-')), name)
+  assert.ok(
+   listed.some(entry => entry.startsWith(key + '.bad-')),
+   name
+  )
   const third = await worktree()
   assert.equal((await store.materialize(key, third, AbortSignal.timeout(10000), never, quiet)).source, 'store-hit', name)
   assert.deepEqual(await contents(third), expected(), name)

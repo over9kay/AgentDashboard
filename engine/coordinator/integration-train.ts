@@ -20,19 +20,14 @@ export type HeadState = {branch: string; head: string; clean: boolean}
  * unchanged means the target branch already contains the change, covered that only the unlanded candidate ahead does.
  */
 export type StageResult =
- | {status: 'staged'; candidate: string; base: string; files: string[]; commit?: string}
- | {status: 'unchanged'}
- | {status: 'covered'}
- | {status: 'conflict'}
+ {status: 'staged'; candidate: string; base: string; files: string[]; commit?: string} | {status: 'unchanged'} | {status: 'covered'} | {status: 'conflict'}
 export type Approval = {reviewer: string; reviewerRole: string; reviewerMain: boolean; effort: string}
 export type ReviewRequest<R> = {scope: 'member' | 'batch'; target: string; base: string; runs: R[]; floor: string}
 export type Advance = {branch: string; base: string; tip: string}
 /** One landed member: merge and parent are its own candidate, base and tip the advance that carried it. */
 export type Merge = {branch: string; base: string; tip: string; merge: string; parent: string; files: string[]}
 export type TrainEvent =
- | {kind: 'phase'; label: string}
- | {kind: 'wait'; wait: RunWait | null}
- | {kind: 'check' | 'review'; status: 'running' | 'passed' | 'failed'}
+ {kind: 'phase'; label: string} | {kind: 'wait'; wait: RunWait | null} | {kind: 'check' | 'review'; status: 'running' | 'passed' | 'failed'}
 export type Outcome =
  | {status: 'merged'; merge: Merge}
  | {status: 'unchanged'}
@@ -269,7 +264,10 @@ export function integrationTrain<R>(ports: TrainPorts<R>, options: () => TrainOp
   item.since = now()
   const order = (one: Item<R>) => round.members.indexOf(one)
   round.returned = [...round.returned.filter(other => other !== item && !other.done), item].sort((one, two) => order(one) - order(two))
-  queue = requeueFront(queue, round.returned.map(other => other.entry))
+  queue = requeueFront(
+   queue,
+   round.returned.map(other => other.entry)
+  )
   reportWaits()
  }
 
@@ -463,7 +461,14 @@ export function integrationTrain<R>(ports: TrainPorts<R>, options: () => TrainOp
    }
    if (result.status === 'conflict') {
     // The head conflicts with the real target; a later member only with work ahead of it and is retried after this round.
-    if ('reject' in onConflict(lineup.map(other => ({run: other.id})), item.id)) reject(item, 'conflict', 'The change conflicts with the target branch')
+    if (
+     'reject' in
+     onConflict(
+      lineup.map(other => ({run: other.id})),
+      item.id
+     )
+    )
+     reject(item, 'conflict', 'The change conflicts with the target branch')
     else putBack(round, item)
     continue
    }
@@ -618,7 +623,10 @@ export function integrationTrain<R>(ports: TrainPorts<R>, options: () => TrainOp
 
  /** splitOnReject: earlier members stay with only the evidence they still need, culprits resolve, later members are staged again. */
  function dismiss(round: Round<R>, found: Map<string, Reason>) {
-  const parts = splitOnReject(round.slots.map(slot => ({run: slot.item.id})), [...found.keys()])
+  const parts = splitOnReject(
+   round.slots.map(slot => ({run: slot.item.id})),
+   [...found.keys()]
+  )
   const keep = parts.keep.length
   const leaving = round.slots.slice(keep)
   round.slots = round.slots.slice(0, keep)
@@ -689,7 +697,10 @@ export function integrationTrain<R>(ports: TrainPorts<R>, options: () => TrainOp
   } catch (error) {
    started = Promise.reject(error)
   }
-  void started.then(value => deliver(true, value, ''), error => deliver(false, undefined, messageOf(error)))
+  void started.then(
+   value => deliver(true, value, ''),
+   error => deliver(false, undefined, messageOf(error))
+  )
  }
 
  function startCheck(round: Round<R>, slot: Slot<R>) {
@@ -724,7 +735,9 @@ export function integrationTrain<R>(ports: TrainPorts<R>, options: () => TrainOp
   tell(slot.item, {kind: 'phase', label: MEMBER_REVIEW})
   tell(slot.item, {kind: 'review', status: 'running'})
   const requirement: Requirement = {kind: 'review', scope: 'member', target: merge, base: parent, floor}
-  watch(round, controller, slot, requirement, () => ports.review({scope: 'member', target: merge, base: parent, runs: [slot.item.run], floor}, controller.signal))
+  watch(round, controller, slot, requirement, () =>
+   ports.review({scope: 'member', target: merge, base: parent, runs: [slot.item.run], floor}, controller.signal)
+  )
  }
 
  function startBatch(round: Round<R>) {

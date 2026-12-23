@@ -80,7 +80,10 @@ function normalise(path: string): string {
  let value = path.trim().replace(/\\/g, '/').toLowerCase()
  const wild = value.search(/[*?]/)
  if (wild >= 0) value = value.slice(0, value.lastIndexOf('/', wild) + 1)
- value = value.replace(/\/{2,}/g, '/').replace(/^(?:\.?\/)+/, '').replace(/\/+$/, '')
+ value = value
+  .replace(/\/{2,}/g, '/')
+  .replace(/^(?:\.?\/)+/, '')
+  .replace(/\/+$/, '')
  return value === '.' ? '' : value
 }
 

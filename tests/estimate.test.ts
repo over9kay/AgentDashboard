@@ -209,7 +209,9 @@ test('a run waiting at position 2 of 5 reports its place in the integration queu
  const review = must(runOutlook(makeBoard([task('T', {status: 'Running'})], [liveRun('L', 'T', 'review', MIN, {wait: slot}), ...history(FAIR)]), 'L', NOW))
  assert.equal(review.blockingLabel, 'Waiting for a review slot')
  assert.equal(review.next, 'Independent review starts when a review slot is free')
- const asking = must(runOutlook(makeBoard([task('T', {status: 'Running'})], [liveRun('L', 'T', 'active', MIN, {status: 'Awaiting approval'}), ...history(FAIR)]), 'L', NOW))
+ const asking = must(
+  runOutlook(makeBoard([task('T', {status: 'Running'})], [liveRun('L', 'T', 'active', MIN, {status: 'Awaiting approval'}), ...history(FAIR)]), 'L', NOW)
+ )
  assert.equal(asking.blocking, 'approval')
  assert.equal(asking.remaining, null)
  assert.equal(asking.next, 'Approve or decline the request in Review')
@@ -338,7 +340,10 @@ test('more queued work, fewer slots and live runs change the estimate', () => {
  assert.ok(more.lowMs > base.lowMs && more.highMs > base.highMs)
  assert.ok(fewer.lowMs > base.lowMs && fewer.highMs > base.highMs)
 
- const busy = boardOutlook(queueBoard({}, [liveRun('L', 'X', 'review', 2 * MIN), ...history(FAIR)], [task('A'), task('B'), task('X', {status: 'Running'})]), NOW)
+ const busy = boardOutlook(
+  queueBoard({}, [liveRun('L', 'X', 'review', 2 * MIN), ...history(FAIR)], [task('A'), task('B'), task('X', {status: 'Running'})]),
+  NOW
+ )
  assert.equal(busy.running, 0)
  assert.equal(busy.waitingToIntegrate, 1)
  assert.equal(busy.queued, 2)
@@ -390,7 +395,11 @@ test('a planned task reports blocking reasons in scheduler order', () => {
  const ready = {paused: false, used: 0, depend: 'Succeeded'}
  assert.deepEqual(blocking(ready), ['scope-overlap', 'Waiting for overlapping work', 'Starts when overlapping work finishes'])
  assert.deepEqual(blocking({...ready, scope: 'docs'}), ['slots', 'Waiting for a free slot', 'Starts when an agent slot is free'])
- assert.deepEqual(blocking({...ready, scope: 'docs', parallel: true}), ['backpressure', 'Holding while the queue is full', 'Starts when the integration queue drains'])
+ assert.deepEqual(blocking({...ready, scope: 'docs', parallel: true}), [
+  'backpressure',
+  'Holding while the queue is full',
+  'Starts when the integration queue drains'
+ ])
  assert.deepEqual(blocking({...ready, scope: 'docs', parallel: true, delivery: false}), ['none', 'Queued', 'Starts when the scheduler reaches it'])
  // The scheduler holds only builders while the integration queue is full, and checks overlaps only for builders.
  for (const profile of ['Reviewer', 'Researcher']) {
@@ -434,7 +443,11 @@ test('verification nodes are queued like the scheduler queues them and take no a
  assert.deepEqual(after.remaining, minutes(29, 34))
 
  // A verification node first in line waits until nothing runs and holds the queue behind it.
- const busy = queueBoard({}, [liveRun('L', 'X', 'active', 2 * MIN), ...history(FAIR)], [task('X', {status: 'Running'}), task('V', {kind: 'verification'}), task('A')])
+ const busy = queueBoard(
+  {},
+  [liveRun('L', 'X', 'active', 2 * MIN), ...history(FAIR)],
+  [task('X', {status: 'Running'}), task('V', {kind: 'verification'}), task('A')]
+ )
  const held = boardOutlook(busy, NOW)
  assert.equal(held.running, 1)
  assert.equal(held.queued, 2)

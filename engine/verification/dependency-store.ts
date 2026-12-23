@@ -233,7 +233,15 @@ export async function openStore(dir: string): Promise<DependencyStore> {
    if (!info.isDirectory() || info.isSymbolicLink() || !top.isDirectory() || top.isSymbolicLink()) throw Error(corrupt)
    manifest = readManifest(await readFile(path.join(entry, 'manifest.json'), 'utf8'), key)
    const found = await walk(tree)
-   if (found.special || !sameList(found.dirs, manifest.dirs) || !sameList(found.files, manifest.files.map(file => file.path))) throw Error(corrupt)
+   if (
+    found.special ||
+    !sameList(found.dirs, manifest.dirs) ||
+    !sameList(
+     found.files,
+     manifest.files.map(file => file.path)
+    )
+   )
+    throw Error(corrupt)
   } catch {
    signal.throwIfAborted()
    await setAside(entry, key)

@@ -249,5 +249,8 @@ test('publishOnce refuses a tip that does not descend from base', async () => {
   release: 'skipped'
  })
  assert.deepEqual(s.pushes(), [])
- assert.equal(s.calls.some(args => args[0] === 'ls-remote'), false)
+ assert.equal(
+  s.calls.some(args => args[0] === 'ls-remote'),
+  false
+ )
 })

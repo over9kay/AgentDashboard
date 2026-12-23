@@ -557,10 +557,13 @@ test('phaseKind classifies the delivery phases, checking waits before reviews', 
   ['wait', 'wait', 'wait', 'wait', 'test', 'review']
  )
  // Existing labels keep their kinds.
- assert.deepEqual(
-  ['Independent review', 'Testing combined revision', 'Awaiting approval', 'Implementing', 'Starting'].map(phaseKind),
-  ['review', 'test', 'wait', 'work', 'start']
- )
+ assert.deepEqual(['Independent review', 'Testing combined revision', 'Awaiting approval', 'Implementing', 'Starting'].map(phaseKind), [
+  'review',
+  'test',
+  'wait',
+  'work',
+  'start'
+ ])
 })
 
 test('task limit keeps the newest tasks and reports truncation', () => {

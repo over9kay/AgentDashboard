@@ -307,14 +307,23 @@ test('cancel and position stay consistent after removals', () => {
  queue = enqueue(queue, entry('b', {attempts: 3}))
  assert.deepEqual(runs(queue), ['a', 'b', 'c', 'd'])
  assert.equal(queue[1].attempts, 0)
- assert.deepEqual(['a', 'b', 'c', 'd', 'x'].map(run => position(queue, run)), [1, 2, 3, 4, null])
+ assert.deepEqual(
+  ['a', 'b', 'c', 'd', 'x'].map(run => position(queue, run)),
+  [1, 2, 3, 4, null]
+ )
  queue = cancel(queue, 'b')
  assert.equal(queue.length, 3)
- assert.deepEqual(['a', 'b', 'c', 'd'].map(run => position(queue, run)), [1, null, 2, 3])
+ assert.deepEqual(
+  ['a', 'b', 'c', 'd'].map(run => position(queue, run)),
+  [1, null, 2, 3]
+ )
  queue = cancel(queue, 'missing')
  assert.deepEqual(runs(queue), ['a', 'c', 'd'])
  queue = cancel(queue, 'a')
- assert.deepEqual(['a', 'c', 'd'].map(run => position(queue, run)), [null, 1, 2])
+ assert.deepEqual(
+  ['a', 'c', 'd'].map(run => position(queue, run)),
+  [null, 1, 2]
+ )
  queue = enqueue(queue, entry('b'))
  assert.equal(position(queue, 'b'), 3)
  for (const run of ['c', 'd', 'b']) queue = cancel(queue, run)
@@ -326,7 +335,10 @@ test('requeueFront puts entries back at the head in the given order', () => {
  const queue = [entry('d'), entry('c'), entry('e')]
  const back = requeueFront(queue, [entry('b', {attempts: 1}), entry('c', {attempts: 2}), entry('b', {attempts: 9})])
  assert.deepEqual(runs(back), ['b', 'c', 'd', 'e'])
- assert.deepEqual(back.map(item => item.attempts), [1, 2, 0, 0])
+ assert.deepEqual(
+  back.map(item => item.attempts),
+  [1, 2, 0, 0]
+ )
  assert.deepEqual(runs(requeueFront(queue, [])), ['d', 'c', 'e'])
  assert.deepEqual(runs(requeueFront([], [entry('y'), entry('x')])), ['y', 'x'])
 })
@@ -366,7 +378,10 @@ test('a splitOnCheck simulation terminates for sizes 1 to 8 and isolates any sin
     else pending.unshift(split.first, split.rest)
    }
    assert.deepEqual(culprits, [bad])
-   assert.deepEqual(landed, all.filter(run => run !== bad))
+   assert.deepEqual(
+    landed,
+    all.filter(run => run !== bad)
+   )
   }
  }
 })

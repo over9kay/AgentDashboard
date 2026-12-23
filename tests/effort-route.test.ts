@@ -307,10 +307,10 @@ test('reportedMismatch records only a known effort that differs from the request
 
 test('describeRoute builds the label and detail from the enumerated fields', () => {
  assert.equal(describeRoute({rule: 'implementation', source: 'adaptive', effort: 'high'}).label, 'High · implementation · adaptive')
- assert.deepEqual(
-  describeRoute({rule: 'sensitive-review', source: 'pin', effort: 'max', floor: 'max', sensitive: ['git-advancement', 'publication']}),
-  {label: 'Max · sensitive review · pinned', detail: 'Max required for a sensitive change: Git advancement, publication'}
- )
+ assert.deepEqual(describeRoute({rule: 'sensitive-review', source: 'pin', effort: 'max', floor: 'max', sensitive: ['git-advancement', 'publication']}), {
+  label: 'Max · sensitive review · pinned',
+  detail: 'Max required for a sensitive change: Git advancement, publication'
+ })
  const mismatch = describeRoute({rule: 'architecture', source: 'adaptive', effort: 'xhigh', mismatch: {wanted: 'max', used: 'xhigh', why: 'not-offered'}})
  assert.match(mismatch.detail, /Max wanted, but the model does not offer it, so Extra high was used/)
  const reported = describeRoute({rule: 'qa', source: 'task', effort: 'high', mismatch: {wanted: 'high', used: 'low', why: 'reported'}})

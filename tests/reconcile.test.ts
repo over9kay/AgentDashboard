@@ -67,12 +67,21 @@ test('a committed builder with a clean worktree retries integration with fresh e
 
 test('unfinished work resumes with fresh evidence', () => {
  const cases: [ReconcileRun, ReconcileSeen][] = [
-  [{...builder, commit: 'c1'}, {...seen, worktree: 'dirty', clean: false}],
-  [{...builder, commit: 'c1'}, {...seen, clean: false}],
+  [
+   {...builder, commit: 'c1'},
+   {...seen, worktree: 'dirty', clean: false}
+  ],
+  [
+   {...builder, commit: 'c1'},
+   {...seen, clean: false}
+  ],
   [builder, seen],
   [{...builder, commit: ''}, seen],
   [builder, {...seen, worktree: 'dirty', clean: false}],
-  [{...builder, role: 'Reviewer'}, {...seen, worktree: 'missing'}],
+  [
+   {...builder, role: 'Reviewer'},
+   {...seen, worktree: 'missing'}
+  ],
   [{...builder, role: 'QA', cleaned: true}, seen]
  ]
  for (const [run, s] of cases) {
@@ -85,10 +94,16 @@ test('unfinished work resumes with fresh evidence', () => {
 
 test('a builder whose worktree is missing or cleaned with nothing merged is lost', () => {
  const cases: [ReconcileRun, ReconcileSeen][] = [
-  [{...builder, commit: 'c1'}, {...seen, worktree: 'missing'}],
+  [
+   {...builder, commit: 'c1'},
+   {...seen, worktree: 'missing'}
+  ],
   [builder, {...seen, worktree: 'missing', branchExists: false}],
   [{...builder, commit: 'c1', cleaned: true}, seen],
-  [{...builder, cleaned: true}, {...seen, worktree: 'dirty', clean: false}]
+  [
+   {...builder, cleaned: true},
+   {...seen, worktree: 'dirty', clean: false}
+  ]
  ]
  for (const [run, s] of cases) {
   const r = reconcileRun(run, s)

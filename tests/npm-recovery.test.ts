@@ -188,7 +188,11 @@ function spyStore(real?: DependencyStore) {
  return {count, store}
 }
 
-const stampOf = (modules: string) => readFile(path.join(modules, '.orbit-deps.json'), 'utf8').then(text => String(JSON.parse(text).key), () => '')
+const stampOf = (modules: string) =>
+ readFile(path.join(modules, '.orbit-deps.json'), 'utf8').then(
+  text => String(JSON.parse(text).key),
+  () => ''
+ )
 
 // A fake install that writes one package into node_modules.
 const installInto = (modules: string, calls: {count: number}) => async () => {
@@ -232,10 +236,16 @@ test('without options the runner receives exactly the same calls as before', win
  }
  const {dir, controller} = await fixture(t)
  let called = false
- await prepareDependencies({}, dir, controller.signal, () => {}, async () => {
-  called = true
-  return ''
- })
+ await prepareDependencies(
+  {},
+  dir,
+  controller.signal,
+  () => {},
+  async () => {
+   called = true
+   return ''
+  }
+ )
  assert.equal(called, false)
 })
 
@@ -302,7 +312,10 @@ test('with a store the second prepare of an identical fixture does not call the 
   options
  )
  assert.equal(calls, 1)
- assert.deepEqual(metrics.map(metric => metric.source), ['store-miss', 'store-hit'])
+ assert.deepEqual(
+  metrics.map(metric => metric.source),
+  ['store-miss', 'store-hit']
+ )
  assert.equal(await readFile(path.join(b.modules, 'left-pad', 'index.js'), 'utf8'), 'module.exports = 1\n')
  await access(path.join(b.modules, '.gitignore'))
  const stamp = JSON.parse(await readFile(path.join(b.modules, '.orbit-deps.json'), 'utf8'))
@@ -333,7 +346,10 @@ test('a builder resume with a matching stamp reports kept', windows, async t => 
  await prepare()
  await prepare()
  assert.equal(calls, 1)
- assert.deepEqual(metrics.map(metric => metric.source), ['store-miss', 'kept'])
+ assert.deepEqual(
+  metrics.map(metric => metric.source),
+  ['store-miss', 'kept']
+ )
  // A different stamp is a different install: the builder installs again in its own directory.
  await writeFile(path.join(modules, '.orbit-deps.json'), JSON.stringify({key: '0'.repeat(64)}))
  await prepare()
@@ -341,7 +357,10 @@ test('a builder resume with a matching stamp reports kept', windows, async t => 
  assert.equal(await readFile(path.join(modules, 'marker.js'), 'utf8'), '2')
  await prepare()
  assert.equal(calls, 2)
- assert.deepEqual(metrics.map(metric => metric.source), ['store-miss', 'kept', 'npm', 'kept'])
+ assert.deepEqual(
+  metrics.map(metric => metric.source),
+  ['store-miss', 'kept', 'npm', 'kept']
+ )
 })
 
 test('with a store, custom setup commands, unlocked projects and Python never use the store', windows, async t => {
@@ -416,7 +435,10 @@ test('with a store, custom setup commands, unlocked projects and Python never us
  }
  assert.equal(count.used, 0)
  // The custom command is not a built-in npm install. The unlocked built-in install is measured without the store.
- assert.deepEqual(metrics.map(metric => metric.source), ['npm'])
+ assert.deepEqual(
+  metrics.map(metric => metric.source),
+  ['npm']
+ )
 })
 
 test('a candidate or test worktree never keeps an existing install and never uses the store over it', windows, async t => {
@@ -435,7 +457,10 @@ test('a candidate or test worktree never keeps an existing install and never use
  assert.equal(calls.count, 2)
  assert.equal(count.used, 1)
  assert.equal(await readFile(path.join(modules, 'left-pad', 'index.js'), 'utf8'), 'module.exports = 2\n')
- assert.deepEqual(metrics.map(metric => metric.source), ['store-miss', 'npm'])
+ assert.deepEqual(
+  metrics.map(metric => metric.source),
+  ['store-miss', 'npm']
+ )
 })
 
 test('a linked .npmrc or lockfile, or a lockfile with local packages, turns the store off', windows, async t => {
@@ -473,7 +498,11 @@ test('a linked .npmrc or lockfile, or a lockfile with local packages, turns the 
   assert.equal(calls.count, 1, name)
   assert.equal(count.used, 0, name)
   assert.equal(await stampOf(modules), '', name)
-  assert.deepEqual(metrics.map(metric => metric.source), ['npm'], name)
+  assert.deepEqual(
+   metrics.map(metric => metric.source),
+   ['npm'],
+   name
+  )
  }
 })
 
@@ -488,9 +517,15 @@ test('npm-shrinkwrap.json takes precedence over package-lock.json in the install
  const metrics: InstallMetric[] = []
  const calls = {count: 0}
  for (const {dir, modules, controller} of [a, b, c])
-  await prepareDependencies({setup: ci}, dir, controller.signal, () => {}, installInto(modules, calls), false, {store, onMetric: metric => metrics.push(metric)})
+  await prepareDependencies({setup: ci}, dir, controller.signal, () => {}, installInto(modules, calls), false, {
+   store,
+   onMetric: metric => metrics.push(metric)
+  })
  assert.equal(calls.count, 2)
- assert.deepEqual(metrics.map(metric => metric.source), ['store-miss', 'store-miss', 'store-hit'])
+ assert.deepEqual(
+  metrics.map(metric => metric.source),
+  ['store-miss', 'store-miss', 'store-hit']
+ )
  const [keyA, keyB, keyC] = await Promise.all([stampOf(a.modules), stampOf(b.modules), stampOf(c.modules)])
  assert.match(keyA, /^[0-9a-f]{64}$/)
  assert.notEqual(keyA, keyB)

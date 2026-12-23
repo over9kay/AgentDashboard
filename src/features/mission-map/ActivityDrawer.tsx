@@ -157,7 +157,7 @@ function RunItem({row, now, onOpenTask}: {row: RunRow; now: number; onOpenTask: 
       {row.evidence.text}
      </small>
     )}
-    {effort &&<small className="truncate">{effort}</small>}
+    {effort && <small className="truncate">{effort}</small>}
     {row.route && (
      <small className={'truncate' + (row.route.mismatch ? ' gold' : '')} title={row.route.detail}>
       {row.route.label}

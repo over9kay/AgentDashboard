@@ -165,10 +165,7 @@ test('modelEvidence names every kind of match between the requested and the repo
   [provider('', 'claude-opus-5-6'), {requested: '', reported: 'claude-opus-5-6', kind: 'none', text: ''}],
   [{model: 'claude-opus'}, {requested: 'claude-opus', reported: '', kind: 'requested', text: ''}],
   [requestedOnly('claude-opus-5-6'), {requested: 'claude-opus-5-6', reported: '', kind: 'requested', text: ''}],
-  [
-   provider('claude-opus-5-6', 'claude-opus-5-6'),
-   {requested: 'claude-opus-5-6', reported: 'claude-opus-5-6', kind: 'exact', text: 'Exact version confirmed'}
-  ],
+  [provider('claude-opus-5-6', 'claude-opus-5-6'), {requested: 'claude-opus-5-6', reported: 'claude-opus-5-6', kind: 'exact', text: 'Exact version confirmed'}],
   [
    provider('claude-opus-5-6-20261201', 'claude-opus-5-6-20261201'),
    {requested: 'claude-opus-5-6-20261201', reported: 'claude-opus-5-6-20261201', kind: 'exact', text: 'Exact version confirmed'}

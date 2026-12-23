@@ -189,11 +189,22 @@ function audit(h: Harness) {
   if (entry.op !== 'advance') continue
   const before = h.log.slice(0, index)
   const tip = entry.tip ?? ''
-  assert.ok(before.some(e => e.op === 'check-passed' && e.tip === tip), `advance to ${tip} without a passed check`)
-  const approved = before.filter(e => e.op === 'review-passed' && e.tip === tip && e.role === 'Reviewer' && e.main === false && !(e.runs ?? []).includes(e.reviewer ?? ''))
-  assert.ok(approved.some(e => e.scope === 'member' && e.base === h.parents.get(tip)), `advance to ${tip} without an approved member review`)
+  assert.ok(
+   before.some(e => e.op === 'check-passed' && e.tip === tip),
+   `advance to ${tip} without a passed check`
+  )
+  const approved = before.filter(
+   e => e.op === 'review-passed' && e.tip === tip && e.role === 'Reviewer' && e.main === false && !(e.runs ?? []).includes(e.reviewer ?? '')
+  )
+  assert.ok(
+   approved.some(e => e.scope === 'member' && e.base === h.parents.get(tip)),
+   `advance to ${tip} without an approved member review`
+  )
   if (before.some(e => e.op === 'review' && e.scope === 'batch' && e.tip === tip)) {
-   assert.ok(approved.some(e => e.scope === 'batch' && e.base === entry.base), `advance to ${tip} without an approved batch review`)
+   assert.ok(
+    approved.some(e => e.scope === 'batch' && e.base === entry.base),
+    `advance to ${tip} without an approved batch review`
+   )
   }
  }
  const published = h.log.filter(e => e.op === 'publish').map(e => e.tip)
@@ -231,7 +242,9 @@ test('parallel 1 without batching stages, checks, reviews and advances one membe
   review.pass()
  }
  assert.deepEqual((await Promise.all(outcomes)).map(kindOf), ['merged', 'merged', 'merged'])
- const steps = h.log.filter(e => ['stage', 'check', 'review', 'advance'].includes(e.op)).map(e => `${e.op} ${e.op === 'advance' ? e.tip : (e.run ?? e.runs?.join())}`)
+ const steps = h.log
+  .filter(e => ['stage', 'check', 'review', 'advance'].includes(e.op))
+  .map(e => `${e.op} ${e.op === 'advance' ? e.tip : (e.run ?? e.runs?.join())}`)
  assert.deepEqual(steps, [
   'stage a',
   'check a',

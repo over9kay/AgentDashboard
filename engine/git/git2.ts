@@ -438,7 +438,10 @@ function expectedWorktree(root: string, r: any) {
 }
 
 async function succeeds(work: Promise<unknown>) {
- return work.then(() => true, () => false)
+ return work.then(
+  () => true,
+  () => false
+ )
 }
 
 // Status without optional index refreshes or an fsmonitor hook, so observing never

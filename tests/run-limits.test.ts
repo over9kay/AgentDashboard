@@ -135,7 +135,15 @@ test('with timeouts a waiting run without an agent never stalls', () => {
 })
 
 test('with timeouts missing or unreadable timings fall back to the elapsed rule', () => {
- const unusable: unknown[] = [undefined, null, 'spans', {spans: 'x'}, {spans: [{stage: 'nap', start: 1, attempt: 1}]}, {spans: []}, timeline([['active', 1]], 2)]
+ const unusable: unknown[] = [
+  undefined,
+  null,
+  'spans',
+  {spans: 'x'},
+  {spans: [{stage: 'nap', start: 1, attempt: 1}]},
+  {spans: []},
+  timeline([['active', 1]], 2)
+ ]
  for (const timings of unusable) {
   const label = String(JSON.stringify(timings))
   assert.equal(limitDecision(input({timings, timeouts: TIMEOUTS, startedAt: NOW - 60 * MIN})), null, label)

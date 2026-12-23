@@ -144,15 +144,7 @@ test('summary names a crash or a forced exit only when interrupted runs resume',
 })
 
 test('changes lists only the sections that go from off to on', () => {
- assert.deepEqual(changes({}, full), [
-  'Parallel reviews',
-  'Batch integration',
-  'Scheduling',
-  'Time limits',
-  'Adaptive effort',
-  'Recovery',
-  'Dependencies'
- ])
+ assert.deepEqual(changes({}, full), ['Parallel reviews', 'Batch integration', 'Scheduling', 'Time limits', 'Adaptive effort', 'Recovery', 'Dependencies'])
  assert.deepEqual(changes(full, {}), [])
  assert.deepEqual(changes(full, full), [])
  assert.deepEqual(changes({review: {parallel: 2}}, {review: {parallel: 4}, cache: {reuse: true}}), ['Dependencies'])
