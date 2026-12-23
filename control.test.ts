@@ -1440,6 +1440,95 @@ test('backpressure holds a queued builder while readers and other projects start
  assert.equal(jobs.length, 2)
 })
 
+const effort = {
+ enabled: true,
+ table: {'routine-review': 'medium', implementation: 'high', qa: 'xhigh', architecture: 'max', 'sensitive-review': 'max'},
+ sensitivePaths: []
+}
+
+// Starts a reader on a new step and returns its run. choice is a model and effort saved on the step.
+async function read({b, send, add}: ReturnType<typeof fixture>, profile = 'Researcher', choice: object = {}) {
+ const id = await add('inspect', {profile})
+ Object.assign(
+  b.tasks.find((s: Task) => s.id === id),
+  choice
+ )
+ const {id: run} = await send('deploy', {id, profile})
+ return b.runs.find((r: any) => r.id === run)
+}
+
+test('without adaptive effort a reader has the team effort and no route record', async t => {
+ const f = fixture(t)
+ const {jobs, send} = f
+ for (const settings of [{}, {effort: {...effort, enabled: false}}]) {
+  await send('delivery', {settings})
+  const run = await read(f)
+  assert.deepEqual(route(run), astra)
+  assert.deepEqual(route(jobs.at(-1)!.options), astra)
+  assert.equal('route' in run, false)
+  jobs.at(-1)!.emit({type: 'model', text: 'Codex model', data: {model: astra.model, effort: 'high'}})
+  assert.equal('route' in run, false)
+  jobs.at(-1)!.complete()
+  await setImmediate()
+ }
+})
+
+test('adaptive effort follows the table and keeps pins, task choices and models', async t => {
+ const f = fixture(t)
+ const {b, jobs, send} = f
+ await send('delivery', {settings: {effort}})
+ async function expect(run: any, expected: typeof astra, record: object) {
+  assert.deepEqual(route(run), expected)
+  assert.deepEqual(route(jobs.at(-1)!.options), expected)
+  assert.deepEqual(run.route, record)
+  assert.equal(run.live, true)
+  jobs.at(-1)!.complete()
+  await setImmediate()
+  assert.equal(run.status, 'Succeeded')
+ }
+ await expect(await read(f), {...astra, effort: 'high'}, {rule: 'implementation', source: 'adaptive', effort: 'high'})
+ await expect(await read(f, 'QA Engineer'), {...astra, effort: 'xhigh'}, {rule: 'qa', source: 'adaptive', effort: 'xhigh'})
+ await expect(await read(f, 'Researcher', sonnet), sonnet, {rule: 'implementation', source: 'task', effort: 'medium'})
+ await send('workerModel', {profile: 'Researcher', ...sonnet})
+ await expect(await read(f, 'Researcher', opus), sonnet, {rule: 'implementation', source: 'pin', effort: 'medium'})
+ await send('workerModel', {profile: 'Researcher', model: '', effort: ''})
+ // The best the model offers is used and the difference is recorded.
+ await send('workerModel', {profile: '', model: 'gpt-6.3-sol', effort: 'low'})
+ await expect(
+  await read(f),
+  {model: 'gpt-6.3-sol', effort: 'low'},
+  {rule: 'implementation', source: 'adaptive', effort: 'low', mismatch: {wanted: 'high', used: 'low', why: 'not-offered'}}
+ )
+ // The coordinator's own setting is an explicit choice.
+ await send('chat', {text: 'plan'})
+ const lead = b.runs[0]
+ assert.equal(lead.role, 'Coordinator')
+ assert.deepEqual(route(lead), astra)
+ assert.deepEqual(lead.route, {rule: 'architecture', source: 'pin', effort: 'low'})
+ // An unknown saved effort is refused as before and never replaced.
+ await assert.rejects(read(f, 'Researcher', {...sonnet, effort: 'unsupported'}), /Unsupported model or effort/)
+})
+
+test('a different provider effort is recorded as a mismatch and a resumed run keeps its route', async t => {
+ const f = fixture(t)
+ const {jobs, send} = f
+ await send('delivery', {settings: {effort}})
+ const run = await read(f)
+ jobs[0].emit({type: 'model', text: 'Codex model', data: {model: astra.model, effort: 'high'}})
+ assert.equal('mismatch' in run.route, false)
+ jobs[0].emit({type: 'model', text: 'Codex model', data: {model: astra.model, effort: 'low'}})
+ const expected = {rule: 'implementation', source: 'adaptive', effort: 'high', mismatch: {wanted: 'high', used: 'low', why: 'reported'}}
+ assert.deepEqual(run.route, expected)
+ assert.equal(run.effort, 'high')
+ assert.equal(run.actual.effort, 'high')
+ jobs[0].fail('Agent returned no report')
+ await setImmediate()
+ await send('delivery', {settings: {}})
+ await send('resume', {id: run.id, text: 'Continue'})
+ assert.equal(jobs[1].options.effort, 'high')
+ assert.deepEqual(run.route, expected)
+})
+
 test('a damaged timings record is replaced instead of stopping the run', async t => {
  const {b, jobs, send, add} = fixture(t)
  const id = await add('inspect')

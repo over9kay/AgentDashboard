@@ -187,6 +187,71 @@ test('Mixed routing offers Fable at every Claude effort and plans with an explic
  assert.doesNotMatch(promptFor(db, b, r, undefined, b.team.profiles[0], 'Plan', choices), /Mixed routing is enabled/)
 })
 
+test('editTask stores, replaces and removes review and sensitive and rejects other values', () => {
+ const db: any = workspace()
+ const b = db.boards[0]
+ const task = editTask(db, b, {title: 'Change'})
+ for (const key of ['review', 'sensitive']) assert.equal(key in task, false, key)
+ editTask(db, b, {review: 'high', sensitive: true}, task)
+ assert.deepEqual([b.tasks[0].review, b.tasks[0].sensitive], ['high', true])
+ editTask(db, b, {detail: 'More', review: 'max'}, task)
+ assert.deepEqual([b.tasks[0].review, b.tasks[0].sensitive], ['max', true], 'a missing key keeps its value')
+ const before = structuredClone(b.tasks)
+ for (const review of ['turbo', 'MAX', ' ', 5, true, null, ['max']]) {
+  assert.throws(() => editTask(db, b, {detail: 'Junk', review}, task), /Choose a review effort from low, medium, high, xhigh, max, ultra/)
+  assert.throws(() => editTask(db, b, {title: 'Junk', review}), /Choose a review effort/)
+ }
+ for (const sensitive of ['yes', '', 1, null, {}]) assert.throws(() => editTask(db, b, {detail: 'Junk', sensitive}, task), /Set sensitive to true or false/)
+ assert.deepEqual(b.tasks, before)
+ editTask(db, b, {review: '', sensitive: false}, task)
+ for (const key of ['review', 'sensitive']) assert.equal(key in b.tasks[0], false, key)
+ const added = editTask(db, b, {title: 'New', review: 'low', sensitive: true})
+ assert.deepEqual([added.review, added.sensitive], ['low', true])
+})
+
+test('createPlan keeps review and sensitive and an invalid value rejects the whole plan', () => {
+ const db: any = workspace()
+ const b = db.boards[0]
+ const plan = (extra: object) => JSON.stringify({reply: 'ok', steps: [{title: 'Plain'}, {title: 'Strict', ...extra}]})
+ for (const extra of [{review: 'turbo'}, {review: null}, {sensitive: 'true'}]) {
+  assert.throws(() => createPlan(db, b, plan(extra), choices), /review effort|sensitive/)
+  assert.deepEqual(b.tasks, [])
+ }
+ const [plain, strict] = createPlan(db, b, plan({review: 'max', sensitive: true}), choices).added
+ for (const key of ['review', 'sensitive']) assert.equal(key in plain, false, key)
+ assert.deepEqual([strict.review, strict.sensitive], ['max', true])
+})
+
+test('promptFor names review and sensitive only when adaptive effort is enabled', () => {
+ const db: any = workspace()
+ const b = db.boards[0]
+ const table = {'routine-review': 'medium', implementation: 'high', qa: 'high', architecture: 'max', 'sensitive-review': 'max'}
+ const prompt = (delivery?: object) => {
+  b.delivery = delivery
+  return promptFor(db, b, {role: 'Coordinator'}, undefined, b.team.profiles[0], 'Plan', choices)
+ }
+ const plain = prompt()
+ assert.doesNotMatch(plain, /"review"|"sensitive"/)
+ for (const off of [{}, {cache: {reuse: true}}, {effort: {enabled: false, table, sensitivePaths: []}}, {effort: {enabled: true}}]) assert.equal(prompt(off), plain)
+ const lines = prompt({effort: {enabled: true, table, sensitivePaths: []}}).split('\n')
+ const added = lines.filter(line => line.includes('"review"'))
+ assert.equal(added.length, 1)
+ assert.match(added[0], /low, medium, high, xhigh, max, ultra.*"sensitive": true/)
+ assert.equal(lines.filter(line => line !== added[0]).join('\n'), plain)
+})
+
+test('a child run uses the team recorded on it before its parent team', () => {
+ const db: any = workspace()
+ const b = db.boards[0]
+ const original = pinTeam(b, b.team)
+ b.team.model = 'claude-opus'
+ const current = pinTeam(b, b.team)
+ b.runs.push({id: 'build', teamId: original})
+ assert.equal(pinnedTeam(db, b, {id: 'review', parentRun: 'build', teamId: current}).model, 'claude-opus')
+ assert.equal(pinnedTeam(db, b, {id: 'review', parentRun: 'build', teamId: original}).model, A)
+ assert.equal(pinnedTeam(db, b, {id: 'review', parentRun: 'build'}).model, A)
+})
+
 // A leaf listed before a prerequisite that two further steps share. Every step is queued.
 function queue() {
  const db: any = workspace()
