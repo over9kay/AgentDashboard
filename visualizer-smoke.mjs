@@ -14,6 +14,20 @@ import service from './orbit-worker.mjs'
 /** @typedef {import('./engine/workspace/graph.ts').Message} Message */
 /** @typedef {import('./engine/workspace/graph.ts').Task} Task */
 /** @typedef {{x: number, y: number, width: number, height: number}} Box Screen rectangle in CSS pixels. */
+/**
+ * A visualizer node measured by geometry(): its world box, the map camera and its screen rectangle.
+ * @typedef {object} NodeGeometry
+ * @property {number} x World x.
+ * @property {number} y World y.
+ * @property {number} w World width.
+ * @property {number} h World height.
+ * @property {number} zoom Camera scale.
+ * @property {number} tx Camera x translation in CSS pixels.
+ * @property {number} ty Camera y translation in CSS pixels.
+ * @property {number} left Screen x in CSS pixels.
+ * @property {number} top Screen y in CSS pixels.
+ * @property {number} width Screen width in CSS pixels.
+ */
 /** @typedef {[id: string, title: string, profile: string, status: string, depends: string[]]} TaskRow */
 /** @typedef {[path: string, added: number, removed: number]} FileRow */
 /** @typedef {Omit<Task, 'parent'> & {parent: string | null}} FixtureTask Top-level context nodes keep a null parent. */
@@ -76,7 +90,7 @@ import service from './orbit-worker.mjs'
  */
 /**
  * @typedef {object} Fixture
- * @property {{boards: FixtureBoard[]}} db
+ * @property {ReturnType<typeof restore>} db The workspace as restore() returns it, so remoteRequest() reads it as on This PC. Steps type the board they edit as FixtureBoard.
  * @property {{name: string, levels: string[]}[]} choices
  * @property {() => string} payload Owner payload for the This PC stream.
  */
@@ -283,10 +297,12 @@ async function menu(page, target, observationId) {
     if (target === 'edge') {
      for (const path of el.querySelectorAll('.react-flow__edge-path')) {
       const edge = path.closest('.react-flow__edge')
-      if (!(path instanceof SVGGeometryElement) || !(edge instanceof SVGElement) || edge.dataset.id === undefined) continue
+      if (!(edge instanceof SVGElement)) throw TypeError('An edge path is outside its map edge')
       if (observationId) {
        if (edge.dataset.id !== observationId) continue
-      } else if (!edge.dataset.id.includes('Track') || edge.dataset.id.includes('coordinator') || edge.classList.contains('react-flow__edge-observe')) continue
+      } else if (edge.dataset.id === undefined) throw TypeError('A map edge has no id')
+      else if (!edge.dataset.id.includes('Track') || edge.dataset.id.includes('coordinator') || edge.classList.contains('react-flow__edge-observe')) continue
+      if (!(path instanceof SVGGeometryElement)) throw TypeError('A map edge path is not an SVG shape')
       for (const ratio of [0.55, 0.35, 0.7, 0.2, 0.85, 0.1, 0.9]) {
        const p = path.getPointAtLength(path.getTotalLength() * ratio).matrixTransform(path.getScreenCTM() ?? undefined)
        if (document.elementFromPoint(p.x, p.y)?.closest('.react-flow__edge') === edge) return [p.x, p.y]
@@ -309,7 +325,10 @@ async function menu(page, target, observationId) {
 
 // Use rendered world coordinates rather than a screenshot or a storage format.
 // A floating screen overlay would not share the map's translation and scale.
-/** @param {Locator} node */
+/**
+ * @param {Locator} node
+ * @returns {Promise<NodeGeometry>}
+ */
 function geometry(node) {
  return node.evaluate(
   /** @param {HTMLElement} el */
@@ -346,11 +365,13 @@ function near(actual, expected, label, tolerance = 2) {
  assert(Math.abs(actual - expected) < tolerance, label + ': expected ' + expected + ', received ' + actual)
 }
 /**
- * @param {Record<string, number>} a World layout measured by geometry().
- * @param {Record<string, number>} b
+ * @param {NodeGeometry} a
+ * @param {NodeGeometry} b
  */
 function sameLayout(a, b) {
- for (const key of ['x', 'y', 'w', 'h']) near(a[key], b[key], 'world ' + key)
+ /** @type {('x' | 'y' | 'w' | 'h')[]} World box fields only. Camera and screen values may change. */
+ const world = ['x', 'y', 'w', 'h']
+ for (const key of world) near(a[key], b[key], 'world ' + key)
 }
 /**
  * @param {Page} page
@@ -487,6 +508,7 @@ async function verify(browser, remote) {
   if (!remote) {
    const fixed = await trace('Route layout'),
     before = await trace('Track geometry')
+   /** @type {FixtureBoard} */
    const board = store.db.boards[0]
    for (let i = 0; i < 5; i++)
     board.events.unshift({time: Date.now(), seq: 800 + i, run: 'run-Track', task: 'Track', type: 'file', title: 'Developer', msg: 'Edited'})
@@ -817,6 +839,7 @@ async function verify(browser, remote) {
 
   if (!remote) {
    // A new project task joins without interaction. Archived tasks never do.
+   /** @type {FixtureBoard} */
    const board = store.db.boards[0]
    board.tasks.push(
     {...makeTask('Telemetry overlay'), id: 'Telemetry', created: Date.now(), profile: 'Frontend', status: 'Planned', depends: []},
@@ -846,6 +869,7 @@ async function verify(browser, remote) {
   assert((await title.evaluate(el => parseFloat(getComputedStyle(el).fontSize))) >= 19, 'larger titles at low zoom')
   await fit()
   if (!remote) {
+   /** @type {FixtureBoard} */
    const b = store.db.boards[0]
    b.tasks.push(
     ...['group', 'milestone', 'decision', 'note', 'verification'].map(kind => ({
@@ -877,6 +901,7 @@ async function verify(browser, remote) {
    // Coordinator planning status: shown once while a planning turn is live, including before any
    // task exists, outside the transformed graph and clear of map controls, the header switcher
    // and the drawer bar at desktop and phone widths. It disappears when the coordinator is idle.
+   /** @type {FixtureBoard} */
    const b = store.db.boards[0],
     kept = {tasks: b.tasks, runs: b.runs}
    const planning = page.locator('.planning-status')
@@ -1022,6 +1047,7 @@ async function scaleSmoke(browser) {
   const {page, context, errors, store, push} = await setup(browser, remote)
   page.setDefaultTimeout(15500)
   try {
+   /** @type {FixtureBoard} */
    const b = store.db.boards[0],
     now = Date.now(),
     base = b.tasks[1],
@@ -1067,6 +1093,7 @@ async function scaleSmoke(browser) {
 async function historyWindowSmoke(browser) {
  const {page, context, errors, store, push} = await setup(browser, false)
  page.setDefaultTimeout(10500)
+ /** @type {FixtureBoard} */
  const b = store.db.boards[0]
  b.chat = Array.from({length: 325}, (_, i) => ({who: 'Coordinator', text: 'Turn ' + (i + 1), time: Date.now() - (325 - i) * 4000}))
  try {
