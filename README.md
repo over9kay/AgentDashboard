@@ -1,17 +1,20 @@
-# Nexus 3.7 Professional Edition
+# Nexus 3.8 Professional Edition
 
 Returning to this project after a break or starting a new chat? Read the [project handoff](HANDOFF.md) for the current state, recovery steps and code map. Build, test, CI and supported-runtime details are in [docs/LAYOUT.md](docs/LAYOUT.md).
 
-## What's new in 3.7
+## What's new in 3.8
 
-- **Header switcher** — Mission Control no longer has a separate tab row. **Map**, **Task Board** and **Chat** share a compact switcher inside each page's own header.
-- **Activity drawer** — A bar below the mission map summarizes active runs, runs that need attention and worker slots. Open it for the **Agent runs**, **Execution trace** and **Agents** tabs with search, status filters, quick assignment and role drag. It replaces the former role shelf on the map.
-- **All threads from the coordinator** — The coordinator's **Add visualizer** item creates one node per project that follows every shown thread, including new ones. Hidden threads are counted, and **Reveal** shows them again.
-- **Density** — **Settings → Appearance → Density** offers **Compact**, **Comfortable** (the default and the original spacing) and **Spacious**.
-- **Failure kinds and bounded recovery** — Stopped runs are classified as **Stalled**, **Provider**, **Permission**, **Verification**, **Interrupted** or **Unclassified**, with recovery options and a redacted summary.
-- **Model and effort used** — Active Runs and the Activity drawer show the model and effort a run actually used and where that information came from. Nexus never falls back to another model.
-- **Guidance delivery states** — Receipts show **Sent**, **Queued**, **Unsupported** or **Failed** with a reason.
-- **Version and compatibility** — This PC and Remote compare the browser dashboard with the engine. Only an incompatible engine shows a notice, and the notice can be hidden.
+Every new way of working is off by default and set per project in the [Delivery panel](#faster-verified-delivery). With all of them off, Nexus schedules, integrates and recovers work as in 3.7.
+
+- **Parallel reviews and batches** — Up to four independent reviews run at the same time, and up to eight unrelated changes can be tested together. The branch still advances one verified step at a time.
+- **Separate time limits** — Waiting for integration and reviewing get limits of their own, so queue time no longer counts against a builder.
+- **Scheduling** — Start the tasks that unlock the most work first, and hold new builders while integration is behind.
+- **Adaptive effort** — Effort follows the type of work, and sensitive changes get a stricter review. The model never changes.
+- **Dependency reuse** — Verified npm installs are copied from a local store instead of being installed again.
+- **Bounded automatic resume** — After a restart, Nexus compares interrupted runs with Git and can resume the safe ones within a fixed limit.
+- **Stages and estimates** — Mission Control, the Activity drawer and Active Runs show where a run is, why it waits, an estimate and what happens next. This display needs no setting.
+
+**Still here from 3.7** — The header switcher, the Activity drawer, the coordinator's **All threads** visualizer, **Density**, failure kinds with bounded recovery, the model and effort a run used, guidance delivery states and **Version and compatibility**. The sections below describe them.
 
 Use [Studio → Nexus](https://stats.liquidbrain.games/nexus) as your everyday dashboard. Windows starts the engine in the background when you sign in. The supervisor restarts a crashed engine. The computer must be awake for local work. Cloudflare checks and rollback continue independently.
 
@@ -39,7 +42,7 @@ Mission Control has no separate tab row. Its three views carry a compact **Map /
 | Timeline | Roadmap shows Git and planned work. Execution shows live events and replay. History stores conversations, tasks, runs and changes. |
 | Project | Files, Resources and Memory. Select the CPU, GPU or RAM strip to open Resources. Select a changed file to locate it in the current project. |
 | Search | Ctrl+K or Cmd+K finds tabs, actions, tasks, files and conversations. |
-| Settings | General contains project controls. Deployments manages releases and health checks. [Backups](backup/README.md) shows restore points and alerts across all projects. Connections manages assistant access on This PC. Appearance adjusts theme, accent, density, interface scale, text size, graph density and motion. Help & Tutorial includes illustrated, searchable lessons. |
+| Settings | General contains project controls and, on This PC, the [Delivery panel](#faster-verified-delivery). Deployments manages releases and health checks. [Backups](backup/README.md) shows restore points and alerts across all projects. Connections manages assistant access on This PC. Appearance adjusts theme, accent, density, interface scale, text size, graph density and motion. Help & Tutorial includes illustrated, searchable lessons. |
 
 Appearance and sidebar preferences apply to this browser and site. Reset appearance returns to the defaults. Studio uses the same navigation with a restricted project summary. Open the local dashboard for private details, permission grants, editing shared memory, reviewing patches and manual merges.
 
@@ -77,8 +80,13 @@ Chat text alone never starts a plan, and a message never starts tasks that are a
 
 ## Watching activity
 
-**Settings → Help & Tutorial → Activity** has illustrated lessons for everything below. Every chart is built from recorded tasks, runs and events. Missing times and counts stay unknown and are labeled. Nothing is estimated.
+**Settings → Help & Tutorial → Activity** has illustrated lessons for everything below. Every chart is built from recorded tasks, runs and events. Missing times and counts stay unknown and are labeled. Nothing in the charts is estimated. Estimates appear only as text labeled **Est.**, as described under **Stages, waiting and estimates**.
 
+- **Stages, waiting and estimates** — Nexus records how long each attempt spends on work, installing, queueing, testing, review and publishing. Three places use these records, on This PC and Remote. Runs from before 3.8 have none and look as before.
+  - **Mission Control** shows one line above the map while work runs or is queued. It counts the runs that are waiting, testing, in review and publishing and estimates the time left. It also says when the queue is paused. On This PC it adds **New starts slowed · integration is behind** while new builders are held.
+  - **Activity drawer** adds the runs waiting to integrate and the estimate to its bar. Each live run, and the newest run of a task that needs attention, has a line with its stage, queue position, waiting reason, estimate and next action.
+  - **Agents → Active Runs** shows the time per stage, **Position 2 of 3**, the waiting reason, the estimate and **Next:** with the next action. **Cancel wait** stops the waiting run after a confirmation and keeps its worktree.
+- **How estimates work** — An estimate is a range labeled **Est.**, taken from the recorded durations of this project's successful runs in the same role. Fewer than three such runs give no estimate. Three to seven give a wider range marked **(rough)**. A paused queue, an open approval or a reached token limit also leaves the estimate out. It is a guide, not a promise: overlapping file scopes between queued tasks are not taken into account.
 - **Task activity graph** — Task and verification cards on the Mission map show the last 60 seconds in twenty 3-second steps. Each point counts recorded task events such as state and phase changes, commands, file updates, messages and approvals. Token usage and other bookkeeping are excluded. The number shows events per minute, or the successful run’s duration in minutes and seconds when available. Colors identify agent roles. A pulsing dot means **Active**, with an event in about the last 15 seconds. A running task without one is **Quiet**, and its connector light stops. A dashed baseline with `—` means history is unavailable. `≥` means the start of the window has left the event feed, so the count is a minimum. Completed, failed, stopped and blocked tasks freeze on the 60 seconds before their recorded end, marked by a solid line at the right edge. `#2` and dotted lines mark retries. The graph ignores the pointer and has a screen reader summary.
 - **Other nodes** — Group bars count completed steps, including folded children. Milestones and decisions show prerequisite progress. Notes show their parent’s status when linked. The coordinator globe reflects planning and the number of active workers.
 - **Activity drawer** — Docked below the mission map, outside the pan and zoom area. The collapsed bar shows active runs, runs that need attention (approvals, failed and blocked) and worker slots in use. Zero counts are left out and `—` means slots were not reported. Open it for three tabs: **Agent runs** (status, phase, model, effort, elapsed time and failure kind), **Execution trace** (recorded commands and results) and **Agents** (the team's worker roles with live load and assigned tasks). **Search** and the status filter apply to the current tab, a note counts rows hidden by the filter and **Clear** resets both. Select a row to open its task. In **Agents**, selecting a role assigns it to the selected task, asks for a task or starts **New task for** that role when no task can take an agent. You can also choose a task and **Assign**, or drag the role onto a task card. Every path opens **Assign agent** for confirmation. Resize with the top handle or its arrow keys. On phones the drawer opens as a sheet. This browser remembers its state per project.
@@ -126,7 +134,7 @@ Commit the files you want agents to use. For an empty GitHub repository, make an
 
 ## Choosing models
 
-- **Agents** lets you pin a model and effort per worker profile, including the independent Reviewer. A pin takes priority over a task choice. Otherwise an assigned worker uses the task choice or the header default. An extra worker from another profile uses its own pin or the default. Resuming a run retains its original model.
+- **Agents** lets you pin a model and effort per worker profile, including the independent Reviewer. A pin takes priority over a task choice. Otherwise an assigned worker uses the task choice or the header default. An extra worker from another profile uses its own pin or the default. Resuming a run retains its original model. [Adaptive effort](#adaptive-effort) can choose the effort where nothing is pinned or set on the task. It never changes the model.
 - Enable **Mixed** to let the coordinator select a model and effort per new step from Astra, Claude Sonnet, Claude Opus, Claude Fable and the current worker default. Exact Claude versions are offered only when the team already uses them, as its worker default, its coordinator model or a profile pin. Turning this off keeps existing choices. Open a task to inspect its assignment before starting work. A profile change clears that task's choice. Switching the coordinator model clears the old provider thread but keeps recent Nexus chat and project context.
 - Claude uses the signed-in native Claude Code installation at `%USERPROFILE%\.local\bin\claude.exe`. Run `claude auth status` locally to check it. Selecting Claude or enabling Mixed can send instructions, recent conversations, project notes, reports, files or patches to Anthropic. Keep secrets out of the workspace and instructions. Claude uses its own account limits. Nexus does not switch providers after an error.
 - Claude receives file search and read tools. Only builders get Edit and Write. The adapter disables shell tools, slash commands, external MCP servers and session persistence. The CLI enforces these permissions without Windows process isolation. Use Codex for tasks requiring commands or live steering. Nexus runs configured verification separately. Claude review requires a complete text patch up to 180,000 bytes. Use a Codex reviewer for binary or larger changes.
@@ -173,11 +181,79 @@ Existing 1.x boards keep direct merging. New projects without a supported suite 
 
 The scheduler observes per-project and global slot limits. A verification reviewer uses the waiting builder's slot. Declared path overlaps delay new builders. Optional profile restrictions check exact relative files or folder prefixes at merge time. They protect the target branch, not the contents of the isolated worktree. Settings and paths chosen by the operator are trusted.
 
+### Faster verified delivery
+
+Open **Settings → General → Faster verified delivery** on This PC. This is the Delivery panel. It belongs to the selected project, and Remote cannot open or change it. Saving requires that the project has no active runs. Switching an option on asks for confirmation.
+
+Every option is off by default. **Turn all off** removes the project's delivery settings and restores 3.7 behavior: one candidate at a time, elapsed runtime limits, team efforts, normal installs and manual recovery after a restart. Stages, waiting reasons and estimates stay visible because they only describe recorded work.
+
+| Option | Suggested values | Effect |
+| --- | --- | --- |
+| Parallel reviews | 3 at the same time (1 to 4) | Several candidates are checked and independently reviewed at once. |
+| Batch integration | 4 changes (2 to 8) | Unrelated changes are combined, tested once and land together. |
+| Scheduling | Unlock first on, hold at 4 waiting runs (0 never) | Among tasks of equal priority, the one that unlocks the most work starts first. New builders wait while that many runs wait for integration. Retries, checks and other roles are not held. |
+| Time limits | Queue 240 minutes, review 30 minutes | See [Time limits](#time-limits). |
+| Adaptive effort | See the [table](#adaptive-effort) | Effort follows the type of work. |
+| Recovery | Resume interrupted runs | See [Recovery](#recovery). |
+| Dependencies | Reuse verified installs | See [Dependency reuse](#dependency-reuse). |
+
+#### Parallel reviews and batches
+
+Both options apply only to **Verified automatic** merges. They never change these rules:
+
+- The configured check must pass on the exact commit the branch advances to.
+- Every change needs its own independent review. The reviewer is never the builder of that change or of another change in the group.
+- Integration stays serialized. The branch moves only by a fast-forward to the tested and reviewed commit.
+- If the branch moves in the meantime, all check and review results are discarded. Nexus builds new candidates and checks and reviews them again, up to three times per run. After that the run ends as **Needs review**.
+
+With **Parallel reviews**, each change is built on the one ahead of it and gets its own check. With **Batch integration**, one check covers the combined result, every change is still reviewed on its own and one more review covers how the changes work together. The number of simultaneous reviews comes from **Parallel reviews**, or is one when that option is off.
+
+Changes are grouped only when their tasks do not depend on each other and neither their declared scopes nor their changed files overlap. A change to a dependency manifest, a lockfile, `tsconfig.json` or `biome.json` always integrates alone. When a combined check fails, Nexus splits the batch in halves until it finds the change that breaks it. A rejected change goes to **Needs review**, and the changes behind it are built again without it. A rejected batch review sends every change in the batch to **Needs review**.
+
+The single-candidate path of 3.7 remains the fallback. Projects with both options off use it, and so do **Manual** and **Direct automatic** merges.
+
+#### Time limits
+
+Without this option a run's maximum runtime covers everything from its start to its end, including the wait for integration. With it on, only the builder's own work and dependency installation count, up to the moment the run joins the integration queue. The stall limit stays in force. Two separate limits apply afterwards:
+
+- **Queue wait** — A run that waits longer ends as **Needs review** with its work preserved. Use **Retry merge** when the queue is clear.
+- **Review** — A review that takes longer is stopped. This is not a rejection and starts no repair. **Retry merge** requests a new review.
+
+A single configured check keeps its ten-minute limit.
+
+#### Adaptive effort
+
+| Type of work | Default effort |
+| --- | --- |
+| Routine review | Medium |
+| Implementation | High |
+| QA (a Reviewer-role profile working on its own task) | High |
+| Architecture (the Architect profile) | Max |
+| Sensitive review | Max |
+
+Other workers use the **Implementation** value. The table applies only where no effort is pinned on the profile or set on the task. The coordinator keeps its own setting.
+
+- **Sensitive areas** — A review counts as sensitive when the changed files, or the task's title and instructions, touch permissions, sandboxing, credentials, data recovery, Git advancement or publication. Add your own paths under **Sensitive paths**, one per line. A batch review is sensitive when any of its changes is.
+- **A stricter review for one task** — A task can carry a `review` field with the lowest effort its review may use, and a `sensitive` flag. The coordinator can set both when it plans steps while adaptive effort is on. The task editor has no control for them yet. Both have no effect while adaptive effort is off.
+- **Nothing is downgraded silently** — An effort you pinned or set is never lowered, and a sensitive change can raise it. If the model does not offer the wanted level, Nexus uses the next higher one. A table value above everything the model offers falls back to its highest level, and the run shows both efforts.
+- **No other provider is brought in** — Nexus considers only the Reviewer of the team the builder started with, then the Reviewer of the project's current team. If neither offers the required effort, no review starts and the change waits as **Needs review** with the reason.
+
+**Agents → Active Runs** and the Activity drawer show why each effort was chosen.
+
+#### Dependency reuse
+
+Nexus keeps finished npm installs in `%LOCALAPPDATA%\Orbit\deps`, or in the folder named by `ORBIT_DEPS`. An install is reused only when the lockfile, `package.json`, `.npmrc`, Node and npm versions, platform and install command are all the same. Every file is copied and checked against its recorded SHA-256 hash. Worktrees never share a file with the store or with each other. A damaged entry is set aside and Nexus installs as usual.
+
+- It covers only the built-in offline npm setup with a committed lockfile whose packages all come from a registry. Custom setup commands, workspaces, linked or local packages and Python always install as before.
+- It serves builder worktrees and merge candidates. **Test now** and verification nodes always install.
+- User-wide npm settings are not part of the comparison. Clear the store after changing them.
+- Nexus does not limit the size of the store yet. To clear it, stop Nexus and delete the folder.
+
 ## Recovery
 
 Windows queues built-in npm installs across project worktrees. Builders can work in parallel as soon as their own dependencies are ready. When npm reports EPERM, EACCES or EBUSY inside the worktree’s node_modules, Nexus retries the same offline install in a fresh sandbox up to twice. The run status shows waits and retries. A stop request cancels waiting and backoff. Persistent failures remain visible for investigation. Checks, custom setup commands and errors outside that folder do not use this retry policy.
 
-- **Pause queue** keeps waiting assignments. Active runs continue and can still merge. **Stop run** interrupts one active run. A restart marks interrupted runs for inspection and pauses their queues. Check retained worktrees and any surviving processes before resuming.
+- **Pause queue** keeps waiting assignments. Active runs continue and can still merge. **Stop run** interrupts one active run. A restart marks interrupted runs for inspection and pauses their queues. Check retained worktrees and any surviving processes before resuming. The **Recovery** option described below can resume some of them for you.
 - **Failure kinds** — Every stopped run gets one kind and a summary with paths, keys, tokens and email addresses removed. **Agents → Active Runs** lists them under **Needs attention**, and the Activity drawer's **Agent runs** tab marks them too.
 
   | Kind | Recovery options |
@@ -190,7 +266,14 @@ Windows queues built-in npm installs across project worktrees. Builders can work
   | Unclassified | Inspect the run output, Retry the attempt |
 
   **Inspect the run output** opens the run. **Resume the preserved attempt** opens the run's existing Resume form on This PC when one is available. Other options are listed as text, with **· automatic** on an option Nexus may take by itself.
-- **What is never automatic** — Only a retry or resume can run without you, only after a failed or stalled main run, and only within the project's **Maximum retries**, with no more than three automatic attempts. Verification and permission failures, approval requests and reruns of checks always wait for an operator. Nexus never grants an approval, bypasses a merge gate or switches models. The one opt-in exception is **Return failed checks to the builder for repair**, limited by **Maximum retries**. After a restart, interrupted runs wait for inspection and their queues are paused.
+- **What is never automatic** — Only a retry or resume can run without you, only after a failed or stalled main run, and only within the project's **Maximum retries**, with no more than three automatic attempts. Verification and permission failures, approval requests and reruns of checks always wait for an operator. Nexus never grants an approval, bypasses a merge gate or switches models. The one opt-in exception is **Return failed checks to the builder for repair**, limited by **Maximum retries**. After a restart, interrupted runs wait for inspection and their queues are paused, unless you switched on the **Recovery** option.
+- **Reconciliation and automatic resume** — With **Recovery · resume interrupted runs after reconciliation** on in the [Delivery panel](#faster-verified-delivery), Nexus compares each interrupted run with Git when it starts.
+  - Work that already landed is recorded and never merged again. It is published at most once, and only when its passed check and approved review are both on record.
+  - Finished work is integrated again with a new candidate, a new check and a new review. Unfinished work continues in the same worktree.
+  - The same limits apply: **Maximum retries** and no more than three automatic attempts. Runs you stopped, denied permissions, failed checks or reviews, conflicts, missing work and worktrees Git cannot confirm always wait for you.
+  - The queue continues only if the restart paused it and at least one run was resumed. Other queued tasks then start too. A queue you paused stays paused.
+  - It covers crashes and forced exits. During a normal shutdown Nexus stops its runs, and a run that ends in time is **Stopped** and stays stopped.
+  - Nexus does not look for agent processes that survived a crash. Leave the option off if that is a concern on your PC.
 - Retryable connection failures and verified test or review failures use bounded retries. The builder receives the diagnostics. Disable automatic repair or set retries to zero for manual intervention. Git conflicts stay on their branches. Open the run for its path, inspect the files and provide guidance or resolve manually. Do not delete unreviewed worktrees.
 - Worktrees are normally under `%LOCALAPPDATA%\Orbit\worktrees`. Use `git worktree list` in the project for inspection. A successful integration removes the worker tree and local worker branch. Unusual cleanup failures appear in the report.
 - SQLite data stays beside the server in `.state-orbit.sqlite`. The first run imports the previous `.state.json` without modifying it. One writer owns this state at a time. Stop the service before copying the database and associated WAL files for backup. Activity, command output and agent conversations can contain project details. Keep this folder private.
@@ -203,6 +286,7 @@ The engine reports a small capability descriptor: a contract version, the model 
 - **Settings → General → Version and compatibility** shows the dashboard (browser bundle) contract, the engine contract, the status and any missing features or unrecognized models and efforts.
 - **Dashboard and engine are compatible** means both use the same contract. **Some features are not available** names what is missing when the engine is one contract version behind or lacks a feature. **Engine version not reported** means an older engine, and everything works as before.
 - Only an incompatible engine shows a **Version mismatch** notice outside Settings, with advice such as **Reload this page to get the current dashboard.** or **Update the engine on This PC.** The notice itself can be dismissed with **Hide**, but dismissing it lifts nothing: operations an incompatible peer cannot support are still refused.
+- **Contract 2 in 3.8** adds names for the delivery features. No existing operation requires one of them. A browser bundle from 3.7 sees a newer engine and shows **Version mismatch: This dashboard is older than the engine**. You can hide the notice and keep working, but the Delivery panel is missing from that bundle. The notice ends once the bundle is refreshed: run `npm run build` for the local dashboard, [publish the Studio bundle](#publishing-ui-changes-to-studio) for Studio, then reload the page. A relay or a local sync pair from contract 1 keeps every earlier feature, and local sync keeps fast-forwarding.
 - Unknown models and efforts are reported by name and never replaced by another model or effort. Local Git sync peers and the Remote relay use the same descriptor checks.
 - An incompatible Remote connection keeps read access (state, the dashboard and the read-only file, history, roadmap, graph, cloud and publishing views) and every other request is refused. A later handshake on the same connection can add restrictions but never lifts one. Restrictions on a Remote connection last until that connection is closed and reopened, and the new connection is checked again. A peer that sends no descriptor is a legacy peer and keeps every existing operation.
 - An incompatible local sync service is inspect-only. On every check, including **Sync now**, it still inspects both checkouts and reports their branch tips, but it never fetches or fast-forwards either checkout. Hook copies already installed by an earlier build are not changed by this check and may continue to run, fast-forwarding on commits, until local sync is reinstalled.
@@ -277,6 +361,7 @@ Run the build first. Tests use disposable repositories and do not require your p
 |---|---|
 | `npm run check` | Strict TypeScript with `checkJs` over all project TS, TSX, JS and MJS files, then the project's `.d.ts` files with `skipLibCheck` off through `tsconfig.declarations.json`. `npm run check:strict` checks the same projects |
 | `npm test` | Unit tests, including Git, scheduling, recovery, failure classification, the capability contract, scope limits, runtime protocol, GitHub fixtures, SQLite and remote command construction |
+| `npm run bench:delivery` | Compares the 3.7 procedure with the 3.8 one on a simulated workload and fails if a safety rule is broken. It uses a virtual clock and no provider, network or Git, so its times are not measurements of real work. The report goes to `.state-benchmark/delivery.json` |
 | `node sandbox-test.mjs` | Windows workspace and read-only isolation |
 | `node studio-build.mjs --worker` then `npm run test:visualizers` | Charts, node activity, visualizer controls and Remote privacy at desktop and mobile widths |
 | `npm run test:ui` | Headless Edge against a temporary Nexus server, no agent turns |

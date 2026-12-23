@@ -1,4 +1,4 @@
-# Nexus 3.7 development guide
+# Nexus 3.8 development guide
 
 Keep the engine and browser entry points on the same revision. The working folder also contains the live installation on a paired PC. Check the branch, worktrees, health, pending work and local changes before updating it. Use a disposable checkout for browser tests.
 
@@ -22,6 +22,8 @@ Keep the engine and browser entry points on the same revision. The working folde
 Use Node 26.13.1 or later in the 26.x series on Windows. The lockfile uses npm 11.20.0. Run `npm ci` in a clean checkout, then `npm run verify`, which runs `npm run check`, `npm run lint`, `npm run format:check`, `npm test` and `npm run build` in that order. Use `npm run test:list` to audit discovery when moving files. Run `node studio-build.mjs --worker` for the private bundle and asset boundaries.
 
 Run the browser checks from the same directory after building, with Edge installed. Use `node ui-smoke.mjs`, `node chat-smoke.mjs`, `node visualizer-smoke.mjs`, `node backup-smoke.mjs` and `node deployments-smoke.mjs`. Use `npm run test:scale` for the large map, bounded conversation, task removal and deferred Help recovery checks. For the full This PC and Remote integration, keep a matching `liquidbrain-start` checkout alongside the dashboard and run `node desktop-smoke.mjs`. The Git-only integration test is `node integration.mjs --git-only`. Live agent tests use provider accounts and require an intentional run.
+
+Run `npm run bench:delivery` after changing the integration train, the evidence gate, the limits or the start policy. It compares the 3.7 single-candidate procedure with the 3.8 train on an invented workload and exits with an error when a safety rule is broken. It uses a virtual clock and no provider, network or Git, so its times are simulated and say nothing about real builds. The report is printed and saved to `.state-benchmark/delivery.json`, a folder ignored by Git. Pass `-- --out <file>` to save it elsewhere. It is not part of `npm run verify` or CI.
 
 See [HANDOFF.md](../HANDOFF.md) for deployment and recovery. Keep private state, credentials, recovery material, screenshots and logs out of commits.
 
@@ -62,6 +64,32 @@ What must hold in the code:
 ### History: the staged strict subset (superseded)
 
 The staged snapshot recorded in [FOUNDATIONS.md](FOUNDATIONS.md) left `tsconfig.json` at `strict: false` and `checkJs: false`, so JS and MJS files were not type-checked. It ran a second strict check only over the modules listed in `tsconfig.strict.json`, and lint and formatting were not yet part of CI. This guide used to say that the strict check covered the modules listed in `tsconfig.strict.json`. Repository-wide enforcement has superseded all of this. The current rules are under [Type checking and lint](#type-checking-and-lint), and section 5 of FOUNDATIONS.md keeps the full record.
+
+## Modules added in 3.8
+
+These files hold the delivery features. [HANDOFF.md](../HANDOFF.md#38-architecture-additions) describes how they work together.
+
+| File | Role | Test |
+| --- | --- | --- |
+| [`src/shared/delivery.ts`](../src/shared/delivery.ts) | Settings shape with its strict and lenient readers, stage timings, waiting reasons, phase labels and record types | [`tests/delivery.test.ts`](../tests/delivery.test.ts) |
+| [`src/shared/effort-route.ts`](../src/shared/effort-route.ts) | Adaptive effort: the default table, sensitive areas, minimum review effort and the route text | [`tests/effort-route.test.ts`](../tests/effort-route.test.ts) |
+| [`src/shared/estimate.ts`](../src/shared/estimate.ts) | Estimates and next actions from recorded stage durations | [`tests/estimate.test.ts`](../tests/estimate.test.ts) |
+| [`engine/coordinator/integration-train.ts`](../engine/coordinator/integration-train.ts) | Drives parallel candidates and batches through injected ports, one train per repository | [`tests/integration-train.test.ts`](../tests/integration-train.test.ts) |
+| [`engine/coordinator/integration-queue.ts`](../engine/coordinator/integration-queue.ts) | Queue order, batch grouping, overlap and manifest rules, and splitting a failed batch | [`tests/integration-queue.test.ts`](../tests/integration-queue.test.ts) |
+| [`engine/coordinator/evidence.ts`](../engine/coordinator/evidence.ts) | The evidence gate that decides whether the branch may advance | [`tests/evidence.test.ts`](../tests/evidence.test.ts) |
+| [`engine/coordinator/run-limits.ts`](../engine/coordinator/run-limits.ts) | Runtime, stall, queue wait and review limits | [`tests/run-limits.test.ts`](../tests/run-limits.test.ts) |
+| [`engine/coordinator/start-policy.ts`](../engine/coordinator/start-policy.ts) | Order of ready tasks and the hold on new builders | [`tests/start-policy.test.ts`](../tests/start-policy.test.ts) |
+| [`engine/coordinator/reconcile.ts`](../engine/coordinator/reconcile.ts) | Decides what to do with an interrupted run from its record and Git | [`tests/reconcile.test.ts`](../tests/reconcile.test.ts) |
+| [`engine/verification/dependency-store.ts`](../engine/verification/dependency-store.ts) | Copy-only store of verified npm installs | [`tests/dependency-store.test.ts`](../tests/dependency-store.test.ts) |
+| [`src/features/settings/DeliverySettings.tsx`](../src/features/settings/DeliverySettings.tsx) | The Delivery panel in **Settings → General** | [`tests/delivery-settings.test.ts`](../tests/delivery-settings.test.ts) covers its logic |
+| [`src/features/settings/delivery-settings.ts`](../src/features/settings/delivery-settings.ts) | Form values, validation and summary of the panel | [`tests/delivery-settings.test.ts`](../tests/delivery-settings.test.ts) |
+| [`src/features/settings/delivery-settings.css`](../src/features/settings/delivery-settings.css) | Styles of the panel | None |
+| [`src/features/mission-map/DeliveryStatus.tsx`](../src/features/mission-map/DeliveryStatus.tsx) | The delivery line above the mission map | [`tests/delivery-status.test.ts`](../tests/delivery-status.test.ts) covers its logic |
+| [`src/features/mission-map/delivery-status.ts`](../src/features/mission-map/delivery-status.ts) | Counts, estimate and hold text for that line | [`tests/delivery-status.test.ts`](../tests/delivery-status.test.ts) |
+| [`src/features/mission-map/delivery-status.css`](../src/features/mission-map/delivery-status.css) | Styles of that line | None |
+| [`scripts/delivery-benchmark.mjs`](../scripts/delivery-benchmark.mjs) | The simulated comparison behind `npm run bench:delivery` | [`scripts/delivery-benchmark.test.mjs`](../scripts/delivery-benchmark.test.mjs) |
+
+[`tests/delivery-wiring.test.ts`](../tests/delivery-wiring.test.ts) covers the engine wiring with real Git repositories. `control.test.ts`, [`tests/git2.test.ts`](../tests/git2.test.ts), [`tests/publishing.test.ts`](../tests/publishing.test.ts) and [`tests/npm-recovery.test.ts`](../tests/npm-recovery.test.ts) cover the additions to existing modules.
 
 ## File moves in 3.7
 
