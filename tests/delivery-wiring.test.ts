@@ -9,12 +9,14 @@ import {controller} from '../engine/coordinator/control.ts'
 import {migrate, project} from '../engine/coordinator/core.ts'
 import {QUEUE_LIMIT} from '../engine/coordinator/run-limits.ts'
 import type {RuntimeOptions, RuntimeResult} from '../engine/providers/runtime.ts'
+import {ci} from '../engine/verification/verification-detect.ts'
 
 // Real Git in a disposable repository. Only the agents are simulated.
 const windows = {skip: process.platform !== 'win32', timeout: 240000}
 const board = 'wiring'
 const timeouts = {queueMinutes: 5, reviewMinutes: 30}
-type Job = {options: RuntimeOptions; finish: (text: string) => void; fail: (message: string) => void}
+// files lists the working directory of an agent at its start.
+type Job = {options: RuntimeOptions; files: string[]; finish: (text: string) => void; fail: (message: string) => void}
 type Runner = (cwd: string, command: string, signal?: AbortSignal) => Promise<string>
 type Fixture = {folder?: string; choices?: {name: string; levels: string[]}[]; runner?: Runner}
 const commitOf = (cwd: string) => execFileSync('git.exe', ['rev-parse', 'HEAD'], {cwd, windowsHide: true, encoding: 'utf8'}).trim()
@@ -46,7 +48,8 @@ function fixture(t: TestContext, {folder = '', choices, runner}: Fixture = {}) {
    fs.writeFileSync(path.join(options.cwd, folder, path.basename(options.cwd) + '.txt'), 'change\n')
   }
   const task = Promise.withResolvers<RuntimeResult>()
-  jobs.push({options, finish: text => task.resolve({text, backend: 'app-server'}), fail: message => task.reject(Error(message))})
+  const files = fs.readdirSync(options.cwd)
+  jobs.push({options, files, finish: text => task.resolve({text, backend: 'app-server'}), fail: message => task.reject(Error(message))})
   return {result: task.promise, stop: () => task.reject(Error('Stopped'))}
  }
  const engines: ReturnType<typeof controller>[] = []
@@ -475,7 +478,7 @@ async function verified(t: TestContext, settings: object, {sandbox = false, verd
  }
  // The open review of a builder's own change. Reviews in past belong to an earlier candidate.
  const review = (run: any, past: string[] = []) => pending(run, false, past)
- const batchReview = (run: any) => pending(run, true, [])
+ const batchReview = (run: any, past: string[] = []) => pending(run, true, past)
  // A first builder in review keeps the train busy until all the others are queued.
  async function lead() {
   const {run, job} = await build('lead')
@@ -690,7 +693,11 @@ for (const {title, settings, answer, error, declined, kind, summary, recovery: o
   if (declined) reviewer.options.onEvent({type: 'info', text: 'Declined a permission request outside the project.'})
   if (answer) reviewer.finish(answer)
   else reviewer.fail(error ?? '')
+  // Only the train asks once more, and only when there was no answer. The second failure is final.
+  const repeated = settings === train && !answer
+  if (repeated) (await review(run, [child.id])).job.fail(error ?? '')
   await until(() => !run.live, 'the merge to end')
+  assert.equal(b.runs.filter((r: any) => r.parentRun === run.id).length, repeated ? 2 : 1)
   const result = answer ? 'Reviewer requested changes.\n' + answer : error
   assert.deepEqual([child.live, child.status, child.result], [false, 'Blocked', result])
   assert.deepEqual([child.failure.kind, child.failure.summary], [kind, summary])
@@ -708,6 +715,254 @@ for (const {title, settings, answer, error, declined, kind, summary, recovery: o
   assert.equal(head(), base)
   assert.deepEqual(merged(), [])
  })
+
+// Merges a project with one locked dependency. The fake install writes it into the worktree it runs in and records that folder.
+// The project does not ignore node_modules. outcome receives the number of installs so far and can replace the passing result.
+const dependency = path.join('node_modules', 'ms', 'index.js')
+type Install = (count: number, signal?: AbortSignal) => Promise<string>
+async function dependent(t: TestContext, settings: object, outcome: Install = async () => 'installed') {
+ const installs: string[] = []
+ const verdict: Runner = async (cwd, command, signal) => {
+  if (command !== ci) return 'OK'
+  installs.push(cwd)
+  fs.mkdirSync(path.join(cwd, path.dirname(dependency)), {recursive: true})
+  fs.writeFileSync(path.join(cwd, dependency), 'module.exports = 1\n')
+  return outcome(installs.length, signal)
+ }
+ const f = await verified(t, settings, {verdict})
+ const {b, git, jobs} = f
+ const manifest = {name: 'sample', version: '1.0.0', dependencies: {ms: '2.1.3'}}
+ const packages = {'': manifest, 'node_modules/ms': {version: '2.1.3', resolved: 'https://registry.npmjs.org/ms/-/ms-2.1.3.tgz'}}
+ fs.writeFileSync(path.join(b.root, 'package.json'), JSON.stringify(manifest))
+ fs.writeFileSync(path.join(b.root, 'package-lock.json'), JSON.stringify({name: 'sample', version: '1.0.0', lockfileVersion: 3, packages}))
+ git('add', 'package.json', 'package-lock.json')
+ git('commit', '-qm', 'Dependency')
+ b.setup = ci
+ const children = (run: any) => b.runs.filter((r: any) => r.parentRun === run.id)
+ // Whether an open review had the dependencies in its own working directory when its agent started.
+ const prepared = ({job}: {job: Job}) => job.files.includes('node_modules') && fs.existsSync(path.join(job.options.cwd, dependency))
+ const worktrees = () => git('worktree', 'list', '--porcelain').match(/^worktree /gm)?.length
+ const checkouts = () => jobs.filter(j => !j.options.write && fs.existsSync(j.options.cwd))
+ return {...f, installs, children, prepared, worktrees, checkouts}
+}
+
+test('every review of the train starts with the prepared dependencies and leaves nothing of them behind', windows, async t => {
+ const f = await dependent(t, {review: {parallel: 3}, batch: {enabled: true, max: 4}})
+ const {build, review, batchReview, lineup, ended, children, prepared, worktrees, checkouts, merged, names} = f
+ const runs = await lineup('first', 'second')
+ const items = await Promise.all(runs.map(run => review(run)))
+ for (const item of items) assert.ok(prepared(item), 'a member review')
+ const {install} = runs[0]
+ assert.equal(install.source, 'npm')
+ for (const item of items) await item.approve()
+ const combined = await batchReview(runs[1])
+ assert.ok(prepared(combined), 'the batch review')
+ await combined.approve()
+ await ended(runs)
+ const {run: single, job} = await build('single')
+ job.finish('DONE')
+ const item = await review(single)
+ assert.ok(prepared(item), 'the review of a single member')
+ await item.approve()
+ await ended([single])
+ for (const run of [...runs, single]) {
+  assert.equal(run.status, 'Succeeded', run.result)
+  assert.equal(run.warning, undefined)
+ }
+ // The members share the record of their combined check. A review checkout neither replaces it nor has one of its own.
+ for (const run of runs) assert.equal(run.install, install)
+ for (const child of [...runs, single].flatMap(children)) assert.equal('install' in child, false)
+ assert.deepEqual(merged(), names(...runs, single))
+ assert.deepEqual(checkouts(), [])
+ assert.equal(worktrees(), 2, 'the project and the builder that was stopped first')
+})
+
+test('a review that failed once without a verdict is repeated and the change lands after the new run approves', windows, async t => {
+ const {head, build, review, children, prepared, worktrees, checkouts, merged, names} = await dependent(t, {review: {parallel: 2}})
+ const base = head()
+ const {run, job} = await build('change')
+ job.finish('DONE')
+ const first = await review(run)
+ first.job.fail(denial.error)
+ const second = await review(run, [first.child.id])
+ assert.equal(second.commit, first.commit)
+ assert.notEqual(second.job.options.cwd, first.job.options.cwd)
+ assert.equal(fs.existsSync(first.job.options.cwd), false)
+ assert.ok(prepared(second))
+ assert.equal(run.reviewStatus, 'running')
+ assert.equal(head(), base, 'nothing lands before the new run approves')
+ await second.approve()
+ await until(() => !run.live, 'the merge to end')
+ assert.equal(run.status, 'Succeeded', run.result)
+ assert.equal(run.merge, second.commit)
+ assert.deepEqual(
+  children(run).map((r: any) => [r.id, r.status]),
+  [
+   [second.child.id, 'Succeeded'],
+   [first.child.id, 'Blocked']
+  ]
+ )
+ assert.equal(first.child.result, denial.error)
+ assert.deepEqual(merged(), names(run))
+ assert.deepEqual(checkouts(), [])
+ assert.equal(worktrees(), 1)
+})
+
+test('a repeated review keeps its slot, for a member and for the whole batch', windows, async t => {
+ // Without a review section the reviews run one at a time.
+ const {open, review, batchReview, lineup, ended, merged, names} = await verified(t, {batch: {enabled: true, max: 2}})
+ const runs = await lineup('first', 'second')
+ const item = await review(runs[0])
+ item.job.fail(denial.error)
+ const again = await review(runs[0], [item.child.id])
+ assert.deepEqual(
+  open().map(({child}) => child.id),
+  [again.child.id]
+ )
+ assert.equal(runs[1].wait?.reason, 'review-slot')
+ await again.approve()
+ await (await review(runs[1])).approve()
+ const combined = await batchReview(runs[1])
+ combined.job.fail(denial.error)
+ const repeated = await batchReview(runs[1], [combined.child.id])
+ assert.equal(repeated.prompt, combined.prompt)
+ await repeated.approve()
+ await ended(runs)
+ for (const run of runs) assert.equal(run.status, 'Succeeded', run.result)
+ assert.deepEqual(merged(), names(...runs))
+})
+
+test('a failed preparation ends the review without a verdict and leaves nothing behind', windows, async t => {
+ // The builder and the configured check install first. The third install belongs to the review.
+ const outcome: Install = async count => {
+  if (count === 3) throw Error('The install is broken')
+  return 'installed'
+ }
+ const {b, build, reviews, review, children, prepared, worktrees, merged, names} = await dependent(t, {review: {parallel: 2}}, outcome)
+ const {run, job} = await build('change')
+ job.finish('DONE')
+ const item = await review(run)
+ assert.ok(prepared(item))
+ assert.equal(reviews().length, 1, 'no reviewer starts without its dependencies')
+ const [latest, failed] = children(run)
+ assert.equal(latest.id, item.child.id)
+ assert.deepEqual([failed.status, failed.result], ['Blocked', 'The install is broken'])
+ assert.equal(fs.existsSync(failed.dir), false)
+ await item.approve()
+ await until(() => !run.live, 'the merge to end')
+ assert.equal(run.status, 'Succeeded', run.result)
+ assert.equal(run.warning, undefined)
+ assert.equal(b.runs.length, 3)
+ assert.deepEqual(merged(), names(run))
+ assert.equal(worktrees(), 1)
+})
+
+test('a withdrawn review is not repeated and leaves no worktree behind', windows, async t => {
+ const f = await dependent(t, {review: {parallel: 2}})
+ const {review, lineup, ended, children, worktrees, checkouts, merged, names} = f
+ const runs = await lineup('first', 'second')
+ const [first, second] = runs
+ const [rejected, old] = await Promise.all(runs.map(run => review(run)))
+ // The second candidate contains the rejected change, so its review is no longer needed.
+ await rejected.reject()
+ const next = await review(second, [old.child.id])
+ assert.notEqual(next.commit, old.commit)
+ await next.approve()
+ await ended(runs)
+ assert.equal(second.status, 'Succeeded', second.result)
+ assert.deepEqual(
+  children(second).map((r: any) => [r.id, r.status]),
+  [
+   [next.child.id, 'Succeeded'],
+   [old.child.id, 'Stopped']
+  ]
+ )
+ assert.equal(children(first).length, 1)
+ assert.deepEqual(merged(), names(second))
+ assert.deepEqual(checkouts(), [])
+ assert.equal(worktrees(), 3, 'the project, the rejected builder and the one that was stopped first')
+})
+
+test('stopping a member also stops the preparation of its review and leaves no worktree behind', windows, async t => {
+ let ended = false
+ const outcome: Install = async (count, signal) => {
+  if (count < 3) return 'installed'
+  await new Promise<void>(resolve => signal?.addEventListener('abort', () => resolve(), {once: true}))
+  // A real install also needs some time to end after it was cancelled.
+  await delay(200)
+  ended = true
+  throw Error('Check cancelled')
+ }
+ const {installs, send, build, reviews, children, worktrees, merged} = await dependent(t, {review: {parallel: 2}}, outcome)
+ const {run, job} = await build('change')
+ job.finish('DONE')
+ await until(() => installs.length === 3 || !run.live, 'the preparation')
+ assert.equal(run.live, true, run.result)
+ await send('stop', {id: run.id})
+ await until(() => !run.live, 'the builder to leave')
+ assert.equal(ended, true, 'the run waits for the preparation')
+ assert.equal(run.status, 'Stopped')
+ assert.equal(run.warning, undefined)
+ assert.equal(installs.length, 3)
+ assert.equal(reviews().length, 0, 'no reviewer starts')
+ assert.equal(children(run).length, 1)
+ assert.equal(children(run)[0].live, false)
+ assert.equal(fs.existsSync(installs[2]), false)
+ assert.equal(worktrees(), 2, 'the project and the builder')
+ assert.deepEqual(merged(), [])
+})
+
+type Reviewing = {f: Verified; item: Awaited<ReturnType<Verified['review']>>}
+for (const [what, status, end] of [
+ [
+  'reached its time limit',
+  'timeout',
+  ({f, item}) => {
+   item.child.time -= 60_000 * (timeouts.reviewMinutes + 1)
+   f.c.monitor()
+  }
+ ],
+ [
+  'failed when the token limit of the project was reached',
+  'failed',
+  ({f, item}) => {
+   Object.assign(f.b, {budget: 1, used: 1})
+   item.job.fail(denial.error)
+  }
+ ]
+] satisfies [string, string, (reviewing: Reviewing) => void][])
+ test('a review of the train is not repeated after it ' + what, windows, async t => {
+  const f = await verified(t, {review: {parallel: 2}, timeouts})
+  const {run, job} = await f.build('change')
+  job.finish('DONE')
+  const item = await f.review(run)
+  end({f, item})
+  await until(() => !run.live, 'the merge to end')
+  assert.deepEqual([run.status, run.reviewStatus, item.child.status], ['Needs review', status, 'Blocked'])
+  assert.equal(f.reviews().length, 1)
+  assert.equal(f.b.runs.length, 2)
+  assert.deepEqual(f.merged(), [])
+ })
+
+test('without the settings one reviewer works in the checked candidate and is not repeated', windows, async t => {
+ const {b, installs, build, reviews, review, children, prepared, checkouts, merged} = await dependent(t, {})
+ assert.equal('delivery' in b, false)
+ const {run, job} = await build('change')
+ job.finish('DONE')
+ const item = await review(run)
+ assert.ok(prepared(item))
+ // One install is for the builder and one for the candidate.
+ assert.equal(installs.length, 2)
+ assert.equal(item.job.options.cwd, installs[1])
+ item.job.fail(denial.error)
+ await until(() => !run.live, 'the merge to end')
+ assert.deepEqual([run.status, run.checkStatus, run.reviewStatus], ['Needs review', 'passed', 'failed'])
+ assert.equal(reviews().length, 1)
+ assert.equal(children(run).length, 1)
+ assert.equal(installs.length, 2)
+ assert.deepEqual(checkouts(), [])
+ assert.deepEqual(merged(), [])
+})
 
 test('a stopped member leaves the train at once and the next one moves up', windows, async t => {
  const {send, enqueue, review, lead, ended, merged, names, place, step} = await verified(t, {review: {parallel: 2}})
