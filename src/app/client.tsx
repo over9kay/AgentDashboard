@@ -11,7 +11,7 @@ import {studio, hosted, watchStudio, studioAction, toggleStudio} from '../../int
 import {monitorRequest, tellStudio} from '../../integrations/remote/desktop'
 import {claudeLabel} from '../shared/claude-models.ts'
 import {compatibilityStatus, describeLocal, type CompatibilityStatus} from '../shared/contract.ts'
-import {choiceNote, modelGroups} from '../shared/model-choice.ts'
+import {choiceNote, modelGroups, remoteRefusal} from '../shared/model-choice.ts'
 // Third-party storage can be disabled when the local app runs in Studio.
 function saved(key: string, value?: string) {
  try {
@@ -426,7 +426,9 @@ export function Provider({children}: {children: React.ReactNode}) {
    if (!res.ok) throw Error(answer.error || 'Request failed')
    return answer
   } catch (e) {
-   const message = e instanceof Error ? e.message : String(e)
+   // Only a failed Remote answer carries an HTTP status.
+   const status = e instanceof Error && 'status' in e ? e.status : 0
+   const message = remoteRefusal(op, data.model, status) || (e instanceof Error ? e.message : String(e))
    // These callers show the reason next to the control that failed.
    if (['importGitHub', 'project', 'connectGitHub', 'preset', 'backup'].includes(op)) return {error: message}
    notify(message)
