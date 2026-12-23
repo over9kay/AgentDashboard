@@ -1,6 +1,12 @@
 // Pure logic for the bottom Activity drawer (ActivityDrawer.tsx). No DOM, no React, no network.
 // Everything here reads the board leniently, never mutates it, and builds rows from an explicit
 // allow-list of fields (titles, profiles, statuses, counts) so no local file path reaches Studio Remote.
+// The 3.8 delivery fields are optional: only their validated ids and numbers are read, and missing data adds nothing.
+
+import {STAGES, currentStage, readRoute, readTimings, readWait} from '../../shared/delivery.ts'
+import {describeRoute} from '../../shared/effort-route.ts'
+import {boardOutlook, formatOutlook, runOutlook} from '../../shared/estimate.ts'
+import type {OutlookStage} from '../../shared/estimate.ts'
 
 export const BAR_HEIGHT = 36
 export const MAX_FRACTION = 0.7
@@ -88,19 +94,37 @@ export type Summary = {
  blocked: number | null
  slotsUsed: number | null
  slotsTotal: number | null
+ /** Live runs waiting to integrate. Null when live runs carry no delivery records. */
+ waiting: number | null
+ /** The shared board estimate, or '' while there is none. */
+ estimate: string
 }
+/** True when a run carries at least one valid 3.8 timing or wait record. */
+const tracked = (r: any) => !!readTimings(r.timings)?.spans.length || !!readWait(r.wait)
 /**
  * Counts exactly as the board reports them (ActiveRuns.tsx:65-73):
  * active = live runs, slots used = live runs that are not review children or conversation turns,
  * slots total = board.slots. Anything the board does not report stays null (rendered as an em dash).
  */
-export function summarize(board: any): Summary {
+export function summarize(board: any, now = Date.now()): Summary {
  const runs = records(board?.runs)
  if (!board || typeof board !== 'object' || !runs)
-  return {known: false, active: null, attention: null, approvals: null, failures: null, blocked: null, slotsUsed: null, slotsTotal: null}
+  return {
+   known: false,
+   active: null,
+   attention: null,
+   approvals: null,
+   failures: null,
+   blocked: null,
+   slotsUsed: null,
+   slotsTotal: null,
+   waiting: null,
+   estimate: ''
+  }
  const live = runs.filter(r => r.live)
  const issues = attentionRuns(board)
  const total = num(board.slots)
+ const outlook = boardOutlook(board, now)
  // Each run is counted once, by the engine's own rule (control.ts limit, ActiveRuns.tsx): a reviewer
  // child (parentRun) shares its builder's slot and a conversation turn takes none. A standalone
  // reviewer run occupies one slot like any other worker.
@@ -112,7 +136,11 @@ export function summarize(board: any): Summary {
   failures: issues.filter(r => !pendingApprovals(r) && ['Failed', 'Interrupted'].includes(r.status)).length,
   blocked: issues.filter(r => !pendingApprovals(r) && r.status === 'Blocked').length,
   slotsUsed: live.filter(r => !r.parentRun && !r.conversationTurn).length,
-  slotsTotal: total != null && total >= 0 ? total : null
+  slotsTotal: total != null && total >= 0 ? total : null,
+  // The same count Studio Remote reports as waitingToIntegrate: live runs whose wait record names the integration queue.
+  waiting: live.length && !live.some(tracked) ? null : live.filter(r => readWait(r.wait)?.reason === 'integration-queue').length,
+  // Without a range the shared label only says why there is no estimate, which the bar leaves out.
+  estimate: outlook.remaining ? scrub(outlook.label, 60) : ''
  }
 }
 export const formatCount = (value: number | null | undefined) => (value == null || !Number.isFinite(value) ? '—' : String(value))
@@ -126,11 +154,19 @@ export function attentionDetail(s: Summary) {
   .filter(Boolean)
   .join(' · ')
 }
-export type BarSegment = {key: 'active' | 'attention' | 'slots'; value: string; label: string; detail: string; spoken: string; title: string}
+export type BarSegment = {
+ key: 'active' | 'attention' | 'slots' | 'queue' | 'estimate'
+ value: string
+ label: string
+ detail: string
+ spoken: string
+ title: string
+}
 /**
  * Segments of the collapsed one-line bar. Zero counts are left out instead of shown as "0".
  * Counts the board does not report are left out too, except worker slots, which show an em dash
  * when they are genuinely unknown. A known board with nothing running yields no segments.
+ * The queue and estimate segments exist only when the board carries 3.8 delivery data.
  */
 export function barSegments(s: Summary): BarSegment[] {
  const out: BarSegment[] = []
@@ -151,6 +187,11 @@ export function barSegments(s: Summary): BarSegment[] {
   out.push({key: 'slots', value: '—', label: 'slots', detail: '', spoken: 'worker slots not reported', title: 'Worker slots used / total'})
  else if (s.slotsUsed > 0)
   out.push({key: 'slots', value: slotsLabel(s), label: 'slots', detail: '', spoken: slotsLabel(s) + ' worker slots used', title: 'Worker slots used / total'})
+ if (s.waiting) {
+  const label = 'waiting to integrate'
+  out.push({key: 'queue', value: String(s.waiting), label, detail: '', spoken: s.waiting + ' ' + label, title: 'Runs waiting to integrate'})
+ }
+ if (s.estimate) out.push({key: 'estimate', value: s.estimate, label: '', detail: '', spoken: s.estimate, title: 'Estimated time for running and queued work'})
  return out
 }
 /** Accessible name of the collapsed bar, built from the same segments that are shown. */
@@ -183,6 +224,10 @@ export function statusTone(status: string, live: boolean): Tone {
 // Rows
 
 type Searchable = {key: string; group: string; search: string}
+/** Where a run is and what happens next, in shared wording. Unknown parts are '' (or null for the start of the open stage). */
+export type RowOutlook = {stage: string; stageStart: number | null; queue: string; blocking: string; estimate: string; next: string}
+/** How the run's effort was chosen. mismatch marks a wanted effort that was not the one used. */
+export type RowRoute = {label: string; detail: string; mismatch: boolean}
 export type RunRow = Searchable & {
  kind: 'run'
  id: string
@@ -198,6 +243,8 @@ export type RunRow = Searchable & {
  start: number | null
  end: number | null
  failure: {kind: string; summary: string} | null
+ outlook: RowOutlook | null
+ route: RowRoute | null
 }
 export type TraceRow = Searchable & {
  kind: 'trace'
@@ -240,11 +287,48 @@ const taskTitle = (board: any, id: string) => (records(board?.tasks) || []).find
 // Review.tsx:13 `titleOf`.
 const runTitle = (board: any, r: any) => scrub(taskTitle(board, r.task) || (r.role === 'Coordinator' ? 'Project plan' : r.profile || r.role), 200)
 
+// estimate.ts labels a run that nothing blocks with its stage. Asking it for each stage keeps one shared table of stage names.
+const stageLabel = (run: object) => runOutlook({runs: [{...run, id: 'stage'}]}, 'stage', 0)?.blockingLabel ?? ''
+const STAGE_LABELS = new Map<OutlookStage, string>([
+ ...STAGES.map(stage => [stage, stageLabel({live: true, timings: {spans: [{stage, start: 0, attempt: 1}]}})] as const),
+ ['blocked', stageLabel({live: false})] as const
+])
+function rowOutlook(board: any, r: any, now: number): RowOutlook | null {
+ const out = tracked(r) ? runOutlook(board, r.id, now) : null
+ if (!out) return null
+ const timings = r.live ? readTimings(r.timings) : null
+ return {
+  stage: scrub(STAGE_LABELS.get(out.stage), 60),
+  stageStart: timings ? (currentStage(timings)?.start ?? null) : null,
+  queue: out.queuePosition != null && out.queueOf != null ? scrub(out.queuePosition + ' of ' + out.queueOf, 40) : '',
+  blocking: out.blocking === 'none' ? '' : scrub(out.blockingLabel, 60),
+  estimate: out.remaining ? scrub(formatOutlook(out).estimate, 60) : '',
+  next: scrub(out.next, 120)
+ }
+}
+function rowRoute(r: any): RowRoute | null {
+ const route = readRoute(r.route)
+ if (!route) return null
+ const {label, detail} = describeRoute(route)
+ return {label: scrub(label, 80), detail: scrub(detail, 300), mismatch: !!route.mismatch}
+}
+/** The known parts of an outlook as one line: stage and its elapsed time, queue position, blocking reason, estimate, next action. */
+export function outlookText(outlook: RowOutlook, now: number) {
+ const stage = outlook.stage && outlook.stageStart ? outlook.stage + ' ' + elapsedLabel(outlook.stageStart, null, now) : outlook.stage
+ // The queue stage and the integration-queue wait share one label, which is said once.
+ const blocking = outlook.blocking === outlook.stage ? '' : outlook.blocking
+ return [stage, outlook.queue, blocking, outlook.estimate, outlook.next].filter(Boolean).join(' · ')
+}
+
 /** Live runs first, then recent runs in board order (newest first). */
-export function buildRunRows(board: any): RunRow[] {
+export function buildRunRows(board: any, now = Date.now()): RunRow[] {
  const runs = records(board?.runs) || []
  const ids = taskIds(board)
- const flagged = new Set(attentionRuns(board))
+ const issues = attentionRuns(board)
+ const flagged = new Set(issues)
+ // Live runs and each task's newest attention run show an outlook and a route. Runs are stored newest first.
+ const newest = new Map<string, any>()
+ for (const r of issues) if (str(r.task) && !newest.has(r.task)) newest.set(r.task, r)
  const key = keyer()
  const rows = runs.map((r, index): RunRow => {
   const live = !!r.live
@@ -260,6 +344,9 @@ export function buildRunRows(board: any): RunRow[] {
    effort = scrub(r.effort, 24)
   const title = runTitle(board, r)
   const group = live ? 'Live' : flagged.has(r) || failure ? 'Needs attention' : 'Recent'
+  const current = live || newest.get(r.task) === r
+  const outlook = current ? rowOutlook(board, r, now) : null
+  const route = current ? rowRoute(r) : null
   const own = scrub(r.id, 80)
   const id = own || 'run-' + index
   return {
@@ -279,8 +366,10 @@ export function buildRunRows(board: any): RunRow[] {
    start: num(r.time),
    end: live ? null : num(r.finished),
    failure,
+   outlook,
+   route,
    group,
-   search: words(title, profile, role, model, effort, status, phase, failure?.kind, failure?.summary)
+   search: words(title, profile, role, model, effort, status, phase, failure?.kind, failure?.summary, outlook?.stage, outlook?.blocking, route?.label)
   }
  })
  return rows

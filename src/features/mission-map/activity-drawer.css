@@ -35,6 +35,8 @@
 .nx-activity-bar .nx-activity-title {color:var(--text);font-weight:600;flex:none}
 .nx-activity-bar .nx-activity-stat {display:inline-flex;align-items:baseline;gap:5px;min-width:0;flex:none}
 .nx-activity-bar .nx-activity-stat[data-stat=attention] {flex:0 1 auto;overflow:hidden}
+/* The delivery segments give way first, so the bar stays on one line and keeps its chevron. */
+.nx-activity-bar .nx-activity-stat:is([data-stat=queue],[data-stat=estimate]) {display:block;flex:0 4 auto;overflow:hidden;text-overflow:ellipsis}
 .nx-activity-bar .nx-activity-stat b {color:var(--text);font:600 12px var(--mono)}
 .nx-activity-bar .nx-activity-stat.gold b {color:var(--gold)}
 .nx-activity-bar .nx-activity-detail {color:var(--dim);font-size:11px;min-width:0;overflow:hidden;text-overflow:ellipsis}
@@ -82,6 +84,8 @@
 .nx-activity-status.muted {color:var(--dim)}
 .nx-activity-model {display:flex;flex-direction:column;min-width:0;color:#b4c1ce}
 .nx-activity-time.row {gap:5px;color:var(--dim)}
+/* Stage, queue position, blocking reason, estimate and next action: one line that starts under the status. */
+.nx-activity-outlook {grid-column:2/-1}
 .nx-activity-failure.row {grid-column:1/-1;gap:8px;color:#b4c1ce}
 .nx-activity-chip {
   display:inline-flex;align-items:center;gap:4px;flex:none;padding:1px 8px;border:1px solid currentColor;
@@ -132,6 +136,7 @@
   .activity-drawer .nx-activity-search input {width:100%}
   .nx-activity-run .nx-activity-row {grid-template-columns:minmax(0,1fr) auto}
   .nx-activity-run .nx-activity-model {grid-column:1}
+  .nx-activity-outlook {grid-column:1/-1}
   .nx-activity-trace .nx-activity-row {grid-template-columns:58px minmax(0,1fr)}
   .nx-activity-trace .nx-activity-row>span:last-child {grid-column:1/-1}
   .nx-activity-agent {grid-template-columns:minmax(0,1fr)}

@@ -13,6 +13,13 @@
 .active-run h2 {font-size:15px}
 .active-run .mono {font-size:13px}
 .active-run .active-work {grid-column:1/-1;align-items:start;gap:10px}
+/* Stage totals and what happens next. Everything wraps, so the block never scrolls sideways. */
+.active-run .active-outlook {grid-column:1/-1;gap:8px}
+.active-outlook>.row {gap:6px 14px}
+.active-outlook>.row:first-child:not(:last-child) {gap:6px}
+.active-stage {padding:1px 9px;border:1px solid var(--line);border-radius:999px;font:12px/18px var(--mono);color:var(--dim);white-space:nowrap}
+.active-stage[aria-current] {border-color:currentColor;color:var(--text)}
+.active-outlook button {padding:4px 10px}
 .active-work p {max-width:100%;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
 .active-empty.stack {align-items:center;text-align:center;padding:clamp(30px,7vh,80px) 20px}
 .active-empty>svg.lucide {width:32px;height:32px;color:var(--mint)}
