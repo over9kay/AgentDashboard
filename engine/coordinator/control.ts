@@ -1255,13 +1255,15 @@ export function controller(
     },
     report: (r, event) => {
      if (!r.live) return
-     if (event.kind === 'check') r.checkStatus = event.status
-     else if (event.kind === 'review') r.reviewStatus = event.status
-     else if (event.kind === 'phase') {
+     // Check and review events share one type, so they come last: only then does the checker know the others by their kind.
+     if (event.kind === 'phase') {
       if (event.label === PHASES.staging) round = null
       if (event.label === PHASES.rebuilding) leave(r, 'stale')
       if (event.label === PHASES.splitting) leave(r, 'split')
       if (event.label !== PHASES.publishing || b.publishing?.enabled) phase(b, r, event.label)
+     } else if (event.kind !== 'wait') {
+      if (event.kind === 'check') r.checkStatus = event.status
+      else r.reviewStatus = event.status
      } else if (!event.wait) delete r.wait
      else {
       r.wait = event.wait
