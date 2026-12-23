@@ -11,27 +11,299 @@ import {teamFor} from '../../engine/coordinator/team-presets.ts'
 import {nexusRpc} from './nexus-mcp.ts'
 import {describeLocal, describeEngine, peerStatus, supports} from '../../src/shared/contract.ts'
 import {redactSummary} from '../../engine/coordinator/failure-class.ts'
+/** @import {Message, Pin, Point, Run, Task} from '../../engine/workspace/graph.ts' */
+/** @import {GuidanceReceipt} from '../../engine/coordinator/guidance.ts' */
+/** @import {Plan, Release} from '../cloudflare/cloud-types.ts' */
+/** @import {PeerStatus} from '../../src/shared/contract.ts' */
 
+// Saved records, typed by the fields Remote reads. Remote clients receive only the projections below.
+/** @typedef {Task & {model?: string, effort?: string, attempts?: number, retryAt?: number}} SavedTask */
+/**
+ * @typedef {object} SavedRunFields
+ * @property {string} [parentRun]
+ * @property {string} [profile]
+ * @property {boolean} [conversationTurn]
+ * @property {string} [phase]
+ * @property {number} [time]
+ * @property {number} [last]
+ * @property {number} [tokens]
+ * @property {number} [attempt]
+ * @property {string} [model]
+ * @property {string} [effort]
+ * @property {string} [mode]
+ * @property {string} [checkStatus]
+ * @property {string} [reviewStatus]
+ * @property {boolean} [dismissed]
+ * @property {unknown} [failure]
+ * @property {unknown} [actual]
+ */
+/** @typedef {Run & SavedRunFields} SavedRun */
+/** @typedef {Message & {planIds?: string[], receipts?: GuidanceReceipt[]}} SavedMessage */
+/** @typedef {{type: string, msg: string, title?: string, run?: string, task?: string, seq?: number, time?: number}} SavedEvent */
+/**
+ * @typedef {object} SavedBoard
+ * @property {string} name
+ * @property {string} root
+ * @property {{name: string, root: string}} [ownerProject]
+ * @property {string} [mode]
+ * @property {string} [check]
+ * @property {string} [setup]
+ * @property {boolean} [paused]
+ * @property {number} [slots]
+ * @property {number} [feedSince]
+ * @property {number} [used]
+ * @property {number} [budget]
+ * @property {boolean} [parallel]
+ * @property {SavedTask[]} tasks
+ * @property {SavedRun[]} runs
+ * @property {SavedMessage[]} chat
+ * @property {string[]} auto
+ * @property {SavedEvent[]} events
+ * @property {string} [cloudAlert]
+ * @property {Release[]} [releases]
+ * @property {{enabled?: boolean, url?: string, branch?: string, deploy?: boolean}} [publishing]
+ * @property {string} [publishStatus]
+ * @property {Record<string, Point>} [layout]
+ * @property {Pin[]} [pins]
+ * @property {number} [autoArchiveDays]
+ * @property {string} [sessionId]
+ * @property {{status?: string, selected?: string, message?: string, taskId?: string, options: {id: string, label: string, reason: string}[]}} [verification]
+ * @property {{state: string, checked?: number, head?: string, peerHead?: string}} [localSync]
+ */
+/**
+ * activeBoard's result: the saved board with only active work, plus its archive counts.
+ * @typedef {Omit<SavedBoard, 'root' | 'events' | 'verification'> & {archiveCount?: number, conversationCount?: number}} ActiveBoard
+ */
+/**
+ * The effective team. Remote reads only its label and routing.
+ * @typedef {object} Team
+ * @property {string} [name]
+ * @property {string} [model]
+ * @property {string} [effort]
+ * @property {{model?: string, effort?: string, mixed?: boolean}} [coordinator]
+ * @property {{name: string, role: string, model?: string, effort?: string}[]} profiles
+ */
+/** @typedef {{at?: number, cpu?: number | null, gpu?: number | null, ram?: number}} ResourceSample */
+/** @typedef {ResourceSample & {total?: number, history: ResourceSample[]}} PayloadResources */
+/** @typedef {{issue(binding?: string): string, consume(token: unknown, binding?: string): boolean}} Tickets */
+/**
+ * @typedef {object} RemoteStore
+ * @property {{boards: SavedBoard[], imports?: {id: string, name: string, status: string, error: string}[], slots?: number}} db
+ * @property {() => string} payload
+ * @property {boolean} [maintenance]
+ * @property {{challenges: Tickets, grants: Tickets}} [desktop]
+ * @property {{name: string, levels: string[]}[]} [choices]
+ * @property {{remote(): unknown}} [backups]
+ * @property {(plan: Pick<Plan, 'worker' | 'repo' | 'tag' | 'domain' | 'autoRollback' | 'private'>) => Promise<boolean>} [registerMonitor]
+ * @property {() => PeerStatus | null} [remoteContract]
+ */
+/**
+ * A store without a workspace: only its maintenance switch and desktop proof tickets.
+ * @typedef {Pick<RemoteStore, 'maintenance' | 'desktop'>} DesktopStore
+ */
+/**
+ * @template R
+ * @typedef {{handle(request: object, remote?: boolean): Promise<R>}} RemoteEngine
+ */
+
+// What a Remote client receives.
+/**
+ * @typedef {object} DashboardTask
+ * @property {string} id
+ * @property {string} kind
+ * @property {string} due
+ * @property {number} created
+ * @property {string} title
+ * @property {string} detail
+ * @property {string} criteria
+ * @property {string} scope
+ * @property {string} status
+ * @property {string} profile
+ * @property {string} model
+ * @property {string} effort
+ * @property {number} priority
+ * @property {number} attempts
+ * @property {string} parent
+ * @property {string[]} depends
+ * @property {number} retryAt
+ */
+/**
+ * @typedef {object} DashboardRun
+ * @property {boolean} live
+ * @property {string} parentRun
+ * @property {string} [id]
+ * @property {string} [task]
+ * @property {string} [profile]
+ * @property {string} [role]
+ * @property {boolean} [conversationTurn]
+ * @property {string} [status]
+ * @property {string} [phase]
+ * @property {boolean} [main]
+ * @property {number} [time]
+ * @property {number} [last]
+ * @property {number} [finished]
+ * @property {number} [tokens]
+ * @property {number} [attempt]
+ * @property {string} [model]
+ * @property {string} [effort]
+ * @property {string} [mode]
+ * @property {string} [merge]
+ * @property {string} [checkStatus]
+ * @property {string} [reviewStatus]
+ * @property {boolean} [dismissed]
+ * @property {number} [approvalCount]
+ * @property {never[]} [approvals]
+ * @property {ReturnType<typeof remoteFailure>} [failure]
+ * @property {ReturnType<typeof remoteActual>} [actual]
+ */
+/** @typedef {{seq: number, time: number, run: string | undefined, task: string | undefined, type: string, title: string, msg: string | undefined}} DashboardEvent */
+/**
+ * @typedef {object} DashboardMessage
+ * @property {'You' | 'Coordinator'} who
+ * @property {string} text
+ * @property {number} [time]
+ * @property {string} [run]
+ * @property {string[]} [planIds]
+ * @property {{run: string, task: string, profile: string, reason: string, status: GuidanceReceipt['status']}[]} [receipts]
+ */
+/**
+ * Every board carries the summary fields. Only the selected board adds the optional detail.
+ * @typedef {object} DashboardBoard
+ * @property {string} name
+ * @property {boolean} canRun
+ * @property {string} root
+ * @property {string} memory
+ * @property {never[]} memoryLog
+ * @property {string} mode
+ * @property {boolean} paused
+ * @property {number} slots
+ * @property {number} feedSince
+ * @property {number} used
+ * @property {number} budget
+ * @property {boolean} parallel
+ * @property {DashboardTask[]} tasks
+ * @property {DashboardEvent[]} events
+ * @property {DashboardMessage[]} chat
+ * @property {string[]} auto
+ * @property {DashboardRun[]} runs
+ * @property {string} [cloudAlert]
+ * @property {Pick<Release, 'id' | 'at' | 'sha' | 'status' | 'branch'>[]} [releases]
+ * @property {{enabled: true, url: string, branch: string, deploy: boolean}} [publishing]
+ * @property {string} [publishStatus]
+ * @property {Record<string, Point>} [layout]
+ * @property {Pin[]} [pins]
+ * @property {number} [autoArchiveDays]
+ * @property {number} [archiveCount]
+ * @property {number} [conversationCount]
+ * @property {string} [sessionId]
+ * @property {{status: string, taskId: string, selected: string, message: string, options: {id: string, label: string, reason: string}[]}} [verification]
+ * @property {boolean} [hasCustomCheck]
+ * @property {{state: string, checked: number, head: string, peerHead: string, message: string | undefined}} [localSync]
+ */
+/** @typedef {ReturnType<typeof dashboard>} Dashboard */
+/**
+ * @typedef {object} RemoteState
+ * @property {string[]} boards
+ * @property {string} board
+ * @property {string[]} profiles
+ * @property {string} [mode]
+ * @property {boolean} [paused]
+ * @property {string} team
+ * @property {string} model
+ * @property {string} effort
+ * @property {{total?: number, history: ResourceSample[]}} resources
+ * @property {{id: string, title: string, detail: string, status: string, profile: string, depends: string[]}[]} tasks
+ * @property {{id: string, task?: string, profile?: string, status?: string, live: boolean, phase: string}[]} runs
+ * @property {{who?: string, text: string}[]} chat
+ */
+/**
+ * @template R
+ * @typedef {object} RemoteReply
+ * @property {string} [error]
+ * @property {string} [grant]
+ * @property {object | null} [rpc]
+ * @property {Dashboard} [dashboard]
+ * @property {RemoteState} [state]
+ * @property {true} [ok]
+ * @property {Awaited<R>} [data]
+ * @property {string} [id]
+ */
+/**
+ * The only fields an operation may forward to the controller. Each one is checked before it is set.
+ * @typedef {object} EngineRequest
+ * @property {unknown} op
+ * @property {string} board
+ * @property {unknown} [action]
+ * @property {unknown} [id]
+ * @property {unknown} [url]
+ * @property {string} [name]
+ * @property {boolean} [mixed]
+ * @property {string} [profile]
+ * @property {unknown} [model]
+ * @property {unknown} [effort]
+ * @property {string} [text]
+ * @property {boolean} [auto]
+ * @property {string} [detail]
+ * @property {string} [scope]
+ * @property {string} [criteria]
+ * @property {string} [parent]
+ * @property {string[]} [depends]
+ * @property {number} [priority]
+ * @property {string} [title]
+ * @property {boolean} [parallel]
+ */
 const endpoint = 'wss://stats.liquidbrain.games/orbit/device'
 const projects = new Map([
  ['Kugelbrause', 'C:\\AIProjects\\Kugelbrause'],
  ['AgentDashboard', 'C:\\AIProjects\\AgentDashboard']
 ])
+// Remote input is unknown until a guard narrows it to an object or to one of the listed strings.
+/**
+ * @param {unknown} value
+ * @returns {value is Record<string, unknown>}
+ */
+const isRecord = value => !!value && typeof value === 'object'
+/**
+ * @template {string} T
+ * @param {readonly T[]} list
+ * @param {unknown} value
+ * @returns {value is T}
+ */
+const listed = (list, value) => list.some(item => item === value)
+/**
+ * @param {unknown} s
+ * @param {number} n
+ */
 const clip = (s, n) => String(s ?? '').slice(0, n)
-const field = (s, n) => typeof s === 'string' && s.trim() && s.length <= n
+/**
+ * @param {unknown} s
+ * @param {number} n
+ * @returns {s is string}
+ */
+const field = (s, n) => typeof s === 'string' && !!s.trim() && s.length <= n
+/** @param {Pick<SavedBoard, 'name' | 'root' | 'ownerProject'>} b */
 const paired = b => {
  const binding = b.ownerProject
  const expected = binding ? binding.name === b.name && binding.root : projects.get(b.name)
  return !!expected && resolve(b.root).toLowerCase() === resolve(expected).toLowerCase()
 }
+/** @param {Pick<SavedBoard, 'mode' | 'check'>} b */
 const canRun = b => b.mode === 'verified' && !!b.check?.trim()
 // Remote clients see only the active team label and the effective routing metadata they need.
 // The preset library, prompts, scopes, enforcement and timeouts stay on This PC.
+/** @param {Team} team */
 const teamLabel = team => clean(team?.name, 60).trim() || 'Custom team'
 
-const num = value => (Number.isFinite(value) ? value : 0)
+/** @param {unknown} value */
+const num = value => (typeof value === 'number' && Number.isFinite(value) ? value : 0)
+/** @param {unknown} value */
 const shortHash = value => (typeof value === 'string' && /^[a-f0-9]{7,64}$/i.test(value) ? value.slice(0, 12) : '')
+/** @param {unknown} value */
 const identifier = value => (typeof value === 'string' && /^[\w.-]{1,80}$/.test(value) ? value : '')
+/**
+ * @param {unknown} value
+ * @param {number} [n]
+ */
 const clean = (value, n = 100) =>
  typeof value === 'string'
   ? value
@@ -41,13 +313,19 @@ const clean = (value, n = 100) =>
   : ''
 // A run's failure reaches Remote as its kind and a redacted summary only: no recovery list, attempts or times.
 const failureKinds = new Set(['stall', 'provider', 'permission', 'verification', 'interrupted', 'unknown'])
+/** @param {unknown} f */
 function remoteFailure(f) {
- if (!f || typeof f !== 'object') return
- return {kind: failureKinds.has(f.kind) ? f.kind : 'unknown', summary: clean(redactSummary(typeof f.summary === 'string' ? f.summary : ''), 240)}
+ if (!isRecord(f)) return
+ return {
+  kind: typeof f.kind === 'string' && failureKinds.has(f.kind) ? f.kind : 'unknown',
+  summary: clean(redactSummary(typeof f.summary === 'string' ? f.summary : ''), 240)
+ }
 }
 // The recorded model and effort, and whether the provider reported them or they are the resolved request.
+/** @param {unknown} a */
 function remoteActual(a) {
- if (!a || typeof a !== 'object') return
+ if (!isRecord(a)) return
+ /** @param {unknown} s */
  const source = s => (s === 'provider' ? 'provider' : 'requested')
  return {model: identifier(a.model), effort: identifier(a.effort), modelSource: source(a.modelSource), effortSource: source(a.effortSource)}
 }
@@ -90,6 +368,12 @@ const eventLabels = new Map(
  })
 )
 // The event stream contains raw agent output. Only interpret known lifecycle markers.
+/**
+ * @param {Pick<SavedBoard, 'events'>} b
+ * @param {ReadonlyMap<string | undefined, DashboardRun>} runs
+ * @param {ReadonlyMap<string | undefined, DashboardTask>} tasks
+ * @returns {DashboardEvent[]}
+ */
 function trace(b, runs, tasks) {
  return b.events
   .filter(e => eventLabels.has(e.type))
@@ -108,7 +392,7 @@ function trace(b, runs, tasks) {
    if (e.title === 'Local Git sync') msg = /^Both local branches are at [a-f0-9]{10}\.$/.test(e.msg) ? e.msg : 'Local sync status updated'
    if (e.title === 'Coordinator' && /^All \d+ assigned steps completed\.$/.test(e.msg)) msg = e.msg
    if (e.type === 'merge') msg = /^(Merged [a-f0-9]{10}|No changes|Awaiting approval)(?: · |$)/.exec(e.msg)?.[1] || msg
-   const label = ['Git', 'Local Git sync', 'Operator', 'Coordinator', 'Scheduler', 'Budget'].includes(e.title) ? e.title : run?.profile || 'Nexus'
+   const label = listed(['Git', 'Local Git sync', 'Operator', 'Coordinator', 'Scheduler', 'Budget'], e.title) ? e.title : run?.profile || 'Nexus'
    return {
     seq: num(e.seq),
     time: num(e.time),
@@ -120,39 +404,49 @@ function trace(b, runs, tasks) {
    }
   })
 }
+/**
+ * @param {RemoteStore} store
+ * @param {SavedBoard[]} allowed
+ * @param {SavedBoard} selected
+ */
 function dashboard(store, allowed, selected) {
  const {db} = store
+ /** @type {PayloadResources} */
  const s = JSON.parse(store.payload()).resources
+ /** @param {ResourceSample} p */
  const sample = p => ({at: num(p.at), cpu: Number.isFinite(p.cpu) ? p.cpu : null, gpu: Number.isFinite(p.gpu) ? p.gpu : null, ram: num(p.ram)})
+ /** @type {Team} */
  const team = teamFor(db, selected)
  const model = clean(team.model),
   effort = clean(team.effort)
  const profiles = team.profiles.slice(0, 64).map(p => ({name: clean(p.name), role: identifier(p.role), model: clean(p.model), effort: clean(p.effort)}))
- const boards = allowed.map(b => {
+ const boards = allowed.map(saved => {
+  /** @type {DashboardBoard} */
   const board = {
-   name: b.name,
-   canRun: canRun(b),
+   name: saved.name,
+   canRun: canRun(saved),
    root: '',
    memory: '',
    memoryLog: [],
-   mode: identifier(b.mode),
-   paused: !!b.paused,
-   slots: num(b.slots),
-   feedSince: num(b.feedSince),
-   used: num(b.used),
-   budget: num(b.budget),
-   parallel: !!b.parallel,
+   mode: identifier(saved.mode),
+   paused: !!saved.paused,
+   slots: num(saved.slots),
+   feedSince: num(saved.feedSince),
+   used: num(saved.used),
+   budget: num(saved.budget),
+   parallel: !!saved.parallel,
    tasks: [],
    events: [],
    chat: [],
    auto: [],
-   runs: b.runs
+   runs: saved.runs
     .filter(r => r.live && !r.conversationTurn)
     .slice(0, 64)
     .map(r => ({live: true, parentRun: identifier(r.parentRun)}))
   }
-  if (b !== selected) return board
-  b = activeBoard(b)
+  if (saved !== selected) return board
+  /** @type {ActiveBoard} */
+  const b = activeBoard(saved)
   if (b.cloudAlert) board.cloudAlert = clean(b.cloudAlert, 250)
   if (b.releases) board.releases = b.releases.slice(0, 20).map(({id, at, sha, status, branch}) => ({id, at, sha, status, branch}))
   if (b.publishing?.enabled) {
@@ -161,24 +455,28 @@ function dashboard(store, allowed, selected) {
    board.publishStatus = clean(b.publishStatus, 220)
   }
   board.layout = b.layout
-  board.pins = b.pins.slice(0, 80)
+  board.pins = b.pins?.slice(0, 80)
   board.autoArchiveDays = num(b.autoArchiveDays)
   board.archiveCount = b.archiveCount
   board.conversationCount = b.conversationCount
   board.sessionId = identifier(b.sessionId)
-  if (b.verification) {
-   const {status, selected: choice, options, message} = b.verification
+  if (saved.verification) {
+   const {status, selected: choice, options, message} = saved.verification
    board.verification = {
     status: identifier(status),
-    taskId: identifier(b.verification.taskId),
+    taskId: identifier(saved.verification.taskId),
     selected: identifier(choice),
     message: clean(message, 360),
     options: options.slice(0, 24).map(o => ({id: identifier(o.id), label: clean(o.label), reason: clean(o.reason, 200)}))
    }
   }
-  board.hasCustomCheck = !!(b.check || b.setup) && !b.verification?.selected
+  board.hasCustomCheck = !!(b.check || b.setup) && !saved.verification?.selected
   // Keep the newest tasks and messages within a shared per-section text budget.
   let remaining = 240000
+  /**
+   * @param {unknown} text
+   * @param {number} max
+   */
   function bounded(text, max) {
    const result = clean(text, Math.min(max, remaining))
    remaining = Math.max(0, remaining - result.length)
@@ -220,7 +518,7 @@ function dashboard(store, allowed, selected) {
     conversationTurn: !!r.conversationTurn,
     status: clean(r.status, 40),
     live: !!r.live,
-    phase: phases.has(r.phase) ? r.phase : clean(r.status, 40),
+    phase: typeof r.phase === 'string' && phases.has(r.phase) ? r.phase : clean(r.status, 40),
     main: !!r.main,
     time: num(r.time),
     last: num(r.last),
@@ -239,10 +537,11 @@ function dashboard(store, allowed, selected) {
     ...(r.failure ? {failure: remoteFailure(r.failure)} : {}),
     ...(r.actual ? {actual: remoteActual(r.actual)} : {})
    }))
-  board.events = trace(b, new Map(board.runs.map(r => [r.id, r])), new Map(board.tasks.map(t => [t.id, t])))
+  board.events = trace(saved, new Map(board.runs.map(r => [r.id, r])), new Map(board.tasks.map(t => [t.id, t])))
   remaining = 120000
   for (const m of b.chat.slice(-60).reverse()) {
    if (!remaining) break
+   /** @type {DashboardMessage} */
    const entry = {who: m.who === 'You' ? 'You' : 'Coordinator', text: bounded(m.text, 12000)}
    if (m.time) entry.time = num(m.time)
    if (m.run) entry.run = identifier(m.run)
@@ -305,6 +604,7 @@ function dashboard(store, allowed, selected) {
 }
 
 // Each remote operation needs one contract feature from the handshaken peer.
+/** @type {ReadonlyMap<unknown, string>} */
 const opFeatures = new Map(
  Object.entries({
   add: 'tasks',
@@ -332,6 +632,7 @@ const opFeatures = new Map(
 // inspect only read (inspect configures nothing). Cloud advice starts a Coordinator model run and
 // cloud health persists the project's cloud alert, so both are operations. Verification actions all
 // change its state.
+/** @type {ReadonlyMap<unknown, readonly unknown[]>} */
 const readActions = new Map([
  ['archive', ['list', 'detail']],
  ['roadmap', ['page', 'tasks', 'commit']],
@@ -340,21 +641,28 @@ const readActions = new Map([
  ['cloud', ['history', 'logs', 'detect', 'inspect']],
  ['publishing', ['inspect']]
 ])
+/** @param {Record<string, unknown>} msg */
 const reads = msg => msg.op === 'state' || msg.op === 'dashboard' || !!readActions.get(msg.op)?.includes(msg.action)
 // Requests without a handshake keep their existing behavior. Otherwise refuse only what the peer cannot support.
+/**
+ * @param {PeerStatus | undefined} peer
+ * @param {unknown} msg
+ */
 function unsupported(peer, msg) {
- if (!peer || !msg || typeof msg !== 'object' || reads(msg)) return false
+ if (!peer || !isRecord(msg) || reads(msg)) return false
  if (peer.level === 'incompatible') return true
  const feature = opFeatures.get(msg.op)
  return !!feature && !supports(peer, feature)
 }
 // The relay opens a connection with hello. Capabilities hold only versions, model ids, efforts and
 // feature names. A peer that sends none is a legacy, degraded peer rather than an error.
+/** @param {PeerStatus} status */
 const helloReply = status => ({
  ok: true,
  capabilities: describeLocal(),
  compatibility: {level: status.level, legacy: status.legacy, missingFeatures: [...status.missingFeatures]}
 })
+/** @param {{op?: unknown, capabilities?: unknown} | null} [request] */
 export function handshake(request) {
  const status = peerStatus(request?.capabilities)
  return {status, reply: helloReply(status)}
@@ -362,6 +670,11 @@ export function handshake(request) {
 // The most restrictive of two statuses on one connection. A later hello may tighten a status but never
 // lift a refusal: an incompatible peer stays incompatible and a missing feature stays missing.
 const rank = {match: 0, degraded: 1, incompatible: 2}
+/**
+ * @param {PeerStatus | undefined} prev
+ * @param {PeerStatus} next
+ * @returns {PeerStatus}
+ */
 function stricter(prev, next) {
  if (!prev || (next.level === 'incompatible' && prev.level !== 'incompatible')) return next
  if (prev.level === 'incompatible') return prev
@@ -376,11 +689,18 @@ function stricter(prev, next) {
 // existing behavior. contract() is the small UI status of the peer, or null before its handshake.
 // Every later hello keeps the most restrictive status seen on this connection, so a peer evaluated as
 // incompatible stays restricted until the connection closes. A new connection starts a new session.
+/**
+ * @template R
+ * @param {RemoteStore} store
+ * @param {RemoteEngine<R>} engine
+ */
 export function remoteSession(store, engine) {
+ /** @type {PeerStatus | undefined} */
  let peer
  return {
+  /** @param {unknown} request */
   async handle(request) {
-   if (request?.op !== 'hello') return remoteRequest(store, engine, request, peer)
+   if (!isRecord(request) || request.op !== 'hello') return remoteRequest(store, engine, request, peer)
    peer = stricter(peer, handshake(request).status)
    return helloReply(peer)
   },
@@ -388,23 +708,63 @@ export function remoteSession(store, engine) {
  }
 }
 
+// Optional task texts an add may set, each checked before it is forwarded.
+/** @type {readonly ('detail' | 'scope' | 'criteria')[]} */
+const taskTexts = ['detail', 'scope', 'criteria']
+// The controller is any object or function with a handle method. A request forwarded without one is
+// declined, as the failed call was.
+/**
+ * @param {unknown} engine
+ * @returns {engine is RemoteEngine<unknown>}
+ */
+const isEngine = engine => (typeof engine === 'function' || isRecord(engine)) && 'handle' in engine && typeof engine.handle === 'function'
 // Exclude settings, logs, project memory and patches. Task/chat text remains private owner data.
 // peer is the handshake status of the connection, when there is one.
+/**
+ * @template R
+ * @overload
+ * @param {RemoteStore} store
+ * @param {RemoteEngine<R>} engine
+ * @param {unknown} msg
+ * @param {PeerStatus} [peer]
+ * @returns {Promise<RemoteReply<R>>}
+ */
+/**
+ * A store without a workspace can answer only the maintenance, peer contract and desktop proof checks.
+ * Any other request rejects, as it needs the workspace.
+ * @overload
+ * @param {DesktopStore} store
+ * @param {unknown} engine
+ * @param {unknown} msg
+ * @param {PeerStatus} [peer]
+ * @returns {Promise<{error: 'declined' | 'unsupported', grant?: undefined} | {grant: string, error?: undefined}>}
+ */
+/**
+ * Accepts the parameters of both signatures. Only requests past the desktop proof check read the
+ * workspace or call the engine.
+ * @param {RemoteStore | DesktopStore} store
+ * @param {unknown} engine
+ * @param {unknown} msg
+ * @param {PeerStatus} [peer]
+ * @returns {Promise<RemoteReply<unknown>>}
+ */
 export async function remoteRequest(store, engine, msg, peer) {
  if (store.maintenance) return {error: 'declined'}
  if (unsupported(peer, msg)) return {error: 'unsupported'}
- if (msg?.op === 'desktop') {
-  if (!store.desktop?.challenges.consume(msg.challenge)) return {error: 'declined'}
+ if (isRecord(msg) && msg.op === 'desktop') {
+  if (typeof msg.challenge !== 'string' || !store.desktop?.challenges.consume(msg.challenge)) return {error: 'declined'}
   return {grant: store.desktop.grants.issue(msg.challenge)}
  }
+ // Every later request reads the workspace. A store without one rejects here, as reading its boards did.
+ if (!('db' in store)) throw new TypeError('This store has no workspace')
  const {db} = store
  const allowed = db.boards.filter(b => paired(b) && db.boards.filter(a => a.name.toLowerCase() === b.name.toLowerCase()).length === 1)
- if (!msg || typeof msg !== 'object') return {error: 'invalid'}
+ if (!isRecord(msg)) return {error: 'invalid'}
  const {op, board, id, profile} = msg
  if (op === 'nexusMcp') {
-  if (!['chatgpt', 'claude'].includes(msg.client) || !Object.hasOwn(msg, 'rpc')) return {error: 'invalid'}
+  if (!listed(['chatgpt', 'claude'], msg.client) || !Object.hasOwn(msg, 'rpc')) return {error: 'invalid'}
   try {
-   return {rpc: await nexusRpc(store, engine, msg.client, msg.rpc, allowed, msg.connectionId)}
+   return {rpc: await nexusRpc(store, engine, msg.client, msg.rpc, allowed, typeof msg.connectionId === 'string' ? msg.connectionId : undefined)}
   } catch {
    return {error: 'invalid'}
   }
@@ -414,9 +774,11 @@ export async function remoteRequest(store, engine, msg, peer) {
  if (op === 'dashboard') return {dashboard: dashboard(store, allowed, b)}
  // Team presets are managed only on This PC. Never forward any part of such a request.
  if (op === 'preset') return {error: 'invalid'}
+ /** @type {Team} */
  const team = teamFor(db, b)
  const profiles = team.profiles.filter(p => p.role !== 'Coordinator').map(p => p.name)
  if (op === 'state') {
+  /** @type {PayloadResources} */
   const {total, history} = JSON.parse(store.payload()).resources
   return {
    state: {
@@ -441,9 +803,10 @@ export async function remoteRequest(store, engine, msg, peer) {
  }
  if (op === 'publishing') {
   const action = {op, board}
+  /** @param {Record<string, unknown>} input */
   const valid = input => {
    if (Object.keys(input).some(k => !['op', 'board', 'action', 'deploy', 'url', 'branch'].includes(k))) return
-   if (['inspect', 'off'].includes(input.action) && Object.keys(input).length === 3) return {...action, action: input.action}
+   if (listed(['inspect', 'off'], input.action) && Object.keys(input).length === 3) return {...action, action: input.action}
    if (
     input.action === 'enable' &&
     typeof input.deploy === 'boolean' &&
@@ -458,25 +821,32 @@ export async function remoteRequest(store, engine, msg, peer) {
   const request = valid(msg)
   if (!request) return {error: 'invalid'}
   try {
+   if (!isEngine(engine)) return {error: 'declined'}
    return {ok: true, data: await engine.handle(request, true)}
   } catch {
    return {error: 'declined'}
   }
  }
- if (['cloud', 'graph', 'files', 'roadmap', 'archive'].includes(op)) {
+ if (listed(['cloud', 'graph', 'files', 'roadmap', 'archive'], op)) {
   if (!validWorkspaceAction(msg)) return {error: 'invalid'}
   if (op === 'graph' && msg.action === 'verify' && !canRun(b)) return {error: 'verification'}
   try {
+   if (!isEngine(engine)) return {error: 'declined'}
    const data = await engine.handle(msg, true)
    return {ok: true, data}
   } catch {
    return {error: 'declined'}
   }
  }
+ /** @type {EngineRequest} */
  const request = {op, board: b.name}
+ /**
+  * @param {unknown} value
+  * @returns {value is string}
+  */
  const knownTask = value => typeof value === 'string' && b.tasks.some(t => !t.archivedAt && t.id === value)
  // Do not pass incoming objects to the controller. An operation must opt in here.
- if (!['pause', 'stop', 'add', 'importGitHub', 'verification'].includes(op) && !canRun(b)) return {error: 'verification'}
+ if (!listed(['pause', 'stop', 'add', 'importGitHub', 'verification'], op) && !canRun(b)) return {error: 'verification'}
  switch (op) {
   case 'verification':
    if (!validAction(msg)) return {error: 'invalid'}
@@ -496,13 +866,13 @@ export async function remoteRequest(store, engine, msg, peer) {
   case 'coordinator':
   case 'workerModel': {
    const {model, effort, mixed} = msg
-   const reset = op === 'workerModel' && profiles.includes(profile) && model === '' && effort === ''
-   if (!reset && !store.choices?.some(m => m.name === model && m.levels.includes(effort))) return {error: 'invalid'}
+   const reset = op === 'workerModel' && listed(profiles, profile) && model === '' && effort === ''
+   if (!reset && !store.choices?.some(m => m.name === model && listed(m.levels, effort))) return {error: 'invalid'}
    if (op === 'coordinator') {
     if (typeof mixed !== 'boolean') return {error: 'invalid'}
     request.mixed = mixed
    } else {
-    if (profile !== '' && !profiles.includes(profile)) return {error: 'invalid'}
+    if (profile !== '' && !listed(profiles, profile)) return {error: 'invalid'}
     request.profile = profile
    }
    request.model = model
@@ -515,8 +885,8 @@ export async function remoteRequest(store, engine, msg, peer) {
    request.auto = msg.auto === true
    break
   case 'add':
-   if (!field(msg.title, 240) || !profiles.includes(profile)) return {error: 'invalid'}
-   for (const k of ['detail', 'scope', 'criteria']) {
+   if (!field(msg.title, 240) || !listed(profiles, profile)) return {error: 'invalid'}
+   for (const k of taskTexts) {
     if (msg[k] === undefined) continue
     if (typeof msg[k] !== 'string' || msg[k].length > 12000) return {error: 'invalid'}
     request[k] = msg[k]
@@ -539,7 +909,7 @@ export async function remoteRequest(store, engine, msg, peer) {
    request.profile = profile
    break
   case 'deploy':
-   if (!profiles.includes(profile) || !knownTask(id)) return {error: 'invalid'}
+   if (!listed(profiles, profile) || !knownTask(id)) return {error: 'invalid'}
    if (msg.text !== undefined) {
     if (typeof msg.text !== 'string' || msg.text.length > 12000) return {error: 'invalid'}
     request.text = msg.text
@@ -561,11 +931,12 @@ export async function remoteRequest(store, engine, msg, peer) {
    return {error: 'invalid'}
  }
  try {
+  if (!isEngine(engine)) return {error: 'declined'}
   const result = await engine.handle(request)
-  if ((op === 'add' || op === 'importGitHub') && identifier(result?.id)) return {ok: true, id: result.id}
+  if ((op === 'add' || op === 'importGitHub') && isRecord(result) && typeof result.id === 'string' && identifier(result.id)) return {ok: true, id: result.id}
   return {ok: true}
  } catch (e) {
-  if (op === 'importGitHub') {
+  if (op === 'importGitHub' && isRecord(e) && typeof e.message === 'string') {
    if (e.message === 'This GitHub repository is already in Nexus') return {error: 'alreadyImported'}
    if (e.message?.startsWith('Project name already')) return {error: 'nameTaken'}
    if (e.message?.startsWith('Two imports')) return {error: 'importBusy'}
@@ -582,15 +953,23 @@ function deviceCredential() {
   "$bytes=[IO.File]::ReadAllBytes((Join-Path $env:LOCALAPPDATA 'ORBIT\\stats-device.dpapi'))",
   '[Console]::Write([Convert]::ToBase64String([Security.Cryptography.ProtectedData]::Unprotect($bytes,$null,[Security.Cryptography.DataProtectionScope]::CurrentUser)))'
  ].join(';')
+ const systemRoot = process.env.SystemRoot
+ // A missing SystemRoot fails here, as path.join would, and startRemote reports pairing as unavailable.
+ if (systemRoot === undefined) throw new TypeError('SystemRoot is not set')
  const key = execFileSync(
-  join(process.env.SystemRoot, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe'),
+  join(systemRoot, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe'),
   ['-NoProfile', '-NonInteractive', '-Command', command],
   {windowsHide: true, encoding: 'utf8', timeout: 6000, stdio: ['ignore', 'pipe', 'ignore']}
  )
  if (/^[A-Za-z0-9+/]{43}=$/.test(key)) return key
 }
 
+/**
+ * @param {RemoteStore} store
+ * @param {RemoteEngine<unknown>} engine
+ */
 export function startRemote(store, engine) {
+ /** @type {string | undefined} */
  let key
  try {
   key = deviceCredential()
@@ -610,26 +989,32 @@ export function startRemote(store, engine) {
   })
   return res.ok && (await res.json()).ok === true
  }
- let socket,
-  timer,
-  pulse,
-  stopped = false,
+ /** @type {WebSocket} */
+ let socket
+ /** @type {ReturnType<typeof setTimeout> | undefined} */
+ let timer
+ /** @type {ReturnType<typeof setInterval> | undefined} */
+ let pulse
+ /** @type {ReturnType<typeof remoteSession> | undefined} */
+ let session
+ let stopped = false,
   delay = 1500,
   lastPong = 0,
-  connected = false,
-  session
+  connected = false
  // Like registerMonitor, this hook lets This PC read the current relay's contract status.
  const contract = () => session?.contract() ?? null
  store.remoteContract = contract
  function connect() {
-  const current = (session = remoteSession(store, engine))
-  const ws = (socket = new WebSocket(endpoint, {
+  const current = remoteSession(store, engine)
+  session = current
+  const ws = new WebSocket(endpoint, {
    headers: {Authorization: 'Bearer ' + key},
    followRedirects: false,
    perMessageDeflate: false,
    handshakeTimeout: 10000,
    maxPayload: 48000
-  }))
+  })
+  socket = ws
   const seen = new Set()
   ws.on('error', () => {})
   ws.on('open', () => {
@@ -645,11 +1030,12 @@ export function startRemote(store, engine) {
   ws.on('message', async (raw, binary) => {
    if (binary || stopped) return
    try {
+    /** @type {{id?: unknown, request?: unknown}} */
     const {id, request} = JSON.parse(raw.toString())
     if (typeof id !== 'string' || id.length !== 36 || seen.has(id)) return
     if (seen.size > 512) seen.delete(seen.values().next().value)
     seen.add(id)
-    if (request?.op === 'ready') {
+    if (isRecord(request) && request.op === 'ready') {
      connected = true
      delay = 1500
      return
