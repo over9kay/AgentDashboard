@@ -8,29 +8,122 @@ import {makeTask} from './engine/coordinator/core.ts'
 import {remoteRequest} from './integrations/remote/remote-bridge.mjs'
 import service from './orbit-worker.mjs'
 
+/** @typedef {import('playwright-core').Browser} Browser */
+/** @typedef {import('playwright-core').Locator} Locator */
+/** @typedef {import('playwright-core').Page} Page */
+/** @typedef {import('./engine/workspace/graph.ts').Message} Message */
+/** @typedef {import('./engine/workspace/graph.ts').Task} Task */
+/** @typedef {{x: number, y: number, width: number, height: number}} Box Screen rectangle in CSS pixels. */
+/** @typedef {[id: string, title: string, profile: string, status: string, depends: string[]]} TaskRow */
+/** @typedef {[path: string, added: number, removed: number]} FileRow */
+/** @typedef {Omit<Task, 'parent'> & {parent: string | null}} FixtureTask Top-level context nodes keep a null parent. */
+/**
+ * @typedef {object} WorkerRun
+ * @property {string} task
+ * @property {string} id
+ * @property {string} role
+ * @property {string} profile
+ * @property {string} phase
+ * @property {boolean} main
+ * @property {boolean} live
+ * @property {string} status
+ * @property {number} time
+ * @property {number} created
+ * @property {number | null} finished
+ * @property {number} last
+ * @property {unknown[]} approvals
+ * @property {number} attempt
+ * @property {number} tokens
+ * @property {string[]} workingFiles
+ * @property {{path: string, added: number, removed: number}[]} fileStats
+ * @property {string} [parentRun]
+ */
+/**
+ * @typedef {object} CoordinatorTurn
+ * @property {string} id
+ * @property {string} role
+ * @property {string} profile
+ * @property {boolean} conversationTurn
+ * @property {boolean} live
+ * @property {string} status
+ * @property {string} phase
+ * @property {number} time
+ * @property {number} created
+ * @property {string} model
+ * @property {string} effort
+ * @property {unknown[]} approvals
+ * @property {number} attempt
+ */
+/**
+ * @typedef {object} FixtureEvent
+ * @property {number} time
+ * @property {number} seq
+ * @property {string} type
+ * @property {string} title
+ * @property {string} msg
+ * @property {string} task
+ * @property {string} run
+ */
+/**
+ * Board fields this smoke reads or rewrites. Every other saved field passes through unchanged.
+ * @typedef {object} FixtureBoard
+ * @property {string} mode
+ * @property {string} check
+ * @property {FixtureTask[]} tasks
+ * @property {WorkerRun[] | CoordinatorTurn[]} runs Worker runs, or only the coordinator's planning turn.
+ * @property {FixtureEvent[]} events
+ * @property {Message[]} chat
+ */
+/**
+ * @typedef {object} Fixture
+ * @property {{boards: FixtureBoard[]}} db
+ * @property {{name: string, levels: string[]}[]} choices
+ * @property {() => string} payload Owner payload for the This PC stream.
+ */
+/**
+ * Page globals the smoke installs before any app script runs.
+ * @typedef {object} PageHooks
+ * @property {new (url: string | URL) => {close(): void}} [EventSource] Replaced by an in-memory board stream.
+ * @property {((value: string) => void) | null} [pushBoard] Delivers one owner payload to the open stream.
+ * @property {Element | null} [__orbitPress] Element under the emulated touch press.
+ */
+
 const dist = process.env.ORBIT_TEST_DIST || 'dist'
 const local = 'http://127.0.0.1:4782',
  studio = 'https://stats.liquidbrain.games'
 const marker = 'PRIVATE_WORKTREE'
+/** @returns {Fixture} */
 function fixture() {
  const db = restore(null, import.meta.dirname)
+ /** @type {FixtureBoard[]} */
  const [b] = db.boards
  // Use only an in-memory pairing, including on machines with no local project checkouts.
  for (const p of db.boards) p.ownerProject = {name: p.name, root: p.root}
  const choices = [{name: db.model, levels: [db.effort]}]
  const now = Date.now(),
-  at = delta => now - delta * 1000
+  at = /** @param {number} delta */ delta => now - delta * 1000
  b.mode = 'verified'
  b.check = 'fixture'
- b.tasks = [
+ /** @type {TaskRow[]} */
+ const rows = [
   ['Layout', 'Route layout', 'Architect', 'Succeeded', []],
   ['Track', 'Track geometry', 'Developer', 'Running', ['Layout']],
   ['Lights', 'Lighting and effects', 'Frontend', 'Running', ['Layout']],
   ['Tests', 'Collision tests', 'Integrator', 'Running', ['Layout']],
   ['Ship', 'Final integration', 'Integrator', 'Planned', ['Tests', 'Track', 'Lights']]
- ].map(([id, title, profile, status, depends]) => ({...makeTask(title), id, created: at(300), profile, status, depends}))
+ ]
+ b.tasks = rows.map(([id, title, profile, status, depends]) => ({...makeTask(title), id, created: at(300), profile, status, depends}))
+ /**
+  * @param {string} task
+  * @param {number} age
+  * @param {string} phase
+  * @param {number} [end]
+  * @param {FileRow[]} [files]
+  * @returns {WorkerRun}
+  */
  function run(task, age, phase, end = 0, files = []) {
   const t = b.tasks.find(t => t.id === task)
+  assert(t, 'Unknown fixture task ' + task)
   return {
    task,
    id: 'run-' + task,
@@ -70,6 +163,12 @@ function fixture() {
  ]
  b.runs.push({...run('Tests', 23, 'Inspecting'), profile: 'Reviewer', id: 'review', main: false, role: 'Reviewer', parentRun: 'run-Tests'})
  let seq = 0
+ /**
+  * @param {WorkerRun} r
+  * @param {number} age
+  * @param {string} type
+  * @param {string} msg
+  */
  const log = (r, age, type, msg) => b.events.push({time: at(age), seq: ++seq, type, title: r.profile, msg, task: r.task, run: r.id})
  for (const r of b.runs) {
   const age = (now - r.time) / 1000,
@@ -90,19 +189,31 @@ function fixture() {
  return {db, choices, payload}
 }
 
+/**
+ * @param {Browser} browser
+ * @param {boolean} remote
+ */
 async function setup(browser, remote) {
  const store = fixture(),
   origin = remote ? studio : local
+ /** @type {string[]} */
  const errors = []
  const context = await browser.newContext({viewport: {width: 1540, height: 960}, serviceWorkers: 'block', reducedMotion: remote ? 'reduce' : 'no-preference'})
  await context.addInitScript(() => {
   Element.prototype.requestPointerLock = () => Promise.reject(Error('Pointer lock disabled'))
-  window.EventSource = class {
+  /** @type {Window & PageHooks} */
+  const hooks = window
+  hooks.EventSource = class {
+   /** @type {((event: {data: string}) => void) | undefined} */
+   onmessage
    constructor() {
-    window.pushBoard = value => this.onmessage({data: value})
+    hooks.pushBoard = value => {
+     if (!this.onmessage) throw TypeError('The board stream has no message handler')
+     this.onmessage({data: value})
+    }
    }
    close() {
-    window.pushBoard = null
+    hooks.pushBoard = null
    }
   }
  })
@@ -124,7 +235,7 @@ async function setup(browser, remote) {
   if (remote && path === '/orbit/monitor') return route.fulfill({json: {events: []}})
   if (remote && /^\/orbit\/(app|assets\/)/.test(path)) {
    const res = await service.fetch(new Request(url))
-   return route.fulfill({status: res.status, contentType: res.headers.get('content-type'), body: Buffer.from(await res.arrayBuffer())})
+   return route.fulfill({status: res.status, contentType: res.headers.get('content-type') ?? undefined, body: Buffer.from(await res.arrayBuffer())})
   }
   return route.fulfill({status: 404, body: ''})
  })
@@ -132,8 +243,17 @@ async function setup(browser, remote) {
  page.on('pageerror', e => errors.push(e.message))
  page.setDefaultTimeout(7500)
  async function push() {
-  await page.waitForFunction(() => typeof window.pushBoard === 'function')
-  await page.evaluate(data => window.pushBoard(data), store.payload())
+  await page.waitForFunction(() => {
+   /** @type {Window & PageHooks} */
+   const hooks = window
+   return typeof hooks.pushBoard === 'function'
+  })
+  await page.evaluate(data => {
+   /** @type {Window & PageHooks} */
+   const hooks = window
+   if (!hooks.pushBoard) throw TypeError('The board stream is closed')
+   hooks.pushBoard(data)
+  }, store.payload())
  }
  async function load() {
   await page.goto(origin + (remote ? '/orbit/app' : '/'))
@@ -145,23 +265,30 @@ async function setup(browser, remote) {
  return {page, context, errors, store, load, push}
 }
 
+/**
+ * @param {Page} page
+ * @param {string} target
+ * @param {string} [observationId]
+ */
 async function menu(page, target, observationId) {
  const area = page.locator('.orbit-map')
  if (target === 'task') await page.locator('.step-body[title="Track geometry"]').click({button: 'right'})
  else if (target === 'hub') await page.locator('.react-flow__node-hub').click({button: 'right'})
  else if (target === 'keyboard') await page.locator('.step-body[title="Lighting and effects"]').press('Shift+F10')
  else {
+  /** @type {[number, number] | undefined} */
   const point = await area.evaluate(
    (el, {target, observationId}) => {
     const r = el.getBoundingClientRect()
     if (target === 'edge') {
      for (const path of el.querySelectorAll('.react-flow__edge-path')) {
       const edge = path.closest('.react-flow__edge')
+      if (!(path instanceof SVGGeometryElement) || !(edge instanceof SVGElement) || edge.dataset.id === undefined) continue
       if (observationId) {
        if (edge.dataset.id !== observationId) continue
       } else if (!edge.dataset.id.includes('Track') || edge.dataset.id.includes('coordinator') || edge.classList.contains('react-flow__edge-observe')) continue
       for (const ratio of [0.55, 0.35, 0.7, 0.2, 0.85, 0.1, 0.9]) {
-       const p = path.getPointAtLength(path.getTotalLength() * ratio).matrixTransform(path.getScreenCTM())
+       const p = path.getPointAtLength(path.getTotalLength() * ratio).matrixTransform(path.getScreenCTM() ?? undefined)
        if (document.elementFromPoint(p.x, p.y)?.closest('.react-flow__edge') === edge) return [p.x, p.y]
       }
      }
@@ -182,32 +309,56 @@ async function menu(page, target, observationId) {
 
 // Use rendered world coordinates rather than a screenshot or a storage format.
 // A floating screen overlay would not share the map's translation and scale.
+/** @param {Locator} node */
 function geometry(node) {
- return node.evaluate(el => {
-  const transform = n => new DOMMatrixReadOnly(getComputedStyle(n).transform)
-  const world = transform(el),
-   camera = transform(el.closest('.react-flow__viewport'))
-  const rect = el.getBoundingClientRect()
-  return {
-   x: world.e,
-   y: world.f,
-   w: el.offsetWidth,
-   h: el.offsetHeight,
-   zoom: camera.a,
-   tx: camera.e,
-   ty: camera.f,
-   left: rect.x,
-   top: rect.y,
-   width: rect.width
+ return node.evaluate(
+  /** @param {HTMLElement} el */
+  el => {
+   /** @param {Element} n */
+   const transform = n => new DOMMatrixReadOnly(getComputedStyle(n).transform)
+   const viewport = el.closest('.react-flow__viewport')
+   if (!viewport) throw TypeError('The node is outside the map viewport')
+   const world = transform(el),
+    camera = transform(viewport)
+   const rect = el.getBoundingClientRect()
+   return {
+    x: world.e,
+    y: world.f,
+    w: el.offsetWidth,
+    h: el.offsetHeight,
+    zoom: camera.a,
+    tx: camera.e,
+    ty: camera.f,
+    left: rect.x,
+    top: rect.y,
+    width: rect.width
+   }
   }
- })
+ )
 }
+/**
+ * @param {number} actual
+ * @param {number} expected
+ * @param {string} label
+ * @param {number} [tolerance]
+ */
 function near(actual, expected, label, tolerance = 2) {
  assert(Math.abs(actual - expected) < tolerance, label + ': expected ' + expected + ', received ' + actual)
 }
+/**
+ * @param {Record<string, number>} a World layout measured by geometry().
+ * @param {Record<string, number>} b
+ */
 function sameLayout(a, b) {
  for (const key of ['x', 'y', 'w', 'h']) near(a[key], b[key], 'world ' + key)
 }
+/**
+ * @param {Page} page
+ * @param {number} x
+ * @param {number} y
+ * @param {number} dx
+ * @param {number} dy
+ */
 async function drag(page, x, y, dx, dy) {
  await page.mouse.move(x, y)
  await page.mouse.down()
@@ -215,15 +366,22 @@ async function drag(page, x, y, dx, dy) {
  await page.mouse.up()
 }
 // Touch emulation: a primary touch pointer held still opens the context menu.
+/**
+ * @param {Page} page
+ * @param {{x: number, y: number}} point
+ */
 async function longPress(page, {x, y}) {
+ /** @param {'pointerdown' | 'pointerup'} type */
  const fire = type =>
   page.evaluate(
    ({type, x, y}) => {
-    if (type === 'pointerdown') window.__orbitPress = document.elementFromPoint(x, y)
-    window.__orbitPress?.dispatchEvent(
+    /** @type {Window & PageHooks} */
+    const hooks = window
+    if (type === 'pointerdown') hooks.__orbitPress = document.elementFromPoint(x, y)
+    hooks.__orbitPress?.dispatchEvent(
      new PointerEvent(type, {bubbles: true, cancelable: true, composed: true, pointerType: 'touch', isPrimary: true, pointerId: 41, clientX: x, clientY: y})
     )
-    if (type === 'pointerup') window.__orbitPress = null
+    if (type === 'pointerup') hooks.__orbitPress = null
    },
    {type, x, y}
   )
@@ -231,10 +389,13 @@ async function longPress(page, {x, y}) {
  await page.getByRole('menuitem').first().waitFor()
  await fire('pointerup')
 }
+/** @param {Locator} locator */
 async function centre(locator) {
  const box = await locator.boundingBox()
+ assert(box, 'No layout box to press')
  return {x: box.x + box.width / 2, y: box.y + box.height / 2}
 }
+/** @param {Locator} area */
 function panePoint(area) {
  return area.evaluate(el => {
   const r = el.getBoundingClientRect()
@@ -245,15 +406,21 @@ function panePoint(area) {
  })
 }
 // World-space boxes of every rendered map node.
+/** @param {Locator} area */
 function worldBoxes(area) {
  return area.evaluate(el =>
   [...el.querySelectorAll('.react-flow__viewport .react-flow__node')].map(n => {
+   if (!(n instanceof HTMLElement)) throw TypeError('A map node is not an HTML element')
    const m = new DOMMatrixReadOnly(getComputedStyle(n).transform)
    return {id: n.dataset.id, x: m.e, y: m.f, w: n.offsetWidth, h: n.offsetHeight}
   })
  )
 }
 
+/**
+ * @param {Browser} browser
+ * @param {boolean} remote
+ */
 async function verify(browser, remote) {
  const {page, context, store, errors, load, push} = await setup(browser, remote)
  try {
@@ -264,8 +431,11 @@ async function verify(browser, remote) {
    win = node.locator('[data-vdock-window]')
   const expanded = area.locator('.vdock-win.is-expanded')
   const scope = win.locator('.vdock-select')
+  /** @param {string} name */
   const tab = (name, root = win) => root.getByRole('tab', {name, exact: true})
+  /** @param {string} label */
   const press = (label, root = win) => root.getByRole('button', {name: label, exact: true}).click()
+  /** @param {string} name */
   const choice = name => page.getByRole('menuitem', {name, exact: true}).click()
   const settle = () => page.evaluate(() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))))
   const fit = async () => {
@@ -278,6 +448,7 @@ async function verify(browser, remote) {
    await nodes.nth(count - 1).waitFor({state: 'detached'})
    await fit()
   }
+  /** @param {string} target */
   const add = async (target, action = 'Add visualizer') => {
    const n = await nodes.count()
    await menu(page, target)
@@ -288,6 +459,7 @@ async function verify(browser, remote) {
    assert.equal(await nodes.count(), n + 1)
    if (target !== 'canvas') await observing.first().waitFor({state: 'attached'})
   }
+  /** @param {string} name */
   const task = name => area.locator('.step-body[title="' + name + '"]').locator('xpath=..')
   await page.waitForTimeout(500)
   assert.equal(await area.locator('.node-activity').count(), 5)
@@ -310,6 +482,7 @@ async function verify(browser, remote) {
   if (!remote) assert.match(await task('Route layout').innerText(), /00:45\s+done/i)
   assert.equal(await task('Route layout').locator('.node-activity').getAttribute('data-frozen'), 'true')
   assert.match(await task('Final integration').innerText(), /waiting/i)
+  /** @param {string} name */
   const trace = name => task(name).locator('.node-activity').getAttribute('aria-label')
   if (!remote) {
    const fixed = await trace('Route layout'),
@@ -340,6 +513,7 @@ async function verify(browser, remote) {
     const original = await observing.first().getAttribute('data-id')
     const output = await area.locator('[data-id="Lights"] [data-handleid="depends"]').boundingBox()
     const body = await win.locator('.vdock-body').boundingBox()
+    assert(output && body, 'The dependency handle and the visualizer body have layout boxes')
     const x = output.x + output.width / 2,
      y = output.y + output.height / 2
     await drag(page, x, y, body.x + body.width / 2 - x, body.y + body.height / 2 - y)
@@ -365,6 +539,7 @@ async function verify(browser, remote) {
   assert.equal(await scope.inputValue(), '*')
   const checkBounds = async (root = win) => {
    const [frame, pane] = await Promise.all([root.boundingBox(), area.boundingBox()])
+   assert(frame && pane, 'The visualizer and the map have layout boxes')
    assert(
     frame.x >= pane.x - 2 && frame.y >= pane.y - 2 && frame.x + frame.width <= pane.x + pane.width + 2 && frame.y + frame.height <= pane.y + pane.height + 2,
     'visualizer outside fitted map: ' + JSON.stringify({frame, pane})
@@ -415,6 +590,7 @@ async function verify(browser, remote) {
   assert(zoomed.zoom < initial.zoom)
   near(zoomed.width, (initial.width * zoomed.zoom) / initial.zoom, 'zoom scales chart')
   sameLayout(zoomed, initial)
+  /** @type {[number, number] | undefined} */
   const point = await area.evaluate(el => {
    const r = el.getBoundingClientRect()
    for (let x = r.left + 40; x < r.right - 70; x += 25)
@@ -435,6 +611,7 @@ async function verify(browser, remote) {
 
   const moveTitle = async () => {
    const box = await win.locator('.vdock-title').boundingBox()
+   assert(box, 'The visualizer title has a layout box')
    await drag(page, box.x + box.width / 2, box.y + box.height / 2, -38, 12)
    await settle()
   }
@@ -481,6 +658,7 @@ async function verify(browser, remote) {
    assert(await expanded.evaluate(el => !el.closest('.react-flow__viewport')), 'expanded view is independent of map zoom')
    await checkBounds(expanded)
    const [box, pane] = await Promise.all([expanded.boundingBox(), area.boundingBox()])
+   assert(box && pane, 'The expanded chart and the map have layout boxes')
    assert(box.width > pane.width * 0.85 && box.height > pane.height * 0.85, 'expanded chart fills the pane')
    for (const name of ['Thread flow', 'Run timeline', 'File activity']) {
     await tab(name, expanded).click()
@@ -497,6 +675,7 @@ async function verify(browser, remote) {
   await page.setViewportSize({width: 1540, height: 960})
   await fit()
   assert.equal(await nodes.count(), 0)
+  /** @param {string} view */
   const viewOf = async view => {
    await win.locator('.vc-view-' + view).waitFor()
    await fit()
@@ -533,7 +712,7 @@ async function verify(browser, remote) {
   // reveals the same node.
   const allThreadsItem = 'Add visualizer: All threads'
   const fromHub = area.locator('.react-flow__edge[data-id^="coordinator-all-"]')
-  const scopeLabel = () => scope.evaluate(el => el.selectedOptions[0]?.textContent || '')
+  const scopeLabel = () => scope.evaluate(/** @param {HTMLSelectElement} el */ el => el.selectedOptions[0]?.textContent || '')
   const focusedNode = () => page.waitForFunction(() => !!document.activeElement?.closest('.react-flow [data-vdock-window]'))
   await menu(page, 'hub')
   const hubAdd = page.getByRole('menuitem', {name: allThreadsItem, exact: true})
@@ -558,6 +737,7 @@ async function verify(browser, remote) {
   const boxes = await worldBoxes(area)
   const own = boxes.find(b => b.id === allId),
    hubBox = boxes.find(b => b.id === 'coordinator')
+  assert(own && hubBox, 'All threads and the coordinator are rendered')
   for (const other of boxes)
    if (other !== own) {
     assert(
@@ -684,9 +864,14 @@ async function verify(browser, remote) {
    assert.equal(await area.locator('.node-activity-spark').count(), 6)
    for (const kind of ['group', 'milestone', 'decision', 'note']) {
     const label = await task(kind).locator('.context-activity').getAttribute('aria-label')
+    assert(label !== null, kind + ' has no activity label')
     assert.match(label, kind === 'note' ? /Parent.*Running/ : kind === 'group' ? /1 of 2 steps complete, 1 active/ : /1 of 2 prerequisites complete/)
    }
   }
+  /**
+   * @param {Box | null} a
+   * @param {Box | null} b
+   */
   const overlaps = (a, b) => !!a && !!b && a.x < b.x + b.width - 1 && a.x + a.width - 1 > b.x && a.y < b.y + b.height - 1 && a.y + a.height - 1 > b.y
   if (!remote) {
    // Coordinator planning status: shown once while a planning turn is live, including before any
@@ -774,6 +959,7 @@ async function verify(browser, remote) {
    const hint = (await page.locator('.planning-notice .space').innerText()).trim()
    assert.ok(hint)
    const deploy = page.locator('dialog#deploy')
+   /** @param {string} how */
    const notice = async how => {
     const toast = page.locator('.toast2').filter({hasText: hint})
     await toast.waitFor()
@@ -829,6 +1015,7 @@ async function verify(browser, remote) {
 }
 
 // Optional release checks reuse the same in-memory board and isolated transports.
+/** @param {Browser} browser */
 async function scaleSmoke(browser) {
  {
   const remote = false
@@ -840,6 +1027,7 @@ async function scaleSmoke(browser) {
     base = b.tasks[1],
     run = b.runs[0],
     event = b.events[0]
+   assert('tokens' in run, 'The fixture starts with worker runs')
    b.tasks = Array.from({length: 144}, (_, i) => ({
     ...base,
     id: 'g' + i,
@@ -853,7 +1041,7 @@ async function scaleSmoke(browser) {
    await push()
    await page.waitForFunction(() => document.querySelectorAll('.react-flow__node').length >= 145)
    await page.waitForFunction(() => document.querySelectorAll('.react-flow__edge').length >= 144)
-   await page.evaluate(() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(() => r()))))
+   await page.evaluate(/** @returns {Promise<void>} */ () => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(() => r()))))
    console.log('144 tasks, 12 agents, 360 events: first render', Date.now() - start, 'ms including payload, layout and test transport')
    const count = await page.locator('.react-flow__node').count()
    const first = await page.locator('.react-flow__node').first().elementHandle()
@@ -875,6 +1063,7 @@ async function scaleSmoke(browser) {
  }
 }
 
+/** @param {Browser} browser */
 async function historyWindowSmoke(browser) {
  const {page, context, errors, store, push} = await setup(browser, false)
  page.setDefaultTimeout(10500)
@@ -893,6 +1082,7 @@ async function historyWindowSmoke(browser) {
   await page.keyboard.press('Escape')
   console.log('Passed task removal and re-add with a working context menu')
   await page.getByText('Chat', {exact: true}).first().click()
+  /** @param {number} n */
   const check = async n => await page.waitForFunction(n => document.querySelectorAll('.cf-message').length === n, n)
   await check(120)
   await page.locator('.cf-earlier').click()
@@ -911,6 +1101,7 @@ async function historyWindowSmoke(browser) {
  }
 }
 
+/** @param {Browser} browser */
 async function chunkRecoverySmoke(browser) {
  for (const remote of [false, true]) {
   const {page, context, errors} = await setup(browser, remote)
