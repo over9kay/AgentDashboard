@@ -4,7 +4,7 @@ type Run = {
  task?: string
  profile: string
  role: string
- phase: string
+ phase?: string
  attempt: number
  live?: boolean
  stop?: string
@@ -16,7 +16,7 @@ type Run = {
 type Task = {id: string; title: string; archivedAt?: number}
 type Board = {sessionId?: string; runs: Run[]; tasks: Task[]}
 type Agent = {steer?: (text: string) => Promise<unknown>}
-type Slot = {b: Board; r: Run; agent?: Agent; control?: AbortController}
+type Slot = {b: Board; r: Run; agent?: Agent | null; control?: AbortController}
 // One private, short-lived snapshot per owner message. A run ID survives a
 // resume, so also bind it to the actual in-memory slot and attempt.
 type Worker = {
@@ -25,10 +25,10 @@ type Worker = {
  profile: string
  role: string
  title: string
- phase: string
+ phase?: string
  attempt: number
  slot: Slot
- agent: Agent | undefined
+ agent: Agent | null | undefined
  record: Run
 }
 // A recipient the coordinator selected: an exact run ID and optionally the attempt it saw.
@@ -145,7 +145,7 @@ export async function deliverGuidance(
    )
     return receipt('failed', stale)
    if (r.approvals?.length) return receipt('failed', 'Resolve the permission request in Review before sending guidance.')
-   const starting = preparing.has(r.phase)
+   const starting = typeof r.phase === 'string' && preparing.has(r.phase)
    if (!starting && r.phase !== (r.role === 'Builder' ? 'Implementing' : 'Inspecting')) return receipt('failed', stale)
    if (starting || r.backend === 'claude' || r.backend === 'cli' || r.model?.startsWith('claude-')) {
     try {

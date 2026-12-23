@@ -349,11 +349,11 @@ function weakened(before: any, after: any) {
  }
  return [...new Set(names)]
 }
-// C0 controls U+0000 to U+001F and DEL U+007F, written as every code unit outside the two printable ranges.
-const NAME_CONTROLS = /[^ -~\u0080-￿]/
+// C0 controls U+0000 to U+001F and DEL U+007F, checked per UTF-16 code unit.
+const hasNameControl = (s: string) => s.split('').some(c => c.charCodeAt(0) < 0x20 || c.charCodeAt(0) === 0x7f)
 function presetName(value: any) {
  const name = line(value, 60)
- requireThat(!NAME_CONTROLS.test(name), 'Remove control characters from the preset name')
+ requireThat(!hasNameControl(name), 'Remove control characters from the preset name')
  return name
 }
 // Length of the import request that would carry this sanitized team, plus the name and project reserve.
