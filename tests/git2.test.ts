@@ -609,6 +609,8 @@ test('observeRun reports a redirected or missing builder .git link as dirty with
  git(decoy, 'read-tree', r.commit)
  const link = path.join(r.dir, '.git')
  const original = fs.readFileSync(link)
+ // Git for Windows marks the link file hidden, and Node cannot overwrite a hidden file in place.
+ fs.rmSync(link)
  fs.writeFileSync(link, 'gitdir: ' + path.join(decoy, '.git') + '\n')
  assert.equal(git(r.dir, 'rev-parse', 'HEAD'), r.commit)
  assert.equal(git(r.dir, 'rev-parse', '--abbrev-ref', 'HEAD'), r.branch)
