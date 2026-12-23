@@ -208,6 +208,8 @@ Both options apply only to **Verified automatic** merges. They never change thes
 
 With **Parallel reviews**, each change is built on the one ahead of it and gets its own check. With **Batch integration**, one check covers the combined result, every change is still reviewed on its own and one more review covers how the changes work together. The number of simultaneous reviews comes from **Parallel reviews**, or is one when that option is off.
 
+Every review runs in its own checkout of the candidate, with the project's dependencies prepared in the same way as for the configured check. The checkout is removed afterwards. If a reviewer ends without a verdict, for example after a provider error or a refused file access, Nexus requests the review once more before the result counts. A verdict, a review that reached its time limit and a stopped review are never repeated. Preparing the dependencies counts toward the review time limit. With both options off, the review runs in the tested candidate, as in 3.7.
+
 Changes are grouped only when their tasks do not depend on each other and neither their declared scopes nor their changed files overlap. A change to a dependency manifest, a lockfile, `tsconfig.json` or `biome.json` always integrates alone. When a combined check fails, Nexus splits the batch in halves until it finds the change that breaks it. A rejected change goes to **Needs review**, and the changes behind it are built again without it. A rejected batch review sends every change in the batch to **Needs review**.
 
 The single-candidate path of 3.7 remains the fallback. Projects with both options off use it, and so do **Manual** and **Direct automatic** merges.
