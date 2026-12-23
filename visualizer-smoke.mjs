@@ -81,12 +81,15 @@ import service from './orbit-worker.mjs'
 /**
  * Board fields this smoke reads or rewrites. Every other saved field passes through unchanged.
  * @typedef {object} FixtureBoard
+ * @property {string} name
+ * @property {string} root
  * @property {string} mode
  * @property {string} check
  * @property {FixtureTask[]} tasks
  * @property {WorkerRun[] | CoordinatorTurn[]} runs Worker runs, or only the coordinator's planning turn.
  * @property {FixtureEvent[]} events
  * @property {Message[]} chat
+ * @property {string[]} auto Saved with every board. The Remote dashboard reads it.
  */
 /**
  * @typedef {object} Fixture
@@ -242,7 +245,10 @@ async function setup(browser, remote) {
   }
   if (!remote && (path === '/' || /^\/assets\/[\w.-]+$/.test(path))) return route.fulfill({path: join(dist, path === '/' ? 'index.html' : path)})
   if (remote && path === '/orbit/data') {
+   // Saved tasks mark no parent with an empty string, as makeTask() does. Only local steps add null-parent context nodes.
+   if (store.db.boards.some(/** @param {FixtureBoard} b */ b => b.tasks.some(t => t.parent === null))) errors.push('Null task parent in the Remote fixture')
    // A dashboard read returns before remoteRequest() forwards anything, so this stub is never called.
+   /** @type {import('./integrations/remote/remote-bridge.mjs').RemoteEngine<never>} */
    const readOnlyEngine = {
     handle() {
      throw Error('Unexpected forwarding of a read-only dashboard request')

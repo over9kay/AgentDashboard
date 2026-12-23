@@ -1480,7 +1480,7 @@ async function teamPersistenceChecks() {
  * @property {CoordinatorRouting} coordinator
  * @property {(Board & import('./integrations/remote/remote-bridge.mjs').SavedBoard)[]} boards
  * @property {Team[]} presets
- * @property {ImportJob[]} imports
+ * @property {{id: string, name: string, status: string, error: string}[]} imports
  */
 /** @typedef {{name: string, levels: string[]}} ModelChoice */
 /**
@@ -2093,7 +2093,7 @@ try {
   console.log('PASS saved library, immutable Default and isolated project teams after restart')
   const store = {db, payload: () => JSON.stringify({resources: {history: []}})}
   // Remote reads are answered by the bridge alone. As with no engine at all, any call is declined.
-  /** @type {BridgeEngine} */
+  /** @type {import('./integrations/remote/remote-bridge.mjs').RemoteEngine<never>} */
   const noEngine = {
    async handle() {
     throw Error('Remote reads never reach the engine')
@@ -2123,7 +2123,7 @@ try {
   for (const text of [JSON.stringify(linkedView), JSON.stringify(linkedState)]) {
    for (const marker of privateMarkers) assert(!text.includes(marker), marker)
   }
-  /** @type {BridgeEngine} */
+  /** @type {import('./integrations/remote/remote-bridge.mjs').RemoteEngine<void>} */
   const refuse = {
    async handle() {
     failures.push('Remote team preset request reached the engine')
