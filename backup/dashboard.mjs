@@ -16,8 +16,8 @@ import {checkRestore, applyRestore} from './restore.mjs'
  * @property {() => number} [now]
  */
 /**
- * host.json fields that installed() checked. cloud() checks the account settings.
- * @typedef {{source: string, cli: string, local: string, keyId?: unknown}} HostConfig
+ * host.json fields that installed() checked. hasCloudAccount() and cloud() check the account settings.
+ * @typedef {{source: string, cli: string, local: string, keyId?: unknown, account?: unknown, namespace?: unknown}} HostConfig
  */
 /** @typedef {{id: string, at: string, bytes: number, local: boolean, cloud: boolean}} BackupItem */
 /** @typedef {{items: BackupItem[], warnings: string[]}} Inventory */
@@ -71,6 +71,13 @@ const isRecord = value => typeof value === 'object' && value !== null
  * @returns {c is HostConfig}
  */
 const installed = (c, base, cli) => isRecord(c) && same(c.source, base) && same(c.cli, cli) && typeof c.local === 'string' && path.isAbsolute(c.local)
+/**
+ * Checks that the account settings are strings, as cloud() takes them. cloud() still validates
+ * the values. Callers check inside temp(), so a rejection takes the same catch path as cloud().
+ * @param {HostConfig} c
+ * @returns {c is HostConfig & Pick<Parameters<typeof cloud>[0], 'account' | 'namespace'>}
+ */
+const hasCloudAccount = c => typeof c.account === 'string' && typeof c.namespace === 'string'
 const maxAge = 65 * 60000
 
 /**
@@ -177,8 +184,11 @@ export function backups({home, base, maintenance, cutover, canRestart, now = Dat
 
  async function inventory() {
   if (!config) throw Error('The Nexus backup installation is unavailable on this PC.')
-  const local = new Set(),
-   warnings = []
+  /** @type {Set<string>} */
+  const local = new Set()
+  /** @type {string[]} */
+  const warnings = []
+  /** @type {string[]} */
   let remote = []
   try {
    if (fs.lstatSync(config.local).isSymbolicLink()) throw Error()
@@ -189,7 +199,10 @@ export function backups({home, base, maintenance, cutover, canRestart, now = Dat
    warnings.push('Local storage is unavailable. Showing cloud copies only.')
   }
   try {
-   remote = await temp(home, (/** @type {string} */ work) => cloud(config, work).list())
+   remote = await temp(home, (/** @type {string} */ work) => {
+    if (!hasCloudAccount(config)) throw Error('Check namespace configuration')
+    return cloud(config, work).list()
+   })
   } catch {
    warnings.push('Cloudflare could not be reached. Showing local copies only.')
   }
@@ -199,7 +212,10 @@ export function backups({home, base, maintenance, cutover, canRestart, now = Dat
    .sort()
    .reverse()
    .map(name => {
-    const [, time, , size] = name.match(fileRE)
+    // Both sources keep only fileRE names. Destructuring a failed match also threw here.
+    const match = name.match(fileRE)
+    if (!match) throw Error('Invalid archive name')
+    const [, time, , size] = match
     const id = hash(name)
     next.set(id, name)
     return {id, at: new Date(+time).toISOString(), bytes: +size, local: local.has(name), cloud: online.has(name)}
@@ -262,7 +278,10 @@ export function backups({home, base, maintenance, cutover, canRestart, now = Dat
    if (fs.lstatSync(config.local).isSymbolicLink()) throw Error()
    text = localFile(config.local, name)
   } catch {
-   text = await temp(home, (/** @type {string} */ work) => cloud(config, work).get(name))
+   text = await temp(home, (/** @type {string} */ work) => {
+    if (!hasCloudAccount(config)) throw Error('Check namespace configuration')
+    return cloud(config, work).get(name)
+   })
    source = 'Cloudflare'
   }
   return withStage(text, key, (stage, header) => {
@@ -289,7 +308,10 @@ export function backups({home, base, maintenance, cutover, canRestart, now = Dat
    text = localFile(config.local, p.name)
   } catch {
    try {
-    text = await temp(home, (/** @type {string} */ work) => cloud(config, work).get(p.name))
+    text = await temp(home, (/** @type {string} */ work) => {
+     if (!hasCloudAccount(config)) throw Error('Check namespace configuration')
+     return cloud(config, work).get(p.name)
+    })
    } catch {
     throw Error('The previewed backup is unavailable. Refresh and retry.')
    }

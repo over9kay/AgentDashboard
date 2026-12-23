@@ -19,8 +19,10 @@ import {restore as migrateWorkspace} from '../engine/workspace/store.ts'
  */
 /**
  * A stored workspace board, limited to the fields restore checks or resets. Other fields
- * pass through unchanged. Nexus stores name and root as strings and prepareWorkspace
- * rejects saved boards without them. Every other value stays unknown.
+ * pass through unchanged. Nexus stores name and root as strings. prepareWorkspace rejects
+ * saved boards without them, but checkSync can read saved roots first and live boards are
+ * not validated. Those reads rely on path.relative and toLowerCase throwing a TypeError for
+ * other values. Every other value stays unknown.
  * @typedef {object} RestoreBoard
  * @property {string} name
  * @property {string} root
