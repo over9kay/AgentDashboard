@@ -162,7 +162,7 @@ test('the collapsed bar leaves out zero counts and keeps the em dash only for un
  // Unknown slot total with workers in use keeps its em dash; unknown with nothing in use is zero.
  const noTotal = fixture() as any
  delete noTotal.slots
- assert.equal(barSegments(summarize(noTotal)).find(s => s.key === 'slots').value, '2 / —')
+ assert.equal(barSegments(summarize(noTotal)).find(s => s.key === 'slots')?.value, '2 / —')
  assert.deepEqual(barSegments(summarize({slots: 'four', tasks: [], runs: []})), [])
  // A board without a run list does not report slots at all: an em dash, never an invented number.
  assert.deepEqual(
@@ -193,7 +193,7 @@ test('worker slots count each run once and never add reviewer children to their 
  assert.equal(s.active, 5) // every live run is active
  assert.equal(s.slotsUsed, 2) // build-a once (its two reviews share it) and the standalone review-b once
  assert.equal(slotsLabel(s), '2 / 3')
- assert.equal(barSegments(s).find(x => x.key === 'slots').value, '2 / 3')
+ assert.equal(barSegments(s).find(x => x.key === 'slots')?.value, '2 / 3')
  assert.match(barLabel(s, false), /2 \/ 3 worker slots used$/)
 })
 
@@ -256,11 +256,13 @@ test('run rows show live runs first with recorded model, effort, phase and failu
  assert.equal(r1.effort, 'high')
  assert.equal(r1.phase, 'Implementing')
  assert.equal(r1.group, 'Live')
- assert.equal(rows.find(r => r.id === 'r2').status, 'Permission requested')
- assert.equal(rows.find(r => r.id === 'chat').title, 'Project plan')
- assert.equal(rows.find(r => r.id === 'chat').taskId, '')
+ assert.equal(rows.find(r => r.id === 'r2')?.status, 'Permission requested')
+ assert.equal(rows.find(r => r.id === 'chat')?.title, 'Project plan')
+ assert.equal(rows.find(r => r.id === 'chat')?.taskId, '')
  const failed = rows.find(r => r.id === 'r3')
+ assert.ok(failed)
  assert.equal(failed.group, 'Needs attention')
+ assert.ok(failed.failure)
  assert.deepEqual(Object.keys(failed.failure).sort(), ['kind', 'summary'])
  assert.equal(failed.failure.kind, 'Tests failed')
  assert.ok(failed.failure.summary.startsWith('npm test failed in'))

@@ -119,7 +119,12 @@ test('automatic layout input is deterministic, complete and respects dependency 
  assert.ok(first.edges.every(e => links.includes(e)))
  assert.equal(first.ids[0], hub)
  const at = new Map(first.ids.map((id, i) => [id, i]))
- for (const l of links) assert.ok(at.get(l.source) < at.get(l.target), l.id)
+ for (const l of links) {
+  const source = at.get(l.source)
+  const target = at.get(l.target)
+  assert.ok(source !== undefined && target !== undefined, l.id)
+  assert.ok(source < target, l.id)
+ }
 })
 
 test('layout ordering stays fast at 10x the board size', () => {
