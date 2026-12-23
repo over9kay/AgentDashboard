@@ -374,10 +374,10 @@ test('fewer samples from the same distribution give a wider, rough range', () =>
 })
 
 test('a planned task reports blocking reasons in scheduler order', () => {
- const options = {paused: true, used: 10, depend: 'Planned', scope: 'src/a/b.ts', parallel: false, delivery: true}
+ const options = {paused: true, used: 10, depend: 'Planned', scope: 'src/a/b.ts', parallel: false, delivery: true, profile: 'Developer'}
  const blocking = (change: Partial<typeof options>) => {
   const o = {...options, ...change}
-  const tasks = [task('T', {scope: 'src/a', depends: ['D']}), task('D', {status: o.depend}), task('X', {status: 'Running'})]
+  const tasks = [task('T', {scope: 'src/a', depends: ['D'], profile: o.profile}), task('D', {status: o.depend}), task('X', {status: 'Running'})]
   const runs = [liveRun('L', 'X', 'queue', MIN, {scope: o.scope}), ...history(FAIR)]
   const extra: Fields = {paused: o.paused, budget: 10, used: o.used, parallel: o.parallel, slots: 2}
   if (o.delivery) extra.delivery = {schedule: {unlockFirst: true, backpressure: 1}}
@@ -392,12 +392,100 @@ test('a planned task reports blocking reasons in scheduler order', () => {
  assert.deepEqual(blocking({...ready, scope: 'docs'}), ['slots', 'Waiting for a free slot', 'Starts when an agent slot is free'])
  assert.deepEqual(blocking({...ready, scope: 'docs', parallel: true}), ['backpressure', 'Holding while the queue is full', 'Starts when the integration queue drains'])
  assert.deepEqual(blocking({...ready, scope: 'docs', parallel: true, delivery: false}), ['none', 'Queued', 'Starts when the scheduler reaches it'])
+ // The scheduler holds only builders while the integration queue is full, and checks overlaps only for builders.
+ for (const profile of ['Reviewer', 'Researcher']) {
+  assert.deepEqual(blocking({...ready, scope: 'docs', parallel: true, profile}), ['none', 'Queued', 'Starts when the scheduler reaches it'], profile)
+  assert.deepEqual(blocking({...ready, parallel: true, profile}), ['none', 'Queued', 'Starts when the scheduler reaches it'], profile)
+ }
 
  const unqueued = must(taskOutlook(makeBoard([task('T')], history(FAIR), {auto: []}), 'T', NOW))
  assert.equal(unqueued.queued, false)
  assert.equal(unqueued.blockingLabel, 'Not queued')
  assert.equal(unqueued.remaining, null)
  assert.equal(unqueued.next, 'Add it to the queue to start it')
+})
+
+test('verification nodes are queued like the scheduler queues them and take no agent time', () => {
+ const gated = queueBoard({}, history(FAIR), [task('V', {kind: 'verification'}), task('B', {depends: ['V']})])
+ assert.deepEqual(boardOutlook(gated, NOW), {
+  running: 0,
+  queued: 2,
+  waitingToIntegrate: 0,
+  blocked: 0,
+  paused: false,
+  held: false,
+  remaining: minutes(29, 34),
+  confidence: 'fair',
+  label: 'Est. 29-34 min'
+ })
+ const check = must(taskOutlook(gated, 'V', NOW))
+ assert.equal(check.stage, 'planned')
+ assert.equal(check.role, null)
+ assert.equal(check.queued, true)
+ assert.equal(check.blocking, 'none')
+ assert.equal(check.blockingLabel, 'Queued')
+ assert.equal(check.queuePosition, 1)
+ assert.equal(check.queueOf, 2)
+ assert.deepEqual(check.remaining, minutes(0, 0))
+ assert.equal(check.next, 'Starts when the scheduler reaches it')
+ const after = must(taskOutlook(gated, 'B', NOW))
+ assert.equal(after.stage, 'planned')
+ assert.equal(after.blocking, 'prerequisite')
+ assert.deepEqual(after.remaining, minutes(29, 34))
+
+ // A verification node first in line waits until nothing runs and holds the queue behind it.
+ const busy = queueBoard({}, [liveRun('L', 'X', 'active', 2 * MIN), ...history(FAIR)], [task('X', {status: 'Running'}), task('V', {kind: 'verification'}), task('A')])
+ const held = boardOutlook(busy, NOW)
+ assert.equal(held.running, 1)
+ assert.equal(held.queued, 2)
+ assert.equal(held.blocked, 0)
+ assert.deepEqual(held.remaining, minutes(56, 66))
+ const waiting = must(taskOutlook(busy, 'V', NOW))
+ assert.equal(waiting.blocking, 'slots')
+ assert.deepEqual(waiting.remaining, minutes(27, 32))
+ assert.deepEqual(must(taskOutlook(busy, 'A', NOW)).remaining, minutes(56, 66))
+
+ // A live verification run counts as running work, not as work waiting to integrate.
+ const checking = {id: 'VR', task: 'V0', role: 'Verification', status: 'Running', live: true, phase: 'Testing combined revision'}
+ const live = boardOutlook(queueBoard({}, [checking, ...history(FAIR)], [task('V0', {kind: 'verification', status: 'Running'}), task('A')]), NOW)
+ assert.equal(live.running, 1)
+ assert.equal(live.waitingToIntegrate, 0)
+ assert.equal(live.queued, 1)
+ assert.deepEqual(live.remaining, minutes(29, 34))
+
+ const alone = boardOutlook(queueBoard({}, history(FAIR), [task('V', {kind: 'verification'})]), NOW)
+ assert.equal(alone.queued, 1)
+ assert.equal(alone.remaining, null)
+ assert.equal(alone.label, 'Not enough history yet')
+})
+
+test('profile scopes, default slots and retry delays follow the scheduler', () => {
+ const overlapping = (team: Fields[], scope: string) => {
+  const tasks = [task('T', {scope}), task('X', {status: 'Running'})]
+  const runs = [liveRun('L', 'X', 'active', MIN, {scope: 'src/a/b.ts'}), ...history(FAIR)]
+  return must(taskOutlook(makeBoard(tasks, runs, {parallel: true, slots: 2, team: {profiles: team}}), 'T', NOW)).blocking
+ }
+ const developer = (scope: string) => [{name: 'Developer', role: 'Builder', scope}]
+ assert.equal(overlapping(developer('src/a'), ''), 'scope-overlap', 'a task without a scope uses its profile scope')
+ assert.equal(overlapping(developer('src/a'), 'docs'), 'none', 'the task scope wins over the profile scope')
+ assert.equal(overlapping(developer(''), ''), 'none')
+ assert.equal(overlapping([], ''), 'none')
+
+ const three = [task('A'), task('B'), task('C')]
+ assert.deepEqual(boardOutlook(queueBoard({slots: undefined}, history(FAIR), three), NOW).remaining, minutes(29, 34), 'parallel without slots uses 4')
+ assert.deepEqual(boardOutlook(queueBoard({slots: undefined, parallel: false}, history(FAIR), three), NOW).remaining, minutes(87, 102))
+
+ const delayed = queueBoard({}, history(FAIR), [task('A', {status: 'Retrying', retryAt: NOW + 10 * MIN}), task('B')])
+ const retry = must(taskOutlook(delayed, 'A', NOW))
+ assert.equal(retry.blocking, 'retry-delay')
+ assert.equal(retry.blockingLabel, 'Waiting to retry')
+ assert.equal(retry.next, 'Retries automatically after a short delay')
+ assert.deepEqual(retry.remaining, minutes(39, 44))
+ assert.deepEqual(must(taskOutlook(delayed, 'B', NOW)).remaining, minutes(29, 34))
+ assert.deepEqual(boardOutlook(delayed, NOW).remaining, minutes(39, 44))
+ const later = NOW + 10 * MIN
+ assert.equal(must(taskOutlook(delayed, 'A', later)).blocking, 'none')
+ assert.deepEqual(boardOutlook(delayed, later).remaining, minutes(29, 34), 'once the delay passes the task can start at once')
 })
 
 test('malformed boards return safe unknown values and never throw', () => {

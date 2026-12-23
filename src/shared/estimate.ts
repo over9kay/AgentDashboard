@@ -1,7 +1,9 @@
 // Live estimates and run outlook for Nexus 3.8, shared by the browser, the Remote bundle and the benchmark.
 // Pure and deterministic: every function takes now as an argument, reads boards as unknown data, never throws and never mutates.
-// It reads only ids, statuses, numbers, profile names and the enumerated delivery fields, plus task and run scopes for the overlap
-// check alone, so it also works on Remote boards and returns unknown values (null, 'none') where data is missing.
+// It reads only ids, statuses, numbers, profile names and the enumerated delivery fields, plus task, profile and run scopes for the
+// overlap check alone, so it also works on Remote boards and returns unknown values (null, 'none') where data is missing.
+// Known simplifications: the queue order is priority, then board order (schedule.unlockFirst is not modelled), and the simulation
+// ignores scope overlaps between queued tasks.
 
 import {STAGES, WAIT_LABELS, currentStage, readDelivery, readTimings, readWait, stageOfPhase, stageTotals} from './delivery.ts'
 import type {RunTimings, RunWait, Stage} from './delivery.ts'
@@ -52,6 +54,8 @@ const MINUTE = 60_000
 // An open stage is never shown as finished: its high bound is at least this long.
 const OPEN_FLOOR_MS = MINUTE
 const DEFAULT_LIMIT = 200
+// A parallel project without a saved slot count is limited by the default engine slot count.
+const DEFAULT_SLOTS = 4
 const MAX_ITEMS = 5000
 const MAX_TEXT = 200
 const MAX_SCOPE = 4000
@@ -150,11 +154,22 @@ function safely<T>(fallback: () => T, work: () => T): T {
  }
 }
 
-type TaskView = {id: string; status: string; priority: number; depends: string[]; profile: string; kind: string; archived: boolean; scope: string}
+type TaskView = {
+ id: string
+ status: string
+ priority: number
+ depends: string[]
+ profile: string
+ kind: string
+ archived: boolean
+ scope: string
+ retryAt: number
+}
 type RunView = {
  id: string
  task: string | null
  role: Role | null
+ check: boolean
  status: string
  live: boolean
  main: boolean
@@ -173,6 +188,7 @@ type View = {
  auto: Set<string> | null
  backpressure: number
  profiles: Map<string, Role>
+ profileScopes: Map<string, string>
 }
 type Context = {view: View; history: History; now: number}
 
@@ -192,7 +208,8 @@ function readTask(value: unknown): TaskView | null {
    profile: text(field(value, 'profile')) ?? '',
    kind: text(field(value, 'kind')) ?? '',
    archived: Boolean(field(value, 'archivedAt')),
-   scope: scopeText(field(value, 'scope'))
+   scope: scopeText(field(value, 'scope')),
+   retryAt: finite(field(value, 'retryAt')) ?? 0
   }
  } catch {
   return null
@@ -207,6 +224,8 @@ function readRun(value: unknown): RunView | null {
    id,
    task: text(field(value, 'task')),
    role: roleOf(field(value, 'role')),
+   // Verification nodes run the project's checks in a run with this role.
+   check: field(value, 'role') === 'Verification',
    status: text(field(value, 'status')) ?? '',
    live: field(value, 'live') === true,
    main: !field(value, 'parentRun') && field(value, 'conversationTurn') !== true,
@@ -241,10 +260,13 @@ function readView(board: unknown): View | null {
    runs.push(run)
   }
   const profiles = new Map<string, Role>()
+  const profileScopes = new Map<string, string>()
   for (const item of list(field(field(board, 'team'), 'profiles'))) {
    const name = text(field(item, 'name'))
+   if (!name) continue
    const role = roleOf(field(item, 'role'))
-   if (name && role && !profiles.has(name)) profiles.set(name, role)
+   if (role && !profiles.has(name)) profiles.set(name, role)
+   if (!profileScopes.has(name)) profileScopes.set(name, scopeText(field(item, 'scope')))
   }
   const budget = finite(field(board, 'budget')) ?? 0
   const used = finite(field(board, 'used')) ?? 0
@@ -256,10 +278,11 @@ function readView(board: unknown): View | null {
    paused: field(board, 'paused') === true,
    exhausted: budget > 0 && used >= budget,
    // The scheduler runs one worker at a time unless the project runs in parallel.
-   slots: field(board, 'parallel') === true && slots !== null ? Math.min(64, Math.max(1, Math.floor(slots))) : 1,
+   slots: field(board, 'parallel') !== true ? 1 : slots === null ? DEFAULT_SLOTS : Math.min(64, Math.max(1, Math.floor(slots))),
    auto: Array.isArray(auto) ? new Set(list(auto).filter((id): id is string => typeof id === 'string')) : null,
    backpressure: readDelivery(board).schedule?.backpressure ?? 0,
-   profiles
+   profiles,
+   profileScopes
   }
  } catch {
   return null
@@ -272,6 +295,8 @@ function latestRun(view: View, taskId: string): RunView | null {
 }
 
 function taskRole(view: View, task: TaskView): Role | null {
+ // Verification nodes run the project's checks, not an agent.
+ if (task.kind === 'verification') return null
  return view.profiles.get(task.profile) ?? latestRun(view, task.id)?.role ?? DEFAULT_ROLES.get(task.profile) ?? null
 }
 
@@ -472,8 +497,9 @@ type Analysis = {
  included: TaskView[]
 }
 
+// The scheduler starts plain tasks and verification nodes.
 function eligible(task: TaskView): boolean {
- return !task.archived && (task.kind === '' || task.kind === 'task')
+ return !task.archived && (task.kind === '' || task.kind === 'task' || task.kind === 'verification')
 }
 
 function analyse(view: View): Analysis {
@@ -482,7 +508,8 @@ function analyse(view: View): Analysis {
  const workers = view.runs.filter(run => run.live && run.main)
  const live = new Map<string, RunView>()
  for (const run of workers) if (run.task !== null && !live.has(run.task)) live.set(run.task, run)
- const waiting = workers.filter(run => run.task !== null && INTEGRATION.includes(stageOf(run))).length
+ // A verification run tests the project but never waits to integrate.
+ const waiting = workers.filter(run => run.task !== null && !run.check && INTEGRATION.includes(stageOf(run))).length
  const tasks = view.tasks.filter(eligible)
  const attention = new Map<string, string>()
  for (const task of tasks) {
@@ -536,16 +563,29 @@ function scopeOverlap(a: string, b: string): boolean {
  return left.some(x => right.some(y => x === y || x.startsWith(`${y}/`) || y.startsWith(`${x}/`)))
 }
 
-function plannedBlocking(view: View, a: Analysis, task: TaskView, role: Role | null): Blocking {
+// How long a task still waits out its retry delay. 0 without a known now.
+function delayOf(now: unknown, task: TaskView): number {
+ const at = finite(now)
+ return at === null ? 0 : Math.max(0, task.retryAt - at)
+}
+
+function plannedBlocking(ctx: Context, a: Analysis, task: TaskView, role: Role | null): Blocking {
+ const view = ctx.view
  if (view.paused) return 'paused'
  if (view.exhausted) return 'budget'
+ if (delayOf(ctx.now, task) > 0) return 'retry-delay'
  if (task.depends.some(id => a.byId.get(id)?.status !== 'Succeeded')) return 'prerequisite'
- const overlap = view.runs.some(
-  run => run.role === 'Builder' && run.task !== task.id && (run.live || run.status === 'Awaiting approval') && scopeOverlap(task.scope, run.scope)
- )
- if (role === 'Builder' && overlap) return 'scope-overlap'
+ // The scheduler compares the task's scope or, without one, its profile's scope.
+ const scope = task.scope || (view.profileScopes.get(task.profile) ?? '')
+ const overlap =
+  role === 'Builder' &&
+  view.runs.some(run => run.role === 'Builder' && run.task !== task.id && (run.live || run.status === 'Awaiting approval') && scopeOverlap(scope, run.scope))
+ if (overlap) return 'scope-overlap'
  if (a.workers.length >= view.slots) return 'slots'
- if (view.backpressure > 0 && a.waiting >= view.backpressure) return 'backpressure'
+ // A verification node starts only when nothing on the board is running.
+ if (task.kind === 'verification' && view.runs.some(run => run.live)) return 'slots'
+ // Only builders are held while the integration queue is full.
+ if (role === 'Builder' && view.backpressure > 0 && a.waiting >= view.backpressure) return 'backpressure'
  return 'none'
 }
 
@@ -564,8 +604,16 @@ function taskOf(a: Analysis, id: string | null): TaskView | null {
  return id === null ? null : (a.byId.get(id) ?? null)
 }
 
-// List scheduling as the scheduler does it: whenever a slot is free, the first queued task in scheduler order whose prerequisites finished starts.
-function schedule(view: View, a: Analysis, ends: readonly LiveEnd[], durations: ReadonlyMap<string, Range>, side: keyof Range): Sim {
+// List scheduling as the scheduler does it: whenever a slot is free, the first queued task in scheduler order whose prerequisites finished
+// and whose retry delay passed starts. A verification node first in line waits until nothing runs and holds the queue until then.
+function schedule(
+ view: View,
+ a: Analysis,
+ ends: readonly LiveEnd[],
+ durations: ReadonlyMap<string, Range>,
+ releases: ReadonlyMap<string, number>,
+ side: keyof Range
+): Sim {
  const finish = new Map<string, number>()
  const running: number[] = []
  for (const end of ends) {
@@ -573,20 +621,22 @@ function schedule(view: View, a: Analysis, ends: readonly LiveEnd[], durations: 
   if (end.task !== null) finish.set(end.task, Math.max(finish.get(end.task) ?? 0, end[side]))
  }
  const ready = (task: TaskView, time: number) =>
+  (releases.get(task.id) ?? 0) <= time &&
   task.depends.every(id => a.byId.get(id)?.status === 'Succeeded' || (finish.get(id) ?? Number.POSITIVE_INFINITY) <= time)
  const pending = [...a.included]
  let time = 0
  while (pending.length) {
   const busy = running.filter(end => end > time).length
   const index = busy < view.slots ? pending.findIndex(task => ready(task, time)) : -1
-  if (index >= 0) {
+  if (index >= 0 && !(pending[index].kind === 'verification' && busy > 0)) {
    const [task] = pending.splice(index, 1)
    const end = time + (durations.get(task.id)?.[side] ?? 0)
    running.push(end)
    finish.set(task.id, end)
    continue
   }
-  const next = running.reduce((soonest, end) => (end > time && end < soonest ? end : soonest), Number.POSITIVE_INFINITY)
+  const events = [...running, ...pending.map(task => releases.get(task.id) ?? 0)]
+  const next = events.reduce((soonest, end) => (end > time && end < soonest ? end : soonest), Number.POSITIVE_INFINITY)
   if (!Number.isFinite(next)) break
   time = next
  }
@@ -612,7 +662,15 @@ function plan(ctx: Context, a: Analysis): Plan {
   if (out.remaining) ends.push({task: run.task, lowMs: out.remaining.lowMs, highMs: out.remaining.highMs})
   else if (reason === 'ok') reason = out.confidence === 'none' ? 'history' : halt(out.blocking)
  }
+ const releases = new Map<string, number>()
  for (const task of a.included) {
+  const delay = delayOf(ctx.now, task)
+  if (delay > 0) releases.set(task.id, delay)
+  if (task.kind === 'verification') {
+   // Verification nodes run the project's checks briefly, like coordinator turns.
+   durations.set(task.id, {lowMs: 0, highMs: 0})
+   continue
+  }
   const role = taskRole(ctx.view, task)
   const known = role ? ctx.history[role] : null
   const own = confidence(known?.samples ?? 0)
@@ -621,9 +679,15 @@ function plan(ctx: Context, a: Analysis): Plan {
   if (known && own !== 'none') durations.set(task.id, {lowMs: lowOf(known.total, own), highMs: highOf(known.total, own)})
   else if (reason === 'ok') reason = 'history'
  }
- if (!involved) return {level: 'none', reason: 'idle', low: null, high: null}
+ // Queued verification nodes alone give nothing to measure.
+ if (!involved) return {level: 'none', reason: a.included.length ? 'history' : 'idle', low: null, high: null}
  if (reason !== 'ok') return {level, reason, low: null, high: null}
- return {level, reason, low: schedule(ctx.view, a, ends, durations, 'lowMs'), high: schedule(ctx.view, a, ends, durations, 'highMs')}
+ return {
+  level,
+  reason,
+  low: schedule(ctx.view, a, ends, durations, releases, 'lowMs'),
+  high: schedule(ctx.view, a, ends, durations, releases, 'highMs')
+ }
 }
 
 function taskOutlookIn(ctx: Context, a: Analysis, task: TaskView): Outlook {
@@ -645,7 +709,7 @@ function taskOutlookIn(ctx: Context, a: Analysis, task: TaskView): Outlook {
  if (a.blocked.has(task.id)) return build({...base, ...unplaced, stage: 'blocked', blocking: 'prerequisite', blockingLabel: WAIT_LABELS.prerequisite})
  const index = a.included.indexOf(task)
  const queued = a.queue.includes(task)
- const blocking = plannedBlocking(ctx.view, a, task, role)
+ const blocking = plannedBlocking(ctx, a, task, role)
  let remaining: Range | null = null
  let level = confidence(samples)
  if (index >= 0 && blocking !== 'paused' && blocking !== 'budget') {
@@ -717,7 +781,7 @@ export function boardOutlook(board: unknown, now: number): BoardOutlook {
   const result = plan(context(view, now), a)
   const blocked = a.blocked.size + a.queue.length - a.included.length
   const counts = {
-   running: a.workers.filter(run => run.task !== null && !INTEGRATION.includes(stageOf(run))).length,
+   running: a.workers.filter(run => run.task !== null && (run.check || !INTEGRATION.includes(stageOf(run)))).length,
    queued: a.included.length,
    waitingToIntegrate: a.waiting,
    blocked,
