@@ -11,6 +11,7 @@ import {studio, hosted, watchStudio, studioAction, toggleStudio} from '../../int
 import {monitorRequest, tellStudio} from '../../integrations/remote/desktop'
 import {claudeLabel} from '../shared/claude-models.ts'
 import {compatibilityStatus, describeLocal, type CompatibilityStatus} from '../shared/contract.ts'
+import {choiceNote, modelGroups} from '../shared/model-choice.ts'
 // Third-party storage can be disabled when the local app runs in Studio.
 function saved(key: string, value?: string) {
  try {
@@ -592,6 +593,27 @@ export const effortName = (model: string, level: string) =>
  !level ? '—' : level === 'low' && !claude(model) ? 'Lite' : effortLabels[level] || level.charAt(0).toUpperCase() + level.slice(1)
 export const modelName = (model: string) => claudeLabel(model) || model
 export const disclosure = 'Claude sends prompts and project data, which may include source code, to Anthropic.'
+// The options of every model select. Claude families and exact versions sit under their own group labels.
+export function ModelOptions({models}: {models: unknown}) {
+ return (
+  <>
+   {modelGroups(models).map(({key, label, items}) => {
+    const options = items.map(({name}) => (
+     <option key={name} value={name}>
+      {modelName(name)}
+     </option>
+    ))
+    return label ? (
+     <optgroup key={key} label={label}>
+      {options}
+     </optgroup>
+    ) : (
+     <React.Fragment key={key}>{options}</React.Fragment>
+    )
+   })}
+  </>
+ )
+}
 
 export function confirmWorker(previous: string, next: string, project = 'this project') {
  return (
@@ -642,8 +664,9 @@ export function useWorkerModel(profile?: any) {
 }
 
 function StudioWorker({profile}: {profile: WorkerProfile}) {
- const {team} = useOrbit()
+ const {b, team} = useOrbit()
  const {models, model, effort, levels, change, disabled} = useWorkerModel(profile)
+ const note = choiceNote(model, b.runs)
  return (
   <div className="panel stack">
    <b>
@@ -662,11 +685,7 @@ function StudioWorker({profile}: {profile: WorkerProfile}) {
         {modelName(model)} · unavailable
        </option>
       )}
-      {models.map((m: ModelChoice) => (
-       <option key={m.name} value={m.name}>
-        {modelName(m.name)}
-       </option>
-      ))}
+      <ModelOptions models={models} />
      </select>
     </label>
     <label>
@@ -688,6 +707,7 @@ function StudioWorker({profile}: {profile: WorkerProfile}) {
      </select>
     </label>
    </div>
+   {note && <small>{note}</small>}
   </div>
  )
 }

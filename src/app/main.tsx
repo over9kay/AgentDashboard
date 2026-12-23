@@ -28,7 +28,8 @@ import {
  Archive,
  Pin
 } from 'lucide-react'
-import {Extras, Provider, useOrbit, claude, disclosure, modelName, effortName, useWorkerModel, planningHelp, verificationHint} from './client'
+import {Extras, Provider, useOrbit, claude, disclosure, modelName, effortName, useWorkerModel, planningHelp, verificationHint, ModelOptions} from './client'
+import {choiceNote} from '../shared/model-choice.ts'
 import {studio, hosted, toggleStudio} from '../../integrations/remote/studio'
 import {desktop, startDesktop, tellStudio} from '../../integrations/remote/desktop'
 import MonitorStrip from '../components/MonitorStrip'
@@ -206,7 +207,7 @@ function workerLabel(team: any, task: any, profile: any) {
 
 type Routing = {model: string; effort: string; mixed: boolean}
 const routingHelp =
- 'For each new task, the coordinator can choose the team’s default worker model, Astra, Claude Sonnet, Claude Opus or Claude Fable. A model pinned in the worker profile takes priority. Turning Mixed off keeps choices already saved on planned tasks.'
+ 'For each new task, the coordinator can choose the team’s default worker model, Astra, Claude Sonnet, Claude Opus or Claude Fable. A model pinned in the worker profile takes priority. Turning Mixed off keeps choices already saved on planned tasks. Exact Claude versions are offered only when this team already uses them.'
 
 function CoordinatorSettings({locked, onPending, expanded = false}: {locked: boolean; onPending: (saving: boolean) => void; expanded?: boolean}) {
  const prefix = expanded ? 'map-coordinator-' : 'coordinator-'
@@ -297,11 +298,7 @@ function CoordinatorSettings({locked, onPending, expanded = false}: {locked: boo
        {model ? modelName(model) + ' · unavailable' : 'Unavailable'}
       </option>
      )}
-     {models.map(m => (
-      <option key={m.name} value={m.name}>
-       {modelName(m.name)}
-      </option>
-     ))}
+     <ModelOptions models={models} />
     </select>
     {expanded && <label htmlFor={prefix + 'effort'}>Reasoning effort</label>}
     <select
@@ -343,9 +340,12 @@ function CoordinatorSettings({locked, onPending, expanded = false}: {locked: boo
    ) : !levels.length ? (
     <small role="status">Coordinator model unavailable</small>
    ) : mixed ? (
-    <small>New tasks can use the team default, Astra, Claude Sonnet, Claude Opus or Claude Fable. Pinned profiles take priority.</small>
+    <small>
+     New tasks can use the team default, Astra, Claude Sonnet, Claude Opus or Claude Fable. Pinned profiles take priority. Exact Claude versions are offered
+     only when this team already uses them.
+    </small>
    ) : claude(model) ? (
-    <small>Coordinator requests go to Anthropic.</small>
+    <small>Coordinator requests go to Anthropic. {choiceNote(model, b.runs)}</small>
    ) : null}
   </div>
  )
@@ -452,6 +452,7 @@ function Connection({online}: {online: boolean}) {
 function Topbar({onNew}: {onNew: () => void}) {
  const {db, b, send, online, setImportOpen} = useOrbit()
  const {models, model, effort, levels, change, disabled} = useWorkerModel()
+ const note = choiceNote(model, b.runs)
  return (
   <header className={hosted ? 'row topbar studio-topbar' : 'row topbar'}>
    <Brand />
@@ -478,7 +479,7 @@ function Topbar({onNew}: {onNew: () => void}) {
      <select
       id="model"
       disabled={disabled}
-      title={'Default worker model for ' + b.name}
+      title={'Default worker model for ' + b.name + (note ? ' · ' + note : '')}
       aria-label="Default agent model"
       value={model}
       onChange={e => change(e.target.value)}>
@@ -487,11 +488,7 @@ function Topbar({onNew}: {onNew: () => void}) {
         {model ? modelName(model) + ' · unavailable' : 'Unavailable'}
        </option>
       )}
-      {models.map((m: any) => (
-       <option key={m.name} value={m.name}>
-        {modelName(m.name)}
-       </option>
-      ))}
+      <ModelOptions models={models} />
      </select>
      <ChevronDown />
     </label>
