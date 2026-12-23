@@ -2,6 +2,8 @@
 // Everything is derived from recorded board tasks, runs and events. Missing, malformed or
 // redacted values stay unknown. Nothing here invents timings, line counts or communication.
 
+import {PHASES} from '../../shared/delivery.ts'
+
 export type RoleGroup = 'build' | 'research' | 'review' | 'coord' | 'other'
 export type LinkType = 'dependency' | 'parent' | 'review' | 'inspection' | 'shared'
 export type SegmentKind = 'start' | 'work' | 'wait' | 'review' | 'test' | 'phase' | 'unrecorded'
@@ -681,7 +683,8 @@ const isClosed = (r: TimedRow): r is ClosedRow => r.activeEnd != null
 const TERMINAL = /^(Succeeded|Failed|Blocked|Stopped|Needs review|Awaiting approval|Interrupted|Declined)(?: · |$)/
 export function phaseKind(label: string): SegmentKind {
  if (label === REMOTE_WITHHELD) return 'phase'
- if (/^(Waiting|Awaiting)|Retrying npm|Waiting for npm/i.test(label)) return 'wait'
+ // Waits come first, so 'Waiting for a review slot' is a wait rather than a review.
+ if (/^(Waiting|Awaiting|Rebuilding candidate|Splitting batch)|Retrying npm|Waiting for npm/i.test(label)) return 'wait'
  if (/review/i.test(label)) return 'review'
  if (/Testing|check|Verification/i.test(label)) return 'test'
  if (/^Start/i.test(label)) return 'start'
@@ -689,7 +692,7 @@ export function phaseKind(label: string): SegmentKind {
 }
 // Studio Remote forwards only these lifecycle phase names. Every other phase becomes "Phase changed".
 // Events tied to a task carry " · <task title>" after the label, which must never be classified.
-export const REMOTE_PHASES = new Set([
+export const REMOTE_PHASES = new Set<string>([
  'Starting',
  'Creating worktree',
  'Installing npm dependencies',
@@ -708,7 +711,9 @@ export const REMOTE_PHASES = new Set([
  'Testing combined revision',
  'Independent review',
  'Configured check passed',
- 'Awaiting approval'
+ 'Awaiting approval',
+ // The 3.8 delivery phases, as Studio Remote forwards them.
+ ...Object.values(PHASES)
 ])
 export const REMOTE_WITHHELD = 'Phase changed (details on This PC)'
 export function remotePhase(msg: any) {

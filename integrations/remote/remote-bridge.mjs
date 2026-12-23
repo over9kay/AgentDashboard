@@ -11,7 +11,9 @@ import {teamFor} from '../../engine/coordinator/team-presets.ts'
 import {nexusRpc} from './nexus-mcp.ts'
 import {describeLocal, describeEngine, peerStatus, supports} from '../../src/shared/contract.ts'
 import {redactSummary} from '../../engine/coordinator/failure-class.ts'
+import {PHASES, readInstall, readRoute, readTimings, readWait} from '../../src/shared/delivery.ts'
 /** @import {Message, Pin, Point, Run, Task} from '../../engine/workspace/graph.ts' */
+/** @import {InstallMetric, RouteRecord, RunTimings, RunWait, StageSpan} from '../../src/shared/delivery.ts' */
 /** @import {GuidanceReceipt} from '../../engine/coordinator/guidance.ts' */
 /** @import {Plan, Release} from '../cloudflare/cloud-types.ts' */
 /** @import {PeerStatus} from '../../src/shared/contract.ts' */
@@ -36,6 +38,10 @@ import {redactSummary} from '../../engine/coordinator/failure-class.ts'
  * @property {boolean} [dismissed]
  * @property {unknown} [failure]
  * @property {unknown} [actual]
+ * @property {unknown} [timings]
+ * @property {unknown} [wait]
+ * @property {unknown} [route]
+ * @property {unknown} [install]
  */
 /** @typedef {Run & SavedRunFields} SavedRun */
 /** @typedef {Message & {planIds?: string[], receipts?: GuidanceReceipt[]}} SavedMessage */
@@ -155,7 +161,12 @@ import {redactSummary} from '../../engine/coordinator/failure-class.ts'
  * @property {never[]} [approvals]
  * @property {ReturnType<typeof remoteFailure>} [failure]
  * @property {ReturnType<typeof remoteActual>} [actual]
+ * @property {RunTimings} [timings]
+ * @property {RunWait} [wait]
+ * @property {RouteRecord} [route]
+ * @property {InstallMetric} [install]
  */
+/** @typedef {Pick<DashboardRun, 'timings' | 'wait' | 'route' | 'install'>} DashboardDelivery */
 /** @typedef {{seq: number, time: number, run: string | undefined, task: string | undefined, type: string, title: string, msg: string | undefined}} DashboardEvent */
 /**
  * @typedef {object} DashboardMessage
@@ -199,6 +210,7 @@ import {redactSummary} from '../../engine/coordinator/failure-class.ts'
  * @property {{status: string, taskId: string, selected: string, message: string, options: {id: string, label: string, reason: string}[]}} [verification]
  * @property {boolean} [hasCustomCheck]
  * @property {{state: string, checked: number, head: string, peerHead: string, message: string | undefined}} [localSync]
+ * @property {number} [waitingToIntegrate]
  */
 /** @typedef {ReturnType<typeof dashboard>} Dashboard */
 /**
@@ -329,6 +341,81 @@ function remoteActual(a) {
  const source = s => (s === 'provider' ? 'provider' : 'requested')
  return {model: identifier(a.model), effort: identifier(a.effort), modelSource: source(a.modelSource), effortSource: source(a.effortSource)}
 }
+// Delivery records reach Remote as validated numbers and enumerated ids only, each object rebuilt field by field
+// from its reader's copy. A number outside the safe integer range drops its whole record, as any invalid field does.
+/** @param {number[]} list */
+const safeNumbers = list => list.every(n => n <= Number.MAX_SAFE_INTEGER)
+/**
+ * @param {unknown} value
+ * @returns {RunTimings | undefined}
+ */
+function remoteTimings(value) {
+ const timings = readTimings(value)
+ if (!timings) return
+ /** @type {StageSpan[]} */
+ const spans = []
+ for (const {stage, start, end, attempt} of timings.spans.slice(-48)) {
+  if (!safeNumbers([start, attempt, end ?? 0])) return
+  spans.push(end === undefined ? {stage, start, attempt} : {stage, start, end, attempt})
+ }
+ return {spans}
+}
+/**
+ * @param {unknown} value
+ * @returns {RunWait | undefined}
+ */
+function remoteWait(value) {
+ const wait = readWait(value)
+ if (!wait || !safeNumbers([wait.since, wait.position ?? 0, wait.of ?? 0])) return
+ /** @type {RunWait} */
+ const out = {reason: wait.reason, since: wait.since}
+ if (wait.position !== undefined) out.position = wait.position
+ if (wait.of !== undefined) out.of = wait.of
+ return out
+}
+/**
+ * @param {unknown} value
+ * @returns {RouteRecord | undefined}
+ */
+function remoteRoute(value) {
+ const route = readRoute(value)
+ if (!route) return
+ /** @type {RouteRecord} */
+ const out = {rule: route.rule, source: route.source, effort: route.effort}
+ if (route.floor !== undefined) out.floor = route.floor
+ if (route.sensitive) out.sensitive = [...route.sensitive]
+ if (route.mismatch) out.mismatch = {wanted: route.mismatch.wanted, used: route.mismatch.used, why: route.mismatch.why}
+ return out
+}
+/**
+ * @param {unknown} value
+ * @returns {InstallMetric | undefined}
+ */
+function remoteInstall(value) {
+ const install = readInstall(value)
+ if (!install) return
+ const {source, ms, waitedMs, retries, warmed} = install
+ if (!safeNumbers([ms, waitedMs, retries])) return
+ return {source, ms, waitedMs, retries, warmed}
+}
+/**
+ * The delivery fields of one run, each present only when its record is valid.
+ * @param {SavedRun} r
+ * @returns {DashboardDelivery}
+ */
+function remoteDelivery(r) {
+ /** @type {DashboardDelivery} */
+ const out = {}
+ const timings = remoteTimings(r.timings),
+  wait = remoteWait(r.wait),
+  route = remoteRoute(r.route),
+  install = remoteInstall(r.install)
+ if (timings) out.timings = timings
+ if (wait) out.wait = wait
+ if (route) out.route = route
+ if (install) out.install = install
+ return out
+}
 const phases = new Set([
  'Starting',
  'Creating worktree',
@@ -348,7 +435,9 @@ const phases = new Set([
  'Testing combined revision',
  'Independent review',
  'Configured check passed',
- 'Awaiting approval'
+ 'Awaiting approval',
+ // The 3.8 delivery phases. None of them carries a commit id.
+ ...Object.values(PHASES)
 ])
 const eventLabels = new Map(
  Object.entries({
@@ -535,8 +624,11 @@ function dashboard(store, allowed, selected) {
     approvalCount: Array.isArray(r.approvals) ? r.approvals.length : 0,
     approvals: [],
     ...(r.failure ? {failure: remoteFailure(r.failure)} : {}),
-    ...(r.actual ? {actual: remoteActual(r.actual)} : {})
+    ...(r.actual ? {actual: remoteActual(r.actual)} : {}),
+    ...remoteDelivery(r)
    }))
+  const waiting = b.runs.filter(r => r.live && remoteWait(r.wait)?.reason === 'integration-queue').length
+  if (waiting > 0) board.waitingToIntegrate = waiting
   board.events = trace(saved, new Map(board.runs.map(r => [r.id, r])), new Map(board.tasks.map(t => [t.id, t])))
   remaining = 120000
   for (const m of b.chat.slice(-60).reverse()) {
