@@ -70,11 +70,10 @@ function fixture() {
  }
  return {db, alpha, beta, original}
 }
-const act = (db: any, b: any, d: any, list: any[] = choices): any => presetAction(db, b, d, list)
+const act = (db: any, b: any, d: any, list: unknown[] | null = choices): any => presetAction(db, b, d, list)
 function rejects(db: any, b: any, d: any, reason: RegExp, list: unknown[] | null = choices) {
  const before = structuredClone(db)
- // Null model choices are invalid input supplied on purpose across the runtime boundary, so only that call is made dynamically.
- assert.throws(() => (list === null ? Reflect.apply(presetAction, undefined, [db, b, d, null]) : act(db, b, d, list)), reason)
+ assert.throws(() => act(db, b, d, list), reason)
  assert.deepEqual(db, before, 'a rejected team action must not change any data')
 }
 
@@ -505,9 +504,9 @@ test('rejected imports keep presets and projects unchanged and capacity is enfor
   [team({profiles: []}), /1 to 40 profiles/],
   [team({profiles: [...team().profiles, ...Array.from({length: 38}, (_, i) => ({name: 'P' + i, role: 'Builder', prompt: 'x'}))]}), /1 to 40 profiles/],
   [team({profiles: [...team().profiles, null]}), /Invalid profile/],
-  [team({profiles: team().profiles.filter((p: Profile) => p.name !=='Developer')}), /needs a Developer/],
-  [team({profiles: team().profiles.filter((p: Profile) => p.name !=='Coordinator')}), /needs a Coordinator/],
-  [team({profiles: team().profiles.filter((p: Profile) => p.name !=='Reviewer')}), /needs a Reviewer/],
+  [team({profiles: team().profiles.filter((p: Profile) => p.name !== 'Developer')}), /needs a Developer/],
+  [team({profiles: team().profiles.filter((p: Profile) => p.name !== 'Coordinator')}), /needs a Coordinator/],
+  [team({profiles: team().profiles.filter((p: Profile) => p.name !== 'Reviewer')}), /needs a Reviewer/],
   [developer({role: 'Reviewer'}), /needs a Developer/],
   [developer({role: 'Coordinator'}), /Only the Coordinator/],
   [developer({role: 'Wizard'}), /Invalid role/],
@@ -701,9 +700,9 @@ test('missing protected profiles and new write access need strict confirmation, 
  rejects(fresh.db, fresh.alpha, {action: 'apply', presetId: architect, confirm: 'true'}, /Confirm with true or false/)
  // Removing write access is not weakening and needs no confirmation.
  act(fresh.db, fresh.alpha, {action: 'apply', presetId: calmer})
- assert.equal(fresh.alpha.team.profiles.find((p: Profile) => p.name ==='Frontend').role, 'Researcher')
+ assert.equal(fresh.alpha.team.profiles.find((p: Profile) => p.name === 'Frontend').role, 'Researcher')
  act(fresh.db, fresh.alpha, {action: 'apply', presetId: architect, confirm: true})
- assert.equal(fresh.alpha.team.profiles.find((p: Profile) => p.name ==='Architect').role, 'Builder')
+ assert.equal(fresh.alpha.team.profiles.find((p: Profile) => p.name === 'Architect').role, 'Builder')
  // Going back to Default removes write access again and restores Default exactly without confirmation.
  assert.deepEqual(act(fresh.db, fresh.alpha, {action: 'reset'}).team, fresh.original)
  assert.equal(fresh.beta.team, undefined)
