@@ -80,6 +80,8 @@ interface ControlTask extends Task {
  effort?: string
 }
 interface ControlRun extends Run {
+ // record and verifyNode, the only places that create runs, always set the role.
+ role: string
  profile: string
  mode: Mode
  attempt: number
@@ -789,10 +791,10 @@ export function controller(store: any, launch: any = runAgent, clone?: typeof im
   Object.assign(item, {status, reason})
   if (item.receipt) Object.assign(item.receipt, {status, reason})
  }
- async function relayInstructions(snapshot: ReturnType<typeof guidanceSnapshot>, input: string, targets: unknown) {
-  const {b} = snapshot
+ // b is the board the snapshot was taken from. It is passed separately because the snapshot only guarantees a minimal board.
+ async function relayInstructions(b: ControlBoard, snapshot: ReturnType<typeof guidanceSnapshot>, input: string, targets: unknown) {
   const queued = new Map<string, InboxItem>()
-  const receipts = await deliverGuidance(snapshot, input, targets, (r: ControlRun, text) => {
+  const receipts = await deliverGuidance(snapshot, input, targets, (r: Pick<ControlRun, 'id' | 'stop'>, text) => {
    const slot = active.get(r.id)
    if (!slot || slot.b !== b || r.stop) return false
    // A reason marks the message as not deliverable rather than as unsupported.
@@ -833,7 +835,7 @@ export function controller(store: any, launch: any = runAgent, clone?: typeof im
   if (targets.length) {
    const messages = b.chat
    messages.push({who: 'You', text: input, time: Date.now()})
-   const receipts = await relayInstructions(guidanceSnapshot(b, active), input, targets)
+   const receipts = await relayInstructions(b, guidanceSnapshot(b, active), input, targets)
    messages.push({who: 'Coordinator', text: guidanceReply(receipts), time: Date.now(), receipts})
    flush()
    return {ok: true}
@@ -933,7 +935,7 @@ export function controller(store: any, launch: any = runAgent, clone?: typeof im
      check(requestsGuidance(input), 'Choose an agent in Chat to send guidance explicitly.')
      // Coordinator runs always take a snapshot above. This only states that for the checker.
      check(snapshot, 'Guidance is unavailable for this run.')
-     const receipts = await relayInstructions(snapshot, input, response.guidance)
+     const receipts = await relayInstructions(b, snapshot, input, response.guidance)
      const message = guidanceReply(receipts)
      b.chat.push({who: 'Coordinator', text: message, time: Date.now(), run: r.id, receipts})
      finish(b, r, 'Succeeded', message)
@@ -1344,7 +1346,8 @@ export function controller(store: any, launch: any = runAgent, clone?: typeof im
    }
    case 'permit': {
     // Approval ids are strings, so a key of any other type never matched one.
-    check(slot?.agent && typeof d.key === 'string' && r?.approvals?.some(a => a.id === d.key), 'Request has expired')
+    // A slot exists only for a found run, so requiring the run first changes no outcome.
+    check(r && slot?.agent && typeof d.key === 'string' && r.approvals?.some(a => a.id === d.key), 'Request has expired')
     await slot.agent.approve(d.key, d.allow === true)
     if (d.allow !== true) r.approvalDenied = true
     log(b, 'Operator', d.allow ? 'One-time approval' : 'Permission denied', r, 'state')
