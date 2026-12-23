@@ -441,9 +441,10 @@ async function succeeds(work: Promise<unknown>) {
  return work.then(() => true, () => false)
 }
 
-// Status without optional index refreshes, so observing never writes to the repository.
+// Status without optional index refreshes or an fsmonitor hook, so observing never
+// writes to the repository or starts a configured command.
 async function quietStatus(dir: string) {
- return git(dir, '--no-optional-locks', 'status', '--porcelain', '--untracked-files=normal', '--ignore-submodules=none')
+ return git(dir, '-c', 'core.fsmonitor=false', '--no-optional-locks', 'status', '--porcelain', '--untracked-files=normal', '--ignore-submodules=none')
 }
 
 // Read-only. Unlike target(), a dirty tree or detached HEAD is reported rather than thrown.
@@ -588,8 +589,11 @@ export async function observeRun(root: string, r: any): Promise<RunObservation> 
  }
  let tree: RunObservation['worktree'] = 'missing'
  if (typeof r.dir === 'string' && r.dir && existsSync(r.dir)) {
-  // Only the expected builder worktree is inspected. Anything else is reported as dirty.
-  const changes = expectedWorktree(root, r) ? await quietStatus(r.dir).catch(() => null) : null
+  // A run record alone cannot authorize a folder. Status runs only after builder() confirms,
+  // read-only, that this is the repository's own worktree on the run branch at the recorded
+  // commit. Anything else, including a redirected or missing .git link, is reported as dirty.
+  const authorized = expectedWorktree(root, r) && (await succeeds(builder(root, r)))
+  const changes = authorized ? await quietStatus(r.dir).catch(() => null) : null
   tree = changes === '' ? 'present' : 'dirty'
  }
  const ref = typeof r.branch === 'string' && r.branch ? 'refs/heads/' + r.branch + '^{commit}' : ''

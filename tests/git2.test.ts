@@ -595,6 +595,76 @@ test('settle refuses commits that are not the member merge and observeRun only r
  assert.equal(fs.existsSync(b.dir), true)
 })
 
+test('observeRun reports a redirected or missing builder .git link as dirty without running status there', async () => {
+ const {root, head, start} = fixture()
+ const r = await start()
+ const staged = await stageCandidate(root, r)
+ assert.ok(staged.status === 'staged')
+ assert.equal((await observeRun(root, r)).worktree, 'present')
+ // A separate repository on the same branch and commit whose index matches the files.
+ const decoy = path.join(base, 'decoy-' + randomUUID())
+ git(base, 'clone', '--quiet', '--no-checkout', root, decoy)
+ git(decoy, 'update-ref', 'refs/heads/' + r.branch, r.commit)
+ git(decoy, 'symbolic-ref', 'HEAD', 'refs/heads/' + r.branch)
+ git(decoy, 'read-tree', r.commit)
+ const link = path.join(r.dir, '.git')
+ const original = fs.readFileSync(link)
+ fs.writeFileSync(link, 'gitdir: ' + path.join(decoy, '.git') + '\n')
+ assert.equal(git(r.dir, 'rev-parse', 'HEAD'), r.commit)
+ assert.equal(git(r.dir, 'rev-parse', '--abbrev-ref', 'HEAD'), r.branch)
+ assert.equal(git(r.dir, 'status', '--porcelain'), '')
+ const state = () => [git(root, 'for-each-ref'), git(root, 'worktree', 'list', '--porcelain'), git(root, 'status', '--porcelain'), head()].join('\n')
+ const before = state()
+ const redirected = await observeRun(root, r)
+ assert.equal(redirected.worktree, 'dirty')
+ assert.equal(redirected.branchExists, true)
+ assert.equal(state(), before)
+ // Without its link Git would walk up to an enclosing repository. Removing the link
+ // also makes worktree list report the entry as prunable, so compare a fresh state.
+ fs.rmSync(link)
+ const unlinked = state()
+ assert.equal((await observeRun(root, r)).worktree, 'dirty')
+ assert.equal(state(), unlinked)
+ fs.writeFileSync(link, original)
+ assert.equal((await observeRun(root, r)).worktree, 'present')
+ assert.equal(read(r.dir, 'alpha'), 'changed')
+})
+
+test('inCandidate keeps a callback error, attaches a changed worktree to it and retains the worktree', async () => {
+ const {root, head} = fixture()
+ const commit = head()
+ const warnings: string[] = []
+ let cwd = ''
+ await assert.rejects(
+  inCandidate(
+   root,
+   commit,
+   undefined,
+   async dir => {
+    cwd = dir
+    write(dir, 'alpha', 'edited before failing')
+    throw Error('callback failed')
+   },
+   message => {
+    warnings.push(message)
+   }
+  ),
+  (e: any) => {
+   assert.equal(e.message, 'callback failed')
+   assert.ok(e.cause instanceof Error)
+   assert.match(e.cause.message, /The candidate worktree changed during verification/)
+   return true
+  }
+ )
+ assert.equal(fs.existsSync(cwd), true)
+ assert.equal(read(cwd, 'alpha'), 'edited before failing')
+ assert.equal(warnings.length, 1)
+ assert.match(warnings[0], /^Candidate retained at /)
+ assert.ok(warnings[0].includes(cwd))
+ assert.equal(head(), commit)
+ assert.equal(read(root, 'alpha'), 'initial')
+})
+
 test('targetState reports a dirty tree and a detached HEAD without throwing', async () => {
  const {root, head} = fixture()
  const initial = head()
