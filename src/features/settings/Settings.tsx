@@ -3,6 +3,7 @@ import {Bot, Plus, FolderGit2, ShieldCheck, ArrowUpRight, Save, Layers, SlidersH
 import {Heading, useOrbit, modelName, effortName, confirmWorker, claude, AddProjectButton, useCompatibility} from '../../app/client'
 import {GitHub} from '../projects/GitHub.tsx'
 import TeamPresets from '../agents/TeamPresets'
+import DeliverySettings from './DeliverySettings'
 export {TeamPresets}
 
 // Engine payload shapes, limited to the fields read in this file.
@@ -672,6 +673,7 @@ export function Settings() {
      </button>
     </form>
     <div className="stack">
+     <DeliverySettings key={b.name} />
      <div className="panel stack">
       <h2>
        <FolderGit2 /> {b.name}
