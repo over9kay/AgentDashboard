@@ -499,6 +499,83 @@ test('stageCandidate stacks only on a commit that descends from the current targ
  assert.equal(empty.cleaned, true)
 })
 
+// The run keeps everything needed to stage it again and offers no candidate.
+function assertKept(root: string, r: any) {
+ assert.equal(r.cleaned, undefined)
+ assert.equal(r.warning, undefined)
+ assert.equal(r.conflicts, undefined)
+ assert.equal(r.files, 'alpha')
+ assert.equal(read(r.dir, 'alpha'), 'changed')
+ assert.equal(git(root, 'rev-parse', 'refs/heads/' + r.branch), r.commit)
+ assert.equal(git(root, 'rev-parse', r.commit + '^1'), r.base)
+ for (const key of ['candidate', 'candidateBase', 'pending']) assert.equal(key in r, false, key)
+}
+
+test('a change that only an unlanded candidate contains is covered and ends unchanged once that candidate landed', async () => {
+ const {root, head, start} = fixture()
+ const initial = head()
+ const [a, b, c, d, other] = await Promise.all([start(), start(), start(), start(), start('beta', 'second')])
+ const first = await stageCandidate(root, a)
+ assert.ok(first.status === 'staged')
+ assert.deepEqual(await stageCandidate(root, b, first.candidate), {status: 'covered'})
+ assertKept(root, b)
+ assert.equal(head(), initial)
+ // The builder commit exists now, so deciding again leaves every ref as it is.
+ const refs = git(root, 'for-each-ref')
+ assert.deepEqual(await stageCandidate(root, b, first.candidate), {status: 'covered'})
+ assertKept(root, b)
+ assert.equal(git(root, 'for-each-ref'), refs)
+ await advanceTo(root, {branch: 'main', base: initial, tip: first.candidate})
+ assert.deepEqual(await stageCandidate(root, b), {status: 'unchanged'})
+ // The target contains the change now, whether it is the stacking base itself or below another candidate.
+ assert.deepEqual(await stageCandidate(root, c, head()), {status: 'unchanged'})
+ const stacked = await stageCandidate(root, other)
+ assert.ok(stacked.status === 'staged')
+ assert.deepEqual(await stageCandidate(root, d, stacked.candidate), {status: 'unchanged'})
+ for (const r of [b, c, d]) {
+  assert.equal(r.cleaned, true)
+  assert.equal(r.candidate, undefined)
+  assert.equal(fs.existsSync(r.dir), false)
+ }
+ assert.equal(head(), first.candidate)
+})
+
+test('a covered change gets its own candidate on the tip when the candidate ahead is dropped', async () => {
+ const {root, head, start} = fixture()
+ const initial = head()
+ const [a, b] = await Promise.all([start(), start()])
+ const first = await stageCandidate(root, a)
+ assert.ok(first.status === 'staged')
+ // Candidate fields of an earlier attempt must not survive.
+ const earlier = await stageCandidate(root, b)
+ assert.ok(earlier.status === 'staged')
+ b.pending = b.candidate
+ assert.deepEqual(await stageCandidate(root, b, first.candidate), {status: 'covered'})
+ assertKept(root, b)
+ const own = await stageCandidate(root, b)
+ assert.ok(own.status === 'staged')
+ assert.equal(own.base, initial)
+ assert.deepEqual(own.files, ['alpha'])
+ assert.equal(git(root, 'rev-parse', own.candidate + '^1'), initial)
+ assert.equal(git(root, 'rev-parse', own.candidate + '^2'), b.commit)
+ assert.equal(head(), initial)
+ assert.equal(fs.existsSync(b.dir), true)
+})
+
+test('a change contained in the candidate ahead that conflicts with the target is covered, not a conflict', async () => {
+ const {root, start} = fixture()
+ const b = await start()
+ commitOnTarget(root, 'alpha', 'moved')
+ const a = await start()
+ const first = await stageCandidate(root, a)
+ assert.ok(first.status === 'staged')
+ assert.deepEqual(await stageCandidate(root, b, first.candidate), {status: 'covered'})
+ assertKept(root, b)
+ await assert.rejects(stageCandidate(root, b), /CONFLICT/)
+ assert.deepEqual(b.conflicts, ['alpha'])
+ assert.equal(fs.existsSync(b.dir), true)
+})
+
 test('inCandidate retains a modified worktree, keeps callback errors and serializes add and remove', async () => {
  const {root, head} = fixture()
  const commit = head()

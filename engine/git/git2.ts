@@ -453,9 +453,22 @@ export async function targetState(root: string): Promise<TargetState> {
  return {branch: info.branch === 'HEAD' ? null : info.branch, head: info.head, clean: !changes}
 }
 
+// Whether merging the builder commit onto head changes nothing. Creates no commit and moves no ref.
+async function contained(root: string, r: any, head: string) {
+ try {
+  const tree = oid(await git(root, 'merge-tree', '--write-tree', '--name-only', '--no-messages', head, r.commit))
+  return tree === (await git(root, 'rev-parse', head + '^{tree}'))
+ } catch (e: any) {
+  // A change that conflicts with head is not in it. Any other failure decides nothing.
+  if (e.conflicts) return false
+  throw e
+ }
+}
+
 // Builds a merge candidate on the target tip, or on a staged commit that descends
-// from it, without advancing anything.
-export async function stageCandidate(root: string, r: any, onto?: string): Promise<StagedCandidate | {status: 'unchanged'}> {
+// from it, without advancing anything. 'covered' means that only the staged commit
+// contains the change, not the target: the builder worktree is kept to stage again.
+export async function stageCandidate(root: string, r: any, onto?: string): Promise<StagedCandidate | {status: 'unchanged'} | {status: 'covered'}> {
  delete r.checkStatus
  delete r.checkOutput
  delete r.reviewStatus
@@ -479,6 +492,7 @@ export async function stageCandidate(root: string, r: any, onto?: string): Promi
   delete r.pending
   delete r.candidate
   delete r.candidateBase
+  if (base !== head && !(await contained(root, r, head))) return {status: 'covered'}
   await cleanup(root, r)
   return {status: 'unchanged'}
  }
