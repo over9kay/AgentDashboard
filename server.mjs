@@ -18,7 +18,7 @@ import {nexusAdmin, nexusRpc} from './integrations/remote/nexus-mcp.ts'
  * The open workspace with the fields this server reads or attaches. The workspace
  * document is typed by the only field read here.
  * @typedef {Omit<ReturnType<typeof openStore>, 'db'> & {
- *  db: {boards: Board[]},
+ *  db: {boards: (Board & import('./integrations/remote/remote-bridge.mjs').SavedBoard)[]},
  *  desktop: {challenges: Tickets, grants: Tickets},
  *  backups?: Backups,
  *  maintenance?: boolean,

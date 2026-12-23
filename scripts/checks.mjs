@@ -106,7 +106,7 @@ export function listDirectory(dir) {
 /**
  * @param {string} [root]
  * @param {ListDirectory} [listDir]
- * @param {Partial<typeof LIMITS>} [limits]
+ * @param {Partial<Record<keyof typeof LIMITS, number>>} [limits]
  * @returns {string[]}
  */
 export function discoverTests(root = ROOT, listDir = listDirectory, limits = {}) {
