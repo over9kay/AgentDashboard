@@ -108,6 +108,7 @@ test('reads only committed declarations and keeps wheel downloads and sandbox in
  try {
   assert.deepEqual(f.requirements.split('\n').sort(), ['Example[web,ssl]>=1.2,<2', 'demo~=3.0', 'pytest==8.3.0', 'tomli>=2'])
   const args = f.calls.at(-1)
+  assert(args)
   for (const option of ['download', '--isolated', '--only-binary=:all:', '--no-cache-dir', 'https://pypi.org/simple']) assert(args.includes(option))
   assert.equal(f.installs.length, 1)
   const cmd = f.installs[0]
@@ -208,6 +209,7 @@ test('wheel downloader rejects redirects, credentials and direct transitive refe
  const prepared = await f.run(true)
  try {
   const args = f.calls.find(args => args.includes('download'))
+  assert(args)
   const program = args[args.indexOf('-c') + 1]
   const before = String.raw`
 import sys

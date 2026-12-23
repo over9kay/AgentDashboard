@@ -5,6 +5,7 @@ import {join} from 'node:path'
 import {tmpdir} from 'node:os'
 import {detect} from '../integrations/cloudflare/cloud-detect.ts'
 import {manager, release} from '../integrations/cloudflare/cloud.ts'
+import type {Plan} from '../integrations/cloudflare/cloud-types.ts'
 import {validWorkspaceAction} from '../src/shared/orbit-actions.js'
 const request = {op: 'cloud', board: 'demo'}
 const options = {template: 'website', worker: 'demo', private: false, existing: false, domain: '', preview: true, autoRollback: true}
@@ -30,6 +31,7 @@ test('public and private plans isolate previews and refuse overlapping workflows
  assert.ok(result.supported)
  assert.equal(result.plan.build, 'npm run test && npm run build')
  assert.match(result.plan.deploy, /demo.example.org/)
+ assert.ok(result.plan.previewDeploy)
  assert.doesNotMatch(result.plan.previewDeploy, /demo.example.org/)
  assert.match(result.plan.previewDeploy, /demo-preview/)
  assert.match(detect(root, repo, {template: 'private'}).plan.deploy, /"workers_dev":false/)
@@ -46,12 +48,12 @@ test('manager registers a confirmed deployment, stores no secrets and leaves aut
  const engine = manager(
   {
    db: {boards: [b]},
-   async registerMonitor(plan) {
+   async registerMonitor(plan: Plan) {
     registrations.push(plan.tag)
     return true
    },
    flush() {},
-   log(_, who, message) {
+   log(_: unknown, _who: string, message: string) {
     log.push(message)
    }
   },
@@ -63,7 +65,7 @@ test('manager registers a confirmed deployment, stores no secrets and leaves aut
    async configure() {
     return {connected: true, message: 'ok', workers: [], tag: 'tag'}
    },
-   async operate(p, d) {
+   async operate(_p, d) {
     if (d.action === 'secret') return {message: 'Saved'}
     ops.push({...d})
     if (d.action === 'history') return {deployment: 'dep' + id, history: [{id, status: 'success', branch: 'orbit-deploy', sha: 'abcd'}]}
@@ -93,9 +95,9 @@ test('manager registers a confirmed deployment, stores no secrets and leaves aut
 })
 test('manual release requires a synchronized revision and skips identical pushes', async () => {
  const sha = 'a'.repeat(40)
- const pushes: string[] = []
+ const pushes: (string | undefined)[] = []
  let tip = ''
- const git = async (root: string, ...args: string[]) => {
+ const git = async (_root: string, ...args: string[]) => {
   if (args[0] === 'remote') return target.url
   if (args[0] === 'symbolic-ref') return 'main'
   if (args[0] === 'rev-parse') return sha

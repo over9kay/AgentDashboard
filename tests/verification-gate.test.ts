@@ -10,6 +10,7 @@ import {controller} from '../engine/coordinator/control.ts'
 import {registeredProject} from '../engine/workspace/projects.ts'
 import {migrate, models} from '../engine/coordinator/core.ts'
 import {remoteRequest} from '../integrations/remote/remote-bridge.mjs'
+import type {Run} from '../engine/workspace/graph.ts'
 
 test('empty suites cannot satisfy a detected verification gate', () => {
  for (const [selected, empty, passed] of [
@@ -101,7 +102,7 @@ test('new checkout automatically blocks failing, removed and rejected tests, the
   const {id} = await post('add', {title: edit, profile: 'Developer'})
   assert.equal((await post('deploy', {id, profile: 'Developer'})).ok, true)
   await idle()
-  const run = b.runs.find(r => r.task === id && r.role === 'Builder')
+  const run = b.runs.find((r: Run) => r.task === id && r.role === 'Builder')
   if (edit === 'accepted') {
    assert.equal(run.status, 'Succeeded', run.result)
    assert.equal(run.checkStatus, 'passed')

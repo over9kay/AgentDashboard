@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import childProcess from 'node:child_process'
+import childProcess, {type SpawnOptions} from 'node:child_process'
 import {EventEmitter} from 'node:events'
 import {mkdir, mkdtemp, readdir, rmdir} from 'node:fs/promises'
 import {tmpdir} from 'node:os'
@@ -76,7 +76,7 @@ async function fixture(t: TestContext, outcome: 'ok' | 'failure' | 'cancel' | 't
  const abort = new AbortController()
  const calls: any[] = []
  const git = Object.assign(new EventEmitter(), {pid: 12345, exitCode: null, signalCode: null})
- t.mock.method(childProcess, 'spawn', (exe, args, opts) => {
+ t.mock.method(childProcess, 'spawn', (exe: string, args: string[], opts: SpawnOptions) => {
   calls.push({exe, args, opts})
   if (exe.endsWith('taskkill.exe')) {
    queueMicrotask(() => git.emit('close', 1))

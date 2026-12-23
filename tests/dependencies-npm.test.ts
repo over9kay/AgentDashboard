@@ -3,8 +3,8 @@ import test, {type TestContext} from 'node:test'
 import {createHash} from 'node:crypto'
 import {EventEmitter} from 'node:events'
 import {Readable, PassThrough} from 'node:stream'
-import childProcess from 'node:child_process'
-import https from 'node:https'
+import childProcess, {type ExecFileOptions} from 'node:child_process'
+import https, {type RequestOptions} from 'node:https'
 import net from 'node:net'
 import {mkdtemp, realpath, rm, access, writeFile, readFile, rename, readdir} from 'node:fs/promises'
 import path from 'node:path'
@@ -20,6 +20,12 @@ const pkg = {version: '1.0.0', resolved: url, integrity}
 function lock(entry: object = pkg) {
  return {lockfileVersion: 3, packages: {'': manifest, 'node_modules/@demo/example': entry}}
 }
+// Stubs accept the arguments their engine callers pass: registry metadata requests
+// always send headers, and every process runs in an explicit working folder.
+type Respond = (response: Readable & {statusCode: number}) => void
+type MetadataOptions = RequestOptions & {headers: Record<string, string>}
+type CommandOptions = ExecFileOptions & {cwd: string}
+type Done = (error: Error | null, stdout: string) => void
 
 test('only canonical registry tarballs with complete SHA-512 digests pass', windows, () => {
  assert.deepEqual(lockedNpmArchives(manifest, lock()), [{url, integrity}])
@@ -86,7 +92,7 @@ test('mocked HTTPS verifies bytes in a disposable npm cache and reuses a digest 
  const cache = await tempCache(t)
  let status = 302,
   data = bytes
- const transport = t.mock.method(https, 'get', (address, options, respond) => {
+ const transport = t.mock.method(https, 'get', (address: string, options: RequestOptions, respond: Respond) => {
   assert.equal(address, url)
   assert.equal(options.rejectUnauthorized, true)
   assert.equal(options.agent, false)
@@ -109,7 +115,7 @@ test('mocked HTTPS verifies bytes in a disposable npm cache and reuses a digest 
 test('worker receives only registry URLs and digests, outside the project with a clean environment', windows, async t => {
  let tree = '100644 blob abcd\tpackage.json\0' + '100644 blob ef01\tpackage-lock.json\0'
  let worker: any
- const exec = t.mock.method(childProcess, 'execFile', (exe, args, options, done) => {
+ const exec = t.mock.method(childProcess, 'execFile', (exe: string, args: string[], options: CommandOptions, done: Done) => {
   const stdin = new PassThrough()
   let data = ''
   stdin.on('data', chunk => {
@@ -156,7 +162,7 @@ test('offline Arborist resolves only sanitized public metadata and rejects unsaf
   tarball = url,
   status = 200
  const calls: string[] = []
- t.mock.method(https, 'get', (address, options, respond) => {
+ t.mock.method(https, 'get', (address: string, options: MetadataOptions, respond: Respond) => {
   const child = address === 'https://registry.npmjs.org/child'
   assert.ok(child || address === 'https://registry.npmjs.org/@demo%2fexample')
   assert.deepEqual(Object.keys(options.headers), ['accept'])
@@ -202,7 +208,7 @@ test('temporary lock is exclusive, warmed first and only the original unchanged 
  const controller = new AbortController()
  const dirs = new Set<string>()
  let stop = false
- t.mock.method(childProcess, 'execFile', (exe, args, options, done) => {
+ t.mock.method(childProcess, 'execFile', (exe: string, args: string[], options: CommandOptions, done: Done) => {
   const stdin = new PassThrough()
   stdin.on('finish', () => {
    if (exe.endsWith('git.exe')) done(null, args.includes('ls-tree') ? '100644 blob abcd\tpackage.json\0' : JSON.stringify(manifest))

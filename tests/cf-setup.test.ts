@@ -33,7 +33,10 @@ function fixture() {
    if (path.startsWith('/workers/workers?')) return {result: workers}
    if (path.startsWith('/builds/tokens?'))
     return path.endsWith('page=1') ? {result: [{build_token_uuid: 'other'}], result_info: {total_pages: 2}} : {result: [{build_token_uuid: 'selected'}]}
-   if (path === '/builds/repos/connections') return (connection = {...body, repo_connection_uuid: 'connection'})
+   if (path === '/builds/repos/connections') {
+    connection = {...body, repo_connection_uuid: 'connection'}
+    return connection
+   }
    if (path === '/workers/workers') {
     workers.push({...body, id: workers.length ? 'preview-tag' : 'tag', references: {domains: []}})
     return workers.at(-1)
@@ -157,15 +160,18 @@ test('CLI configuration keeps preview builds on a separate Worker and never rewr
  const configs = new Map<string, any>()
  const run = async (args: string[]) => {
   const command = args.slice(0, 3).join(' '),
-   tag = args[3]
+   tag = args[3],
+   last = args.at(-1)
+  // Only an empty argument list has no last entry, and no command below matches one.
+  if (last === undefined) throw Error('unexpected CLI command')
   if (command === 'builds tokens list') return [{build_token_uuid: 'selected'}]
-  if (command === 'builds repos connections') return {...JSON.parse(args.at(-1)), repo_connection_uuid: 'id'}
+  if (command === 'builds repos connections') return {...JSON.parse(last), repo_connection_uuid: 'id'}
   if (command === 'builds workers get') {
    if (!configs.has(tag)) throw Object.assign(Error('no config'), {code: 12040})
    return configs.get(tag)
   }
   if (command === 'builds workers create') {
-   configs.set(tag, {...JSON.parse(args.at(-1)), script_tag: tag, auto_build_enabled: true})
+   configs.set(tag, {...JSON.parse(last), script_tag: tag, auto_build_enabled: true})
    writes.push(command)
    return configs.get(tag)
   }
