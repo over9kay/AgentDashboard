@@ -12,6 +12,9 @@ export type DeliveryStatus = {parts: Part[]; label: string}
 type Step = 'queue' | 'test' | 'review' | 'publish'
 type RunView = {
  id: string
+ task: unknown
+ // The run as the board carries it.
+ source: unknown
  // The run carries timings or a wait record. Older engines write neither.
  tracked: boolean
  step: Step | null
@@ -52,6 +55,8 @@ function readRun(value: unknown): RunView | null {
   const measured = main && live !== true && status === 'Succeeded' && typeof finished === 'number' && Number.isFinite(finished) && last !== undefined
   return {
    id,
+   task,
+   source: value,
    tracked: wait !== null || last !== undefined,
    step: integrates ? step : null,
    sample: measured ? (ROLES.find(item => item === role) ?? null) : null
@@ -93,22 +98,45 @@ function integrationPart(runs: readonly RunView[]): Part | null {
  return {key: 'integration', text, title: `Runs being integrated: ${words.join(', ')}`, tone: 'muted'}
 }
 
-// The finished runs the estimate draws on, split by role when more than one role has history.
-function historyText(runs: readonly RunView[]): string {
- const counts = ROLES.map(role => ({role, count: Math.min(MAX_SAMPLES, runs.filter(run => run.sample === role).length)})).filter(item => item.count > 0)
+function field(value: unknown, key: string): unknown {
+ try {
+  return isRecord(value) ? value[key] : undefined
+ } catch {
+  return undefined
+ }
+}
+
+// The roles whose history the board's range draws on. The estimator gives no range when a role in the remaining work has no history,
+// so a role is in use exactly when the range disappears without that role's samples. Call it only for a board that has a range.
+function rolesInUse(board: unknown, runs: readonly RunView[], now: number): readonly Role[] {
+ const known = ROLES.filter(role => runs.some(run => run.sample === role))
+ if (known.length < 2) return known
+ // Only these fields decide which work remains. A board with a range is neither paused nor out of tokens.
+ const work = {tasks: field(board, 'tasks'), team: field(board, 'team'), auto: field(board, 'auto')}
+ return known.filter(role => {
+  // The run itself stays, without its timings, because it can still tell the role of its task.
+  const rest = runs.map(run => (run.sample === role ? {id: run.id, task: run.task, role, status: 'Succeeded'} : run.source))
+  return boardOutlook({...work, runs: rest}, now).remaining === null
+ })
+}
+
+// The finished runs of the given roles, split by role when more than one of them has history.
+function historyText(runs: readonly RunView[], roles: readonly Role[]): string {
+ const counts = roles.map(role => ({role, count: Math.min(MAX_SAMPLES, runs.filter(run => run.sample === role).length)})).filter(item => item.count > 0)
  const total = counts.reduce((sum, item) => sum + item.count, 0)
  const split = counts.length > 1 ? ` (${counts.map(item => `${item.count} ${item.role}`).join(', ')})` : ''
  return `${total} finished ${total === 1 ? 'run' : 'runs'}${split}`
 }
 
-function estimatePart(outlook: BoardOutlook, runs: readonly RunView[]): Part | null {
+function estimatePart(board: unknown, outlook: BoardOutlook, runs: readonly RunView[], now: number): Part | null {
  if (outlook.remaining) {
   const rough = outlook.confidence === 'sparse'
   const range = formatRange(outlook.remaining.lowMs, outlook.remaining.highMs)
-  return {key: 'estimate', text: `Est. ${range} left${rough ? ' (rough)' : ''}`, title: `Based on ${historyText(runs)}`, tone: rough ? 'muted' : 'green'}
+  const title = `Based on ${historyText(runs, rolesInUse(board, runs, now))}`
+  return {key: 'estimate', text: `Est. ${range} left${rough ? ' (rough)' : ''}`, title, tone: rough ? 'muted' : 'green'}
  }
  if (outlook.running + outlook.waitingToIntegrate === 0) return null
- return {key: 'estimate', text: 'No estimate yet', title: `History so far: ${historyText(runs)}`, tone: 'muted'}
+ return {key: 'estimate', text: 'No estimate yet', title: `History so far: ${historyText(runs, ROLES)}`, tone: 'muted'}
 }
 
 /** The board's delivery status, or null while nothing runs or is queued and on boards without delivery data. */
@@ -121,7 +149,7 @@ export function deliveryStatus(board: unknown, now: number): DeliveryStatus | nu
  const integration = integrationPart(runs)
  if (integration) parts.push(integration)
  // A paused queue takes the estimate's place, so narrow screens, which show two parts, keep it visible.
- const estimate = outlook.paused ? null : estimatePart(outlook, runs)
+ const estimate = outlook.paused ? null : estimatePart(board, outlook, runs, now)
  if (outlook.paused) parts.push({key: 'paused', text: 'Queue paused', title: 'Resume the queue to start more work', tone: 'gold'})
  if (estimate) parts.push(estimate)
  if (backpressured(board)) {

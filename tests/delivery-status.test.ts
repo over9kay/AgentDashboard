@@ -140,10 +140,33 @@ test('the title counts the finished runs the estimator accepts', () => {
  const board = makeBoard([task('A')], runs)
  const known = stageHistory(board)
  assert.deepEqual([known.Builder.samples, known.Reviewer.samples, known.Researcher.samples], [10, 3, 0])
- assert.equal(partOf(board, 'estimate')?.title, 'Based on 13 finished runs (10 Builder, 3 Reviewer)')
+ assert.equal(partOf(board, 'estimate')?.title, 'Based on 10 finished runs', 'no reviewer work remains')
 
  const long = makeBoard([task('A')], history(Array.from({length: 205}, () => 15)))
  assert.equal(partOf(long, 'estimate')?.title, `Based on ${stageHistory(long).Builder.samples} finished runs`)
+})
+
+test('the title counts only roles with remaining work', () => {
+ const past = [...history([30, 40, 50], 'Reviewer'), ...history(FAIR)]
+ const both = 'Based on 13 finished runs (10 Builder, 3 Reviewer)'
+ const builders = 'Based on 10 finished runs'
+ const reviewers = 'Based on 3 finished runs'
+ const review = task('R', {profile: 'Reviewer'})
+ const critic = task('C', {profile: 'Critic'})
+ const cases: [string, Fields, string][] = [
+  ['both roles queued', makeBoard([task('A'), review], past), both],
+  ['a live builder and a queued reviewer', makeBoard([review], [liveRun('a', 'active'), ...past]), both],
+  ['only a reviewer queued', makeBoard([review], past), reviewers],
+  ['a reviewer task nobody queued', makeBoard([task('A'), review], past, {auto: ['A']}), builders],
+  ['a reviewer task behind failed work', makeBoard([task('A'), task('F', {status: 'Failed'}), {...review, depends: ['F']}], past), builders],
+  ['a role from the team', makeBoard([critic], past, {team: {profiles: [{name: 'Critic', role: 'Reviewer'}]}}), reviewers],
+  ['a role from the latest finished run', makeBoard([{...critic, id: 'done-0'}], past), reviewers]
+ ]
+ for (const [name, board, expected] of cases) assert.equal(partOf(board, 'estimate')?.title, expected, name)
+
+ const sparse = makeBoard([], [liveRun('r', 'active', {role: 'Reviewer'}), ...history(SPARSE, 'Reviewer'), ...history(GOOD)])
+ assert.deepEqual(partOf(sparse, 'estimate'), {key: 'estimate', text: 'Est. 5-18 min left (rough)', title: 'Based on 5 finished runs', tone: 'muted'})
+ assert.equal(partOf(throwing('hold', makeBoard([task('A'), review], past)), 'estimate')?.title, both, 'an unreadable field does not matter')
 })
 
 test('hold and paused parts, with no estimate while paused', () => {
