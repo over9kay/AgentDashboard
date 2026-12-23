@@ -3,6 +3,7 @@ import {homedir} from 'node:os'
 import {join} from 'node:path'
 import {createInterface} from 'node:readline'
 import type {AgentRun, RuntimeOptions, RuntimeResult} from './runtime.ts'
+import {claudeLabel, claudeVersionIds, isClaudeVersion, parseClaude, sameVersion} from '../../src/shared/claude-models.ts'
 
 const efforts = ['low', 'medium', 'high', 'xhigh', 'max']
 // Each family maps to one fixed CLI alias. A run never retries with or accepts another family.
@@ -13,6 +14,10 @@ const families = new Map([
 ])
 export function claudeModels() {
  return [...families.keys()].map(name => ({name, levels: [...efforts]}))
+}
+// Exact versions: the built-in list followed by the valid local additions, each with its own copy of the efforts.
+export function claudeVersions(local?: unknown) {
+ return claudeVersionIds(local).map(name => ({name, levels: [...efforts]}))
 }
 // Accept only the exact family followed by numeric version segments, such as claude-fable-5-2
 // or a dated snapshot. Bare aliases, other families and look-alike prefixes or suffixes fail.
@@ -113,10 +118,15 @@ export function runClaude(opts: RuntimeOptions, launch: Launch = launchCli): Age
   })
  }
  async function run(): Promise<RuntimeResult> {
-  const model = claudeModels().find(m => m.name === opts.model),
-   family = families.get(opts.model)
-  if (!model || !family || !model.levels.includes(opts.effort))
+  const requested = opts.model,
+   family = families.get(requested),
+   // An exact version passes the strict id shape. control.ts checks the offered list before launch.
+   exact = !family && isClaudeVersion(requested)
+  if (!(family || exact) || !efforts.includes(opts.effort))
    throw Error('Unsupported Claude model or effort. The selected model or effort is not available to this runtime, and Nexus never substitutes another model.')
+  const label = family ? family.label : claudeLabel(requested)
+  // A family keeps its family check. An exact version accepts only itself or its dated snapshot.
+  const accepts = (id: unknown) => (family ? reportedModel(requested, id) : sameVersion(requested, id))
   const tools = ['Read', 'Glob', 'Grep']
   if (opts.write === true && !opts.coordinator) tools.push('Edit', 'Write')
   const mode = tools.includes('Edit') ? 'acceptEdits' : 'dontAsk'
@@ -146,7 +156,7 @@ export function runClaude(opts: RuntimeOptions, launch: Launch = launchCli): Age
    '--tools',
    tools.join(','),
    '--model',
-   family.alias,
+   family ? family.alias : requested,
    '--effort',
    opts.effort
   ]
@@ -162,12 +172,15 @@ export function runClaude(opts: RuntimeOptions, launch: Launch = launchCli): Age
    }
   }
   const restricted = 'Claude Code did not confirm the requested tool and permission restrictions'
-  const mismatch =
-   'Claude Code reported a model outside the requested ' +
-   family.label +
-   ' family, so the requested model is unavailable. Nexus never falls back to another model.'
+  const mismatch = family
+   ? 'Claude Code reported a model outside the requested ' +
+     family.label +
+     ' family, so the requested model is unavailable. Nexus never falls back to another model.'
+   : 'Claude Code reported a model other than the requested exact version ' +
+     requested +
+     ', so the requested model is unavailable. Nexus never falls back to another model.'
   // Optional identifiers are validated whenever the CLI reports them.
-  const matches = (id: unknown) => id === undefined || reportedModel(model.name, id)
+  const matches = (id: unknown) => id === undefined || accepts(id)
   const note = (value: unknown) => {
    if (typeof value === 'string' && diagnostics.length < 8192) diagnostics += '\n' + value.slice(0, 4096)
   }
@@ -179,8 +192,12 @@ export function runClaude(opts: RuntimeOptions, launch: Launch = launchCli): Age
     if (problem) return
     if (packet.type === 'system' && packet.subtype === 'init') {
      if (initialized) return rejectRun(restricted)
-     // The initialized model is mandatory and must belong to the requested family.
-     if (!reportedModel(model.name, packet.model)) return rejectRun(mismatch)
+     // The initialized model is mandatory and must belong to the requested family or be the requested version.
+     if (!accepts(packet.model)) {
+      // Record a well-formed reported id as evidence. A malformed value is never repeated.
+      if (parseClaude(packet.model)) opts.onEvent({type: 'model', text: 'Claude Code model', data: {model: packet.model}})
+      return rejectRun(mismatch)
+     }
      if (
       packet.permissionMode !== mode ||
       !Array.isArray(packet.tools) ||
@@ -220,7 +237,7 @@ export function runClaude(opts: RuntimeOptions, launch: Launch = launchCli): Age
      const used = packet.modelUsage
      if (
       !matches(packet.model) ||
-      (used !== undefined && (!used || typeof used !== 'object' || Array.isArray(used) || Object.keys(used).some(id => !reportedModel(model.name, id))))
+      (used !== undefined && (!used || typeof used !== 'object' || Array.isArray(used) || Object.keys(used).some(id => !accepts(id))))
      ) {
       return rejectRun(mismatch)
      }
@@ -228,10 +245,10 @@ export function runClaude(opts: RuntimeOptions, launch: Launch = launchCli): Age
      if (packet.is_error || packet.subtype !== 'success') {
       note(packet.result)
       if (Array.isArray(packet.errors)) packet.errors.forEach(note)
-      return rejectRun(explain(family.label, diagnostics) || 'Claude Code reported a failed turn. Check sign-in, plan limits and permissions.')
+      return rejectRun(explain(label, diagnostics) || 'Claude Code reported a failed turn. Check sign-in, plan limits and permissions.')
      }
      // Never return a local access or availability notice as the model's answer.
-     const notice = synthetic ? explain(family.label, diagnostics) : ''
+     const notice = synthetic ? explain(label, diagnostics) : ''
      if (notice) return rejectRun(notice)
      if (!initialized || answer || typeof packet.result !== 'string' || !packet.result.trim()) return rejectRun('Invalid or unconfirmed Claude Code result')
      const usage = packet.usage || {}
@@ -246,7 +263,7 @@ export function runClaude(opts: RuntimeOptions, launch: Launch = launchCli): Age
    if (stopped) throw error
    if (problem) throw Error(problem)
    // A local notice followed by an unsuccessful exit still gets an actionable explanation.
-   const notice = explain(family.label, diagnostics)
+   const notice = explain(label, diagnostics)
    throw notice ? Error(notice) : error
   }
   if (stopped) throw Error(cancelled)

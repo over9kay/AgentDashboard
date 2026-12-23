@@ -2,7 +2,8 @@ import {randomUUID as uid, createHash} from 'node:crypto'
 import fs from 'node:fs'
 import path from 'node:path'
 import {homedir} from 'node:os'
-import {claudeModels} from '../providers/claude.ts'
+import {claudeModels, claudeVersions} from '../providers/claude.ts'
+import {isClaudeVersion, readVersionList} from '../../src/shared/claude-models.ts'
 import type {GuidanceReceipt} from './guidance.ts'
 import {ensureTeams, teamFor} from './team-presets.ts'
 
@@ -93,6 +94,44 @@ export function models(): ModelChoice[] {
   .filter(m => m.levels.length)
  if (!choices.some(m => m.name === 'gpt-6.3-astra')) choices.unshift({name: 'gpt-6.3-astra', levels: ['low', 'medium', 'high', 'xhigh', 'max', 'ultra']})
  return [...choices, ...claudeModels()]
+}
+const MAX_LOCAL_FILE = 16384
+// Extra exact Claude versions the owner lists in a local JSON array, such as ["claude-opus-5-7"]. The file sits in
+// the Orbit folder that also holds the worktrees, or at ORBIT_CLAUDE_MODELS. Anything unreadable gives []. Never writes.
+export function localClaudeVersions(file?: string): string[] {
+ let fd: number | undefined
+ try {
+  const local = process.env.LOCALAPPDATA || path.join(homedir(), '.local', 'share')
+  const target = file ?? (process.env.ORBIT_CLAUDE_MODELS || path.join(local, 'Orbit', 'claude-models.json'))
+  // Check before opening so a device or pipe is never opened, then again on the open file.
+  if (!fs.statSync(target).isFile()) return []
+  fd = fs.openSync(target, 'r')
+  const stat = fs.fstatSync(fd)
+  if (!stat.isFile() || stat.size > MAX_LOCAL_FILE) return []
+  const buffer = Buffer.alloc(MAX_LOCAL_FILE + 1)
+  // Read at most one byte past the limit, so a file that grew after the check is still refused.
+  let size = 0,
+   read = 1
+  while (read && size <= MAX_LOCAL_FILE) {
+   read = fs.readSync(fd, buffer, size, buffer.length - size, size)
+   size += read
+  }
+  if (size > MAX_LOCAL_FILE) return []
+  // trimStart also drops a byte order mark that Windows editors may write.
+  return readVersionList(JSON.parse(buffer.toString('utf8', 0, size).trimStart()))
+ } catch {
+  return []
+ } finally {
+  if (fd !== undefined) {
+   try {
+    fs.closeSync(fd)
+   } catch {}
+  }
+ }
+}
+// Every choice the engine offers: models() first, so older dashboards still list the families first, then the exact Claude versions.
+export function offeredModels(local: unknown = localClaudeVersions()): ModelChoice[] {
+ return [...models(), ...claudeVersions(local)]
 }
 export function profiles() {
  return [
@@ -314,8 +353,11 @@ export function editTask(db: any, b: any, d: any, existing?: any) {
 }
 export const mixedModels = ['gpt-6.3-astra', 'claude-sonnet', 'claude-opus', 'claude-fable']
 // Mixed routing offers the team's worker default plus the supported families, limited to advertised choices.
+// An exact Claude version is offered only when the team itself already names it for its coordinator or a profile.
 export function routingChoices(team: any, choices: ModelChoice[]) {
- return choices.filter(m => m.name === team.model || mixedModels.includes(m.name))
+ const members: unknown[] = Array.isArray(team.profiles) ? team.profiles : []
+ const pinned = [team.coordinator?.model, ...members.map(p => (isRecord(p) ? p.model : undefined))].filter(isClaudeVersion)
+ return choices.filter(m => m.name === team.model || mixedModels.includes(m.name) || pinned.includes(m.name))
 }
 const isPlan = (data: unknown): data is Plan => isRecord(data) && Array.isArray(data.steps) && data.steps.length <= 24 && typeof data.reply === 'string'
 const separated = (data: Plan): data is CoordinatorReply =>
