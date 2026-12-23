@@ -6,6 +6,7 @@ import {studio} from '../../../integrations/remote/studio'
 import {STAGES, currentStage, readRoute, readTimings, readWait, stageTotals, type Stage} from '../../shared/delivery'
 import {describeRoute} from '../../shared/effort-route'
 import {boardOutlook, formatOutlook, runOutlook, type Outlook} from '../../shared/estimate'
+import {modelEvidence} from '../../shared/model-choice'
 import './activeRuns.css'
 
 function elapsed(start: number, now: number) {
@@ -49,11 +50,21 @@ const failureKinds: Record<string, string> = {
  unknown: 'Unclassified'
 }
 
-// The recorded model and effort, preferring what the provider reported over the request.
+// The needs-attention summary of a recorded run: requested model, recorded effort and what the provider reported.
+function recordedModel(r: ActiveRun) {
+ if (!r.actual?.model) return ''
+ const effort = r.actual.effort ? ' · ' + effortName(r.model, r.actual.effort) + ' effort' : ''
+ const evidence = modelEvidence(r).text
+ return ' · ' + modelName(r.model || r.actual.model) + effort + (evidence ? ' · ' + evidence : '')
+}
+
+// The requested model with what the provider reported about it, and the recorded effort.
 function RunModel({r}: {r: any}) {
  const a = r.actual && typeof r.actual === 'object' ? r.actual : null
- const model = a?.model || r.model,
+ const model = r.model || a?.model,
   effort = a?.effort || r.effort
+ const evidence = modelEvidence(r)
+ const exact = evidence.kind === 'exact' || evidence.kind === 'snapshot'
  const source = !a
   ? ''
   : a.modelSource === 'provider' && a.effortSource === 'provider'
@@ -67,7 +78,11 @@ function RunModel({r}: {r: any}) {
  const differs = !!route?.mismatch && route.mismatch.wanted !== route.mismatch.used
  return (
   <div className="stack">
-   <span>{modelName(model) || (r.role === 'Verification' ? 'Configured check' : 'Model unavailable')}</span>
+   <span className={exact ? 'row' : undefined}>
+    {modelName(model) || (r.role === 'Verification' ? 'Configured check' : 'Model unavailable')}
+    {exact && <span className="active-stage green">Exact</span>}
+   </span>
+   {evidence.text && <small className={evidence.kind === 'mismatch' ? 'gold' : undefined}>{evidence.text}</small>}
    {effort && <small>{effortName(r.model, effort)} effort</small>}
    {source && <small className="active-source">{source}</small>}
    {routing && <small>{routing.label}</small>}
@@ -313,7 +328,7 @@ export default function ActiveRuns() {
           <strong>{titleOf(b, r)}</strong>
           <small>
            {r.profile || r.role}
-           {r.actual?.model ? ' · ' + modelName(r.actual.model) + (r.actual.effort ? ' · ' + effortName(r.model, r.actual.effort) + ' effort' : '') : ''}
+           {recordedModel(r)}
           </small>
          </span>
          <span className={['Failed', 'Blocked'].includes(r.status) ? 'red' : 'gold'}>{r.status}</span>

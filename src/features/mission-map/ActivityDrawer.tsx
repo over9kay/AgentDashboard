@@ -128,6 +128,7 @@ function RunItem({row, now, onOpenTask}: {row: RunRow; now: number; onOpenTask: 
  const effort = row.effort ? effortName(row.model, row.effort) + ' effort' : ''
  const time = elapsedLabel(row.start, row.end, now)
  const outlook = row.outlook ? outlookText(row.outlook, now) : ''
+ const exact = row.evidence?.kind === 'exact' || row.evidence?.kind === 'snapshot'
  return (
   <Row taskId={row.taskId} className="nx-activity-run" onOpenTask={onOpenTask} label={'Open task ' + row.title + ' · ' + row.profile + ' · ' + row.status}>
    <span className="nx-activity-main">
@@ -143,8 +144,20 @@ function RunItem({row, now, onOpenTask}: {row: RunRow; now: number; onOpenTask: 
     {row.phase && <small className="truncate">{row.phase}</small>}
    </span>
    <span className="nx-activity-model">
-    <span className="truncate">{model}</span>
-    {effort && <small className="truncate">{effort}</small>}
+    {exact ? (
+     <span className="row">
+      <span className="truncate">{model}</span>
+      <span className="nx-activity-chip green">Exact</span>
+     </span>
+    ) : (
+     <span className="truncate">{model}</span>
+    )}
+    {row.evidence && (
+     <small className={'truncate' + (row.evidence.kind === 'mismatch' ? ' gold' : '')} title={row.evidence.text}>
+      {row.evidence.text}
+     </small>
+    )}
+    {effort &&<small className="truncate">{effort}</small>}
     {row.route && (
      <small className={'truncate' + (row.route.mismatch ? ' gold' : '')} title={row.route.detail}>
       {row.route.label}
