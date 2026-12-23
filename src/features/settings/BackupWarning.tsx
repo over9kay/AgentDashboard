@@ -23,7 +23,7 @@ export function BackupWarning() {
   } catch {
    /* Windows notifications and the inline warning remain available. */
   }
- }, [warning, alertId])
+ }, [warning, alertId, setView])
  if (!warning || view === 'backups') return null
  return (
   <div className="backup-warning" role="alert">

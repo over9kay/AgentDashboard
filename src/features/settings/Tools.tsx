@@ -1,8 +1,17 @@
-import {useEffect, useRef, useState} from 'react'
+import {useEffect, useLayoutEffect, useRef, useState} from 'react'
 import {Archive, ArrowRight, File, Flag, History, Layers, Pin, PinOff, Plus, Search, Trash2} from 'lucide-react'
 import {useOrbit} from '../../app/client'
 import {studio} from '../../../integrations/remote/studio'
 import {sections} from '../../app/sections'
+
+// Engine answers read by the template list and the palette. Failed requests resolve to null.
+type TemplateList = {items: {id: string; name: string; custom?: boolean; titles: string[]}[]}
+type ArchiveTab = 'tasks' | 'conversations'
+type ArchiveList = {items?: {id: string; title: string; archived?: boolean}[]}
+type FileSearch = {matches?: {path: string}[]; scanning?: boolean}
+// Board entries, limited to the fields read here.
+type Task = {id: string; title: string; profile: string; detail: string; status: string; kind?: string}
+type Bookmark = {id: string; kind: string}
 
 const aliases: Record<string, string> = {
  map: 'Mission map',
@@ -49,11 +58,18 @@ export default function Tools({dialog, act, close}: any) {
   setView('files')
  }
  const matches = (s: string) => s.toLowerCase().includes(q.trim().toLowerCase())
+ // Handlers from the newest render, read when a search starts, so parent re-renders never repeat it.
+ // Switching projects closes this dialog, so the project is not a dependency.
+ const latest = useRef({send, close, showHistory, openFile})
+ useLayoutEffect(() => {
+  latest.current = {send, close, showHistory, openFile}
+ })
  useEffect(() => {
+  const {send, close, showHistory, openFile} = latest.current
   let stopped = false,
-   timer
+   timer: ReturnType<typeof setTimeout> | undefined
   if (mode === 'templates') {
-   send('graph', {action: 'templates'}).then(data => {
+   send('graph', {action: 'templates'}).then((data: TemplateList | null) => {
     if (data && !stopped) setResults(data.items)
    })
   }
@@ -61,17 +77,18 @@ export default function Tools({dialog, act, close}: any) {
    setResults([])
    if (!q.trim()) return
    const load = async () => {
-    const [tasks, chats, files] = await Promise.all([
+    const [tasks, chats, files]: [ArchiveList | null, ArchiveList | null, FileSearch | null] = await Promise.all([
      send('archive', {action: 'list', q, tab: 'tasks'}),
      send('archive', {action: 'list', q, tab: 'conversations'}),
      send('files', {action: 'search', query: q})
     ])
     if (stopped) return
-    const history = (list, tab) =>
+    const history = (list: ArchiveList | null, tab: ArchiveTab) =>
      list?.items
       ?.filter(t => tab !== 'tasks' || t.archived)
       .slice(0, 6)
       .map(t => ({
+       key: tab + ':' + t.id,
        title: t.title,
        label: tab === 'tasks' ? 'Archive' : 'Chat',
        run: () => {
@@ -82,7 +99,7 @@ export default function Tools({dialog, act, close}: any) {
     setResults([
      ...history(tasks, 'tasks'),
      ...history(chats, 'conversations'),
-     ...(files?.matches?.slice(0, 10).map(f => ({title: f.path, label: 'File', run: () => openFile(f.path)})) || [])
+     ...(files?.matches?.slice(0, 10).map(f => ({key: 'file:' + f.path, title: f.path, label: 'File', run: () => openFile(f.path)})) || [])
     ])
     if (files?.scanning) timer = setTimeout(load, 1100)
    }
@@ -92,8 +109,8 @@ export default function Tools({dialog, act, close}: any) {
    stopped = true
    clearTimeout(timer)
   }
- }, [mode, q, b.name])
- const invoke = (action, info = {}) => {
+ }, [mode, q])
+ const invoke = (action: string, info = {}) => {
   close()
   act(action, info)
  }
@@ -158,7 +175,7 @@ export default function Tools({dialog, act, close}: any) {
     <small>To save your own workflow, Shift-click nodes on the map, then right-click the selection and choose Save as template.</small>
    </section>
   )
- const filtered = b.tasks.filter(t => matches(t.title + ' ' + t.profile + ' ' + t.detail))
+ const filtered: Task[] = b.tasks.filter((t: Task) => matches(t.title + ' ' + t.profile + ' ' + t.detail))
  const field = (
   <label className="tool-search row">
    <Search />
@@ -214,11 +231,13 @@ export default function Tools({dialog, act, close}: any) {
     {!filtered.length && <p>No active nodes match.</p>}
    </div>
   )
- const pins = (b.pins || [])
+ const bookmarks: Bookmark[] = b.pins || []
+ const pins = bookmarks
   .map(p => ({
    ...p,
+   key: 'pin:' + p.kind + ':' + p.id,
    label: 'Pinned ' + p.kind,
-   title: p.kind === 'file' ? p.id : b.tasks.find(t => t.id === p.id)?.title,
+   title: p.kind === 'file' ? p.id : b.tasks.find((t: Task) => t.id === p.id)?.title,
    run: () => (p.kind === 'file' ? openFile(p.id) : go(p.id))
   }))
   .filter(p => p.title && matches(p.title))
@@ -226,7 +245,7 @@ export default function Tools({dialog, act, close}: any) {
   ? filtered
      .filter(t => !pins.some(p => p.id === t.id))
      .slice(0, 16)
-     .map(t => ({title: t.title, label: t.kind || 'Task', run: () => go(t.id)}))
+     .map(t => ({key: 'task:' + t.id, title: t.title, label: t.kind || 'Task', run: () => go(t.id)}))
   : []
  const options = [
   ...pins,
@@ -241,10 +260,11 @@ export default function Tools({dialog, act, close}: any) {
    ['Suggest milestones', 'suggest']
   ]
    .filter(([title]) => matches(title))
-   .map(([title, op]) => ({title, label: 'Action', run: () => invoke(op)})),
+   .map(([title, op]) => ({key: 'action:' + op, title, label: 'Action', run: () => invoke(op)})),
   ...destinations
    .filter(d => matches(d.keywords))
    .map(({title, label, view}) => ({
+    key: 'view:' + view,
     title,
     label,
     run: () => {
@@ -274,7 +294,7 @@ export default function Tools({dialog, act, close}: any) {
    {field}
    <div className="tool-list">
     {options.map((v, i) => (
-     <div key={i} className={'row tool-choice ' + (i === cursor ? 'is-active' : '')} onPointerMove={() => setCursor(i)}>
+     <div key={v.key} className={'row tool-choice ' + (i === cursor ? 'is-active' : '')} onPointerMove={() => setCursor(i)}>
       <button className="space ghost" onClick={v.run}>
        {v.kind ? <Pin /> : v.label === 'File' ? <File /> : v.label === 'Chat' ? <History /> : v.label === 'milestone' ? <Flag /> : <ArrowRight />}
        <span className="truncate space">{v.title}</span>

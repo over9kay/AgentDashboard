@@ -2647,7 +2647,8 @@ function Guide({close, start}: {close: () => void; start: Page}) {
  const go = (index: number, section = 0) => setPage({index, section})
  function jump(lesson: Lesson) {
   const index = lessons.findIndex(page => page.more?.includes(lesson))
-  go(index, lessons[index].more.indexOf(lesson) + 1)
+  const more = lessons[index].more
+  if (more) go(index, more.indexOf(lesson) + 1)
  }
  const ref = useRef<HTMLDialogElement>(null)
  const body = useRef<HTMLElement>(null)
@@ -2659,7 +2660,13 @@ function Guide({close, start}: {close: () => void; start: Page}) {
   dialog.showModal()
   return () => dialog.close()
  }, [])
+ // Each new page starts at the top with its chapter visible in the contents. The last page handled is
+ // remembered, so the scroll runs once per page change.
+ const shown = useRef<string | null>(null)
  useEffect(() => {
+  const page = index + ':' + section
+  if (shown.current === page) return
+  shown.current = page
   body.current!.scrollTop = 0
   ref.current!.querySelector('nav [aria-current]')?.scrollIntoView({block: 'nearest'})
  }, [index, section])
@@ -2711,8 +2718,8 @@ function Guide({close, start}: {close: () => void; start: Page}) {
       <figcaption>{topic.caption}</figcaption>
      </figure>
      <ol>
-      {topic.steps.map((step, i) => (
-       <li key={i}>{step}</li>
+      {topic.steps.map(step => (
+       <li key={lessonText(step)}>{step}</li>
       ))}
      </ol>
      {index === 0 && section === 0 && (
