@@ -42,7 +42,8 @@ type Preview = {
  counts: {projects: number; tasks: number; archivedTasks: number; runs: number; archivedChats: number; messages: number; events: number}
 }
 // A preview the engine verified, or the reason it could not. Failed backup requests resolve to {error}.
-type PreviewReply = (Preview & {error?: undefined}) | {token?: undefined; error?: string} | null
+type Verified = Preview & {error?: undefined}
+type PreviewReply = Verified | {token?: undefined; error?: string} | null
 
 const date = new Intl.DateTimeFormat(undefined, {month: 'short', day: 'numeric', year: 'numeric'})
 const clock = new Intl.DateTimeFormat(undefined, {hour: '2-digit', minute: '2-digit', second: '2-digit'})
@@ -200,7 +201,8 @@ function Restore({point, close}: {point: Point; close: () => void}) {
   el.showModal()
   latest.current('backup', {action: 'preview', id: point.id}).then((result: PreviewReply) => {
    if (!active) return
-   if (result?.token) setPreview(result)
+   // A verified preview has a token. The counts check also narrows the reply when strict null checks are off.
+   if (result?.token && 'counts' in result) setPreview(result)
    else warn(result?.error || 'This copy could not be verified. Close this window and refresh the list.')
   })
   return () => {
