@@ -6,8 +6,39 @@ import {randomUUID} from 'node:crypto'
 import {fileRE, hash, windowsKey, cloud, temp, locked, runBackup, recover} from './nexus-backup.mjs'
 import {checkRestore, applyRestore} from './restore.mjs'
 
+/**
+ * @typedef {object} BackupOptions
+ * @property {string} home NexusBackup installation folder.
+ * @property {string} base Nexus folder that a restore replaces.
+ * @property {() => () => void} maintenance Freezes writes and returns the release callback.
+ * @property {(apply: () => void) => void} cutover Stops Nexus, then runs apply.
+ * @property {() => boolean} canRestart
+ * @property {() => number} [now]
+ */
+/**
+ * host.json fields that installed() checked. cloud() checks the account settings.
+ * @typedef {{source: string, cli: string, local: string, keyId?: unknown}} HostConfig
+ */
+/** @typedef {{id: string, at: string, bytes: number, local: boolean, cloud: boolean}} BackupItem */
+/** @typedef {{items: BackupItem[], warnings: string[]}} Inventory */
+/** @typedef {{id: unknown, name: string, sha: string, expires: number}} PreviewRecord */
+/**
+ * Owner dashboard request. Values stay unknown until handle() and restore() check them.
+ * @typedef {{action?: unknown, id?: unknown, token?: unknown, confirm?: unknown}} BackupRequest
+ */
+/** @typedef {import('./restore.mjs').RestoreHeader & {created: unknown}} ArchiveHeader */
+
+/**
+ * @param {string} file
+ * @returns {unknown}
+ */
 const read = file => JSON.parse(fs.readFileSync(file, 'utf8'))
-const date = value => (Number.isFinite(Date.parse(value)) ? new Date(value).toISOString() : undefined)
+/**
+ * ISO time for an untrusted status value. new Date keeps numbers as epoch milliseconds.
+ * @param {unknown} value
+ */
+const date = value => (Number.isFinite(Date.parse(String(value))) ? new Date(typeof value === 'number' ? value : String(value)).toISOString() : undefined)
+/** @param {string} file */
 const stamp = file => {
  try {
   return fs.statSync(file).mtimeMs
@@ -15,15 +46,44 @@ const stamp = file => {
   return 0
  }
 }
+/** @param {string | undefined} at */
 const field = at => (at ? {at} : undefined)
+/**
+ * @param {object} d
+ * @param {string[]} fields
+ */
 const exact = (d, fields) => Object.keys(d).every(k => ['op', 'board', 'action', ...fields].includes(k))
+/**
+ * @param {unknown} a
+ * @param {unknown} b
+ */
 const same = (a, b) => typeof a === 'string' && typeof b === 'string' && path.resolve(a).toLowerCase() === path.resolve(b).toLowerCase()
+/**
+ * @param {unknown} value
+ * @returns {value is Record<string, unknown>}
+ */
+const isRecord = value => typeof value === 'object' && value !== null
+/**
+ * Accepts host.json only for this Nexus folder, its cf CLI and an absolute local store.
+ * @param {unknown} c Parsed host.json.
+ * @param {string} base
+ * @param {string} cli
+ * @returns {c is HostConfig}
+ */
+const installed = (c, base, cli) => isRecord(c) && same(c.source, base) && same(c.cli, cli) && typeof c.local === 'string' && path.isAbsolute(c.local)
 const maxAge = 65 * 60000
 
+/**
+ * @param {string} home NexusBackup installation folder.
+ * @param {boolean} [busy]
+ * @param {number} [now]
+ */
 export function backupStatus(home, busy = false, now = Date.now()) {
+ /** @type {Record<string, unknown>} */
  let data = {}
  try {
-  data = read(path.join(home, 'status.json')) || {}
+  const report = read(path.join(home, 'status.json'))
+  if (isRecord(report)) data = report
  } catch {}
  const okAt = stamp(path.join(home, 'automatic-success.json'))
  const failAt = stamp(path.join(home, 'automatic-failure.json'))
@@ -44,58 +104,79 @@ export function backupStatus(home, busy = false, now = Date.now()) {
   failedAt,
   automatic: !!(okAt || failAt),
   busy,
-  local: field(date(data.local?.at)),
-  cloud: field(date(data.cloud?.at))
+  local: field(date(isRecord(data.local) ? data.local.at : undefined)),
+  cloud: field(date(isRecord(data.cloud) ? data.cloud.at : undefined))
  }
 }
 
+/**
+ * @param {string} dir
+ * @param {string} name Archive name that matches fileRE.
+ */
 function localFile(dir, name) {
  const file = path.join(dir, name)
  const stat = fs.lstatSync(file)
- if (!stat.isFile() || stat.isSymbolicLink() || stat.size !== Number(name.match(fileRE)?.[3])) throw Error('Local snapshot is damaged')
+ const match = name.match(fileRE)
+ if (!match || !stat.isFile() || stat.isSymbolicLink() || stat.size !== Number(match[3])) throw Error('Local snapshot is damaged')
  const text = fs.readFileSync(file, 'utf8')
- if (!hash(text).startsWith(name.match(fileRE)[2])) throw Error('Local snapshot is damaged')
+ if (!hash(text).startsWith(match[2])) throw Error('Local snapshot is damaged')
  return text
 }
 
+/** @param {string} stage */
 function projectNames(stage) {
  const db = new DatabaseSync(path.join(stage, '.state-orbit.sqlite'), {readOnly: true})
  try {
-  return JSON.parse(db.prepare('SELECT doc FROM workspace WHERE id=1').get().doc).boards.map(b => b.name)
+  const row = db.prepare('SELECT doc FROM workspace WHERE id=1').get()
+  if (!row) throw Error('Expected a single Nexus workspace.')
+  /** @type {{boards: {name: unknown}[]}} */
+  const workspace = JSON.parse(String(row.doc))
+  return workspace.boards.map(b => b.name)
  } finally {
   db.close()
  }
 }
 
+/** @param {string} stage */
 function clearStage(stage) {
  for (const file of ['.state-orbit.sqlite', '.state-sync.json', '.state-orbit.sqlite-wal', '.state-orbit.sqlite-shm']) {
   try {
    fs.unlinkSync(path.join(stage, file))
   } catch (e) {
-   if (e.code !== 'ENOENT') throw e
+   if (!isRecord(e) || e.code !== 'ENOENT') throw e
   }
  }
  if (fs.existsSync(stage)) fs.rmdirSync(stage)
 }
 
+/**
+ * Owner backup operations for the installed dashboard.
+ * @param {BackupOptions} options
+ */
 export function backups({home, base, maintenance, cutover, canRestart, now = Date.now}) {
  const host = path.join(home, 'host.json')
+ /** @type {HostConfig | undefined} */
  let config
  try {
   const c = read(host)
-  if (same(c.source, base) && same(c.cli, path.join(home, 'node_modules', 'cf', 'bin', 'cf')) && path.isAbsolute(c.local)) config = c
+  if (installed(c, base, path.join(home, 'node_modules', 'cf', 'bin', 'cf'))) config = c
  } catch {}
- let active = false,
-  refresh,
-  cache,
-  cacheTime = 0,
-  previews = new Map(),
-  index = new Map()
+ let active = false
+ /** @type {Promise<void> | undefined} */
+ let refresh
+ /** @type {Inventory | undefined} */
+ let cache
+ let cacheTime = 0
+ /** @type {Map<unknown, PreviewRecord>} */
+ let previews = new Map()
+ /** @type {Map<unknown, string>} */
+ let index = new Map()
  const available = !!config
  const status = () => (available ? backupStatus(home, active, now()) : undefined)
  const result = () => ({available, status: status(), items: cache?.items || [], warnings: cache?.warnings || []})
 
  async function inventory() {
+  if (!config) throw Error('The Nexus backup installation is unavailable on this PC.')
   const local = new Set(),
    warnings = []
   let remote = []
@@ -108,7 +189,7 @@ export function backups({home, base, maintenance, cutover, canRestart, now = Dat
    warnings.push('Local storage is unavailable. Showing cloud copies only.')
   }
   try {
-   remote = await temp(home, work => cloud(config, work).list())
+   remote = await temp(home, (/** @type {string} */ work) => cloud(config, work).list())
   } catch {
    warnings.push('Cloudflare could not be reached. Showing local copies only.')
   }
@@ -148,8 +229,16 @@ export function backups({home, base, maintenance, cutover, canRestart, now = Dat
  const changed = () => {
   cacheTime = 0
  }
+ /**
+  * Recovers an archive into a private stage, checks it against this workspace, then runs fn.
+  * @template T
+  * @param {string} text Encrypted archive.
+  * @param {Buffer} key
+  * @param {(stage: string, header: ArchiveHeader) => T} fn
+  * @returns {Promise<T>}
+  */
  async function withStage(text, key, fn) {
-  return temp(home, async work => {
+  return temp(home, async (/** @type {string} */ work) => {
    const stage = path.join(work, 'restore')
    try {
     const header = recover(text, key, stage)
@@ -160,7 +249,9 @@ export function backups({home, base, maintenance, cutover, canRestart, now = Dat
    }
   })
  }
+ /** @param {unknown} id Point id that handle() checked. */
  async function preview(id) {
+  if (!config) throw Error('The Nexus backup installation is unavailable on this PC.')
   const name = index.get(id)
   if (!name) throw Error('Refresh the list and choose a current recovery point.')
   const key = await windowsKey(home)
@@ -171,7 +262,7 @@ export function backups({home, base, maintenance, cutover, canRestart, now = Dat
    if (fs.lstatSync(config.local).isSymbolicLink()) throw Error()
    text = localFile(config.local, name)
   } catch {
-   text = await temp(home, work => cloud(config, work).get(name))
+   text = await temp(home, (/** @type {string} */ work) => cloud(config, work).get(name))
    source = 'Cloudflare'
   }
   return withStage(text, key, (stage, header) => {
@@ -183,7 +274,9 @@ export function backups({home, base, maintenance, cutover, canRestart, now = Dat
    return {token, created, counts, projects: projectNames(stage), source}
   })
  }
+ /** @param {BackupRequest} d */
  async function restore(d) {
+  if (!config) throw Error('The Nexus backup installation is unavailable on this PC.')
   const p = previews.get(d.token)
   if (!p || p.id !== d.id || p.expires <= now() || d.confirm !== 'RESTORE') throw Error('Preview this backup again and type RESTORE to confirm.')
   previews.clear()
@@ -196,7 +289,7 @@ export function backups({home, base, maintenance, cutover, canRestart, now = Dat
    text = localFile(config.local, p.name)
   } catch {
    try {
-    text = await temp(home, work => cloud(config, work).get(p.name))
+    text = await temp(home, (/** @type {string} */ work) => cloud(config, work).get(p.name))
    } catch {
     throw Error('The previewed backup is unavailable. Refresh and retry.')
    }
@@ -217,11 +310,13 @@ export function backups({home, base, maintenance, cutover, canRestart, now = Dat
    release()
   }
  }
+ /** @param {BackupRequest} d */
  async function handle(d) {
   if (d.action === 'list' && exact(d, [])) return list()
   if (!available) throw Error('The Nexus backup installation is unavailable on this PC.')
   if (active) throw Error('A backup operation is running. Please wait.')
   if (
+   typeof d.action !== 'string' ||
    !['create', 'preview', 'restore'].includes(d.action) ||
    !exact(d, d.action === 'create' ? [] : d.action === 'preview' ? ['id'] : ['id', 'token', 'confirm']) ||
    (d.action !== 'create' && (typeof d.id !== 'string' || !/^[a-f0-9]{64}$/.test(d.id)))
