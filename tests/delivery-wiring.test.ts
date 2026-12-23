@@ -419,12 +419,12 @@ test('nested sandbox: a timed-out review is not a rejection and Retry merge requ
 })
 
 // Verified merging with these delivery settings. A fake check records the commits it ran on, so only a case with sandbox set
-// needs the real one.
-async function verified(t: TestContext, settings: object, sandbox = false) {
+// needs the real one. verdict replaces the passing result of the fake check.
+async function verified(t: TestContext, settings: object, {sandbox = false, verdict}: {sandbox?: boolean; verdict?: Runner} = {}) {
  const checks: string[] = []
- const runner: Runner = async cwd => {
+ const runner: Runner = async (cwd, command, signal) => {
   checks.push(commitOf(cwd))
-  return 'OK'
+  return verdict ? verdict(cwd, command, signal) : 'OK'
  }
  const f = fixture(t, sandbox ? {} : {runner})
  const {b, git, jobs, send, build, enqueue, place} = f
@@ -644,7 +644,100 @@ test('a stopped member leaves the train at once and the next one moves up', wind
  assert.deepEqual(merged(), names(first, third))
 })
 
-test('without the settings the second review starts only after the first merge finished', windows, async t => {
+test('a failed combined check splits the batch, so only the change that breaks it needs review', windows, async t => {
+ // Each builder adds one file beside the initial one. The check fails as soon as two of them come together.
+ const verdict: Runner = async cwd => {
+  if (fs.readdirSync(cwd).filter(name => name.endsWith('.txt')).length > 2) throw Error('Two changes do not work together')
+  return 'OK'
+ }
+ const f = await verified(t, {batch: {enabled: true, max: 2}}, {verdict})
+ const {b, checks, head, reviews, review, lineup, ended, merged, names} = f
+ const runs = await lineup('first', 'second')
+ const [first, second] = runs
+ const item = await review(first)
+ assert.equal(checks.length, 2, 'the combined check and the check of the first half')
+ await item.approve()
+ await ended(runs)
+ assert.equal(first.status, 'Succeeded', first.result)
+ assert.equal(first.merge, item.commit)
+ assert.equal(second.status, 'Needs review')
+ assert.equal(second.checkStatus, 'failed')
+ assert.match(second.result, /Two changes do not work together/)
+ assert.equal(checks.length, 3)
+ // The other review belongs to the stopped first builder. Nothing that failed its check was reviewed.
+ assert.equal(reviews().length, 2)
+ assert.equal(head(), first.merge)
+ assert.deepEqual(merged(), names(first))
+ assert.deepEqual(
+  b.batches.map((record: any) => record.status),
+  ['stale', 'split', 'advanced', 'rejected']
+ )
+})
+
+test('a shutdown keeps a run active until its check has ended and its candidate worktree is gone', windows, async t => {
+ let ended = false
+ // A real check also needs some time to end after it was cancelled.
+ const verdict: Runner = async (_cwd, _command, signal) => {
+  await new Promise<void>(resolve => signal?.addEventListener('abort', () => resolve(), {once: true}))
+  await delay(500)
+  ended = true
+  throw Error('Check cancelled')
+ }
+ const {c, git, checks, head, build} = await verified(t, {review: {parallel: 2}}, {verdict})
+ const base = head()
+ const worktrees = () => git('worktree', 'list', '--porcelain').match(/^worktree /gm)?.length
+ const {run, job} = await build('change')
+ job.finish('DONE')
+ await until(() => checks.length || !run.live, 'the check to start')
+ assert.equal(run.live, true, run.result)
+ assert.equal(worktrees(), 3, 'the project, the builder and the candidate')
+ c.shutdown()
+ assert.equal(c.active.size, 1)
+ await until(() => !c.active.size, 'the run to end')
+ assert.equal(ended, true, 'the run waits for its check')
+ assert.equal(worktrees(), 2, 'the candidate worktree is removed')
+ assert.equal(run.status, 'Stopped')
+ assert.match(run.result, /Server shutting down$/)
+ assert.ok(fs.existsSync(path.join(run.dir, run.id + '.txt')))
+ assert.equal(head(), base)
+})
+
+test('a merge that cannot be staged does not repeat the failure of an earlier attempt', windows, async t => {
+ let broken = true
+ const verdict: Runner = async () => {
+  if (broken) throw Error('The change is broken')
+  return 'OK'
+ }
+ const {b, checks, head, send, build, review, merged, names, step} = await verified(t, {review: {parallel: 2}}, {verdict})
+ const {run, job} = await build('change')
+ job.finish('DONE')
+ await until(() => !run.live, 'the check to fail')
+ assert.equal(run.status, 'Needs review')
+ assert.equal(run.checkStatus, 'failed')
+ assert.match(run.result, /The change is broken/)
+ broken = false
+ // From here on a failed check would send the builder back.
+ Object.assign(b, {autoRepair: true, retries: 3})
+ const marker = path.join(b.root, '.git', 'MERGE_HEAD')
+ fs.writeFileSync(marker, head() + '\n')
+ await send('retryMerge', {id: run.id})
+ await until(() => !run.live, 'the second attempt to end')
+ assert.equal(run.status, 'Needs review')
+ assert.match(run.result, /Finish the current Git operation first/)
+ assert.doesNotMatch(run.result, /The change is broken/)
+ for (const key of ['checkStatus', 'checkOutput', 'reviewStatus', 'conflicts']) assert.equal(key in run, false, key)
+ assert.equal(step(run).status, 'Needs review')
+ assert.ok(!step(run).retryAt && !b.auto.includes(run.task))
+ assert.equal(checks.length, 1)
+ fs.rmSync(marker)
+ await send('retryMerge', {id: run.id})
+ await (await review(run)).approve()
+ await until(() => !run.live, 'the third attempt to end')
+ assert.equal(run.status, 'Succeeded', run.result)
+ assert.deepEqual(merged(), names(run))
+})
+
+test('without the settings the second review starts only after the first merge finished',windows, async t => {
  const {b, git, head, reviews, review, lead, enqueue, ended, merged, names} = await verified(t, {})
  const first = await lead()
  const second = await enqueue('second')
@@ -684,7 +777,7 @@ test('manual mode waits for approval although the settings are on', windows, asy
 })
 
 test('nested sandbox: a batch passes its combined check in the real sandbox and lands', windows, async t => {
- const {head, review, batchReview, lineup, ended, merged, names} = await verified(t, {batch: {enabled: true, max: 2}}, true)
+ const {head, review, batchReview, lineup, ended, merged, names} = await verified(t, {batch: {enabled: true, max: 2}}, {sandbox: true})
  const runs = await lineup('first', 'second')
  // Without a review section the reviews run one at a time.
  for (const run of runs) await (await review(run)).approve()

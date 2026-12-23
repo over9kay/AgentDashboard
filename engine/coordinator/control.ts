@@ -299,7 +299,9 @@ export function controller(
   // One integration train per repository, for projects that review in parallel or in batches.
   trains = new Map<string, Train<ControlRun>>(),
   // The original error behind a run's latest failure in a train, so it ends with the same message as a single merge.
-  problems = new WeakMap<ControlRun, unknown>()
+  problems = new WeakMap<ControlRun, unknown>(),
+  // The checks and reviews a train started for a run that have not ended and cleaned up yet.
+  validations = new WeakMap<ControlRun, Set<Promise<void>>>()
  // Every project reads and updates its own effective team. Global settings are never swapped.
  const team = (b: ControlBoard): Team => teamOf(db, b)
  const member = (tm: Team, name: unknown) => tm.profiles.find(a => a.name === name)
@@ -1133,6 +1135,22 @@ export function controller(
    throw e
   }
  }
+ // Remembers a check or review for every run it covers until its processes have ended and its candidate worktree is gone.
+ function validating<T>(runs: ControlRun[], work: Promise<T>): Promise<T> {
+  const settled = () => undefined
+  const ended: Promise<void> = work.then(settled, settled)
+  for (const r of runs) {
+   const open = validations.get(r) ?? new Set<Promise<void>>()
+   validations.set(r, open.add(ended))
+   void ended.then(() => open.delete(ended))
+  }
+  return work
+ }
+ // Removes what an earlier attempt or round found, so it can never be taken for the result of this one.
+ function forgetResults(r: ControlRun) {
+  problems.delete(r)
+  for (const key of ['checkStatus', 'checkOutput', 'reviewStatus', 'conflicts'] as const) delete r[key]
+ }
  // The tasks a task depends on, directly or through others.
  function prerequisites(b: ControlBoard, id: string | undefined): string[] {
   const found = new Set<string>()
@@ -1203,8 +1221,8 @@ export function controller(
       throw e
      }
     },
-    check: (tip, runs, signal) => checkCandidate(b, tip, runs, signal),
-    review: (request, signal) => reviewCandidate(b, request, signal),
+    check: (tip, runs, signal) => validating(runs, checkCandidate(b, tip, runs, signal)),
+    review: (request, signal) => validating(request.runs, reviewCandidate(b, request, signal)),
     unchanged: async r => {
      try {
       await git.assertBuilderUnchanged(b.root, r)
@@ -1257,7 +1275,11 @@ export function controller(
      if (!r.live) return
      // Check and review events share one type, so they come last: only then does the checker know the others by their kind.
      if (event.kind === 'phase') {
-      if (event.label === PHASES.staging) round = null
+      if (event.label === PHASES.staging) {
+       round = null
+       // Reading the target branch can fail before any member is staged.
+       forgetResults(r)
+      }
       if (event.label === PHASES.rebuilding) leave(r, 'stale')
       if (event.label === PHASES.splitting) leave(r, 'split')
       if (event.label !== PHASES.publishing || b.publishing?.enabled) phase(b, r, event.label)
@@ -1297,6 +1319,7 @@ export function controller(
  async function mergeByTrain(b: ControlBoard, r: ControlRun) {
   r.mode = 'verified'
   delete r.batch
+  forgetResults(r)
   phase(b, r, PHASES.queued)
   // Capture final statistics while the worktree still exists. Bounded, never rejects.
   const finalStats = stats.finalize(b.root, r)
@@ -1307,6 +1330,9 @@ export function controller(
    await finalStats
    assertLive(r)
    const outcome = await trainOf(b).submit(r)
+   // The train gives up the run's remaining checks and reviews when the run leaves. The run stays active until they have ended
+   // and cleaned up, because Nexus exits once no run is active.
+   await Promise.all(validations.get(r) ?? [])
    closeRound(b, r, outcome)
    // Validation that was given up has no result.
    for (const key of ['checkStatus', 'reviewStatus'] as const) if (r[key] === 'running') delete r[key]
