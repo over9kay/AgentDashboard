@@ -10,6 +10,28 @@ import {restore, ownerPayload} from './engine/workspace/store.ts'
 import {remoteRequest} from './integrations/remote/remote-bridge.mjs'
 import {assets, html} from './.state-cloud/orbit-bundle.js'
 
+/** @import {Browser, Locator} from 'playwright-core' */
+/** @import {Task} from './engine/workspace/graph.ts' */
+/**
+ * A run the stub engine starts. Guidance receipts read these fields.
+ * @typedef {{id: string, task: string, profile: string}} FixtureRun
+ */
+/**
+ * Where one guidance message went.
+ * @typedef {{run: string, task: string, profile: string, status: string, reason: string}} Receipt
+ */
+/** @typedef {{who: string, text: string, time: number, run?: string, planIds?: string[], receipts?: Receipt[]}} ChatEntry */
+/**
+ * The project fields the stub engine edits.
+ * @typedef {{tasks: Task[], runs: FixtureRun[], chat: ChatEntry[], auto: string[]}} FixtureBoard
+ */
+/** @typedef {{op: 'chat', board: string, text: string, auto?: boolean}} ChatRequest */
+/** @typedef {{op: 'queue', board: string, parallel: boolean}} QueueRequest */
+/**
+ * The page globals the local fixture replaces. fixtureUpdate exists once the client subscribes.
+ * @typedef {{EventSource: new (url: string) => {close(): void}, fixtureUpdate?: () => Promise<void>}} FixtureWindow
+ */
+
 const dist = path.resolve(import.meta.dirname, process.env.ORBIT_TEST_DIST || 'dist')
 const origin = 'https://nexus-chat.invalid'
 const requestPlan = 'Plan a faster way to search the catalog, with keyboard navigation.'
@@ -26,6 +48,7 @@ function fixture() {
  const name = 'Northstar',
   root = path.resolve('fixture', name)
  const db = restore(JSON.stringify({boards: [{name, root, ownerProject: {name, root}, mode: 'verified', check: 'fixture', sessionId: 'session-1'}]}), root)
+ /** @type {FixtureBoard} */
  const b = db.boards[0]
  const choices = [{name: db.model, levels: ['low', 'medium', 'high', 'ultra']}]
  const history = Array.from({length: 31}, (_, i) => ({
@@ -36,10 +59,18 @@ function fixture() {
  }))
  const resources = {...history.at(-1), history, total: 32 * 1024 ** 3}
  const store = {db, choices, payload: () => ownerPayload(db, choices, resources)}
+ /** @type {ChatRequest[]} */
  const sent = []
+ /** @type {QueueRequest[]} */
  const launches = []
+ /**
+  * @param {string} who
+  * @param {string} text
+  * @param {Pick<ChatEntry, 'run' | 'planIds' | 'receipts'>} [extra]
+  */
  const push = (who, text, extra = {}) => b.chat.push({who, text, time: Date.now(), ...extra})
  const engine = {
+  /** @param {ChatRequest | QueueRequest} msg */
   handle: async msg => {
    if (msg.op === 'queue') {
     launches.push(msg)
@@ -96,11 +127,17 @@ function fixture() {
  return {store, engine, sent, name, launches}
 }
 
+/**
+ * @param {Browser} browser
+ * @param {boolean} studio
+ */
 async function check(browser, studio) {
  const {store, engine, sent, name, launches} = fixture()
  let confirmed = false
  // Chat 'Send and start' requests (chat with auto:true). Recorded here, never passed to the engine.
+ /** @type {ChatRequest[]} */
  const starts = []
+ /** @type {string[]} */
  const errors = []
  const page = await browser.newPage({viewport: {width: 1440, height: 1040}, serviceWorkers: 'block', reducedMotion: 'reduce'})
  page.setDefaultTimeout(7500)
@@ -110,6 +147,7 @@ async function check(browser, studio) {
   errors.push('Unexpected prompt ' + d.message())
   await d.dismiss()
  })
+ /** @param {'accept' | 'cancel'} answer */
  const confirmLaunch = async answer => {
   const dialog = page.locator('dialog.ds-dialog[open]')
   await dialog.waitFor()
@@ -119,10 +157,15 @@ async function check(browser, studio) {
   await dialog.waitFor({state: 'detached'})
  }
  const settle = () => page.evaluate(() => new Promise(next => requestAnimationFrame(() => requestAnimationFrame(next))))
+ /** @param {Locator} dialog */
  const cancelFocused = dialog => dialog.getByRole('button', {name: 'Cancel', exact: true}).evaluate(el => el === document.activeElement)
  // Real keyboard input on the focused opener of a launch confirmation: Enter held down (later
  // keyboard.down calls carry repeat:true) opens the dialog on Cancel and its auto-repeat and release
  // confirm nothing. Then one fresh Enter at that default focus cancels.
+ /**
+  * @param {string} text
+  * @param {() => number} started
+  */
  const heldEnter = async (text, started) => {
   const dialog = page.locator('dialog.ds-dialog[open]')
   await page.keyboard.down('Enter')
@@ -145,10 +188,15 @@ async function check(browser, studio) {
  if (!studio)
   await page.addInitScript(() => {
    // The local client subscribes once. Emit the next owner payload after each action.
-   window.EventSource = class {
+   /** @type {FixtureWindow} */
+   const fixtureWindow = window
+   fixtureWindow.EventSource = class {
+    /** @type {((event: {data: string}) => void) | undefined} */
+    onmessage
+    /** @param {string} url */
     constructor(url) {
-     window.fixtureUpdate = async () => this.onmessage?.({data: await (await fetch(url)).text()})
-     queueMicrotask(window.fixtureUpdate)
+     fixtureWindow.fixtureUpdate = async () => this.onmessage?.({data: await (await fetch(url)).text()})
+     queueMicrotask(fixtureWindow.fixtureUpdate)
     }
     close() {}
    }
@@ -180,7 +228,13 @@ async function check(browser, studio) {
    if (msg.board === name && (msg.op === 'chat' || (msg.op === 'queue' && confirmed && msg.parallel === true))) {
     if (msg.op === 'queue') confirmed = false
     const json = studio ? await remoteRequest(store, engine, msg) : await engine.handle(msg)
-    if (!studio) await page.evaluate(() => window.fixtureUpdate())
+    if (!studio)
+     await page.evaluate(() => {
+      /** @type {FixtureWindow} */
+      const fixtureWindow = window
+      if (!fixtureWindow.fixtureUpdate) throw TypeError('window.fixtureUpdate is not a function')
+      return fixtureWindow.fixtureUpdate()
+     })
     return route.fulfill({json})
    }
   }
@@ -188,13 +242,20 @@ async function check(browser, studio) {
   return route.abort()
  })
  const input = page.locator('#message')
+ /** @param {string} text */
  const send = async text => {
   await input.fill(text)
   await input.press('Enter')
-  await page.waitForFunction(() => document.querySelector('#message')?.value === '')
-  assert.equal(sent.at(-1).text, actions[sent.length - 1])
-  assert.equal(sent.at(-1).auto ?? false, false)
+  await page.waitForFunction(() => {
+   const message = document.querySelector('#message')
+   return message instanceof HTMLTextAreaElement && message.value === ''
+  })
+  const last = sent.at(-1)
+  assert.ok(last)
+  assert.equal(last.text, actions[sent.length - 1])
+  assert.equal(last.auto ?? false, false)
  }
+ /** @param {string} label */
  const snap = async label => {
   if (!studio) await page.screenshot({path: '.state-chat-' + label + '.png', animations: 'disabled'})
  }
@@ -241,7 +302,10 @@ async function check(browser, studio) {
   assert.ok(await startDialog.getByRole('button', {name: 'Send and start', exact: true}).evaluate(el => el === document.activeElement))
   await page.keyboard.press('Enter')
   await startDialog.waitFor({state: 'detached'})
-  await page.waitForFunction(() => document.querySelector('#message')?.value === '')
+  await page.waitForFunction(() => {
+   const message = document.querySelector('#message')
+   return message instanceof HTMLTextAreaElement && message.value === ''
+  })
   assert.equal(starts.length, 1)
   assert.equal(starts[0].text, autoStart)
   assert.equal(launches.length, 0)
@@ -287,7 +351,9 @@ async function check(browser, studio) {
   await snap('desktop')
   await send(relay)
   await page.locator('.cf-receipt').waitFor()
-  assert.match(await page.locator('.cf-receipt').textContent(), /Developer/)
+  const relayed = await page.locator('.cf-receipt').textContent()
+  assert.ok(relayed !== null)
+  assert.match(relayed, /Developer/)
   await page.locator('.cf-step').first().click()
   await page.locator('#inspector .task-info h2').filter({hasText: 'Build the search controls'}).waitFor()
   await page.getByRole('button', {name: 'Guide', exact: true}).click()
@@ -295,7 +361,9 @@ async function check(browser, studio) {
   assert.equal(await target.inputValue(), 'ui@2')
   await send(single)
   await page.locator('.cf-receipt').nth(1).waitFor()
-  assert.match(await page.locator('.cf-receipt').nth(1).textContent(), /Frontend/)
+  const guided = await page.locator('.cf-receipt').nth(1).textContent()
+  assert.ok(guided !== null)
+  assert.match(guided, /Frontend/)
   await page.getByRole('button', {name: 'All tasks'}).click()
   await target.selectOption('all')
   await send(broadcast)
@@ -363,7 +431,9 @@ async function check(browser, studio) {
    await developer.waitFor()
    const role = developer.locator('button.nx-activity-drag')
    assert.equal(await role.getAttribute('draggable'), 'true')
-   assert.match(await role.getAttribute('aria-label'), /^Assign Developer to /)
+   const roleLabel = await role.getAttribute('aria-label')
+   assert.ok(roleLabel !== null)
+   assert.match(roleLabel, /^Assign Developer to /)
    // Click, Enter and Space on the role button.
    await role.click()
    await notice()

@@ -5,9 +5,16 @@ import {build} from 'vite'
 import {migrate} from './engine/coordinator/core.ts'
 import {validWorkspaceAction} from './src/shared/orbit-actions.js'
 
-const {output} = await build({build: {write: false}, logLevel: 'error'})
-const db = migrate(null, import.meta.dirname)
-db.resources = {history: []}
+/**
+ * The live connections the client opens on load. The fixture replaces both with inert stand-ins.
+ * @typedef {{EventSource: new (url: string) => {close(): void}, WebSocket: new (url: string) => {close(): void}}} OfflineWindow
+ */
+
+const result = await build({build: {write: false}, logLevel: 'error'})
+// One non-watch build config yields a single RolldownOutput.
+assert('output' in result)
+const {output} = result
+const db = {...migrate(null, import.meta.dirname), resources: {history: []}}
 db.boards[0].cloudAlert = 'Check the last release'
 const browser = await chromium.launch({channel: 'msedge', headless: true})
 try {
@@ -16,13 +23,17 @@ try {
   Element.prototype.requestPointerLock = () => Promise.resolve()
   Document.prototype.exitPointerLock = () => {}
   Object.defineProperty(Document.prototype, 'pointerLockElement', {get: () => null})
-  window.EventSource = class {
+  /** @type {OfflineWindow} */
+  const offline = window
+  offline.EventSource = class {
+   /** @type {((event: {data: string}) => void) | undefined} */
+   onmessage
    constructor() {
     setTimeout(() => this.onmessage?.({data}), 0)
    }
    close() {}
   }
-  window.WebSocket = class {
+  offline.WebSocket = class {
    close() {}
   }
  }, JSON.stringify(db))
@@ -40,7 +51,9 @@ try {
    preview: false,
    autoRollback: false
   }
+ /** @type {unknown[]} */
  const actions = []
+ /** @type {string[]} */
  const failures = []
  await context.route('**/*', route => {
   const url = new URL(route.request().url())
@@ -50,6 +63,7 @@ try {
    if (op !== 'cloud') return route.abort()
    if (!validWorkspaceAction({op, action, board, ...fields})) failures.push('Invalid request for ' + action)
    actions.push(action)
+   /** @param {Record<string, unknown>} json */
    const reply = json => route.fulfill({json})
    if (action === 'detect') return reply({plan: {...plan, ...fields}, configured, ready: true, supported: true, framework: 'Vite', warnings: []})
    if (action === 'inspect') return reply({ready: true, connected: false, message: 'Ready to connect.', workers: ['existing-worker']})
@@ -66,9 +80,10 @@ try {
   }
   const file = output.find(item => item.fileName === (url.pathname.slice(1) || 'index.html'))
   if (!file) return route.abort()
+  const body = file.type === 'chunk' ? file.code : file.source
   return route.fulfill({
-   body: file.code ?? file.source,
-   contentType: file.code ? 'application/javascript' : file.fileName.endsWith('.css') ? 'text/css' : 'text/html'
+   body: typeof body === 'string' ? body : Buffer.from(body),
+   contentType: file.type === 'chunk' && file.code ? 'application/javascript' : file.fileName.endsWith('.css') ? 'text/css' : 'text/html'
   })
  })
  const page = await context.newPage()
@@ -81,6 +96,7 @@ try {
   if (message.type() === 'error') console.error(message.text())
  })
  page.on('dialog', dialog => dialog.accept())
+ /** @param {string} name */
  const click = name => page.getByRole('button', {name, exact: true}).click()
  await page.goto('http://localhost/')
  await page.locator('.rail [data-section="review"]').click()
