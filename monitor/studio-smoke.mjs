@@ -4,15 +4,29 @@ import {chromium} from 'playwright-core'
 import service from '../orbit-worker.mjs'
 import {target, defaults, change} from './watch.mjs'
 
+/** @typedef {import('./watch.mjs').State} State */
+/**
+ * A stored probe sample, as the Watch object reports it.
+ * @typedef {{at: number, ms: number, code: number, ok: boolean}} SampleRow
+ */
+/**
+ * A watched target served to the page: its stored state, including armedAt as change() requires, plus recent samples.
+ * @typedef {State & {samples: SampleRow[]}} Project
+ */
+
 const browser = await chromium.launch({channel: 'msedge', headless: true})
 try {
  const context = await browser.newContext({reducedMotion: 'reduce'})
  const origin = 'https://stats.liquidbrain.games'
- const now = Date.now(),
-  issues = [],
-  commands = []
+ const now = Date.now()
+ /** @type {string[]} */
+ const issues = []
+ /** @type {string[]} */
+ const commands = []
+ /** @type {Project[]} */
  const projects = defaults.map(d => ({
   ...target(d),
+  armedAt: now,
   checkedAt: now,
   version: 'a1234567-0000-0000-0000-000000000000',
   state: 'healthy',
