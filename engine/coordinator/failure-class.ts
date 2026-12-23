@@ -197,3 +197,53 @@ export function nextRecovery(failure: Failure, limits: {maxAutomatic: number}): 
  }
  return option(list[0].id, false)
 }
+
+// Stops requested by the owner or a cancelled caller. control.ts keeps its own set until a wiring step uses this one.
+export const OWNER_STOPS: readonly string[] = Object.freeze(['Stopped by operator', 'Verification cancelled'])
+
+export type ReconcileState = 'merged' | 'merged-unrecorded' | 'integration-pending' | 'work-pending' | 'lost' | 'not-applicable'
+export type ResumeInput = {
+ enabled: boolean
+ state: ReconcileState
+ failure: Failure | null
+ stop?: string
+ attempts: number
+ retries: number
+ limit: number
+ conflicts: boolean
+}
+export type ResumePlan = {automatic: boolean; action: 'resume' | 'retry-merge' | 'none'; reason: string}
+
+const RESUME_REASONS = {
+ disabled: 'Automatic resume is turned off for this project.',
+ merged: 'The work is already merged, so there is nothing to resume.',
+ lost: 'The work could not be found, so an operator must inspect it.',
+ inapplicable: 'This run cannot be resumed automatically.',
+ stopped: 'The run was stopped on purpose, so it stays stopped.',
+ permission: 'A permission or approval was denied, so an operator must decide.',
+ verification: 'Checks or review did not pass, so an operator must decide.',
+ unsafe: 'The failure cause is not safe to resume automatically.',
+ conflicts: 'The work conflicts with the target branch, so an operator must resolve it.',
+ exhausted: 'The automatic resume limit has been reached.',
+ resume: 'The interrupted work can resume automatically.',
+ 'retry-merge': 'The pending integration can be retried automatically.'
+} as const
+const RESUMABLE = new Set<FailureKind>(['interrupted', 'stall'])
+
+// Decides whether an interrupted run may continue without an operator. Every condition must hold, the attempts
+// already used stay below min(retries, limit, AUTOMATIC_CEILING), and the reason never repeats input text.
+export function resumePlan(input: ResumeInput): ResumePlan {
+ const state = input?.state
+ const action = state === 'work-pending' ? 'resume' : state === 'integration-pending' ? 'retry-merge' : 'none'
+ const manual = (reason: keyof typeof RESUME_REASONS): ResumePlan => ({automatic: false, action, reason: RESUME_REASONS[reason]})
+ if (input?.enabled !== true) return manual('disabled')
+ if (action === 'none') return manual(state === 'merged' || state === 'merged-unrecorded' ? 'merged' : state === 'lost' ? 'lost' : 'inapplicable')
+ if (typeof input.stop === 'string' && OWNER_STOPS.includes(input.stop)) return manual('stopped')
+ const kind = typeof input.failure?.kind === 'string' ? input.failure.kind : null
+ if (kind === 'permission' || kind === 'verification') return manual(kind)
+ if (!kind || !RESUMABLE.has(kind)) return manual('unsafe')
+ if (input.conflicts !== false) return manual('conflicts')
+ const used = Math.max(0, count(input.attempts) - 1)
+ if (used >= Math.min(count(input.retries), count(input.limit), AUTOMATIC_CEILING)) return manual('exhausted')
+ return {automatic: true, action, reason: RESUME_REASONS[action]}
+}
