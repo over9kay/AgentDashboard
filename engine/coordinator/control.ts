@@ -1,4 +1,4 @@
-import {destination, publish} from '../git/publishing.ts'
+import {destination, publish, publishOnce} from '../git/publishing.ts'
 import {manager} from '../../integrations/cloudflare/cloud.ts'
 import {homedir, tmpdir} from 'node:os'
 import {prepareDependencies, type DependencyOptions, type Environment} from '../verification/dependencies.ts'
@@ -46,6 +46,14 @@ import {classifyFailure, nextRecovery, redactSummary, type Failure} from './fail
 import {limitDecision, QUEUE_LIMIT, REVIEW_LIMIT} from './run-limits.ts'
 import {startGate} from './start-policy.ts'
 import {
+ integrationTrain,
+ type Approval as TrainApproval,
+ type Outcome,
+ type ReviewRequest as TrainReview,
+ type StageResult,
+ type Train
+} from './integration-train.ts'
+import {
  chooseReviewer,
  reportedMismatch,
  reviewerCandidates,
@@ -58,6 +66,7 @@ import {
 } from '../../src/shared/effort-route.ts'
 import {
  PHASES,
+ appendBounded,
  closeStages,
  effortRank,
  enterStage,
@@ -78,8 +87,10 @@ import {
 // Automatic recovery is the existing retry/resume path only and never runs more often than this,
 // whatever the project's retry setting allows.
 export const RECOVERY_LIMIT = 3
+// The stop reason of a review whose candidate the integration train gave up.
+const REVIEW_WITHDRAWN = 'The candidate changed, so this review is no longer needed.'
 // Stops requested by the owner or a cancelled caller are not failures.
-const ownerStops = new Set<string | undefined>(['Stopped by operator', 'Verification cancelled'])
+const ownerStops = new Set<string | undefined>(['Stopped by operator', 'Verification cancelled', REVIEW_WITHDRAWN])
 const reportedId = (value: unknown) => (typeof value === 'string' && /^[\w.:-]{1,128}$/.test(value) ? value : '')
 const manual = (failure: Failure) => {
  failure.recovery = failure.recovery.map(x => ({...x, automatic: false}))
@@ -98,6 +109,7 @@ function errorMessage(e: unknown): string {
 
 const QUEUE_TIMEOUT_NOTE = 'Integration queue wait limit reached. The work is preserved. Retry the merge when the queue is clear.'
 const REVIEW_TIMEOUT_NOTE = 'Review time limit reached. Retry the merge to request a new review.'
+const STALE_NOTE = 'The branch kept moving. Retry the merge.'
 // Thrown when the reviewer ran out of time, so merge() can tell it from a rejected review.
 class ReviewTimeout extends Error {}
 // Thrown instead of starting a review that could not meet its required effort. The code lets merge() tell it from a rejected review.
@@ -142,8 +154,9 @@ type Mode = git.IntegrationOptions['mode']
 type Choice = {name: string; levels: string[]}
 type Profile = {name: string; role: string; prompt: string; model: string; effort: string; scope: string; minutes: number; enforce?: boolean}
 type Team = {model: string; effort: string; coordinator: {model: string; effort: string; mixed: boolean}; profiles: Profile[]}
-// What a caller asks of a review besides its task: a lowest effort, whether it covers a whole batch and the commit the change starts from.
-type ReviewRequest = {floor?: string; scope?: 'member' | 'batch'; base?: string}
+// What a caller asks of a review besides its task: a lowest effort, whether it covers a whole batch, the commit the change starts from,
+// the builder runs it covers when that is not only the parent, and a signal that withdraws it.
+type ReviewRequest = {floor?: string; scope?: 'member' | 'batch'; base?: string; members?: ControlRun[]; signal?: AbortSignal}
 // What an adaptive review run must meet, with the sensitive areas that were found.
 type ReviewNeed = {floor?: string; sensitive: SensitiveArea[]; batch: boolean}
 type Approval = {id: string; expiresAt?: number; text: string}
@@ -192,6 +205,9 @@ interface ControlRun extends Run {
  dir?: string
  cleaned?: boolean
  branch?: string
+ // The branch the work integrates into and the commit its candidate was built on. Git sets both.
+ target?: string
+ candidateBase?: string
  conflicts?: string[]
  warning?: string
  backend?: string
@@ -268,12 +284,22 @@ type ControlStore = {
 // Requests come from This PC and from Remote, so every field is checked where it is read.
 type Action = Record<string, unknown>
 
-export function controller(store: any, launch: any = runAgent, clone?: typeof import('../../integrations/github/import-github.ts').cloneGitHub) {
+// runCheck is replaced only by tests. The engine always uses the sandboxed runner.
+export function controller(
+ store: any,
+ launch: any = runAgent,
+ clone?: typeof import('../../integrations/github/import-github.ts').cloneGitHub,
+ runCheck: typeof git.runCheck = git.runCheck
+) {
  const {db, choices, log, flush}: ControlStore = store
  const active = new Map<string, Slot>(),
   locks = new Map<string, Promise<void>>(),
   // The ids of the runs waiting for each repository lock, in merge order.
-  waiting = new Map<string, string[]>()
+  waiting = new Map<string, string[]>(),
+  // One integration train per repository, for projects that review in parallel or in batches.
+  trains = new Map<string, Train<ControlRun>>(),
+  // The original error behind a run's latest failure in a train, so it ends with the same message as a single merge.
+  problems = new WeakMap<ControlRun, unknown>()
  // Every project reads and updates its own effective team. Global settings are never swapped.
  const team = (b: ControlBoard): Team => teamOf(db, b)
  const member = (tm: Team, name: unknown) => tm.profiles.find(a => a.name === name)
@@ -325,9 +351,9 @@ export function controller(store: any, launch: any = runAgent, clone?: typeof im
  let dependencyStore: Promise<DependencyStore> | undefined
  // Records the install metric. The verified store is offered only when the project's cache setting switches reuse on.
  // It only saves work, so a store that cannot be opened is skipped and the install runs as usual.
- async function installOptions(b: ControlBoard, r: ControlRun): Promise<DependencyOptions> {
+ async function installOptions(b: ControlBoard, ...runs: ControlRun[]): Promise<DependencyOptions> {
   const onMetric = (metric: InstallMetric) => {
-   r.install = metric
+   for (const r of runs) r.install = metric
   }
   if (readDelivery(b).cache?.reuse !== true) return {onMetric}
   try {
@@ -335,7 +361,7 @@ export function controller(store: any, launch: any = runAgent, clone?: typeof im
    return {store: await dependencyStore, onMetric}
   } catch {
    dependencyStore = undefined
-   log(b, 'Verification', 'Dependency reuse is unavailable. Installing as usual.', r, 'info')
+   log(b, 'Verification', 'Dependency reuse is unavailable. Installing as usual.', runs.at(-1), 'info')
    return {onMetric}
   }
  }
@@ -613,6 +639,8 @@ export function controller(store: any, launch: any = runAgent, clone?: typeof im
   slot.control.abort()
   slot.agent?.stop()
   for (const a of active.values()) if (a.r.parentRun === r.id) stop(a.r, reason)
+  // A run that waits or validates in its repository's train leaves it at once. Any other run is unknown to the train.
+  trains.get(slot.b.root)?.cancel(r)
  }
  function assertLive(r: ControlRun) {
   if (r.stop) throw Error(r.stop)
@@ -862,14 +890,19 @@ export function controller(store: any, launch: any = runAgent, clone?: typeof im
   const teams = {pinned: pinned(b, parent), current: team(b)}
   const settings = adaptive(b)
   if (!settings) return {p: member(teams.pinned, 'Reviewer'), tm: teams.pinned}
-  const t = subject(b, parent)
+  // A batch review covers every member, so it must meet the requirements of all of them.
+  const members = request.members ?? [parent]
+  const tasks = members.map(run => subject(b, run))
   const sensitive = sensitiveAreas({
-   paths: changedFiles(parent.files),
-   text: [t?.title, t?.detail].filter(Boolean).join('\n'),
-   flagged: t?.sensitive === true,
+   paths: members.flatMap(run => changedFiles(run.files)),
+   text: tasks
+    .flatMap(t => [t?.title, t?.detail])
+    .filter(Boolean)
+    .join('\n'),
+   flagged: tasks.some(t => t?.sensitive === true),
    configured: settings.sensitivePaths
   })
-  const floors = [t?.review ?? '', sensitive.length ? settings.table['sensitive-review'] : '', request.floor ?? ''].filter(Boolean)
+  const floors = [...tasks.map(t => t?.review ?? ''), sensitive.length ? settings.table['sensitive-review'] : '', request.floor ?? ''].filter(Boolean)
   // The highest requirement counts. An unknown one is kept, so no reviewer meets it, rather than read as none.
   const floor = floors.find(id => effortRank(id) < 0) ?? floors.reduce((a, id) => maxEffort(a, id), '')
   const routeOf = (tm: Team): SourcedRoute | null => {
@@ -896,7 +929,8 @@ export function controller(store: any, launch: any = runAgent, clone?: typeof im
  async function review(b: ControlBoard, parent: ControlRun, cwd: string, request: ReviewRequest = {}) {
   assertLive(parent)
   check(!exhausted(b), 'Token limit reached before review')
-  const {base} = request
+  const {base, members = [parent], signal} = request
+  signal?.throwIfAborted()
   check(base === undefined || /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/.test(base), 'Invalid review base')
   const t = subject(b, parent)
   const {p, tm, need} = reviewerFor(b, parent, request)
@@ -904,7 +938,19 @@ export function controller(store: any, launch: any = runAgent, clone?: typeof im
   check(p, 'Choose a valid profile')
   const r = record(b, t, p, tm, {parentRun: parent.id, dir: cwd}, need)
   occupy(b, r, false)
+  const withdraw = () => {
+   if (!r.stop) stop(r, parent.stop || REVIEW_WITHDRAWN)
+  }
+  signal?.addEventListener('abort', withdraw, {once: true})
   phase(b, parent, request.scope === 'batch' ? PHASES.batchReview : 'Independent review')
+  // Every member of a batch has a review of its own as well, so this one looks at how the changes work together.
+  const subjects =
+   request.scope === 'batch'
+    ? [
+       'This candidate combines the changes of several builders. Review the combined change and the interactions between the listed tasks:',
+       JSON.stringify(members.map(run => subject(b, run)))
+      ]
+    : ['Check the actual patch against this task:', JSON.stringify(t)]
   let result = ''
   try {
    // record has confirmed the model as an offered choice, so it is always set here.
@@ -919,22 +965,25 @@ export function controller(store: any, launch: any = runAgent, clone?: typeof im
      guard,
      p.prompt,
      reviewInput,
-     'Check the actual patch against this task:',
-     JSON.stringify(t),
+     ...subjects,
      'Return a short explanation, then a final line APPROVE only if acceptable. Otherwise end with CHANGES_REQUESTED.'
     ].join('\n')
    )
    check(/(^|\n)APPROVE$/.test(result), 'Reviewer requested changes.\n' + result)
    finish(b, r, 'Succeeded', result)
+   return r
   } catch (e) {
    const failure = r.stop === REVIEW_LIMIT ? new ReviewTimeout(REVIEW_LIMIT) : e
-   finish(b, r, 'Blocked', errorMessage(failure))
+   if (r.stop === REVIEW_WITHDRAWN) finish(b, r, 'Stopped', REVIEW_WITHDRAWN)
+   else finish(b, r, 'Blocked', errorMessage(failure))
    throw failure
+  } finally {
+   signal?.removeEventListener('abort', withdraw)
   }
  }
- async function requireSynced(b: ControlBoard, r: ControlRun) {
+ async function requireSynced(b: ControlBoard, r?: ControlRun) {
   const result = await store.syncLocal(b)
-  assertLive(r)
+  if (r) assertLive(r)
   if (result) check(result.state === 'synced', 'Local Git sync paused. ' + result.message)
  }
  // Gives every run waiting for a repository its current place in the queue.
@@ -962,18 +1011,336 @@ export function controller(store: any, launch: any = runAgent, clone?: typeof im
   const expired = r.stop === QUEUE_LIMIT
   finish(b, r, expired ? 'Needs review' : 'Stopped', (r.report || '') + '\n' + (expired ? QUEUE_TIMEOUT_NOTE : r.stop))
  }
+ // Takes the next place in the line for a repository. holder is the place ahead, if one is taken, and unlock opens the repository
+ // for the place behind.
+ function takeLock(root: string) {
+  const holder = locks.get(root)
+  const {promise: lock, resolve: release} = Promise.withResolvers<void>()
+  locks.set(root, lock)
+  const unlock = () => {
+   release()
+   if (locks.get(root) === lock) locks.delete(root)
+  }
+  return {holder, unlock}
+ }
+ // Runs work alone on a repository. Single merges, rollbacks and the train share the line, so work must never take the lock again.
+ async function locked<T>(root: string, work: () => Promise<T>): Promise<T> {
+  const {holder, unlock} = takeLock(root)
+  try {
+   await holder
+   return await work()
+  } finally {
+   unlock()
+  }
+ }
+ async function readersDone(b: ControlBoard, r: ControlRun) {
+  while (b.runs.some(o => o.live && o.reading === r.id)) {
+   assertLive(r)
+   r.last = Date.now()
+   await delay(400)
+  }
+  assertLive(r)
+ }
+ function markVerified(b: ControlBoard, r: ControlRun) {
+  if (b.verification?.selected && r.checkStatus === 'passed' && r.reviewStatus === 'passed') {
+   // The merge commit is set before a merge is reported, as the merge note also relies on.
+   Object.assign(b.verification, {status: 'passed', message: 'Tests and independent review passed for ' + r.merge?.slice(0, 10) + '.'})
+  }
+ }
+ async function syncMerged(b: ControlBoard, r: ControlRun) {
+  if (!b.localSync) return
+  const sync = await store.syncLocal(b)
+  if (sync?.state === 'blocked') r.warning = [r.warning, 'Local sync paused. ' + sync.message].filter(Boolean).join('\n')
+ }
+ // Ends a merge that did not land, with the reason for the owner.
+ function finishUnmerged(b: ControlBoard, r: ControlRun, e: unknown) {
+  if (b.verification?.selected && r.checkStatus === 'failed' && !r.stop) {
+   Object.assign(b.verification, {
+    status: 'failed',
+    message: 'Candidate verification failed. The project was not advanced. Inspect the run or assign a repair.'
+   })
+  }
+  if (r.stop) finishStopped(b, r)
+  else if (e instanceof ReviewTimeout) {
+   // A review that ran out of time is not a rejection, so the repair rule must not see a failed review.
+   r.reviewStatus = 'timeout'
+   finish(b, r, 'Needs review', (r.report || '') + '\n' + REVIEW_TIMEOUT_NOTE, REVIEW_TIMEOUT_NOTE)
+  } else {
+   // No review took place, so the change is not rejected. The repair rule reacts only to a failed review and leaves the builder alone.
+   if (isRecord(e) && e.code === 'REVIEW_ROUTE') r.reviewStatus = 'blocked'
+   finish(b, r, 'Needs review', (r.report || '') + '\n' + errorMessage(e), errorMessage(e))
+  }
+ }
+ const keepWarning = (runs: ControlRun[]) => (message: string) => {
+  for (const r of runs) r.warning = [r.warning, message].filter(Boolean).join('\n').slice(-4000)
+ }
+ // The configured check of one candidate, run for every member the candidate contains.
+ async function checkCandidate(b: ControlBoard, tip: string, runs: ControlRun[], signal: AbortSignal) {
+  // The members of a candidate that was given up may already be in another round, so its results no longer touch them.
+  const each = (apply: (r: ControlRun) => void) => {
+   if (!signal.aborted) for (const r of runs) apply(r)
+  }
+  const tell = (label: string) => each(r => phase(b, r, label))
+  let deps: Environment | undefined
+  try {
+   await git.inCandidate(
+    b.root,
+    tip,
+    signal,
+    async cwd => {
+     check(b.check.trim(), 'Verified mode requires a configured check and an independent reviewer')
+     await assertSuite(b, cwd)
+     deps = await prepareDependencies(b, cwd, signal, tell, runCheck, false, await installOptions(b, ...runs))
+     tell(runs.length > 1 ? PHASES.batchTest : 'Testing combined revision')
+     tell('Running configured check on ' + tip.slice(0, 10))
+     const output = await runCheck(cwd, deps.prefix + b.check, signal)
+     each(r => {
+      r.checkOutput = output
+     })
+     assertTestResults(b, output)
+    },
+    keepWarning(runs),
+    work => locked(b.root, work)
+   )
+   tell('Configured check passed')
+  } catch (e) {
+   const output = isRecord(e) && typeof e.output === 'string' ? e.output : ''
+   each(r => {
+    r.checkOutput = output || errorMessage(e)
+    problems.set(r, e)
+   })
+   throw e
+  } finally {
+   await deps?.cleanup().catch(() => log(b, 'Verification', 'Unable to remove temporary dependencies.', runs.at(-1), 'info'))
+  }
+ }
+ // The independent review of a member's own change, or of a whole batch as a child of its last member.
+ async function reviewCandidate(b: ControlBoard, request: TrainReview<ControlRun>, signal: AbortSignal): Promise<TrainApproval> {
+  const {scope, target, base, runs, floor} = request
+  const parent = runs[runs.length - 1]
+  try {
+   const r = await git.inCandidate(
+    b.root,
+    target,
+    signal,
+    cwd => review(b, parent, cwd, {scope, base, floor, members: runs, signal}),
+    keepWarning(runs),
+    work => locked(b.root, work)
+   )
+   return {reviewer: r.id, reviewerRole: r.role, reviewerMain: r.main !== false, effort: r.effort ?? ''}
+  } catch (e) {
+   if (!signal.aborted) for (const run of runs) problems.set(run, e)
+   throw e
+  }
+ }
+ // The tasks a task depends on, directly or through others.
+ function prerequisites(b: ControlBoard, id: string | undefined): string[] {
+  const found = new Set<string>()
+  const visit = (task: string | undefined) => {
+   for (const dep of b.tasks.find(t => t.id === task)?.depends ?? []) {
+    if (found.has(dep)) continue
+    found.add(dep)
+    visit(dep)
+   }
+  }
+  visit(id)
+  return [...found]
+ }
+ const endRound = (record: BatchRecord, status: BatchRecord['status']) => Object.assign(record, {status, finished: Date.now()})
+ // The train of a repository, created when a merge first needs it. No two projects share a repository root.
+ // It decides order, evidence and advancement. These ports only connect it to Git, the runs and the board.
+ function trainOf(b: ControlBoard): Train<ControlRun> {
+  const known = trains.get(b.root)
+  if (known) return known
+  // The round being validated: its saved record and its members in merge order.
+  let round: {record: BatchRecord; members: ControlRun[]} | null = null
+  function join(r: ControlRun) {
+   if (!round) {
+    const mode = readDelivery(b).batch?.enabled ? 'tip' : 'each'
+    round = {record: {id: uid(), base: r.candidateBase ?? '', tip: '', runs: [], mode, status: 'validating', created: Date.now()}, members: []}
+    b.batches = appendBounded(b.batches, round.record)
+   }
+   round.members.push(r)
+   round.record.runs.push(r.id)
+   round.record.tip = r.candidate ?? ''
+   r.batch = round.record.id
+  }
+  // A member that is built again belongs to the round that takes it next.
+  function leave(r: ControlRun, status: BatchRecord['status']) {
+   const record = b.batches?.find(a => a.id === r.batch)
+   if (record?.status === 'validating') endRound(record, status)
+   for (const key of ['batch', 'checkStatus', 'reviewStatus'] as const) delete r[key]
+  }
+  const train: Train<ControlRun> = integrationTrain<ControlRun>(
+   {
+    now: Date.now,
+    lock: work => locked(b.root, work),
+    facts: r => ({run: r.id, task: r.task ?? '', target: r.target ?? '', mode: r.mode, scope: r.scope, depends: prerequisites(b, r.task)}),
+    head: async () => {
+     const {branch, head, clean} = await git.targetState(b.root)
+     // A detached HEAD matches no branch, so nothing advances and staging reports what to do.
+     return {branch: branch ?? '', head, clean}
+    },
+    stage: async (r, onto): Promise<StageResult> => {
+     problems.delete(r)
+     try {
+      const staged = await git.stageCandidate(b.root, r, onto ?? undefined)
+      return staged.status === 'staged' ? {...staged, commit: r.commit} : staged
+     } catch (e) {
+      problems.set(r, e)
+      if (r.conflicts) return {status: 'conflict'}
+      throw e
+     }
+    },
+    // The train asks for the floor once it has accepted a staged member. A change no Reviewer may take leaves here.
+    floor: r => {
+     try {
+      const floor = reviewerFor(b, r, {}).need?.floor ?? ''
+      if (!r.stop) join(r)
+      return floor
+     } catch (e) {
+      problems.set(r, e)
+      throw e
+     }
+    },
+    check: (tip, runs, signal) => checkCandidate(b, tip, runs, signal),
+    review: (request, signal) => reviewCandidate(b, request, signal),
+    unchanged: async r => {
+     try {
+      await git.assertBuilderUnchanged(b.root, r)
+     } catch (e) {
+      problems.set(r, e)
+      throw e
+     }
+    },
+    advance: async range => {
+     const members = round?.members ?? []
+     const landing = members.slice(0, members.findIndex(r => r.candidate === range.tip) + 1).filter(r => !r.merge)
+     const signal = AbortSignal.any(landing.map(r => slotOf(r).control.signal))
+     try {
+      await git.advanceTo(b.root, range, b.localSync ? () => requireSynced(b) : undefined, signal)
+     } catch (e) {
+      // A member was stopped before the branch moved. The others are built again without it, as after a moved base.
+      if (signal.aborted) throw Object.assign(Error('A member was stopped before the branch moved.'), {code: 'BASE_MOVED'})
+      if (!isRecord(e) || e.code !== 'BASE_MOVED') for (const r of landing) problems.set(r, e)
+      throw e
+     }
+     if (round) {
+      round.record.tip = range.tip
+      endRound(round.record, 'advanced')
+     }
+    },
+    settle: async (r, {merge}) => {
+     // The branch already points past this commit, and it moved only because the check and the reviews passed for it.
+     Object.assign(r, {merge, checkStatus: 'passed', reviewStatus: 'passed'})
+     try {
+      await git.settle(b.root, r, merge)
+     } catch (e) {
+      keepWarning([r])('Merged, but the builder worktree could not be settled. ' + errorMessage(e))
+     }
+    },
+    publish: async range => {
+     const {message, push, release} = await publishOnce(b, {...range, verified: true})
+     if (!message) return
+     const {tip, base, branch} = range
+     b.publishStatus = message
+     b.publications = appendBounded(b.publications, {tip, base, branch, at: Date.now(), push, release})
+     log(
+      b,
+      'Git',
+      message,
+      b.runs.find(r => r.merge === tip),
+      'info'
+     )
+    },
+    report: (r, event) => {
+     if (!r.live) return
+     if (event.kind === 'check') r.checkStatus = event.status
+     else if (event.kind === 'review') r.reviewStatus = event.status
+     else if (event.kind === 'phase') {
+      if (event.label === PHASES.staging) round = null
+      if (event.label === PHASES.rebuilding) leave(r, 'stale')
+      if (event.label === PHASES.splitting) leave(r, 'split')
+      if (event.label !== PHASES.publishing || b.publishing?.enabled) phase(b, r, event.label)
+     } else if (!event.wait) delete r.wait
+     else {
+      r.wait = event.wait
+      if (event.wait.reason === 'integration-queue') {
+       // A conflict with a member ahead says nothing about the target branch. The run is tried again without it.
+       delete r.conflicts
+       // A new entry is announced only to its own run. The others keep their place in a longer queue.
+       for (const o of b.runs) if (o.live && o.wait && train.position(o) !== null) o.wait.of = event.wait.of
+      }
+      // Waiting belongs to the queue stage, so it is not counted as testing.
+      if (stageOfPhase(r.phase) !== 'queue') phase(b, r, event.wait.reason === 'review-slot' ? PHASES.reviewSlot : PHASES.queued)
+     }
+    }
+   },
+   () => {
+    const {review: reviews, batch} = readDelivery(b)
+    return {parallel: reviews?.parallel ?? 1, batch: batch ?? {enabled: false, max: 1}, rebuilds: 3}
+   }
+  )
+  trains.set(b.root, train)
+  return train
+ }
+ // Completes the record of a round that ended without an advance.
+ function closeRound(b: ControlBoard, r: ControlRun, outcome: Outcome) {
+  const record = b.batches?.find(a => a.id === r.batch)
+  if (!record || record.status === 'advanced') return
+  if (outcome.status === 'rejected' && (outcome.kind === 'check' || outcome.kind === 'review')) endRound(record, 'rejected')
+  else if (record.status === 'validating' && !b.runs.some(o => o !== r && o.live && o.batch === record.id)) endRound(record, 'stale')
+ }
+ // Integrates through the repository's train. Its evidence gate requires the same check and independent review as a single merge.
+ async function mergeByTrain(b: ControlBoard, r: ControlRun) {
+  r.mode = 'verified'
+  delete r.batch
+  phase(b, r, PHASES.queued)
+  // Capture final statistics while the worktree still exists. Bounded, never rejects.
+  const finalStats = stats.finalize(b.root, r)
+  try {
+   await readersDone(b, r)
+   if (b.localSync) await locked(b.root, () => requireSynced(b, r))
+   // Integration may remove the worktree. No statistics process may still be reading it.
+   await finalStats
+   assertLive(r)
+   const outcome = await trainOf(b).submit(r)
+   closeRound(b, r, outcome)
+   // Validation that was given up has no result.
+   for (const key of ['checkStatus', 'reviewStatus'] as const) if (r[key] === 'running') delete r[key]
+   if (outcome.status === 'cancelled') {
+    finishStopped(b, r)
+    return
+   }
+   if (outcome.status === 'rejected') {
+    if (outcome.kind === 'check') r.checkStatus = 'failed'
+    if (outcome.kind === 'review') r.reviewStatus = 'failed'
+    log(b, 'Git', outcome.message, r, 'info')
+    finishUnmerged(b, r, problems.get(r) ?? Error(outcome.kind === 'stale' ? STALE_NOTE : outcome.message))
+    return
+   }
+   if (outcome.status === 'merged') {
+    markVerified(b, r)
+    // The train still holds the repository while it publishes, so the run ends after its publication.
+    await locked(b.root, () => syncMerged(b, r))
+   }
+   const note = outcome.status === 'merged' ? 'Merged ' + r.merge?.slice(0, 10) : 'No changes'
+   log(b, 'Git', note + ' · ' + (r.files || r.branch), r, 'merge')
+   finish(b, r, 'Succeeded', (r.report || '') + '\n' + note)
+  } catch (e) {
+   finishUnmerged(b, r, e)
+  }
+ }
  async function merge(b: ControlBoard, r: ControlRun, approve = false) {
+  // Only verified merges of a project that reviews in parallel or in batches take the train.
+  const {review: reviews, batch} = readDelivery(b)
+  const verified = r.mode === 'verified' || (r.mode === 'direct' && b.mode === 'verified')
+  if (verified && !approve && ((reviews?.parallel ?? 1) > 1 || batch?.enabled)) return mergeByTrain(b, r)
   phase(b, r, 'Waiting for integration')
   // Capture final statistics while the worktree still exists. Bounded, never rejects.
   const finalStats = stats.finalize(b.root, r)
-  const holder = locks.get(b.root)
+  const {holder, unlock} = takeLock(b.root)
   const previous = holder || Promise.resolve()
-  const {promise: lock, resolve: release} = Promise.withResolvers<void>()
-  locks.set(b.root, lock)
-  const unlock = () => {
-   release()
-   if (locks.get(b.root) === lock) locks.delete(b.root)
-  }
   if (holder) joinQueue(b, r)
   // Only a timeouts section lets a stopped run leave the queue before its turn.
   const held = await lockTurn(previous, readDelivery(b).timeouts ? active.get(r.id)?.control.signal : undefined)
@@ -986,12 +1353,7 @@ export function controller(store: any, launch: any = runAgent, clone?: typeof im
   }
   let deps: Environment | undefined
   try {
-   while (b.runs.some(o => o.live && o.reading === r.id)) {
-    assertLive(r)
-    r.last = Date.now()
-    await delay(400)
-   }
-   assertLive(r)
+   await readersDone(b, r)
    phase(b, r, 'Preparing combined revision')
    const signal = slotOf(r).control.signal
    if (b.localSync) await requireSynced(b, r)
@@ -1005,12 +1367,12 @@ export function controller(store: any, launch: any = runAgent, clone?: typeof im
     check: b.check,
     signal,
     log: text => phase(b, r, text),
-    executeCheck: (cwd, command, signal) => git.runCheck(cwd, (deps?.prefix || '') + command, signal),
+    executeCheck: (cwd, command, signal) => runCheck(cwd, (deps?.prefix || '') + command, signal),
     validateOutput: output => assertTestResults(b, output),
     onCandidate: async cwd => {
      try {
       await assertSuite(b, cwd)
-      deps = await prepareDependencies(b, cwd, signal, label => phase(b, r, label), git.runCheck, false, await installOptions(b, r))
+      deps = await prepareDependencies(b, cwd, signal, label => phase(b, r, label), runCheck, false, await installOptions(b, r))
      } catch (e) {
       r.checkStatus = 'failed'
       r.checkOutput = errorMessage(e)
@@ -1018,17 +1380,13 @@ export function controller(store: any, launch: any = runAgent, clone?: typeof im
      }
      phase(b, r, 'Testing combined revision')
     },
-    review: cwd => review(b, r, cwd)
+    review: async cwd => {
+     await review(b, r, cwd)
+    }
    })
-   if (status === 'merged' && b.verification?.selected && r.checkStatus === 'passed' && r.reviewStatus === 'passed') {
-    // integrate sets the merge commit before it reports merged, as the note below also relies on.
-    Object.assign(b.verification, {status: 'passed', message: 'Tests and independent review passed for ' + r.merge?.slice(0, 10) + '.'})
-   }
-   if (status === 'merged' && b.localSync) {
-    const sync = await store.syncLocal(b)
-    if (sync?.state === 'blocked') r.warning = [r.warning, 'Local sync paused. ' + sync.message].filter(Boolean).join('\n')
-   }
    if (status === 'merged') {
+    markVerified(b, r)
+    await syncMerged(b, r)
     if (b.publishing?.enabled && r.mode === 'verified') phase(b, r, 'Publishing verified merge')
     const message = await publish(b, r)
     if (message) {
@@ -1040,22 +1398,7 @@ export function controller(store: any, launch: any = runAgent, clone?: typeof im
    log(b, 'Git', note + ' · ' + (r.files || r.branch), r, 'merge')
    finish(b, r, status === 'pending' ? 'Awaiting approval' : 'Succeeded', (r.report || '') + '\n' + note)
   } catch (e) {
-   if (b.verification?.selected && r.checkStatus === 'failed' && !r.stop) {
-    Object.assign(b.verification, {
-     status: 'failed',
-     message: 'Candidate verification failed. The project was not advanced. Inspect the run or assign a repair.'
-    })
-   }
-   if (r.stop) finishStopped(b, r)
-   else if (e instanceof ReviewTimeout) {
-    // A review that ran out of time is not a rejection, so the repair rule must not see a failed review.
-    r.reviewStatus = 'timeout'
-    finish(b, r, 'Needs review', (r.report || '') + '\n' + REVIEW_TIMEOUT_NOTE, REVIEW_TIMEOUT_NOTE)
-   } else {
-    // No review took place, so the change is not rejected. The repair rule reacts only to a failed review and leaves the builder alone.
-    if (isRecord(e) && e.code === 'REVIEW_ROUTE') r.reviewStatus = 'blocked'
-    finish(b, r, 'Needs review', (r.report || '') + '\n' + errorMessage(e), errorMessage(e))
-   }
+   finishUnmerged(b, r, e)
   } finally {
    unlock()
    await deps?.cleanup().catch(() => log(b, 'Verification', 'Unable to remove temporary dependencies.', r, 'info'))
@@ -1146,7 +1489,7 @@ export function controller(store: any, launch: any = runAgent, clone?: typeof im
       cwd,
       slotOf(r).control.signal,
       label => log(b, r.profile, label, r, 'phase'),
-      git.runCheck,
+      runCheck,
       true,
       await installOptions(b, r)
      )
