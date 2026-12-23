@@ -259,18 +259,19 @@ The relay never delivers executable code from this PC. Use the site’s `tools/c
 
 ## Verification
 
-[docs/LAYOUT.md](docs/LAYOUT.md) is the reference for supported runtimes, scripts, test discovery, the strict type-check subset, lint and CI.
+[docs/LAYOUT.md](docs/LAYOUT.md) is the reference for supported runtimes, scripts, test discovery, strict type checking, lint and CI. Contributors and agents run its [checks before handing work over](docs/LAYOUT.md#before-handing-work-over).
 
 - **Supported runtime** — Windows x64 with Node matching `engines.node` in `package.json` (`^26.13.1`), npm with the committed `package-lock.json`, and Git for Windows. Other platforms are not supported targets.
 - **Unit tests** — `npm test` runs `scripts/checks.mjs`, which discovers `*.test.ts` and `*.test.mjs` files at the root and in the project folders. `npm run test:list` lists them without running them. Some suites run only on Windows.
-- **CI** runs on Windows on pull requests and pushes outside deployment branches. It runs the locked installation, both type checks, lint, formatting checks, unit tests and both builds with read-only repository access. Use [the development guide](docs/LAYOUT.md) to run browser or integration tests separately.
-- **Lint and formatting** use the pinned version of Biome. Run `npm run lint` and `npm run format:check` to check the tree. Use `npm run format` to apply the formatting rules. `npm run verify` covers the local CI checks through the local bundle.
+- **Type checking** — Strict TypeScript with `checkJs` covers every project TS, TSX, JS and MJS file, including scripts, tests, smokes, `backup/`, `monitor/` and the Worker files. `npm run check` and `npm run check:strict` check that same set. Suppressions, `as any` and relaxed settings are not accepted as a way to pass. See [Type checking and lint](docs/LAYOUT.md#type-checking-and-lint).
+- **CI** runs on Windows on pull requests and pushes outside deployment branches. It runs the locked installation, the strict type check, lint, formatting checks, unit tests and both builds with read-only repository access. Use [the development guide](docs/LAYOUT.md) to run browser or integration tests separately.
+- **Lint and formatting** use the pinned version of Biome. `npm run lint` fails on any warning, so the standard is zero errors and zero warnings. Run `npm run lint` and `npm run format:check` to check the tree. Use `npm run format` to apply the formatting rules. `npm run verify` covers the local CI checks through the local bundle.
 
 Run the build first. Tests use disposable repositories and do not require your project files.
 
 | Command | Coverage |
 |---|---|
-| `npm run check` | TypeScript |
+| `npm run check` | Strict TypeScript with `checkJs` over all project TS, TSX, JS and MJS files. `npm run check:strict` checks the same project |
 | `npm test` | Unit tests, including Git, scheduling, recovery, failure classification, the capability contract, scope limits, runtime protocol, GitHub fixtures, SQLite and remote command construction |
 | `node sandbox-test.mjs` | Windows workspace and read-only isolation |
 | `node studio-build.mjs --worker` then `npm run test:visualizers` | Charts, node activity, visualizer controls and Remote privacy at desktop and mobile widths |
