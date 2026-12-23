@@ -6,12 +6,18 @@ import {launchCodex} from './engine/providers/codex.mjs'
 
 // Use a disposable sibling outside the system temp directory, since some
 // workspace profiles explicitly allow writes under TEMP.
-const parent = path.join(process.env.LOCALAPPDATA, 'Orbit')
+const localAppData = process.env.LOCALAPPDATA
+if (localAppData === undefined) throw Error('LOCALAPPDATA is not set')
+const parent = path.join(localAppData, 'Orbit')
 fs.mkdirSync(parent, {recursive: true})
 const base = fs.mkdtempSync(path.join(parent, 'probe-'))
 const cwd = path.join(base, 'workspace')
 fs.mkdirSync(cwd)
 
+/**
+ * @param {'workspace-write' | 'read-only'} mode
+ * @param {string} command
+ */
 async function probe(mode, command) {
  const p = launchCodex(cwd, ['sandbox', '-c', 'sandbox_mode="' + mode + '"', '--', 'cmd.exe', '/d', '/c', command])
  p.stdin.end()

@@ -40,32 +40,59 @@ export const LIMITS = Object.freeze({maxDepth: 12, maxEntries: 20000, maxFiles: 
 const TEST_FILE = /\.test\.(?:ts|mjs)$/
 const excluded = new Set(EXCLUDED_DIRS)
 
+/** @typedef {'file' | 'dir' | 'link' | 'other'} EntryKind */
+/** @typedef {{name: string, kind: EntryKind}} DirectoryEntry */
+/**
+ * Lists one folder. A missing listing or a missing entry is skipped.
+ * @typedef {(dir: string) => ReadonlyArray<DirectoryEntry | null | undefined> | null | undefined} ListDirectory
+ */
+
+/** @param {string} value */
 const toPosix = value => String(value).replace(/\\/g, '/')
 // 'C:\\repo\\' -> 'C:/repo', 'C:\\' -> 'C:/', '' -> '.'
+/** @param {string} root */
 const normalizeRoot = root => {
  const value = toPosix(root)
  const trimmed = value.replace(/\/+$/, '')
  if (!trimmed) return value ? '/' : '.'
  return /^[A-Za-z]:$/.test(trimmed) ? trimmed + '/' : trimmed
 }
+/**
+ * @param {string} a
+ * @param {string} b
+ */
 const join = (a, b) => (a.endsWith('/') ? a + b : a + '/' + b)
 // A plain entry name only. Separators, '.', '..' and empty names are never followed.
+/** @param {unknown} name */
 const safeName = name => typeof name === 'string' && name !== '' && name !== '.' && name !== '..' && !/[\\/]/.test(name)
+// A listed entry with a safe name. Missing entries are skipped.
+/**
+ * @param {DirectoryEntry | null | undefined} entry
+ * @returns {entry is DirectoryEntry}
+ */
+const usable = entry => !!entry && safeName(entry.name)
+/** @param {string} name */
 const skipDir = name => {
  const lower = name.toLowerCase()
  return lower.startsWith('.') || excluded.has(lower) || /^state[-_.]/.test(lower)
 }
 // Smoke scripts (*smoke*.mjs) are launched separately by their own npm scripts.
+/** @param {string} name */
 const isTest = name => TEST_FILE.test(name) && !/smoke/i.test(name)
 
 // Real directory listing. Dirent types come from lstat semantics, so symbolic
 // links and Windows junctions are reported as 'link' and never followed.
+/**
+ * @param {string} dir
+ * @returns {DirectoryEntry[]}
+ */
 export function listDirectory(dir) {
  let entries
  try {
   entries = fs.readdirSync(dir, {withFileTypes: true})
  } catch (error) {
-  if (error?.code === 'ENOENT' || error?.code === 'ENOTDIR') return []
+  const code = typeof error === 'object' && error !== null && 'code' in error ? error.code : undefined
+  if (code === 'ENOENT' || code === 'ENOTDIR') return []
   throw error
  }
  return entries.map(entry => ({name: entry.name, kind: entry.isSymbolicLink() ? 'link' : entry.isDirectory() ? 'dir' : entry.isFile() ? 'file' : 'other'}))
@@ -76,23 +103,36 @@ export function listDirectory(dir) {
 // folder) and returns [{name,kind}] where kind is 'file', 'dir', 'link' or 'other'.
 // Only 'file' and 'dir' entries are used. Exceeding a limit throws rather than
 // silently dropping tests.
+/**
+ * @param {string} [root]
+ * @param {ListDirectory} [listDir]
+ * @param {Partial<typeof LIMITS>} [limits]
+ * @returns {string[]}
+ */
 export function discoverTests(root = ROOT, listDir = listDirectory, limits = {}) {
  const {maxDepth, maxEntries, maxFiles} = {...LIMITS, ...limits}
  const base = normalizeRoot(root)
+ /** @type {Set<string>} */
  const found = new Set()
  let seen = 0
+ /** @param {string} rel */
  const read = rel => {
   const entries = listDir(rel ? join(base, rel) : base) || []
   seen += entries.length
   if (seen > maxEntries)
    throw Error('Test discovery stopped after ' + maxEntries + ' directory entries. Check the source folders for generated or copied content.')
-  return entries.filter(entry => entry && safeName(entry.name))
+  return entries.filter(usable)
  }
+ /** @param {string} file */
  const add = file => {
   found.add(file)
   if (found.size > maxFiles)
    throw Error('Test discovery found more than ' + maxFiles + ' test files. Check the source folders for generated or copied content.')
  }
+ /**
+  * @param {string} rel
+  * @param {number} depth
+  */
  const walk = (rel, depth) => {
   if (depth > maxDepth) throw Error('Test discovery exceeded ' + maxDepth + ' folder levels at ' + rel + '.')
   for (const entry of read(rel)) {
@@ -117,7 +157,8 @@ export function main(argv = process.argv.slice(2), root = ROOT) {
  try {
   files = discoverTests(root)
  } catch (error) {
-  console.error('checks: test discovery failed: ' + (error?.message || error))
+  const message = typeof error === 'object' && error !== null && 'message' in error ? error.message : undefined
+  console.error('checks: test discovery failed: ' + (message || error))
   return Promise.resolve(2)
  }
  if (!files.length) {

@@ -8,6 +8,47 @@ import assert from 'node:assert/strict'
 import {setTimeout as wait} from 'node:timers/promises'
 import {prepare, integrate} from './engine/git/git2.ts'
 import {DatabaseSync} from 'node:sqlite'
+/** @typedef {import('./engine/git/git2.ts').IntegrationOptions} IntegrationOptions */
+/**
+ * A builder run that prepare() and integrate() complete in place.
+ * @typedef {{id: string, dir?: string, merge?: string, cleaned?: boolean}} BuilderRun
+ */
+/** @typedef {{id: string, title: string}} SavedTask */
+/**
+ * The saved run fields this script reads.
+ * @typedef {object} SavedRun
+ * @property {string} id
+ * @property {string} [task]
+ * @property {string} [role]
+ * @property {string} [profile]
+ * @property {string} [phase]
+ * @property {string} [status]
+ * @property {boolean} [live]
+ * @property {string} [model]
+ * @property {string} [effort]
+ * @property {unknown[]} [approvals]
+ * @property {string} [result]
+ * @property {string} [action]
+ * @property {string} [checkStatus]
+ * @property {string} [reviewStatus]
+ * @property {string} dir Builder worktree. Checked before use while builders run.
+ * @property {string} [base]
+ * @property {string} [commit]
+ * @property {string} [merge]
+ * @property {boolean} [cleaned]
+ * @property {string} [files] Changed files, one per line.
+ * @property {number} time Start time. Read only after every run ended.
+ * @property {number} finished End time. Read only after every run ended.
+ */
+/**
+ * The first board of the saved workspace document, limited to the fields this script reads.
+ * @typedef {object} SavedBoard
+ * @property {string} mode
+ * @property {string[]} auto
+ * @property {SavedTask[]} tasks
+ * @property {SavedRun[]} runs
+ */
+/** @type {IntegrationOptions} */
 const direct = {mode: 'direct', check: '', log: () => {}}
 const gitOnly = process.argv.includes('--git-only')
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'orbit-test-'))
@@ -17,6 +58,7 @@ const root = path.join(tmp, 'Kugelbrause'),
 fs.mkdirSync(root)
 fs.mkdirSync(app)
 fs.symlinkSync(path.resolve('node_modules'), path.join(app, 'node_modules'), 'junction')
+/** @param {...string} args */
 function git(...args) {
  return execFileSync('git.exe', args, {cwd: root, windowsHide: true, encoding: 'utf8'}).trim()
 }
@@ -35,8 +77,14 @@ const server = spawn(process.execPath, ['server.mjs'], {
  stdio: ['ignore', 'pipe', 'inherit']
 })
 const origin = 'http://127.0.0.1:14782'
+/** @type {DatabaseSync | undefined} */
 let sql
-const board = () => JSON.parse(sql.prepare('SELECT doc FROM workspace WHERE id=1').get().doc).boards[0]
+/** @returns {SavedBoard} */
+const board = () => {
+ const doc = sql?.prepare('SELECT doc FROM workspace WHERE id=1').get()?.doc
+ if (typeof doc !== 'string') throw Error('The saved workspace document is unavailable')
+ return JSON.parse(doc).boards[0]
+}
 let browser
 try {
  await new Promise((ok, fail) => {
@@ -55,12 +103,21 @@ try {
   })
   await page.goto(origin)
   sql = new DatabaseSync(path.join(app, '.state-orbit.sqlite'), {readOnly: true})
+  /**
+   * @param {string} section
+   * @param {string} view
+   */
   async function go(section, view) {
    await page.click('.rail [data-section="' + section + '"]')
    await page.click('#tab-' + view)
    await page.locator('#tab-' + view + '[aria-selected="true"]').waitFor()
   }
+  /** @param {string} name */
   const btn = name => page.getByRole('button', {name, exact: true})
+  /**
+   * @param {IntegrationOptions['mode']} mode
+   * @param {string} cmd
+   */
   async function configure(mode, cmd) {
    await go('settings', 'settings')
    await page.selectOption('#execution select[name=mode]', mode)
@@ -96,6 +153,7 @@ try {
   console.log(state.runs.map(r => [r.profile, r.status, r.result?.slice(-500)]))
   const builder = state.runs.find(r => r.role === 'Builder')
   assert.equal(state.tasks.length, 1)
+  if (!builder) throw Error('No Builder run was saved')
   assert.equal(builder.checkStatus, 'passed')
   assert.equal(builder.reviewStatus, 'passed')
   assert.equal(builder.merge, git('rev-parse', 'HEAD'))
@@ -118,6 +176,7 @@ try {
   if (gitOnly) {
    const runs = await Promise.all(
     ['alpha', 'beta'].map(async x => {
+     /** @type {BuilderRun} */
      const r = {id: randomUUID()}
      fs.writeFileSync(path.join(await prepare(root, r), x + '.txt'), x + '-verified\n')
      return r
@@ -168,11 +227,14 @@ try {
     if (!state.runs.some(r => r.live)) break
     if (!simultaneous && state.runs.every(r => r.live && r.dir)) {
      const edited = state.runs.every(r => {
-      const filename = state.tasks.find(t => t.id === r.task).title.slice(5)
+      const task = state.tasks.find(t => t.id === r.task)
+      if (!task) throw Error('No saved task for run ' + r.id)
+      const filename = task.title.slice(5)
       try {
        return fs.readFileSync(path.join(r.dir, filename), 'utf8').trim() === filename.split('.')[0] + '-' + suffix
       } catch (e) {
-       if (['ENOENT', 'EBUSY'].includes(e.code)) return false
+       const code = typeof e === 'object' && e !== null && 'code' in e ? e.code : undefined
+       if (code === 'ENOENT' || code === 'EBUSY') return false
        throw e
       }
      })
@@ -197,21 +259,28 @@ try {
     assert.equal(git('rev-parse', r.merge + '^2'), r.commit)
     assert(!fs.existsSync(r.dir))
    }
-   await page.waitForFunction(() => document.querySelector('#stats').textContent === '2 / 2 completed')
+   await page.waitForFunction(() => {
+    const stats = document.querySelector('#stats')
+    if (!stats) throw Error('#stats is missing')
+    return stats.textContent === '2 / 2 completed'
+   })
    await page.screenshot({path: '.state-merged.png', fullPage: true})
   }
   for (const x of names) assert.equal(fs.readFileSync(path.join(root, x + '.txt'), 'utf8').trim(), x + '-' + suffix)
   assert.equal(git('rev-list', '--count', '--merges', 'HEAD'), '2')
   assert.equal(git('status', '--porcelain'), '')
   console.log(git('log', '--graph', '--oneline'))
-  const a = {id: randomUUID()},
-   b = {id: randomUUID()}
+  /** @type {BuilderRun} */
+  const a = {id: randomUUID()}
+  /** @type {BuilderRun} */
+  const b = {id: randomUUID()}
   for (const r of [a, b]) fs.writeFileSync(path.join(await prepare(root, r), 'conflict.txt'), r.id + '\n')
   await integrate(root, a, direct)
   const before = git('rev-parse', 'HEAD')
   await assert.rejects(() => integrate(root, b, direct), /conflict/i)
   assert.equal(before, git('rev-parse', 'HEAD'))
   assert.equal(git('status', '--porcelain'), '')
+  if (b.dir === undefined) throw Error('prepare() did not record the builder worktree')
   assert.equal(fs.readFileSync(path.join(b.dir, 'conflict.txt'), 'utf8').trim(), b.id)
   git('worktree', 'remove', b.dir)
   console.log('Conflict isolated, original clean. PASS')
