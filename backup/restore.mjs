@@ -7,27 +7,91 @@ import fs from 'node:fs'
 import path from 'node:path'
 import {restore as migrateWorkspace} from '../engine/workspace/store.ts'
 
+/**
+ * Authenticated archive header from recover(). Restore only compares these values with
+ * the staged files and the restored event rows.
+ * @typedef {object} RestoreHeader
+ * @property {unknown} version
+ * @property {unknown} dbBytes
+ * @property {unknown} dbHash
+ * @property {unknown} syncHash
+ * @property {{events: unknown, lastEvent: unknown}} counts
+ */
+/**
+ * A stored workspace board, limited to the fields restore checks or resets. Other fields
+ * pass through unchanged. Nexus stores name and root as strings. prepareWorkspace rejects
+ * saved boards without them, but checkSync can read saved roots first and live boards are
+ * not validated. Those reads rely on path.relative and toLowerCase throwing a TypeError for
+ * other values. Every other value stays unknown.
+ * @typedef {object} RestoreBoard
+ * @property {string} name
+ * @property {string} root
+ * @property {{name?: unknown, root?: unknown}} [ownerProject]
+ * @property {{enabled?: unknown}} [publishing]
+ * @property {unknown} [publishStatus]
+ * @property {{access?: unknown, proposals?: {approval?: unknown, status?: unknown, updated?: unknown}[]}} [nexus]
+ * @property {unknown[]} [auto]
+ * @property {unknown} [paused]
+ * @property {unknown} [pendingPlan]
+ * @property {RestoreMessage[]} [chat]
+ * @property {{chat?: RestoreMessage[]}[]} [sessions]
+ * @property {unknown[]} [supervised]
+ * @property {{status?: unknown, retryAt?: unknown, retryRun?: unknown}[]} tasks
+ * @property {RestoreRun[]} runs
+ * @property {{status?: unknown, message?: unknown}} [verification]
+ */
+/** @typedef {{receipts?: {status?: unknown, reason?: unknown}[]}} RestoreMessage */
+/**
+ * @typedef {object} RestoreRun
+ * @property {unknown} [approvals]
+ * @property {unknown} [approvalCount]
+ * @property {unknown} [live]
+ * @property {unknown} [status]
+ * @property {unknown} [phase]
+ * @property {unknown} [finished]
+ * @property {unknown} [pending]
+ */
+/** @typedef {{boards: RestoreBoard[]}} RestoreWorkspace */
+
 const database = '.state-orbit.sqlite'
 const owner = '.state-orbit-owner.sqlite'
 const sync = '.state-sync.json'
+/** @param {Buffer} bytes */
 const hash = bytes => createHash('sha256').update(bytes).digest('hex')
+/** @param {string} p */
 const present = p => fs.lstatSync(p, {throwIfNoEntry: false})
+/**
+ * Throws unless ok is truthy. The asserts signature lets the checker narrow after each call.
+ * @param {unknown} ok
+ * @param {string} message
+ * @returns {asserts ok}
+ */
 function check(ok, message) {
  if (!ok) throw Error(message)
 }
 
+/** @param {string} dir */
 function folder(dir) {
  check(
   path.isAbsolute(dir) && present(dir)?.isDirectory() && !path.relative(dir, fs.realpathSync.native(dir)),
   'Use a local folder without links for recovery.'
  )
 }
+/**
+ * @param {string} p
+ * @param {boolean} [optional]
+ */
 function file(p, optional = false) {
  const s = present(p)
  if (optional && !s) return false
  check(s?.isFile() && s.nlink === 1, 'A required recovery file is missing or linked.')
  return true
 }
+/**
+ * @param {string} base
+ * @param {string} name
+ * @param {import('node:sqlite').DatabaseSyncOptions} [options]
+ */
 function open(base, name, options = {}) {
  const p = path.join(base, name)
  file(p, name === owner)
@@ -37,7 +101,14 @@ function open(base, name, options = {}) {
 
 // Sync runs at startup and has matching hooks in two other Git checkouts.
 // Changing this file alone could immediately move a branch without review.
+/**
+ * @param {string} base
+ * @param {string} stage
+ * @param {RestoreHeader} header
+ * @param {RestoreBoard[]} boards Saved boards.
+ */
 function checkSync(base, stage, header, boards) {
+ /** @param {string} dir */
  const read = dir => {
   const p = path.join(dir, sync)
   return file(p, true) ? fs.readFileSync(p) : null
@@ -58,10 +129,15 @@ function checkSync(base, stage, header, boards) {
  }
 }
 
+/**
+ * @param {DatabaseSync} db
+ * @returns {RestoreWorkspace}
+ */
 function schema(db) {
  // A newer schema needs its own migration. Never silently omit additional
  // persisted tables or reset columns that this version doesn't understand.
  const tables = db.prepare("SELECT name FROM sqlite_schema WHERE type IN ('table','view','trigger') AND name NOT GLOB 'sqlite_*' ORDER BY name").all()
+ /** @param {string} table */
  const fields = table =>
   db
    .prepare('SELECT name FROM pragma_table_xinfo(?) ORDER BY cid')
@@ -78,11 +154,16 @@ function schema(db) {
  )
  const rows = db.prepare('SELECT id,doc FROM workspace').all()
  check(rows.length === 1 && rows[0].id === 1, 'Expected a single Nexus workspace.')
- const data = JSON.parse(rows[0].doc)
+ // String() is the conversion JSON.parse already applies to a non-text value.
+ const data = JSON.parse(String(rows[0].doc))
  check(Array.isArray(data.boards) && data.boards.length, 'The workspace has no projects.')
  return data
 }
 
+/**
+ * @param {RestoreWorkspace} saved Archive copy. Its boards are checked, then reset in place.
+ * @param {RestoreWorkspace} current Live workspace.
+ */
 function prepareWorkspace(saved, current) {
  const now = Date.now()
  const summary = {projects: saved.boards.length, interrupted: 0, revoked: 0, publishingDisabled: 0}
@@ -122,7 +203,7 @@ function prepareWorkspace(saved, current) {
    b.nexus.access = {}
    for (const p of b.nexus.proposals ?? []) {
     delete p.approval
-    if (['pending', 'approved', 'starting'].includes(p.status)) {
+    if (typeof p.status === 'string' && ['pending', 'approved', 'starting'].includes(p.status)) {
      p.status = 'revoked'
      p.updated = now
      summary.revoked++
@@ -142,7 +223,7 @@ function prepareWorkspace(saved, current) {
   }
   if (b.supervised?.length) b.supervised = []
   for (const t of b.tasks) {
-   if (['Running', 'Retrying', 'Awaiting approval'].includes(t.status)) {
+   if (typeof t.status === 'string' && ['Running', 'Retrying', 'Awaiting approval'].includes(t.status)) {
     b.paused = true
     t.status = 'Interrupted'
     t.retryAt = 0
@@ -152,7 +233,7 @@ function prepareWorkspace(saved, current) {
   for (const r of b.runs) {
    r.approvals = []
    delete r.approvalCount
-   if (r.live || ['Running', 'Awaiting approval'].includes(r.status)) {
+   if (r.live || (typeof r.status === 'string' && ['Running', 'Awaiting approval'].includes(r.status))) {
     b.paused = true
     r.live = false
     r.status = r.phase = 'Interrupted'
@@ -162,7 +243,7 @@ function prepareWorkspace(saved, current) {
    }
   }
   // The verification manager otherwise starts a new scan on boot.
-  if (['scanning', 'checking'].includes(b.verification?.status)) {
+  if (typeof b.verification?.status === 'string' && ['scanning', 'checking'].includes(b.verification?.status)) {
    b.verification.status = 'failed'
    b.verification.message = 'Restored from backup. Run verification again when ready.'
   }
@@ -170,6 +251,12 @@ function prepareWorkspace(saved, current) {
  return summary
 }
 
+/**
+ * @param {string} base
+ * @param {string} stage
+ * @param {RestoreHeader} header
+ * @param {boolean} apply
+ */
 function restore(base, stage, header, apply) {
  folder(base)
  folder(stage)
@@ -184,7 +271,7 @@ function restore(base, stage, header, apply) {
  try {
   source.deserialize(bytes)
   source.exec('PRAGMA trusted_schema=OFF; PRAGMA query_only=ON')
-  check(source.prepare('PRAGMA integrity_check').get().integrity_check === 'ok', 'The staged database failed its integrity check.')
+  check(source.prepare('PRAGMA integrity_check').get()?.integrity_check === 'ok', 'The staged database failed its integrity check.')
   const saved = schema(source)
   checkSync(base, stage, header, saved.boards)
   if (apply) {
@@ -212,8 +299,8 @@ function restore(base, stage, header, apply) {
   // Nexus uses INTEGER PRIMARY KEY. Preserve the actual rowids including gaps
   // so the next event follows the restored timeline.
   const count = target.prepare('SELECT count(*) n,max(seq) last FROM events').get()
-  check(count.n === header.counts.events && count.last === header.counts.lastEvent, 'Restored event history does not match the backup.')
-  check(target.prepare('PRAGMA integrity_check').get().integrity_check === 'ok', 'Restore integrity check failed.')
+  check(count && count.n === header.counts.events && count.last === header.counts.lastEvent, 'Restored event history does not match the backup.')
+  check(target.prepare('PRAGMA integrity_check').get()?.integrity_check === 'ok', 'Restore integrity check failed.')
   checkSync(base, stage, header, saved.boards)
   target.exec('COMMIT')
   return summary
@@ -233,5 +320,15 @@ function restore(base, stage, header, apply) {
 
 // The service owns both directories and the authenticated header. No network
 // input may select file paths. Recheck all invariants after stopping the store.
+/**
+ * @param {string} base
+ * @param {string} stage
+ * @param {RestoreHeader} header
+ */
 export const checkRestore = (base, stage, header) => restore(base, stage, header, false)
+/**
+ * @param {string} base
+ * @param {string} stage
+ * @param {RestoreHeader} header
+ */
 export const applyRestore = (base, stage, header) => restore(base, stage, header, true)
