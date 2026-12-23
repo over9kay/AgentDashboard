@@ -50,8 +50,8 @@ test('events are associated by task id or by the run that belongs to the task', 
   ]
  )
  const index = buildActivityIndex(b, T)
- assert.deepEqual(index.tracks.get('a').times, [T - 2000, T - 1000])
- assert.deepEqual(index.tracks.get('b').times, [T - 3000])
+ assert.deepEqual(index.tracks.get('a')?.times, [T - 2000, T - 1000])
+ assert.deepEqual(index.tracks.get('b')?.times, [T - 3000])
  assert.equal(index.tracks.has('ghost'), false)
  const a = summarizeActivity(index, {id: 'a', status: 'Running'}, 'Running', T)
  assert.equal(a.count, 2)
@@ -78,7 +78,7 @@ test('the window is (end - 60 s, end] with stable three-second buckets', () => {
  assert.equal(a.buckets[1], 1)
  assert.equal(a.buckets[19], 1)
  assert.equal(
-  a.buckets.reduce((n, v) => n + v, 0),
+  a.buckets.reduce<number>((n, v) => n + (v ?? 0), 0),
   4
  )
  // One millisecond later the clock moves to the next edge and the window shifts by one bucket.

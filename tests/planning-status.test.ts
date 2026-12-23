@@ -51,9 +51,11 @@ test('a running coordinator before any task exists returns a status', () => {
 
 test('model and effort pass through exactly as recorded and are null when absent', () => {
  const s = planningStatus(board([coordinator({model: 'claude-opus-5-5', effort: 'xhigh'})]), T)
+ assert.ok(s)
  assert.equal(s.model, 'claude-opus-5-5')
  assert.equal(s.effort, 'xhigh')
  const odd = planningStatus(board([coordinator({model: ' Custom Model ', effort: 'Lite'})]), T)
+ assert.ok(odd)
  assert.equal(odd.model, ' Custom Model ')
  assert.equal(odd.effort, 'Lite')
  for (const missing of [
@@ -62,6 +64,7 @@ test('model and effort pass through exactly as recorded and are null when absent
   {model: 42, effort: {}}
  ]) {
   const n = planningStatus(board([coordinator(missing)]), T)
+  assert.ok(n)
   assert.equal(n.model, null)
   assert.equal(n.effort, null)
  }
@@ -69,16 +72,20 @@ test('model and effort pass through exactly as recorded and are null when absent
 
 test('elapsed is computed from the recorded start and clamped at zero', () => {
  const s = planningStatus(board([coordinator()]), T)
+ assert.ok(s)
  assert.equal(s.startedAt, T - 65_000)
  assert.equal(s.elapsedMs, 65_000)
  assert.equal(formatElapsed(s.elapsedMs), '1m 5s')
  // A host clock ahead of this one never produces negative time.
- assert.equal(planningStatus(board([coordinator({time: T + 5000})]), T).elapsedMs, 0)
+ assert.equal(planningStatus(board([coordinator({time: T + 5000})]), T)?.elapsedMs, 0)
  // No recorded start, no elapsed time; created is not a substitute.
  const none = planningStatus(board([coordinator({time: undefined})]), T)
+ assert.ok(none)
  assert.equal(none.startedAt, null)
  assert.equal(none.elapsedMs, null)
- assert.equal(planningStatus(board([coordinator()]), NaN).elapsedMs, null)
+ const invalidNow = planningStatus(board([coordinator()]), NaN)
+ assert.ok(invalidNow)
+ assert.equal(invalidNow.elapsedMs, null)
 })
 
 test('formatElapsed', () => {
@@ -91,7 +98,11 @@ test('formatElapsed', () => {
 })
 
 test('each phase is derived from observed run phase and events', () => {
- const at = (runs: any[], events: any[] = []) => planningStatus(board(runs, events), T)
+ const at = (runs: any[], events: any[] = []) => {
+  const s = planningStatus(board(runs, events), T)
+  assert.ok(s)
+  return s
+ }
  assert.equal(at([coordinator({phase: 'Starting'})]).phase, 'starting')
  assert.equal(at([coordinator()]).phase, 'waiting-for-plan')
  const reading = at([coordinator()], [ev(T - 1000, 'info', 'Claude Code · Grep'), ev(T - 2000, 'info', 'Claude Code · Read')])
@@ -115,10 +126,11 @@ test('each phase is derived from observed run phase and events', () => {
 })
 
 test('unknown when signals are missing', () => {
- assert.equal(planningStatus(board([coordinator({phase: undefined})]), T).phase, 'unknown')
- assert.equal(planningStatus(board([coordinator({phase: 'Something new'})]), T).phase, 'unknown')
+ assert.equal(planningStatus(board([coordinator({phase: undefined})]), T)?.phase, 'unknown')
+ assert.equal(planningStatus(board([coordinator({phase: 'Something new'})]), T)?.phase, 'unknown')
  const noEvents = {runs: [coordinator({phase: undefined})]}
  const s = planningStatus(noEvents, T)
+ assert.ok(s)
  assert.equal(s.phase, 'unknown')
  assert.equal(s.toolCount, null)
 })
@@ -154,6 +166,7 @@ test('activity never carries prompt, argument, path or secret text and is capped
  for (let i = 0; i < hostile.length; i++) {
   const r = coordinator({prompt: 'Plan the private roadmap for alice@example.com', action: 'secret action'})
   const s = planningStatus(board([r], hostile.slice(i)), T)
+  assert.ok(s)
   if (s.activity !== null) {
    assert.doesNotMatch(s.activity, forbidden)
    assert.ok(s.activity.length <= MAX_ACTIVITY)
@@ -162,6 +175,7 @@ test('activity never carries prompt, argument, path or secret text and is capped
  }
  // Unknown or argument-carrying tool shapes give no activity at all.
  const tail = planningStatus(board([coordinator()], hostile.slice(3)), T)
+ assert.ok(tail)
  assert.equal(tail.activity, null)
  assert.equal(tail.phase, 'waiting-for-plan')
 })
@@ -186,6 +200,7 @@ test('malformed boards never throw', () => {
   assert.doesNotThrow(() => agentCounts(b))
  }
  const odd = planningStatus({runs: [coordinator({id: 7})], events: [ev(T, 'info', 'Claude Code · Read', 7 as any)]}, T)
+ assert.ok(odd)
  assert.equal(odd.runId, '')
  assert.equal(odd.toolCount, null)
  const throwing = {
@@ -259,6 +274,7 @@ test('Studio Remote redacted boards', () => {
  assert.equal(agentCounts(unselected), null)
  // Redacted model and effort arrive as empty strings.
  const blank = planningStatus({...remote, runs: [{...remote.runs[0], model: '', effort: ''}]}, T)
+ assert.ok(blank)
  assert.equal(blank.model, null)
  assert.equal(blank.effort, null)
 })
@@ -294,9 +310,10 @@ test('the event scan is bounded for very large feeds', () => {
  })
  const s = planningStatus(board([coordinator()], counted), T)
  assert.ok(reads <= MAX_EVENTS, 'read ' + reads + ' events')
+ assert.ok(s)
  assert.equal(s.phase, 'waiting-for-plan')
  assert.equal(s.toolCount, 0)
  // Within the bound, the newest tool event wins.
  events[MAX_EVENTS - 1] = ev(T - 1, 'info', 'Claude Code · Read')
- assert.equal(planningStatus(board([coordinator()], events), T).activity, 'Read')
+ assert.equal(planningStatus(board([coordinator()], events), T)?.activity, 'Read')
 })

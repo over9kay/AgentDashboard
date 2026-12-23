@@ -143,13 +143,14 @@ test('thread flow keys strands only to observed relationship types', () => {
  assert.deepEqual(types['shared:a|build>b|build'].paths, ['src/shared.ts'])
  assert.equal(types['dependency:a|build>b|build'].live, false)
  const node = flow.nodes.find(n => n.key === 'c|other')
+ assert.ok(node)
  assert.equal(node.noRuns, true)
  assert.match(describeNode(m, flow, node).who, /not started/)
  assert.match(describeLink(flow, types['dependency:a|build>b|build'], false).what, /waits for/)
  // Focused scope keeps connected context and drops unrelated threads.
  const focus = buildFlow(m, resolveScope(m, ['c']))
  assert.deepEqual(focus.nodes.map(n => n.key).sort(), ['b|build', 'c|other'])
- assert.equal(focus.nodes.find(n => n.key === 'b|build').focus, false)
+ assert.equal(focus.nodes.find(n => n.key === 'b|build')?.focus, false)
  const layout = chordLayout(flow.nodes)
  assert.equal(layout.segments.size, flow.nodes.length)
  for (const s of layout.segments.values()) assert.ok(s.a1 > s.a0)
@@ -158,6 +159,7 @@ test('thread flow keys strands only to observed relationship types', () => {
   const a = anchors.get(l.key),
    src = layout.segments.get(l.source),
    dst = layout.segments.get(l.target)
+  assert.ok(a && src && dst)
   assert.ok(a.s > src.a0 && a.s < src.a1 && a.t > dst.a0 && a.t < dst.a1)
  }
 })
@@ -216,6 +218,7 @@ test('timeline segments follow recorded phase boundaries without fabrication', (
  const now = T + 90_000
  const t = buildTimeline(m, resolveScope(m, []), now)
  const rb = t.rows.find(r => r.key === 'rb')
+ assert.ok(rb)
  assert.equal(rb.endState, 'live')
  assert.equal(rb.end, now)
  // The phase event before this attempt started is ignored. Equal timestamps keep the later event.
@@ -228,8 +231,9 @@ test('timeline segments follow recorded phase boundaries without fabrication', (
    ['Independent review', T + 70_000, now, 'review']
   ]
  )
- assert.equal(rb.segments.at(-1).current, true)
+ assert.equal(rb.segments.at(-1)?.current, true)
  const ra = t.rows.find(r => r.key === 'ra')
+ assert.ok(ra)
  assert.deepEqual(
   ra.segments.map(s => [s.kind, s.start, s.end]),
   [
@@ -239,18 +243,20 @@ test('timeline segments follow recorded phase boundaries without fabrication', (
  )
  // No phase events: the bar is labelled as unrecorded rather than invented.
  const rd = t.rows.find(r => r.key === 'rd')
+ assert.ok(rd)
  assert.deepEqual(
   rd.segments.map(s => s.kind),
   ['unrecorded']
  )
  const rev = t.rows.find(r => r.key === 'rev')
+ assert.ok(rev)
  assert.equal(rev.depth, 1)
  assert.equal(rev.handoff, 'rb')
  assert.deepEqual(
   t.handoffs.find(h => h.to === 'rev'),
   {key: 'rb>rev', from: 'rb', to: 'rev', time: T + 60_000, type: 'review'}
  )
- assert.equal(t.handoffs.find(h => h.to === 'insp').type, 'inspection')
+ assert.equal(t.handoffs.find(h => h.to === 'insp')?.type, 'inspection')
  assert.ok(t.t0 <= T - 50_000 && t.t1 >= now)
  assert.equal(t.open, true)
  assert.equal(phaseKind('Testing combined revision'), 'test')
@@ -357,7 +363,7 @@ test('file activity: shared paths, unknown counts versus zero, neutral weights',
  // Focused scope lists files of focused runs with their actual contributors.
  const focused = buildFiles(m, resolveScope(m, ['a']))
  assert.deepEqual(focused.tiles.map(t => t.key).sort(), ['src/shared.ts', 'src/unknown.ts', 'src/zero.ts'])
- assert.equal(focused.tiles.find(t => t.key === 'src/shared.ts').contributorCount, 2)
+ assert.equal(focused.tiles.find(t => t.key === 'src/shared.ts')?.contributorCount, 2)
  const none = normalizeBoard({tasks: [task('x')], runs: [{id: 'r', task: 'x', role: 'Builder', files: 'a.ts\nb.ts'}]})
  const equal = buildFiles(none, resolveScope(none, []))
  assert.deepEqual(
@@ -397,7 +403,7 @@ test('bounded aggregation and rendering limits', () => {
  assert.equal(t.omitted, LIMITS.runs - LIMITS.rows)
  const files = buildFiles(m, s)
  assert.equal(files.tiles.length, LIMITS.tiles)
- assert.equal(files.tiles.at(-1).measure, 'aggregate')
+ assert.equal(files.tiles.at(-1)?.measure, 'aggregate')
  assert.ok(files.omitted > 0)
  const rects = squarify(files.tiles, {x: 0, y: 0, w: 690, h: 420})
  const area = rects.reduce((n, r) => n + r.rect.w * r.rect.h, 0)
@@ -450,7 +456,9 @@ test('privacy: local absolute paths never leave the transformation and Remote ne
  for (const secret of ['src/', 'shared.ts', 'Someone']) assert.ok(!remoteOut.includes(secret), secret)
  assert.ok(!buildFlow(rm, rs).links.some(l => l.type === 'shared'))
  const phase = normalizeBoard({runs: [{id: 'r', time: T, finished: T + 10}], events: [ev(T + 1, 'phase', 'Phase changed', 'r', 1)]}, true)
- assert.match(buildTimeline(phase, resolveScope(phase, []), T + 20).rows[0].segments.at(-1).label, /This PC/)
+ const lastSegment = buildTimeline(phase, resolveScope(phase, []), T + 20).rows[0].segments.at(-1)
+ assert.ok(lastSegment)
+ assert.match(lastSegment.label, /This PC/)
  // Hidden-path notes count only the runs in the current scope.
  assert.equal(buildFiles(m, s).hidden, 3)
  assert.equal(buildFiles(m, resolveScope(m, ['a'])).hidden, 1)
@@ -506,7 +514,7 @@ test('Studio Remote phases bound to a task are read from the label only, never t
  assert.equal(phaseKind(REMOTE_WITHHELD), 'phase')
  // This PC keeps the full engine phase text.
  const local = normalizeBoard(board)
- assert.equal(buildTimeline(local, resolveScope(local, []), T + 200).rows.find(r => r.key === 'r').segments[1].label, 'Implementing · Fix review panel')
+ assert.equal(buildTimeline(local, resolveScope(local, []), T + 200).rows.find(r => r.key === 'r')?.segments[1].label, 'Implementing · Fix review panel')
 })
 
 test('task limit keeps the newest tasks and reports truncation', () => {
