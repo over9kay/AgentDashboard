@@ -93,6 +93,7 @@ test('coordinator advice uses only structural facts and an approved runner, with
  assert.equal(b.verification.taskId, b.tasks[0].id)
  const {dashboard} = await request({op: 'dashboard'})
  assert(dashboard)
+ assert(dashboard.boards[1].verification)
  assert.equal(dashboard.boards[1].verification.taskId, b.tasks[0].id)
  assert.equal(git('rev-parse', 'HEAD'), before)
  await assert.rejects(assertSuite(b, root), /No passing tests/)
