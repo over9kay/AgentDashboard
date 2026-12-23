@@ -14,7 +14,7 @@ import type {RuntimeOptions, RuntimeResult} from '../engine/providers/runtime.ts
 const windows = {skip: process.platform !== 'win32', timeout: 240000}
 const board = 'wiring'
 const timeouts = {queueMinutes: 5, reviewMinutes: 30}
-type Job = {options: RuntimeOptions; finish: (text: string) => void}
+type Job = {options: RuntimeOptions; finish: (text: string) => void; fail: (message: string) => void}
 type Runner = (cwd: string, command: string, signal?: AbortSignal) => Promise<string>
 type Fixture = {folder?: string; choices?: {name: string; levels: string[]}[]; runner?: Runner}
 const commitOf = (cwd: string) => execFileSync('git.exe', ['rev-parse', 'HEAD'], {cwd, windowsHide: true, encoding: 'utf8'}).trim()
@@ -46,7 +46,7 @@ function fixture(t: TestContext, {folder = '', choices, runner}: Fixture = {}) {
    fs.writeFileSync(path.join(options.cwd, folder, path.basename(options.cwd) + '.txt'), 'change\n')
   }
   const task = Promise.withResolvers<RuntimeResult>()
-  jobs.push({options, finish: text => task.resolve({text, backend: 'app-server'})})
+  jobs.push({options, finish: text => task.resolve({text, backend: 'app-server'}), fail: message => task.reject(Error(message))})
   return {result: task.promise, stop: () => task.reject(Error('Stopped'))}
  }
  const engines: ReturnType<typeof controller>[] = []
@@ -466,6 +466,7 @@ async function verified(t: TestContext, settings: object, {sandbox = false, verd
   }
   return {
    child,
+   job,
    prompt: job.options.prompt,
    commit: commitOf(job.options.cwd),
    approve: () => answer('Checked\nAPPROVE'),
@@ -639,6 +640,74 @@ test('a rejected member needs review and never lands while the others do', windo
  assert.deepEqual(files.toSorted(), ['item.txt', first.id + '.txt', third.id + '.txt'].toSorted())
  assert.ok(fs.existsSync(path.join(second.dir, second.id + '.txt')))
 })
+
+// The Reviewer's own wording must not decide how its verdict is recorded.
+const objection = {
+ answer: 'The new message says permission denied after a rate limit, and a timeout is never reported.\nCHANGES_REQUESTED',
+ kind: 'verification',
+ summary: 'Verification failed: The independent review requested changes.',
+ recovery: ['rerun-checks', 'inspect']
+}
+const denial = {
+ error: 'Claude Code was denied a required permission. Review the assignment locally.',
+ kind: 'permission',
+ summary: 'A sandbox or permission check blocked a required action.',
+ recovery: ['request-approval', 'inspect']
+}
+const train = {review: {parallel: 2}}
+type ReviewEnd = {title: string; settings: object; answer?: string; error?: string; declined?: boolean; kind: string; summary: string; recovery: string[]}
+const reviewEnds: ReviewEnd[] = [
+ {title: 'requested changes in a single merge', settings: {}, ...objection},
+ {title: 'requested changes in the train', settings: train, ...objection},
+ {title: 'requested changes after a declined permission request', settings: {}, declined: true, ...objection},
+ {title: 'was denied a permission in a single merge', settings: {}, ...denial},
+ {title: 'was denied a permission in the train', settings: train, ...denial},
+ {
+  title: 'reached the provider rate limit',
+  settings: {},
+  error: 'API Error: 429 rate limit reached',
+  kind: 'provider',
+  summary: 'The provider rate limit was reached before the run could finish.',
+  recovery: ['retry', 'inspect']
+ },
+ {
+  title: 'failed for an unknown reason',
+  settings: {},
+  error: 'Agent returned no report',
+  kind: 'unknown',
+  summary: 'The run failed for a reason that could not be classified.',
+  recovery: ['inspect', 'retry']
+ }
+]
+for (const {title, settings, answer, error, declined, kind, summary, recovery: options} of reviewEnds)
+ test('the review run records why it ended and the builder is repaired as before: ' + title, windows, async t => {
+  const {b, head, build, review, merged, step} = await verified(t, settings)
+  Object.assign(b, {autoRepair: true, retries: 3})
+  const base = head()
+  const {run, job} = await build('change')
+  job.finish('DONE')
+  const {child, job: reviewer} = await review(run)
+  if (declined) reviewer.options.onEvent({type: 'info', text: 'Declined a permission request outside the project.'})
+  if (answer) reviewer.finish(answer)
+  else reviewer.fail(error ?? '')
+  await until(() => !run.live, 'the merge to end')
+  const result = answer ? 'Reviewer requested changes.\n' + answer : error
+  assert.deepEqual([child.live, child.status, child.result], [false, 'Blocked', result])
+  assert.deepEqual([child.failure.kind, child.failure.summary], [kind, summary])
+  assert.deepEqual(
+   child.failure.recovery.map((x: any) => [x.id, x.automatic]),
+   options.map(id => [id, false])
+  )
+  assert.equal('reviewStatus' in child, false)
+  // The builder run, its task and the automatic repair do not depend on why the review ended.
+  assert.deepEqual([run.status, run.checkStatus, run.reviewStatus], ['Needs review', 'passed', 'failed'])
+  assert.equal(run.result, 'DONE\n' + result)
+  assert.deepEqual([run.failure.kind, run.failure.summary], ['verification', objection.summary])
+  assert.deepEqual([step(run).status, step(run).retryRun], ['Retrying', run.id])
+  assert.ok(step(run).retryAt && b.auto.includes(run.task))
+  assert.equal(head(), base)
+  assert.deepEqual(merged(), [])
+ })
 
 test('a stopped member leaves the train at once and the next one moves up', windows, async t => {
  const {send, enqueue, review, lead, ended, merged, names, place, step} = await verified(t, {review: {parallel: 2}})
