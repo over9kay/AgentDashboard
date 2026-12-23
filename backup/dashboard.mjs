@@ -79,6 +79,7 @@ const installed = (c, base, cli) => isRecord(c) && same(c.source, base) && same(
  */
 const hasCloudAccount = c => typeof c.account === 'string' && typeof c.namespace === 'string'
 const maxAge = 65 * 60000
+const inventoryAge = 6 * 60 * 60000
 
 /**
  * @param {string} home NexusBackup installation folder.
@@ -115,6 +116,28 @@ export function backupStatus(home, busy = false, now = Date.now()) {
   cloud: field(date(isRecord(data.cloud) ? data.cloud.at : undefined))
  }
 }
+
+/** @typedef {ReturnType<typeof backupStatus>} BackupStatus */
+/** @typedef {{status: BackupStatus | undefined, at: number}} InventoryRead Backup status before the read and the time it finished. */
+/**
+ * @typedef {object} InventoryFacts
+ * @property {boolean} running An inventory is being read.
+ * @property {boolean} changed The dashboard created a backup since the cached inventory was read.
+ * @property {BackupStatus | undefined} status
+ * @property {number} now
+ * @property {InventoryRead} [cached] Missing until the first inventory finished.
+ */
+/**
+ * The status values that change when a backup run ends. stale and busy also change without one.
+ * @param {BackupStatus | undefined} s
+ */
+const lastRun = s => JSON.stringify([s?.attempt, s?.scheduledAt, s?.failedAt, s?.local?.at, s?.cloud?.at])
+/**
+ * Decides whether remote() starts an inventory. Each one costs a Workers KV list operation.
+ * @param {InventoryFacts} facts
+ */
+export const needsInventory = ({running, changed, status, now, cached}) =>
+ !running && (!cached || changed || lastRun(status) !== lastRun(cached.status) || now - cached.at > inventoryAge)
 
 /**
  * @param {string} dir
@@ -173,7 +196,9 @@ export function backups({home, base, maintenance, cutover, canRestart, now = Dat
  let refresh
  /** @type {Inventory | undefined} */
  let cache
- let cacheTime = 0
+ /** @type {InventoryRead | undefined} */
+ let cached
+ let outdated = false
  /** @type {Map<unknown, PreviewRecord>} */
  let previews = new Map()
  /** @type {Map<unknown, string>} */
@@ -184,6 +209,9 @@ export function backups({home, base, maintenance, cutover, canRestart, now = Dat
 
  async function inventory() {
   if (!config) throw Error('The Nexus backup installation is unavailable on this PC.')
+  // Taken before the listing, so a backup that ends while it runs still counts as new.
+  const before = status()
+  outdated = false
   /** @type {Set<string>} */
   const local = new Set()
   /** @type {string[]} */
@@ -222,7 +250,7 @@ export function backups({home, base, maintenance, cutover, canRestart, now = Dat
    })
   index = next
   cache = {items, warnings}
-  cacheTime = now()
+  cached = {status: before, at: now()}
  }
  async function list() {
   if (available) {
@@ -234,16 +262,18 @@ export function backups({home, base, maintenance, cutover, canRestart, now = Dat
   return result()
  }
  // Relay polls every two seconds. Never block a dashboard refresh on a CLI request.
+ // The free Cloudflare plan limits list operations per day, so ask for a new list only
+ // after a backup run or six hours. A failed listing counts as read and waits as well.
  function remote() {
   if (!available) return {available: false, items: [], warnings: []}
-  if (!refresh && (!cache || now() - cacheTime > 60000)) void list().catch(() => {})
   const value = result()
+  if (needsInventory({running: !!refresh, changed: outdated, status: value.status, now: now(), cached})) void list().catch(() => {})
   // Remote gets no paths, cloud keys, restore tokens, content or usable local IDs.
   value.items = value.items.map(({id, ...item}, i) => ({...item, id: 'point-' + i}))
   return value
  }
  const changed = () => {
-  cacheTime = 0
+  outdated = true
  }
  /**
   * Recovers an archive into a private stage, checks it against this workspace, then runs fn.
