@@ -1,6 +1,7 @@
 import {execFile} from 'node:child_process'
 import {promisify} from 'node:util'
 import {parseGitHub} from '../../integrations/github/import-github.ts'
+import type {PublicationRecord} from '../../src/shared/delivery.ts'
 
 const exec = promisify(execFile)
 const branchPattern = /^[a-zA-Z0-9][a-zA-Z0-9._/-]{0,119}$/
@@ -85,5 +86,59 @@ export async function publish(b: any, r: any, run: GitRunner = git): Promise<str
   return pushed
    ? 'Pushed ' + id + '. Deployment trigger failed. Check orbit-deploy on GitHub.'
    : 'Push of ' + id + ' could not be confirmed. Check GitHub access and branch rules.'
+ }
+}
+type Publisher = {root: string; mode?: string; publishing?: {url: string; branch: string; enabled: boolean; deploy: boolean} | null}
+type Range = {tip: string; base: string; branch: string; verified: boolean}
+type Publication = {message: string; push: PublicationRecord['push']; release: PublicationRecord['release']}
+// Publishes a verified range at most once. The remote is read before any write, so calling again after a restart
+// reports 'already' instead of pushing. A push is never retried or forced here.
+export async function publishOnce(b: Publisher, range: Range, run: GitRunner = git): Promise<Publication> {
+ const cfg = b.publishing
+ if (!cfg?.enabled || b.mode !== 'verified' || range.verified !== true || !hash.test(range.tip) || !hash.test(range.base))
+  return {message: '', push: 'off', release: 'off'}
+ const {tip, base} = range,
+  id = tip.slice(0, 10),
+  cmd = (...args: string[]) => run(b.root, ...args)
+ let push: Publication['push'] = 'failed'
+ try {
+  const {url, branch} = await destination(b.root, run)
+  if (branch !== cfg.branch || url !== cfg.url || branch !== range.branch || (await cmd('rev-parse', 'HEAD')) !== tip)
+   return {message: 'Publishing paused. Check the GitHub origin and branch, then reconnect.', push: 'skipped', release: 'skipped'}
+  await cmd('merge-base', '--is-ancestor', base, tip)
+  const ref = 'refs/heads/' + branch
+  const remote = await cmd('ls-remote', '--heads', 'origin', ref, release)
+  const at = (key: string) =>
+   remote
+    .split('\n')
+    .find(line => line.endsWith('\t' + key))
+    ?.split('\t')[0]
+  const send = async (target: string) => {
+   if (cfg !== b.publishing || !cfg.enabled) throw Error()
+   await cmd('push', '--no-follow-tags', '--recurse-submodules=no', 'origin', tip + ':' + target)
+  }
+  const current = at(ref)
+  if (current !== tip && current !== base)
+   return {message: 'Push skipped. Sync the target branch with GitHub before the next merge.', push: 'skipped', release: 'skipped'}
+  if (current === tip) push = 'already'
+  else {
+   await send(ref)
+   push = 'pushed'
+  }
+  const done = push === 'already' ? 'Already published ' + id + '.' : 'Pushed ' + id + ' to GitHub.'
+  if (!cfg.deploy) return {message: done, push, release: 'off'}
+  const deployed = at(release)
+  if (deployed === tip) return {message: done, push, release: 'already'}
+  const from = deployed || base
+  if (!hash.test(from)) throw Error()
+  await cmd('merge-base', '--is-ancestor', from, tip)
+  const paths = (await cmd('diff', '--no-ext-diff', '--no-renames', '--name-only', '-z', from, tip, '--')).split('\0').filter(Boolean)
+  if (!needsRelease(paths)) return {message: push === 'already' ? done : 'Pushed ' + id + '. No deployment changes.', push, release: 'none'}
+  await send(release)
+  return {message: 'Pushed ' + id + ' and updated orbit-deploy. Check your host for rollout status.', push, release: 'pushed'}
+ } catch {
+  return push === 'failed'
+   ? {message: 'Push of ' + id + ' could not be confirmed. Check GitHub access and branch rules.', push, release: 'skipped'}
+   : {message: 'Pushed ' + id + '. Deployment trigger failed. Check orbit-deploy on GitHub.', push, release: 'failed'}
  }
 }
