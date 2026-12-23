@@ -8,6 +8,35 @@ import {migrate} from '../engine/coordinator/core.ts'
 const secret = 'PRIVATE_MARKER'
 const grantA = '11111111-1111-4111-8111-111111111111'
 const grantB = '11111111-1111-4111-8111-111111111112'
+// The fields these tests read from Nexus replies and saved proposals.
+type Tool = {name: string; annotations: {readOnlyHint: boolean}; inputSchema: {additionalProperties: boolean}}
+type Listed = {project: string}
+type StatusReply = {proposals: {proposalId: string}[]}
+type SavedProposal = {
+ id: string
+ status: 'pending' | 'approved' | 'starting' | 'started' | 'rejected' | 'revoked' | 'failed'
+ detail: string
+ connectionId?: string
+}
+// The project fields a fail-closed case changes after approval.
+type ApprovedBoard = {
+ mode: string
+ check: string
+ paused: boolean
+ slots: number
+ root: string
+ publishing?: {enabled: boolean; deploy: boolean}
+ team: {model: string}
+ runs: {live: boolean; role: string}[]
+ nexus: {proposals: SavedProposal[]}
+}
+// A line the stdio transport writes.
+type StdioReply = {id: string | number | null; result?: {tools?: unknown[]}; error?: {code: number}}
+// A web host hands nexusRpc the connection value it received, and nexusRpc must refuse each invalid one. null is
+// outside the declared parameter type. Method parameters are compared bivariantly, so this view accepts nexusRpc.
+type WebHost = {
+ nexusRpc(store: object, engine: object, client: 'chatgpt' | 'claude', rpc: object, allowed: object[], connectionId?: string | null): Promise<object | null>
+}
 function fixture() {
  const board = (name: string) => ({
   name,
@@ -110,7 +139,7 @@ test('Nexus advertises only the five supported tools, handles both protocol eras
  assert.ok(modern.result.supportedVersions.includes('2026-07-28'))
  assert.equal((await rpc('server/discover', {_meta: {[key]: '2030-01-01'}})).error.code, -32022)
  assert.deepEqual((await rpc('ping')).result, {})
- const tools = (await rpc('tools/list')).result.tools
+ const tools: Tool[] = (await rpc('tools/list')).result.tools
  assert.deepEqual(
   tools.map(t => t.name),
   ['nexus_projects', 'nexus_status', 'nexus_propose', 'nexus_start', 'nexus_guide']
@@ -142,7 +171,7 @@ test('Only uniquely registered, explicitly enabled and paired project objects ar
  assert.throws(() => admin({action: 'access', client: 'local', enabled: true, board: 'Other'}))
  access('chatgpt')
  access('chatgpt', true, other)
- const list = async (boards: any[]) => JSON.parse((await call('nexus_projects', {}, 'chatgpt', boards)).content[0].text).projects.map(p => p.project)
+ const list = async (boards: any[]) => JSON.parse((await call('nexus_projects', {}, 'chatgpt', boards)).content[0].text).projects.map((p: Listed) => p.project)
  assert.deepEqual(await list([b]), ['Open'])
  assert.deepEqual(await list([structuredClone(b)]), [])
  assert.ok((await call('nexus_status', {project: 'Other'}, 'chatgpt', [b])).isError)
@@ -171,12 +200,13 @@ test('Status returns aggregate counts and safe phases only, with no free text or
 
 test('Only server-supplied web consent IDs can select a proposal and local clients cannot claim them', async () => {
  const {store, engine, b, admin, access, pending} = fixture()
+ const host: WebHost = {nexusRpc}
  const a = await pending('chatgpt')
  access('local')
  const rpc = {jsonrpc: '2.0', id: 17, method: 'tools/call', params: {name: 'nexus_start', arguments: a, _meta: {connectionId: grantA}}}
  for (const client of ['chatgpt', 'claude'] as const) {
   for (const id of [undefined, null, '', 'invalid', grantA.slice(0, 8), grantA + '0', grantA.replace('-4', '-1')]) {
-   const result: any = await nexusRpc(store, engine, client, rpc, [b], id)
+   const result: any = await host.nexusRpc(store, engine, client, rpc, [b], id)
    assert.equal(result.error.code, -32600)
   }
  }
@@ -192,7 +222,7 @@ test('Two grants for the same provider cannot list, deduplicate, start or guide 
   const {b, approved, call, rpc, submit, calls, access} = fixture()
   const a = await approved(client)
   const second = (name: string, args: any) => call(name, args, client, [b], grantB)
-  const status = async () => JSON.parse((await second('nexus_status', {project: 'Open'})).content[0].text)
+  const status = async (): Promise<StatusReply> => JSON.parse((await second('nexus_status', {project: 'Open'})).content[0].text)
   assert.deepEqual((await status()).proposals, [])
   const secondProposal = JSON.parse((await second('nexus_propose', submit)).content[0].text)
   assert.equal(secondProposal.status, 'pending')
@@ -217,7 +247,7 @@ test('Two grants for the same provider cannot list, deduplicate, start or guide 
    ['add', 'deploy', 'steer']
   )
   access(client, false)
-  assert.ok(b.nexus.proposals.every(p => p.status === 'revoked'))
+  assert.ok(b.nexus.proposals.every((p: SavedProposal) => p.status === 'revoked'))
  }
 })
 
@@ -228,7 +258,7 @@ test('Open proposal quota and the approval binding are specific to a connection'
  const extra = {...submit, title: 'Overflow'}
  assert.ok((await call('nexus_propose', extra, 'chatgpt')).isError)
  assert.equal((await call('nexus_propose', extra, 'chatgpt', [b], grantB)).isError, false)
- b.nexus.proposals.find(p => p.id === a.proposalId).connectionId = grantB
+ b.nexus.proposals.find((p: SavedProposal) => p.id === a.proposalId).connectionId = grantB
  assert.ok((await call('nexus_start', a, 'chatgpt', [b], grantB)).isError)
  assert.equal(calls.length, 0)
 })
@@ -265,7 +295,7 @@ test('Proposals are separate, bounded and do not accept executable parameters', 
  }
  assert.equal(b.nexus.proposals.length, 60)
  assert.equal(b.nexus.audit.length, 100)
- assert.equal(b.nexus.proposals.filter(p => p.status === 'pending').length, 19)
+ assert.equal(b.nexus.proposals.filter((p: SavedProposal) => p.status === 'pending').length, 19)
 })
 
 test('Approval is local, immutable, project and connector specific and consumed before dispatch', async () => {
@@ -318,7 +348,7 @@ test('Reloading an interrupted launch keeps its approval consumed and clears the
 })
 
 test('Changed approval content, project policy, disabled access or unavailable execution fail closed', async () => {
- for (const patch of [
+ const patches: ((b: ApprovedBoard) => void)[] = [
   b => (b.mode = 'direct'),
   b => (b.check = ''),
   b => (b.paused = true),
@@ -328,7 +358,8 @@ test('Changed approval content, project policy, disabled access or unavailable e
   b => (b.publishing = {enabled: true, deploy: true}),
   b => (b.root += '2'),
   b => b.runs.push({live: true, role: 'Verification'})
- ]) {
+ ]
+ for (const patch of patches) {
   const {b, approved, calls, call} = fixture()
   const a = await approved()
   patch(b)
@@ -407,7 +438,7 @@ test('Only the originating connector can guide its active, approved builder, and
 test('stdio frames split UTF-8 data, discards oversized lines and limits requests to the fixed loopback transport', async () => {
  const {store, engine, b} = fixture()
  const sent = [],
-  out = []
+  out: StdioReply[] = []
  const request = async (url: string, options: any) => {
   assert.equal(url, 'http://127.0.0.1:4782/nexus-local')
   assert.equal(options.method, 'POST')
@@ -427,7 +458,7 @@ test('stdio frames split UTF-8 data, discards oversized lines and limits request
  const split = bytes.indexOf('é') + 1
  const stream = Readable.from([bytes.subarray(0, 20000), bytes.subarray(20000, split), bytes.subarray(split)])
  const target = new Writable({
-  write(chunk, encoding, cb) {
+  write(chunk, _encoding, cb) {
    out.push(JSON.parse(chunk.toString()))
    cb()
   }
@@ -442,6 +473,6 @@ test('stdio frames split UTF-8 data, discards oversized lines and limits request
   out.map(r => r.error?.code),
   [-32700, -32600, undefined, undefined, -32000]
  )
- assert.equal(out[3].result.tools.length, 5)
+ assert.equal(out[3].result?.tools?.length, 5)
  assert.ok(!JSON.stringify(out).includes(secret))
 })

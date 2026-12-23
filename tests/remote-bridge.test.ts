@@ -1,6 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {remoteRequest, handshake, remoteSession} from '../integrations/remote/remote-bridge.mjs'
+import type {SavedEvent, SavedMessage, SavedRun, SavedTask} from '../integrations/remote/remote-bridge.mjs'
 import {CONTRACT_VERSION, LEGACY_CONTRACT, describeLocal, featuresAt, describeEngine, compatibilityStatus, validateDescriptor} from '../src/shared/contract.ts'
 import {claudeModels} from '../engine/providers/claude.ts'
 import {controller} from '../engine/coordinator/control.ts'
@@ -9,10 +10,30 @@ import {teamFor} from '../engine/coordinator/team-presets.ts'
 
 const board = 'Kugelbrause'
 const root = 'C:\\AIProjects\\Kugelbrause'
+// project() boards with typed records. Saved runs also keep private local fields that Remote must never forward.
+type FixtureRun = SavedRun & {
+ dir?: string
+ branch?: string
+ threadId?: string
+ cleaned?: boolean
+ fileStats?: {path: string; added: number | null; removed: number | null}[]
+}
+type FixtureBoard = Omit<ReturnType<typeof project>, 'tasks' | 'runs' | 'chat' | 'events'> & {
+ tasks: SavedTask[]
+ runs: FixtureRun[]
+ chat: SavedMessage[]
+ events: SavedEvent[]
+}
+// SavedRun requires an id. One test stores a live run without one on an unselected project, so it uses this view
+// of that project. Remote summarizes such a run as live only.
+type UnselectedBoard = {name: string; root: string; chat: SavedMessage[]; runs: Pick<SavedRun, 'live' | 'profile'>[]}
+// The field of a Remote history item these tests check.
+type ArchiveItem = {snippet?: string}
 function fixture() {
- const b = {...project(board, root), mode: 'verified', check: 'private-command', memory: 'private-memory'}
+ const b: FixtureBoard = {...project(board, root), mode: 'verified', check: 'private-command', memory: 'private-memory'}
+ const boards: FixtureBoard[] = [b, project('Other', root), project('AgentDashboard', 'C:\\Other')]
  const db = {
-  boards: [b, project('Other', root), project('AgentDashboard', 'C:\\Other')],
+  boards,
   profiles: [
    {name: 'Coordinator', role: 'Coordinator'},
    {name: 'Developer', role: 'Builder', prompt: 'private-prompt'}
@@ -44,6 +65,7 @@ test('owner publishing rejects extra parameters and scopes changes to the paired
  assert.deepEqual(calls, [request])
  Object.assign(b, {publishing: {...request, enabled: true, extra: 'private'}})
  const {dashboard} = await send({op: 'dashboard'})
+ assert.ok(dashboard)
  assert.deepEqual(dashboard.boards[0].publishing, {enabled: true, url: request.url, branch: 'main', deploy: false})
 })
 
@@ -73,16 +95,17 @@ test('owner model controls accept only advertised pairs and preserve verificatio
   assert.deepEqual(await send({...plan, check: 'unsafe', mode: 'direct'}), {ok: true})
   assert.deepEqual(await send(worker), {ok: true})
   const {dashboard} = await send({op: 'dashboard'})
+  assert.ok(dashboard)
   assert.deepEqual(dashboard.models, choices)
   assert.deepEqual(dashboard.coordinator, {model: plan.model, effort: 'high', mixed: true})
   assert.equal(dashboard.profiles[1].model, worker.model)
   assert.equal(dashboard.model, 'fixture')
   assert.deepEqual(await send({...worker, model: '', effort: ''}), {ok: true})
   assert.deepEqual(await send({...worker, profile: ''}), {ok: true})
-  assert.equal((await send({op: 'dashboard'})).dashboard.profiles[1].model, '')
+  assert.equal((await send({op: 'dashboard'})).dashboard?.profiles[1].model, '')
   // Remote model controls change only the selected project's team, never the global settings.
   assert.equal(teamFor(store.db, b).model, worker.model)
-  assert.equal((await send({op: 'dashboard'})).dashboard.model, worker.model)
+  assert.equal((await send({op: 'dashboard'})).dashboard?.model, worker.model)
   assert.equal(store.db.model, 'fixture')
   assert.equal(teamFor(store.db, store.db.boards[2]).model, 'fixture')
   assert.equal(b.mode, 'verified')
@@ -117,6 +140,7 @@ test('remote clients cannot manage team presets and see only a safe label and ef
  })
  Object.assign(teamFor(store.db, second), {name: 'Second team label'})
  const {dashboard} = await send({op: 'dashboard'})
+ assert.ok(dashboard)
  assert.equal(dashboard.team, 'Private [path]')
  assert.deepEqual([dashboard.model, dashboard.effort], ['claude-fable', 'max'])
  assert.deepEqual(dashboard.coordinator, {model: 'claude-fable', effort: 'high', mixed: true})
@@ -125,11 +149,13 @@ test('remote clients cannot manage team presets and see only a safe label and ef
  const text = JSON.stringify(dashboard)
  assert.doesNotMatch(text, /private-|custom-private|Users|owner|Second team label/)
  const {state} = await send({op: 'state'})
+ assert.ok(state)
  assert.equal(state.team, 'Private [path]')
  assert.deepEqual([state.model, state.effort], ['claude-fable', 'max'])
  assert.deepEqual(state.profiles, ['Developer'])
  assert.doesNotMatch(JSON.stringify(state), /private-|custom-private|Users|Second team label/)
  const other = (await send({op: 'dashboard', board: second.name})).dashboard
+ assert.ok(other)
  assert.equal(other.team, 'Second team label')
  assert.deepEqual([other.model, other.coordinator.mixed], ['fixture', false])
  assert.deepEqual(calls, [])
@@ -156,6 +182,7 @@ test('remote state requires both the configured project name and its paired root
  }
  store.db.boards[2].root = 'C:\\AIProjects\\AgentDashboard'
  const {state} = await send({op: 'state', board: 'AgentDashboard'})
+ assert.ok(state)
  assert.deepEqual(state.boards, [board, 'AgentDashboard'])
  assert.equal(state.board, 'AgentDashboard')
  assert.deepEqual(calls, [])
@@ -185,6 +212,7 @@ test('state exposes bounded dashboard fields and omits local configuration, logs
   result: 'private-result'
  }))
  const {state} = await send({op: 'state'})
+ assert.ok(state)
  assert.deepEqual(state.boards, [board])
  assert.deepEqual(state.profiles, ['Developer'])
  assert.deepEqual(state.resources, {total: 1024, history: [{at: 100, cpu: 20, gpu: null, ram: 512}]})
@@ -192,19 +220,20 @@ test('state exposes bounded dashboard fields and omits local configuration, logs
  assert.equal(state.chat.length, 12)
  assert.equal(state.chat[0].text, '3')
  assert.equal(state.runs.length, 25)
- assert.equal(state.runs.at(-1).id, '25')
+ assert.equal(state.runs.at(-1)?.id, '25')
  assert.equal(state.runs[0].phase.length, 140)
  assert.doesNotMatch(JSON.stringify(state), /private-|AIProjects/)
 })
 
 test('dashboard hydrates only the selected paired project, even in manual mode', async () => {
  const {store, send, calls} = fixture()
- const other = store.db.boards[2]
+ const other: UnselectedBoard = store.db.boards[2]
  assert.deepEqual(await send({op: 'dashboard', board: other.name}), {error: 'project'})
  other.root = 'C:\\AIProjects\\AgentDashboard'
  other.chat.push({who: 'You', text: 'Only on dashboard'})
  other.runs.push({live: true, profile: 'Other agent'})
  const {dashboard: db} = await send({op: 'dashboard'})
+ assert.ok(db)
  assert.equal(db.board, board)
  assert.deepEqual(
   db.boards.map(b => b.name),
@@ -218,6 +247,7 @@ test('dashboard hydrates only the selected paired project, even in manual mode',
   ['Coordinator', 'Builder']
  )
  const {dashboard: next} = await send({op: 'dashboard', board: other.name})
+ assert.ok(next)
  assert.equal(next.board, other.name)
  assert.deepEqual(next.boards[1].chat, other.chat)
  assert.deepEqual(calls, [])
@@ -242,6 +272,7 @@ test('dashboard shows a live builder and child reviewer sharing one worker slot'
   }
  )
  const {dashboard} = await send({op: 'dashboard'})
+ assert.ok(dashboard)
  const live = dashboard.boards[0].runs.filter(r => r.live)
  assert.equal(live.length, 2)
  const builder = live.find(r => r.id === 'build')
@@ -299,12 +330,14 @@ test('dashboard summarizes trace and sync without exposing local data or approva
   {who: 'You', text: 'Read https://example.com/docs and check ' + String.raw`\\private-host\share`}
  )
  const {dashboard: db} = await send({op: 'dashboard'})
+ assert.ok(db)
  const a = db.boards[0]
  assert.equal(a.tasks[0].id, t.id)
- assert.equal(a.chat.at(-1).text, 'Read https://example.com/docs and check [path]')
+ assert.equal(a.chat.at(-1)?.text, 'Read https://example.com/docs and check [path]')
  assert.equal(a.runs[0].approvalCount, 1)
  assert.deepEqual(a.runs[0].approvals, [])
  assert.equal(a.runs[0].tokens, 300)
+ assert.ok(a.localSync)
  assert.equal(a.localSync.state, 'blocked')
  assert.equal(a.localSync.head, 'abcdef123456')
  assert.deepEqual(
@@ -327,6 +360,7 @@ for (const phase of ['Waiting for npm installer', 'Retrying npm after a Windows 
   b.runs.push({id: 'r', live: true, status: 'Running', phase, dir, checkOutput: raw})
   b.events.push({run: 'r', type: 'phase', msg: phase}, {run: 'r', type: 'phase', msg: raw})
   const {dashboard} = await send({op: 'dashboard'})
+  assert.ok(dashboard)
   const {runs, events} = dashboard.boards[0]
   assert.equal(runs[0].phase, phase)
   assert.deepEqual(
@@ -349,6 +383,7 @@ test('trace retains safe Git and coordinator updates without trailing file lists
   {title: 'Local Git sync', type: 'state', msg: 'Blocked in private/folder'}
  ]
  const {dashboard} = await send({op: 'dashboard'})
+ assert.ok(dashboard)
  assert.deepEqual(
   dashboard.boards[0].events.map(e => e.msg),
   ['Both local branches are at 1234567890.', 'All 4 assigned steps completed.', 'Merged abcdef1234', 'Local sync status updated']
@@ -384,6 +419,7 @@ test('file statistics, working files and worktree paths never reach Remote paylo
   )
   b.events.push({run: 'live-run', type: 'file', title: 'Developer', msg: 'Working tree · private-stat/secret.ts'})
   const {dashboard} = await send({op: 'dashboard'})
+  assert.ok(dashboard)
   const runs = dashboard.boards[0].runs
   assert.deepEqual(
    runs.map(r => r.id),
@@ -404,7 +440,7 @@ test('file statistics, working files and worktree paths never reach Remote paylo
    for (const id of ['live-run', 'done-run']) history.push(await send({op: 'archive', action: 'detail', tab, id}))
   }
   assert.ok(history.every(h => h.ok === true))
-  assert.ok(history.every(h => !h.data.total || h.data.items.every(i => !i.snippet)))
+  assert.ok(history.every(h => !h.data.total || h.data.items.every((i: ArchiveItem) => !i.snippet)))
   for (const payload of [dashboard, state, history]) {
    const text = JSON.stringify(payload)
    assert.doesNotMatch(text, /private-|secret|fixture-host|worktrees|"(?:fileStats|workingFiles|added|removed|files|dir)"/)
@@ -418,10 +454,13 @@ test('dashboard bounds chat history and retains recent messages', async () => {
  const {b, send} = fixture()
  b.chat = Array.from({length: 100}, (_, i) => ({who: 'You', text: String(i) + 'x'.repeat(16000)}))
  const {dashboard} = await send({op: 'dashboard'})
+ assert.ok(dashboard)
  const chat = dashboard.boards[0].chat
  assert.equal(chat.length, 10)
- assert.equal(chat.at(-1).text.length, 12000)
- assert.match(chat.at(-1).text, /^99/)
+ const last = chat.at(-1)
+ assert.ok(last)
+ assert.equal(last.text.length, 12000)
+ assert.match(last.text, /^99/)
 })
 
 test('remote mutations rebuild only supported fields and require literal auto opt-in', async () => {
@@ -459,7 +498,7 @@ test('unverified boards block remote execution while allowing planning, pause an
    assert.deepEqual(await send({board, op}), {error: 'verification'})
   }
   assert.deepEqual(await send({board, op: 'add', title: 'Plan', profile: 'Developer'}), {ok: true})
-  assert.equal((await send({board, op: 'state'})).state.mode, mode)
+  assert.equal((await send({board, op: 'state'})).state?.mode, mode)
   assert.deepEqual(await send({board, op: 'pause'}), {ok: true})
   assert.deepEqual(await send({board, op: 'stop', id: 'run'}), {ok: true})
  }
@@ -957,6 +996,7 @@ test('Remote receives only the failure kind and a path-free summary, plus the re
   {id: 'old', task: t.id, role: 'Researcher', profile: 'Researcher', status: 'Failed', live: false}
  )
  const {dashboard} = await send({op: 'dashboard'})
+ assert.ok(dashboard)
  const runs = new Map(dashboard.boards[0].runs.map((r: any) => [r.id, r]))
  const provider: any = runs.get('provider'),
   odd: any = runs.get('odd'),
@@ -1001,6 +1041,7 @@ test('the Remote dashboard carries one redacted engine descriptor built from its
  ]
  ;(store as any).choices = offered
  const {dashboard} = await send({op: 'dashboard'})
+ assert.ok(dashboard)
  assert.deepEqual(Object.keys(dashboard), [...DASHBOARD_KEYS, 'engineContract'])
  const d = dashboard.engineContract
  assert.deepEqual(validateDescriptor(d), {ok: true, descriptor: d})
@@ -1023,6 +1064,7 @@ test('the Remote dashboard carries one redacted engine descriptor built from its
 test('existing redaction fixtures produce the same dashboard apart from the new descriptor', async () => {
  const {send} = seeded()
  const {dashboard} = await send({op: 'dashboard'})
+ assert.ok(dashboard)
  const {engineContract, ...rest} = dashboard
  assert.deepEqual(Object.keys(rest), DASHBOARD_KEYS)
  // Without store.choices the dashboard exposes the team routing only; the descriptor mirrors exactly that.
