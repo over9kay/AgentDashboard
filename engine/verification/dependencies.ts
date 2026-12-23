@@ -4,11 +4,71 @@ import {setTimeout as delay} from 'node:timers/promises'
 import {ci, projectFacts} from './verification-detect.ts'
 import * as npm from './dependencies-npm.ts'
 import {preparePython} from './dependencies-python.ts'
+import {type DependencyStore, installKey} from './dependency-store.ts'
 import {runCheck} from '../git/git2.ts'
+import type {InstallMetric} from '../../src/shared/delivery.ts'
 
 export type Environment = {prefix: string; cleanup: () => Promise<void>; output: string}
 const empty: Environment = {prefix: '', cleanup: async () => {}, output: ''}
 type Progress = (label: string) => void
+type InstallStats = {waitedMs: number; retries: number; warmed: boolean}
+/** Opt-in 3.8 behaviour. Without it prepareDependencies runs exactly the 3.7 commands. */
+export type DependencyOptions = {store?: DependencyStore; onMetric?: (metric: InstallMetric) => void}
+
+// The npm bundled beside the modules dependencies-npm.ts loads.
+const npmPackage = 'C:\\Program Files\\nodejs\\node_modules\\npm\\package.json'
+const stampName = '.orbit-deps.json'
+let npmVersion: Promise<string> | undefined
+function bundledNpm() {
+ npmVersion ??= fs
+  .readFile(npmPackage, 'utf8')
+  .then(text => {
+   const version = JSON.parse(text)?.version
+   return typeof version === 'string' && version ? version : 'unknown'
+  })
+  .catch(() => 'unknown')
+ return npmVersion
+}
+
+// The worktree's own manifest, lockfile and .npmrc. Anything but a regular file disables the store.
+async function storeKey(cwd: string) {
+ const read = async (name: string) => {
+  const file = path.join(cwd, name)
+  const info = await fs.lstat(file).catch(e => {
+   if (e.code !== 'ENOENT') throw e
+  })
+  if (!info) return ''
+  return info.isFile() ? fs.readFile(file, 'utf8') : null
+ }
+ const [manifest, shrinkwrap, lock, npmrc] = await Promise.all([read('package.json'), read('npm-shrinkwrap.json'), read('package-lock.json'), read('.npmrc')])
+ if (manifest === null || shrinkwrap === null || lock === null || npmrc === null) return ''
+ // npm ci prefers npm-shrinkwrap.json when both are present.
+ const version = await bundledNpm()
+ return installKey({lock: shrinkwrap || lock, manifest, npmrc, node: process.version, npm: version, platform: process.platform, arch: process.arch, policy: ci})
+}
+
+async function readStamp(modules: string) {
+ try {
+  const file = path.join(modules, stampName)
+  const info = await fs.lstat(file)
+  if (!info.isFile() || info.size > 4096) return ''
+  const key = JSON.parse(await fs.readFile(file, 'utf8'))?.key
+  return typeof key === 'string' ? key : ''
+ } catch {
+  return ''
+ }
+}
+
+// Never write through an existing entry. A stamp only saves work, so a failure is not an install failure.
+async function writeStamp(modules: string, key: string) {
+ const file = path.join(modules, stampName)
+ try {
+  await fs.rm(file, {force: true})
+  await fs.writeFile(file, JSON.stringify({key}) + '\n', {flag: 'wx'})
+ } catch {
+  await fs.rm(file, {force: true}).catch(() => {})
+ }
+}
 
 // Concurrent npm starts on Windows can leave one of the sandboxed children
 // temporarily unable to create node_modules. Only built-in installs share this
@@ -62,9 +122,19 @@ async function ensureModulesPath(modules: string) {
  return dir
 }
 
-async function install(cwd: string, modules: string, locked: boolean, runner: typeof runCheck, signal: AbortSignal, progress: Progress) {
+async function install(
+ cwd: string,
+ modules: string,
+ locked: boolean,
+ runner: typeof runCheck,
+ signal: AbortSignal,
+ progress: Progress,
+ stats: InstallStats = {waitedMs: 0, retries: 0, warmed: false}
+) {
  const windows = process.platform === 'win32'
+ const queued = performance.now()
  const release = windows ? await reserveInstaller(signal, progress) : undefined
+ stats.waitedMs += performance.now() - queued
  try {
   let warmed = false,
    retries = 0
@@ -79,9 +149,11 @@ async function install(cwd: string, modules: string, locked: boolean, runner: ty
     signal.throwIfAborted()
     if (windows && retries < 2 && temporaryInstallError(e, modules)) {
      progress('Retrying npm after a Windows file lock')
+     stats.retries++
      await delay([600, 1800][retries++], undefined, {signal})
     } else if (!warmed && locked && /ENOTCACHED|only-if-cached|cache (?:miss|is empty)|EINTEGRITY/i.test(String(failureText(e)))) {
      warmed = true
+     stats.warmed = true
      progress('Downloading missing npm packages')
      await npm.warmNpm(cwd, signal)
     } else throw e
@@ -101,8 +173,10 @@ export async function prepareDependencies(
  signal: AbortSignal,
  progress: Progress,
  runner: typeof runCheck = runCheck,
- forBuilder = false
+ forBuilder = false,
+ options?: DependencyOptions
 ): Promise<Environment> {
+ const started = performance.now()
  signal.throwIfAborted()
  const id = b.verification?.selected || ''
  if (b.setup && b.setup !== ci) return {...empty, output: await runner(cwd, b.setup, signal)}
@@ -115,7 +189,16 @@ export async function prepareDependencies(
  if (!b.setup && (!signals.npm || (!dependencies && !locked))) return empty
  if ([...files].some(k => /^node_modules(?:\/|$)/i.test(k))) throw Error('Remove tracked node_modules before automatic setup.')
  const modules = path.join(cwd, 'node_modules')
- await ensureModulesPath(modules)
+ const existing = await ensureModulesPath(modules)
+ const stats: InstallStats = {waitedMs: 0, retries: 0, warmed: false}
+ const report = (source: InstallMetric['source']) =>
+  options?.onMetric?.({source, ms: Math.round(performance.now() - started), waitedMs: Math.round(stats.waitedMs), retries: stats.retries, warmed: stats.warmed})
+ // Keep generated packages out of status and the builder's Git diff even
+ // if the project does not ship a .gitignore. Never edit a tracked file.
+ const ignoreModules = () =>
+  fs.writeFile(path.join(modules, '.gitignore'), '*\n', {flag: 'wx'}).catch(e => {
+   if (e.code !== 'EEXIST') throw e
+  })
  let removeLock = empty.cleanup
  try {
   if (!locked && !b.setup) {
@@ -125,17 +208,26 @@ export async function prepareDependencies(
    progress('Resolving public npm dependencies')
    removeLock = await npm.prepareUnlocked(cwd, signal)
   }
-  const output = await install(cwd, modules, locked, runner, signal, progress)
+  const key = options?.store && locked ? await storeKey(cwd) : ''
+  // A builder only ever keeps its own directory, and only when it was installed for exactly these facts.
+  if (key && forBuilder && existing && (await readStamp(modules)) === key) {
+   signal.throwIfAborted()
+   await ensureModulesPath(modules)
+   await ignoreModules()
+   report('kept')
+   return {...empty, output: 'Kept dependencies installed for the same lockfile and toolchain.'}
+  }
+  const store = key && !existing ? options?.store : undefined
+  const run = () => install(cwd, modules, locked, runner, signal, progress, stats)
+  const result = store ? await store.materialize(key, modules, signal, run, progress) : {source: 'npm' as const, output: await run()}
   signal.throwIfAborted()
-  // Keep generated packages out of status and the builder's Git diff even
-  // if the project does not ship a .gitignore. Never edit a tracked file.
   const dir = await ensureModulesPath(modules)
   if (dir) {
-   await fs.writeFile(path.join(modules, '.gitignore'), '*\n', {flag: 'wx'}).catch(e => {
-    if (e.code !== 'EEXIST') throw e
-   })
+   await ignoreModules()
+   if (key) await writeStamp(modules, key)
   }
-  return {...empty, output}
+  report(result.source)
+  return {...empty, output: result.output}
  } finally {
   await removeLock()
  }
