@@ -1,4 +1,4 @@
-import {destination, publish, publishOnce} from '../git/publishing.ts'
+import {destination, publish, publishOnce, git as publishingGit} from '../git/publishing.ts'
 import {manager} from '../../integrations/cloudflare/cloud.ts'
 import {homedir, tmpdir} from 'node:os'
 import {prepareDependencies, type DependencyOptions, type Environment} from '../verification/dependencies.ts'
@@ -42,7 +42,8 @@ import {projectFiles} from '../workspace/project-files.ts'
 import {fileStatsTracker} from '../workspace/file-stats.ts'
 import {guidanceSnapshot, guidancePrompt, deliverGuidance, type GuidanceReceipt} from './guidance.ts'
 import {parseChat, requestsGuidance, requestsStart} from '../../src/shared/chat-request.ts'
-import {classifyFailure, nextRecovery, redactSummary, type Failure} from './failure-class.ts'
+import {classifyFailure, nextRecovery, redactSummary, resumePlan, type Failure} from './failure-class.ts'
+import {reconcileRun} from './reconcile.ts'
 import {limitDecision, QUEUE_LIMIT, REVIEW_LIMIT} from './run-limits.ts'
 import {startGate} from './start-policy.ts'
 import {
@@ -110,6 +111,10 @@ function errorMessage(e: unknown): string {
 const QUEUE_TIMEOUT_NOTE = 'Integration queue wait limit reached. The work is preserved. Retry the merge when the queue is clear.'
 const REVIEW_TIMEOUT_NOTE = 'Review time limit reached. Retry the merge to request a new review.'
 const STALE_NOTE = 'The branch kept moving. Retry the merge.'
+const RESUME_NOTE =
+ 'Nexus restarted while this assignment was running. Inspect the work already done here, continue the same assignment, verify it and report results.'
+// What is known about a run that never owns a worktree or a merge.
+const UNSEEN: git.RunObservation = {branch: null, head: '', clean: false, merged: null, worktree: 'missing', branchExists: false}
 // Thrown when the reviewer ran out of time, so merge() can tell it from a rejected review.
 class ReviewTimeout extends Error {}
 // Thrown instead of starting a review that could not meet its required effort. The code lets merge() tell it from a rejected review.
@@ -167,6 +172,8 @@ interface ControlTask extends Task {
  retryAt?: number
  retryRun?: string | null
  retryMessage?: string
+ // The retry integrates the finished work of retryRun again instead of starting a new agent turn.
+ retryMerge?: boolean
  model?: string
  effort?: string
  review?: string
@@ -208,6 +215,7 @@ interface ControlRun extends Run {
  // The branch the work integrates into and the commit its candidate was built on. Git sets both.
  target?: string
  candidateBase?: string
+ pending?: string
  conflicts?: string[]
  warning?: string
  backend?: string
@@ -257,8 +265,11 @@ interface ControlBoard extends Board {
  hold?: RunWait
  batches?: BatchRecord[]
  publications?: PublicationRecord[]
+ // Why the queue is paused: 'restart', 'operator', 'budget' or 'scheduler'. Only the pass after a restart reads it.
  pausedBy?: string
 }
+// The part of the branch that landed together with an interrupted run, as one publication would cover it.
+type LandedRange = {merge: string; tip: string; base: string; branch: string; approved: boolean}
 // A guidance message waiting for a worker's next turn, and the receipt that reports what happened to it.
 type InboxItem = {text: string; status?: string; reason?: string; receipt?: GuidanceReceipt}
 // The in-memory state of one active run.
@@ -301,7 +312,9 @@ export function controller(
   // The original error behind a run's latest failure in a train, so it ends with the same message as a single merge.
   problems = new WeakMap<ControlRun, unknown>(),
   // The checks and reviews a train started for a run that have not ended and cleaned up yet.
-  validations = new WeakMap<ControlRun, Set<Promise<void>>>()
+  validations = new WeakMap<ControlRun, Set<Promise<void>>>(),
+  // The ids of the interrupted runs that are being compared with Git.
+  examining = new Set<string>()
  // Every project reads and updates its own effective team. Global settings are never swapped.
  const team = (b: ControlBoard): Team => teamOf(db, b)
  const member = (tm: Team, name: unknown) => tm.profiles.find(a => a.name === name)
@@ -420,8 +433,9 @@ export function controller(
  let cursor = 0,
   closing = false
  // Runs that a restart interrupted are classified once. Their worktrees and output stay as they are,
- // and they recover only manually because the restored queue starts paused. A failure kept from an
- // earlier attempt (occupy keeps it for display) is stale once a later attempt was interrupted.
+ // and they recover only manually because the restored queue starts paused, unless the project allows
+ // reconcileBoard to resume them. A failure kept from an earlier attempt (occupy keeps it for display)
+ // is stale once a later attempt was interrupted.
  for (const b of db.boards || [])
   for (const r of b.runs || []) {
    if (r.status !== 'Interrupted' || r.live) continue
@@ -499,11 +513,15 @@ export function controller(
     if (t.kind === 'verification') {
      if (b.runs.some(r => r.live)) continue
      verifyNode(b, t)
+    } else if (old && t.retryMerge) {
+     retainedBuilder(b, old)
+     integrateAgain(b, old)
     } else if (old) resume(b, old, t.retryMessage || 'Continue and verify the previous attempt.')
     else start(b, t, profile(b, t.profile), '', true)
     n = -1
    } catch (e) {
     b.paused = true
+    b.pausedBy = 'scheduler'
     log(b, 'Scheduler', errorMessage(e), undefined, 'queue', t.id)
    }
   }
@@ -534,6 +552,7 @@ export function controller(
    t.status = 'Running'
    t.retryAt = 0
    t.retryRun = null
+   delete t.retryMerge
    t.attempts++
    b.auto = b.auto.filter(id => id !== t.id)
   }
@@ -584,6 +603,7 @@ export function controller(
   const next = nextRecovery(failure, {maxAutomatic: Math.min(Number(b.retries) || 0, RECOVERY_LIMIT)})
   return next?.automatic && (next.id === 'retry' || next.id === 'resume') ? next : null
  }
+ const retryDelay = (t: ControlTask) => Math.min(60000, 3000 * 2 ** (t.attempts - 1))
  function finish(b: ControlBoard, r: ControlRun, status: string, text: string, error?: string) {
   const t = subject(b, r)
   for (const item of active.get(r.id)?.inbox || []) updateReceipt(item, 'failed', 'The run ended before this was delivered.')
@@ -620,7 +640,7 @@ export function controller(
    if ((repair || auto) && !exhausted(b)) {
     scheduled = true
     t.status = 'Retrying'
-    t.retryAt = Date.now() + Math.min(60000, 3000 * 2 ** (t.attempts - 1))
+    t.retryAt = Date.now() + retryDelay(t)
     t.retryRun = r.id
     t.retryMessage =
      'Repair the failure within this assignment, verify the fix and report results.\n' + text.slice(-2600) + '\n' + (r.checkOutput || '').slice(-2600)
@@ -653,6 +673,7 @@ export function controller(
   r.tokens = (r.tokens || 0) + delta
   if (exhausted(b) && !b.paused) {
    b.paused = true
+   b.pausedBy = 'budget'
    log(b, 'Budget', 'Token limit reached. New work paused.', r, 'queue')
   }
  }
@@ -1073,6 +1094,20 @@ export function controller(
    finish(b, r, 'Needs review', (r.report || '') + '\n' + errorMessage(e), errorMessage(e))
   }
  }
+ // Publishes a checked and reviewed part of the branch at most once and records what happened.
+ async function publishRange(b: ControlBoard, {tip, base, branch}: Pick<PublicationRecord, 'tip' | 'base' | 'branch'>) {
+  const {message, push, release} = await publishOnce(b, {tip, base, branch, verified: true})
+  if (!message) return
+  b.publishStatus = message
+  b.publications = appendBounded(b.publications, {tip, base, branch, at: Date.now(), push, release})
+  log(
+   b,
+   'Git',
+   message,
+   b.runs.find(r => r.merge === tip),
+   'info'
+  )
+ }
  const keepWarning = (runs: ControlRun[]) => (message: string) => {
   for (const r of runs) r.warning = [r.warning, message].filter(Boolean).join('\n').slice(-4000)
  }
@@ -1257,20 +1292,7 @@ export function controller(
       keepWarning([r])('Merged, but the builder worktree could not be settled. ' + errorMessage(e))
      }
     },
-    publish: async range => {
-     const {message, push, release} = await publishOnce(b, {...range, verified: true})
-     if (!message) return
-     const {tip, base, branch} = range
-     b.publishStatus = message
-     b.publications = appendBounded(b.publications, {tip, base, branch, at: Date.now(), push, release})
-     log(
-      b,
-      'Git',
-      message,
-      b.runs.find(r => r.merge === tip),
-      'info'
-     )
-    },
+    publish: range => publishRange(b, range),
     report: (r, event) => {
      if (!r.live) return
      // Check and review events share one type, so they come last: only then does the checker know the others by their kind.
@@ -1659,6 +1681,7 @@ export function controller(
  }
  function resume(b: ControlBoard, r: ControlRun | undefined, input: string) {
   check(r && !r.live && !r.parentRun && !r.merge && !r.cleaned && r.role !== 'Coordinator', 'This run cannot be resumed')
+  check(!examining.has(r.id), 'Nexus is still comparing this run with Git. Try again in a moment.')
   check(!exhausted(b), 'Project token limit reached')
   const t = subject(b, r)
   check(t && !t.archivedAt && r.role !== 'Verification' && (!r.main || !b.runs.some(a => a.live && a.task === r.task && a.main)), 'Task unavailable')
@@ -1673,6 +1696,180 @@ export function controller(
   occupy(b, r, r.main)
   void execute(b, r, p, input + '\nPrior result: ' + (r.result || '').slice(-2000))
   return {id: r.id}
+ }
+ // A builder run whose finished work can be integrated again, declined or approved.
+ function retainedBuilder(b: ControlBoard, r: ControlRun | undefined): asserts r is ControlRun {
+  check(r?.role === 'Builder' && !r.live && !r.cleaned && !r.merge && r.dir && subject(b, r), 'No retained builder')
+  check(b.runs.find(a => a.task === r.task && a.main) === r, 'Review the latest assignment for this step')
+  check(!b.runs.some(a => a.live && a.task === r.task), 'Task still active')
+ }
+ // Integrates retained work without a new agent turn. The merge runs through the same gate as the first one.
+ function integrateAgain(b: ControlBoard, r: ControlRun, approve = false) {
+  if (r.mode === 'verified') check(b.check, 'Restore a verification command first')
+  occupy(b, r, true)
+  void merge(b, r, approve)
+  return {id: r.id}
+ }
+ const halted = () => closing || !!store.maintenance
+ const interrupted = (r: ControlRun) => !!r.main && !r.live && r.status === 'Interrupted'
+ // The step of an interrupted run, as long as the owner has neither changed its status nor started newer work on it.
+ function openStep(b: ControlBoard, r: ControlRun) {
+  const t = subject(b, r)
+  return t && !t.archivedAt && t.status === 'Interrupted' && b.runs.find(a => a.task === t.id && a.main) === r ? t : undefined
+ }
+ // Whether the record shows a passed check and an approved independent review. The review of a run that stopped right after it
+ // was approved is known only from the reviewer's own run.
+ function approvedOnRecord(b: ControlBoard, r: ControlRun) {
+  if (r.mode !== 'verified' || r.checkStatus !== 'passed') return false
+  if (r.reviewStatus === 'running') return b.runs.find(a => a.parentRun === r.id)?.status === 'Succeeded'
+  return r.reviewStatus === 'passed'
+ }
+ // Members of one round land and are published together, so the range covers all of them up to the branch tip.
+ function landedRange(b: ControlBoard, r: ControlRun, merge: string, head: string): LandedRange {
+  const commitOf = (a: ControlRun) => (a === r ? merge : a.merge || a.candidate || '')
+  const batch = b.batches?.find(a => a.id === r.batch)
+  const lineup = (batch?.runs ?? []).flatMap(id => b.runs.filter(a => a.id === id && a.batch === r.batch))
+  const together = lineup.includes(r)
+  const members = together ? lineup : [r]
+  const last = Math.max(
+   members.indexOf(r),
+   members.findIndex(a => commitOf(a) === head)
+  )
+  const landed = members.slice(0, last + 1)
+  const tips = landed.map(commitOf)
+  // An earlier part of the round can be on GitHub already. The rest then continues from there.
+  const pushed = (b.publications ?? []).filter(p => p.push === 'pushed' || p.push === 'already').map(p => p.tip)
+  const base = tips.slice(0, last).findLast(tip => pushed.includes(tip)) ?? (together ? batch?.base : '')
+  return {merge, tip: tips[last], base: base ?? '', branch: r.target ?? '', approved: landed.every(a => approvedOnRecord(b, a))}
+ }
+ async function publishLanded(b: ControlBoard, r: ControlRun, {tip, base, branch, approved}: LandedRange) {
+  if (!approved) {
+   b.publishStatus =
+    'Merged ' + tip.slice(0, 10) + ' before the restart, but its check and review are not both on record, so it was not published. Inspect it before pushing.'
+   log(b, 'Git', b.publishStatus, r, 'info')
+   return
+  }
+  const from = base || (await publishingGit(b.root, 'rev-parse', '--verify', tip + '^1').catch(() => r.candidateBase ?? ''))
+  await publishRange(b, {tip, base: from, branch})
+ }
+ function recordLanding(b: ControlBoard, r: ControlRun, merge: string) {
+  const t = openStep(b, r)
+  const note = 'Recovered after restart: ' + merge.slice(0, 10) + ' was already merged.'
+  r.status = r.phase = 'Succeeded'
+  r.result = [r.report, note].filter(Boolean).join('\n')
+  delete r.failure
+  // The time Nexus was not running is no work time.
+  if (r.timings) r.timings = closeStages(timingsOf(r), r.last ?? Date.now())
+  if (t) {
+   t.status = 'Succeeded'
+   t.completedAt = Date.now()
+  }
+  log(b, r.profile, note, r, 'state')
+ }
+ // The start-up classification calls every interrupted run just that. What the run recorded before still decides here.
+ function recordedFailure(r: ControlRun): Failure | null {
+  if (!r.failure) return null
+  if (r.checkStatus === 'failed' || r.reviewStatus === 'failed') return {...r.failure, kind: 'verification'}
+  return r.approvalDenied ? {...r.failure, kind: 'permission'} : r.failure
+ }
+ // Whether the interrupted attempt had reached integration. A builder that was sent back after an earlier commit had not, and that
+ // commit alone is not the finished work.
+ function reachedIntegration(r: ControlRun) {
+  const spans = timingsOf(r).spans.filter(span => span.attempt === r.attempt)
+  return !spans.length || spans.some(span => span.stage === 'queue')
+ }
+ // Compares one interrupted run with Git and returns whether its work was scheduled again.
+ async function examine(b: ControlBoard, r: ControlRun): Promise<boolean> {
+  if (halted() || !interrupted(r)) return false
+  const before = r.phase
+  examining.add(r.id)
+  r.phase = PHASES.reconciling
+  log(b, r.profile, PHASES.reconciling, r, 'phase')
+  try {
+   const waiting = subject(b, r)
+   if (waiting?.status === 'Retrying' && waiting.retryRun === r.id) {
+    // Another restart came before the scheduled retry. It is decided again from the current state.
+    Object.assign(waiting, {status: 'Interrupted', retryAt: 0, retryRun: null})
+    delete waiting.retryMerge
+    b.auto = b.auto.filter(id => id !== waiting.id)
+   }
+   const observed = r.role === 'Builder' ? await git.observeRun(b.root, r) : UNSEEN
+   if (halted() || !interrupted(r)) return false
+   const landed = observed.merged ? landedRange(b, r, observed.merged, observed.head) : null
+   const tips = (b.publications ?? []).map(p => p.tip)
+   const {id, role, stop: reason, merge: recorded, candidate, commit, cleaned, checkStatus, reviewStatus} = r
+   const {state, actions} = reconcileRun(
+    {id, role, status: 'Interrupted', stop: reason, merge: recorded, candidate, commit, cleaned, checkStatus, reviewStatus},
+    {
+     ...observed,
+     publishing: b.publishing?.enabled === true,
+     published: landed && tips.includes(landed.tip) ? [...tips, landed.merge] : tips
+    }
+   )
+   if (landed) {
+    if (cleaned) r.merge = landed.merge
+    else await git.settle(b.root, r, landed.merge)
+    // Until it is marked as finished, another restart finds the recorded merge and completes the rest.
+    if (halted()) return false
+    if (actions.includes('publish-once')) await publishLanded(b, r, landed)
+    recordLanding(b, r, landed.merge)
+    return false
+   }
+   if (!actions.includes('retry-integration') && !actions.includes('resume-work')) return false
+   // A folder that is not the run's own worktree is reported as dirty too. No agent starts there without the owner.
+   // Reading the patch fails unless Git confirms the worktree, its branch and its commit.
+   if (observed.worktree === 'dirty') await git.diff(b.root, {...r, pending: undefined})
+   const t = openStep(b, r)
+   if (halted() || !interrupted(r) || !t) return false
+   const plan = resumePlan({
+    enabled: readDelivery(b).recovery?.resumeInterrupted === true,
+    state,
+    failure: recordedFailure(r),
+    stop: r.stop,
+    attempts: t.attempts,
+    retries: Number(b.retries) || 0,
+    limit: RECOVERY_LIMIT,
+    conflicts: !!r.conflicts
+   })
+   if (!plan.automatic) return false
+   // Only scheduled work loses its evidence. Anything else keeps what its owner needs to decide.
+   for (const key of ['candidate', 'candidateBase', 'pending', 'checkStatus', 'checkOutput', 'reviewStatus'] as const) delete r[key]
+   Object.assign(t, {status: 'Retrying', retryAt: Date.now() + retryDelay(t), retryRun: r.id, retryMessage: RESUME_NOTE})
+   if (plan.action === 'retry-merge' && reachedIntegration(r)) t.retryMerge = true
+   if (!b.auto.includes(t.id)) b.auto.push(t.id)
+   log(b, 'Coordinator', 'Resume scheduled after restart · ' + t.title, r, 'queue')
+   return true
+  } finally {
+   examining.delete(r.id)
+   if (r.phase === PHASES.reconciling) r.phase = before === PHASES.reconciling ? 'Interrupted' : before
+  }
+ }
+ let passes = 0
+ // One pass after a restart over the interrupted runs of a project that allows automatic resume.
+ async function reconcileBoard(b: ControlBoard) {
+  passes++
+  try {
+   await Promise.resolve()
+   let scheduled = 0
+   for (const r of b.runs.filter(interrupted)) {
+    if (halted()) return
+    try {
+     // Merges the owner starts meanwhile wait for their turn, so the branch cannot move during the comparison.
+     if (await (r.role === 'Builder' ? locked(b.root, () => examine(b, r)) : examine(b, r))) scheduled++
+    } catch (e) {
+     log(b, 'Coordinator', 'This run could not be compared with Git and waits for inspection. ' + redactSummary(errorMessage(e)), r, 'info')
+    }
+   }
+   if (halted()) return
+   if (scheduled && b.paused && b.pausedBy === 'restart' && !exhausted(b)) {
+    b.paused = false
+    delete b.pausedBy
+    log(b, 'Coordinator', 'Queue resumed after restart', undefined, 'queue')
+   }
+   dispatch()
+  } finally {
+   passes--
+  }
  }
  function monitor() {
   const now = Date.now()
@@ -1996,15 +2193,18 @@ export function controller(
     check(!exhausted(b), 'Token limit reached')
     b.parallel = d.parallel === true
     b.paused = false
+    delete b.pausedBy
     b.auto = b.tasks.filter(t => runnable(t) && ['Planned', 'Retrying'].includes(t.status)).map(t => t.id)
     break
    }
    case 'pause':
     b.paused = true
+    b.pausedBy = 'operator'
     break
    case 'resumeQueue':
     check(!exhausted(b), 'Token limit reached')
     b.paused = false
+    delete b.pausedBy
     break
    case 'stop':
     // A slot exists only for a found run, so also requiring the run changes no outcome.
@@ -2033,9 +2233,7 @@ export function controller(
    case 'approve':
    case 'retryMerge':
    case 'decline': {
-    check(r?.role === 'Builder' && !r.live && !r.cleaned && !r.merge && r.dir && subject(b, r), 'No retained builder')
-    check(b.runs.find(a => a.task === r.task && a.main) === r, 'Review the latest assignment for this step')
-    check(!b.runs.some(a => a.live && a.task === r.task), 'Task still active')
+    retainedBuilder(b, r)
     if (d.op === 'decline') {
      check(oneOf(['Awaiting approval', 'Needs review'], r.status))
      r.status = 'Declined'
@@ -2047,10 +2245,7 @@ export function controller(
     }
     check(oneOf(['Awaiting approval', 'Needs review'], r.status), 'Review this run before merging')
     if (d.op === 'approve') check(r.mode === 'manual' && r.status === 'Awaiting approval' && d.candidate === r.candidate, 'Candidate changed. Review it again.')
-    if (r.mode === 'verified') check(b.check, 'Restore a verification command first')
-    occupy(b, r, true)
-    void merge(b, r, d.op === 'approve')
-    return {id: r.id}
+    return integrateAgain(b, r, d.op === 'approve')
    }
    case 'rollback': {
     check(r?.merge && !limit(b), 'Select a merged change and free a slot')
@@ -2113,6 +2308,7 @@ export function controller(
   return {}
  }
  let pendingRequests = 0
+ for (const b of db.boards || []) if (readDelivery(b).recovery?.resumeInterrupted === true) void reconcileBoard(b)
  return {
   async handle(...args: Parameters<typeof handle>) {
    check(!store.maintenance, 'Waiting for the backup restore to complete.')
@@ -2124,7 +2320,7 @@ export function controller(
    }
   },
   get busy() {
-   return !!pendingRequests || cloud.busy()
+   return !!pendingRequests || !!passes || cloud.busy()
   },
   monitor,
   active,
@@ -2140,7 +2336,11 @@ export function controller(
    verification.stop()
    stats.stop()
    if (statsSave) clearTimeout(statsSave)
-   for (const b of db.boards) if (b.auto.length || b.runs.some(r => r.live)) b.paused = true
+   for (const b of db.boards) {
+    if (!b.auto.length && !b.runs.some(r => r.live)) continue
+    if (!b.paused) b.pausedBy = 'restart'
+    b.paused = true
+   }
    flush()
    for (const slot of active.values()) stop(slot.r, 'Server shutting down')
   }

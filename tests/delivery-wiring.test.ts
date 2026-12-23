@@ -49,11 +49,30 @@ function fixture(t: TestContext, {folder = '', choices, runner}: Fixture = {}) {
   jobs.push({options, finish: text => task.resolve({text, backend: 'app-server'})})
   return {result: task.promise, stop: () => task.reject(Error('Stopped'))}
  }
- const c = controller({db, log() {}, flush() {}, choices: choices ?? [{name: db.model, levels: ['low']}]}, launch, undefined, runner)
+ const engines: ReturnType<typeof controller>[] = []
+ function engine(workspace: any) {
+  const next = controller({db: workspace, log() {}, flush() {}, choices: choices ?? [{name: db.model, levels: ['low']}]}, launch, undefined, runner)
+  engines.push(next)
+  return next
+ }
+ const c = engine(db)
+ const idle = () => engines.every(item => !item.active.size && !item.busy)
+ // Starts Nexus again on the workspace as it is saved now, with its runs still live, as after a crash. change edits that copy first.
+ // The first engine only ends so that nothing of it still works in the repository.
+ async function crash(change: (saved: any) => void = () => {}) {
+  const saved = structuredClone(db)
+  c.shutdown()
+  await until(idle, 'the first engine to end')
+  change(saved.boards[0])
+  const workspace = migrate(saved, base)
+  const next = engine(workspace)
+  await until(() => !next.busy, 'the comparison with Git')
+  return {b: workspace.boards[0], c: next}
+ }
  t.after(async () => {
   try {
-   c.shutdown()
-   await until(() => !c.active.size, 'the runs to end')
+   for (const item of engines) item.shutdown()
+   await until(idle, 'the runs to end')
   } finally {
    if (previous === undefined) delete process.env.ORBIT_WORKTREES
    else process.env.ORBIT_WORKTREES = previous
@@ -110,7 +129,7 @@ function fixture(t: TestContext, {folder = '', choices, runner}: Fixture = {}) {
  const merged = () => git('log', '--first-parent', '--merges', '--reverse', '--format=%s').split('\n').filter(Boolean)
  const names = (...runs: any[]) => runs.map(run => 'Merge orbit/' + run.id)
  const step = (run: any) => b.tasks.find((s: any) => s.id === run.task)
- return {b, c, git, jobs, send, openMerge, enqueue, build, place, merged, names, step}
+ return {b, c, git, jobs, send, openMerge, enqueue, build, place, merged, names, step, crash}
 }
 
 test('a waiting merge reports its place, and without a timeouts section a stop takes effect at its turn', windows, async t => {
@@ -773,6 +792,212 @@ test('manual mode waits for approval although the settings are on', windows, asy
  assert.deepEqual(checks, [run.merge])
  assert.equal(reviews().length, 0)
  assert.equal('batches' in b, false)
+ assert.deepEqual(merged(), names(run))
+})
+
+const recovery = {recovery: {resumeInterrupted: true}}
+const publishing = {url: 'https://github.com/example/sample', branch: 'main', enabled: true, deploy: false}
+type Verified = Awaited<ReturnType<typeof verified>>
+type Change = (run: any, f: Verified, saved: any) => unknown
+
+// Restarts Nexus while the change of a builder is under review. change edits the saved run and its board before the restart.
+async function interruptReview(t: TestContext, change: Change = () => {}, settings: object = recovery) {
+ const f = await verified(t, settings)
+ const {run: old, job} = await f.build('change')
+ job.finish('DONE')
+ const {child} = await f.review(old)
+ const base = f.head()
+ const candidate: string = old.candidate
+ const same = (r: any) => r.id === old.id
+ const {b, c} = await f.crash(saved => change(saved.runs.find(same), f, saved))
+ const reviewers = () => f.jobs.filter(j => !j.options.write)
+ return {...f, b, c, base, candidate, reviewers, first: child.id, run: b.runs.find(same), task: b.tasks.find((s: any) => s.id === old.task)}
+}
+// What the branch looks like when Nexus stopped right after it moved.
+const land: Change = (run, f) => f.git('merge', '-q', '--ff-only', run.candidate)
+const manualOnly = (run: any) => run.failure.recovery.every((x: any) => x.automatic === false)
+
+for (const [when, change] of [
+ ['before it was recorded', land],
+ [
+  'and was recorded without finishing',
+  (run, f, saved) => {
+   land(run, f, saved)
+   run.merge = run.candidate
+  }
+ ]
+] satisfies [string, Change][]) {
+ test('after a restart a merge that landed ' + when + ' completes its run and is not repeated', windows, async t => {
+  const {b, c, jobs, head, merged, names, run, task, candidate} = await interruptReview(t, change)
+  assert.equal(run.status, 'Succeeded', run.result)
+  assert.equal(run.phase, 'Succeeded')
+  assert.equal(run.merge, candidate)
+  assert.equal(run.cleaned, true, run.warning)
+  assert.equal(fs.existsSync(run.dir), false)
+  assert.equal('failure' in run, false)
+  assert.ok(run.result.endsWith('Recovered after restart: ' + candidate.slice(0, 10) + ' was already merged.'))
+  assert.equal(task.status, 'Succeeded')
+  c.monitor()
+  assert.equal(head(), candidate)
+  assert.deepEqual(merged(), names(run))
+  assert.equal(jobs.length, 2, 'neither a builder nor a reviewer starts')
+  // Nothing was scheduled, so the queue still waits for its owner.
+  assert.deepEqual([b.paused, b.pausedBy], [true, 'restart'])
+  assert.equal('publications' in b, false)
+ })
+}
+
+test('after a restart an approved merge that landed is published once from its first parent', windows, async t => {
+ const {b, run, base, candidate} = await interruptReview(t, (saved, f, board) => {
+  land(saved, f, board)
+  board.publishing = publishing
+  // Nexus saves the approval with the reviewer's run before it notes it on the builder's.
+  const child = board.runs.find((r: any) => r.parentRun === saved.id)
+  Object.assign(child, {live: false, status: 'Succeeded'})
+ })
+ assert.equal(run.status, 'Succeeded', run.result)
+ assert.equal(b.publications.length, 1)
+ const [{at, ...publication}] = b.publications
+ assert.equal(typeof at, 'number')
+ // The repository has no remote, so the push fails before it could reach a network.
+ assert.deepEqual(publication, {tip: candidate, base, branch: 'main', push: 'failed', release: 'skipped'})
+})
+
+test('after a restart a landed change without a recorded approval is not published', windows, async t => {
+ const {b, run} = await interruptReview(t, (saved, f, board) => {
+  land(saved, f, board)
+  board.publishing = publishing
+ })
+ assert.equal(run.status, 'Succeeded', run.result)
+ assert.equal('publications' in b, false)
+ assert.match(b.publishStatus, /was not published/)
+})
+
+test('after a restart members that landed together are recorded and published as one range', windows, async t => {
+ const f = await verified(t, {review: {parallel: 2}, ...recovery})
+ const {git, head, review, lineup, merged, names} = f
+ const runs = await lineup('first', 'second')
+ await Promise.all(runs.map(run => review(run)))
+ const base = head()
+ const candidates: string[] = runs.map(run => run.candidate)
+ const [, tip] = candidates
+ const members = (board: any) => runs.map(run => board.runs.find((r: any) => r.id === run.id))
+ const {b} = await f.crash(saved => {
+  git('merge', '-q', '--ff-only', tip)
+  saved.publishing = publishing
+  for (const run of members(saved)) run.reviewStatus = 'passed'
+ })
+ for (const run of members(b)) assert.equal(run.status, 'Succeeded', run.result)
+ assert.deepEqual(
+  members(b).map(run => run.merge),
+  candidates
+ )
+ assert.equal(head(), tip)
+ assert.deepEqual(merged(), names(...runs))
+ assert.deepEqual(
+  b.publications.map((p: any) => [p.tip, p.base]),
+  [[tip, base]]
+ )
+})
+
+test('after a restart committed work is integrated again with a new candidate and a new review', windows, async t => {
+ const f = await interruptReview(t)
+ const {b, c, jobs, checks, head, merged, names, reviewers, first, base, candidate, run, task} = f
+ assert.equal(run.status, 'Interrupted')
+ assert.deepEqual([task.status, task.retryRun, task.retryMerge], ['Retrying', run.id, true])
+ assert.ok(task.retryAt > run.finished)
+ for (const key of ['candidate', 'candidateBase', 'pending', 'checkStatus', 'checkOutput', 'reviewStatus']) assert.equal(key in run, false, key)
+ assert.equal(b.paused, false)
+ assert.equal('pausedBy' in b, false)
+ assert.equal(jobs.length, 2)
+ // Git stores whole seconds, so an equal candidate could otherwise be made again within the same one.
+ await delay(1100)
+ task.retryAt = Date.now() - 1
+ c.monitor()
+ assert.equal(run.live, true)
+ assert.equal('retryMerge' in task, false)
+ await until(() => reviewers().length === 2 || !run.live, 'the new review')
+ assert.equal(run.live, true, run.result)
+ const agent = reviewers()[1]
+ const commit = commitOf(agent.options.cwd)
+ assert.notEqual(commit, candidate)
+ assert.deepEqual(checks, [candidate, commit])
+ const child = b.runs.find((r: any) => r.parentRun === run.id && r.live)
+ assert.notEqual(child.id, first)
+ assert.equal(head(), base, 'nothing lands before the new review')
+ agent.finish('Checked\nAPPROVE')
+ await until(() => !run.live, 'the merge to end')
+ assert.equal(run.status, 'Succeeded', run.result)
+ assert.equal(run.merge, commit)
+ assert.equal(head(), commit)
+ assert.deepEqual(merged(), names(run))
+ assert.equal(jobs.filter(j => j.options.write).length, 1, 'the builder gets no new turn')
+ assert.deepEqual([task.status, task.attempts], ['Succeeded', 2])
+})
+
+test('after a restart unfinished work continues in the same worktree', windows, async t => {
+ const f = await verified(t, recovery)
+ const {jobs, build, crash, head} = f
+ const base = head()
+ const {run: old} = await build('change')
+ const {b, c} = await crash()
+ const run = b.runs.find((r: any) => r.id === old.id)
+ const task = b.tasks.find((s: any) => s.id === old.task)
+ assert.deepEqual([task.status, task.retryRun, 'retryMerge' in task], ['Retrying', run.id, false])
+ assert.equal(b.paused, false)
+ task.retryAt = Date.now() - 1
+ c.monitor()
+ await until(() => jobs.length === 2 || !run.live, 'the resumed turn')
+ assert.equal(run.live, true, run.result)
+ assert.equal(jobs[1].options.write, true)
+ assert.equal(jobs[1].options.cwd, old.dir)
+ assert.match(jobs[1].options.prompt, /Nexus restarted while this assignment was running/)
+ assert.equal(b.runs.length, 1)
+ jobs[1].finish('BLOCKED')
+ await until(() => !run.live, 'the resumed turn to end')
+ assert.equal(run.status, 'Blocked')
+ assert.equal(task.attempts, 2)
+ assert.equal(head(), base)
+})
+
+test('after a restart a builder that was sent back continues instead of integrating its earlier commit', windows, async t => {
+ const {task} = await interruptReview(t, run => {
+  run.timings = {spans: [{stage: 'active', start: run.time, attempt: run.attempt}]}
+ })
+ assert.deepEqual([task.status, 'retryMerge' in task], ['Retrying', false])
+})
+
+for (const [what, change] of [
+ ['a failed check', run => Object.assign(run, {checkStatus: 'failed'})],
+ ['a rejected review', run => Object.assign(run, {reviewStatus: 'failed'})],
+ ['a recorded conflict', run => Object.assign(run, {conflicts: ['item.txt']})],
+ ['a missing worktree', (run, f) => f.git('worktree', 'remove', '--force', run.dir)],
+ ['a worktree that left its branch', (run, f) => f.git('-C', run.dir, 'checkout', '-q', '--detach')],
+ ['an operator stop', run => Object.assign(run, {stop: 'Stopped by operator'})]
+] satisfies [string, Change][]) {
+ test('after a restart an interrupted builder with ' + what + ' waits for inspection', windows, async t => {
+  const {b, c, jobs, head, base, candidate, run, task} = await interruptReview(t, change)
+  c.monitor()
+  assert.deepEqual([run.status, task.status], ['Interrupted', 'Interrupted'])
+  assert.ok(!task.retryAt && !b.auto.includes(task.id))
+  assert.ok(manualOnly(run))
+  assert.equal(run.phase, 'Independent review')
+  assert.equal(run.candidate, candidate, 'the evidence stays for the owner')
+  assert.deepEqual([b.paused, b.pausedBy], [true, 'restart'])
+  assert.equal(jobs.length, 2)
+  assert.equal(head(), base)
+ })
+}
+
+test('without the recovery setting a restart leaves landed and unfinished work for inspection', windows, async t => {
+ const {b, c, jobs, merged, names, run, task, candidate} = await interruptReview(t, land, {})
+ c.monitor()
+ assert.deepEqual([run.status, task.status, b.paused], ['Interrupted', 'Interrupted', true])
+ assert.equal('merge' in run, false)
+ assert.equal(run.candidate, candidate)
+ assert.ok(fs.existsSync(run.dir))
+ assert.ok(manualOnly(run))
+ assert.equal(jobs.length, 2)
  assert.deepEqual(merged(), names(run))
 })
 

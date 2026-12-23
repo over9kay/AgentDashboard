@@ -1402,6 +1402,198 @@ test('a restart clears the wait reason of a run that was queued for integration'
  assert.equal('wait' in run, false)
 })
 
+test('a restart notes that it paused a queue and keeps every earlier pause', () => {
+ const load = (fields: object) => {
+  const [b] = migrate({boards: [{...project('saved', process.cwd()), auto: ['step'], ...fields}]}, process.cwd()).boards
+  return [b.paused, b.pausedBy]
+ }
+ assert.deepEqual(load({}), [true, 'restart'])
+ assert.deepEqual(load({auto: [], runs: [{id: 'old', role: 'Researcher', live: true}]}), [true, 'restart'])
+ assert.deepEqual(load({paused: true, pausedBy: 'operator'}), [true, 'operator'])
+ // A second restart changes nothing, and a queue that 3.7 paused has no known reason.
+ assert.deepEqual(load({paused: true, pausedBy: 'restart'}), [true, 'restart'])
+ assert.deepEqual(load({paused: true}), [true, undefined])
+ assert.deepEqual(load({auto: []}), [false, undefined])
+})
+
+test('each pause records its reason and resuming the queue removes it', async t => {
+ const {c, b, jobs, send, add} = fixture(t)
+ await add('first')
+ await send('pause')
+ assert.equal(b.pausedBy, 'operator')
+ await send('resumeQueue')
+ assert.equal('pausedBy' in b, false)
+ await send('pause')
+ b.budget = 10
+ await send('queue')
+ assert.equal('pausedBy' in b, false)
+ jobs[0].emit({type: 'usage', text: 'usage', data: {tokens: 10}})
+ assert.deepEqual([b.paused, b.pausedBy], [true, 'budget'])
+ jobs[0].complete('ok', 10)
+ await setImmediate()
+ b.budget = 0
+ await add('broken')
+ Object.assign(b.tasks[1], {...sonnet, effort: 'unsupported'})
+ await send('queue')
+ assert.deepEqual([b.paused, b.pausedBy], [true, 'scheduler'])
+ // A shutdown keeps the reason of a queue that is already paused.
+ c.shutdown()
+ assert.equal(b.pausedBy, 'scheduler')
+ b.paused = false
+ c.shutdown()
+ assert.deepEqual([b.paused, b.pausedBy], [true, 'restart'])
+})
+
+type Reopen = {attempts?: number; run?: object; board?: object; maintenance?: boolean}
+// Loads a project whose reader was running when Nexus stopped, starts Nexus on it and waits for the pass over its interrupted runs.
+async function reopen(t: TestContext, {attempts = 1, run: saved = {}, board: fields = {}, maintenance = false}: Reopen = {}) {
+ const old = {
+  id: 'old',
+  task: 'step',
+  role: 'Researcher',
+  profile: 'Researcher',
+  ...astra,
+  main: true,
+  live: true,
+  status: 'Running',
+  phase: 'Inspecting',
+  attempt: attempts,
+  threadId: 'session',
+  approvals: [],
+  ...saved
+ }
+ const step = {id: 'step', title: 'Inspect', status: 'Running', profile: 'Researcher', depends: [], attempts}
+ const b = {...project('reopened', process.cwd()), tasks: [step], runs: [old], delivery: {recovery: {resumeInterrupted: true}}, ...fields}
+ const db = migrate({boards: [b]}, process.cwd())
+ const jobs: {options: RuntimeOptions; complete: (text: string) => void}[] = []
+ const store = {db, maintenance, log() {}, flush() {}, choices: [{name: astra.model, levels: ['low']}]}
+ const c = controller(store, (options: RuntimeOptions) => {
+  assert.equal(options.write, false)
+  const task = Promise.withResolvers<RuntimeResult>()
+  jobs.push({options, complete: text => task.resolve({text, backend: 'app-server'})})
+  return {result: task.promise, stop: () => task.reject(Error('Stopped'))}
+ })
+ t.after(() => c.shutdown())
+ while (c.busy) await setImmediate()
+ const [board] = db.boards
+ const [run] = board.runs,
+  [task] = board.tasks
+ // Lets a scheduled retry start now instead of after its delay.
+ const due = () => {
+  if (task.retryAt) task.retryAt = Date.now() - 1
+  c.monitor()
+ }
+ return {c, board, run, task, jobs, due}
+}
+
+test('with the recovery setting an interrupted reader resumes once within the limit and the queue continues', async t => {
+ const {c, board, run, task, jobs, due} = await reopen(t)
+ assert.deepEqual([task.status, task.retryRun, 'retryMerge' in task], ['Retrying', 'old', false])
+ assert.ok(task.retryAt > Date.now())
+ assert.deepEqual(board.auto, ['step'])
+ assert.equal(board.paused, false)
+ assert.equal('pausedBy' in board, false)
+ assert.equal(run.phase, 'Inspecting')
+ c.monitor()
+ assert.equal(jobs.length, 0, 'the retry waits for its delay')
+ due()
+ assert.equal(jobs.length, 1)
+ assert.equal(jobs[0].options.threadId, 'session')
+ assert.deepEqual(route(jobs[0].options), astra)
+ assert.match(jobs[0].options.prompt, /Nexus restarted while this assignment was running/)
+ assert.deepEqual([run.attempt, task.attempts, board.runs.length], [2, 2, 1])
+ jobs[0].complete('Findings')
+ await setImmediate()
+ assert.deepEqual([run.status, task.status], ['Succeeded', 'Succeeded'])
+ assert.equal('failure' in run, false)
+})
+
+test('automatic resume stays within the project retries and the fixed limit', async t => {
+ const last = await reopen(t, {attempts: RECOVERY_LIMIT, board: {retries: 5}})
+ assert.equal(last.task.status, 'Retrying')
+ for (const [retries, attempts] of [
+  [0, 1],
+  [1, 2],
+  [5, RECOVERY_LIMIT + 1]
+ ]) {
+  const {c, board, run, task, jobs, due} = await reopen(t, {attempts, board: {retries}})
+  due()
+  assert.equal(jobs.length, 0)
+  assert.deepEqual([run.status, task.status], ['Interrupted', 'Interrupted'])
+  assert.deepEqual([board.paused, board.pausedBy, board.auto], [true, 'restart', []])
+  assert.ok(manualOnly(run))
+  // The owner can still resume it.
+  await c.handle({board: board.name, op: 'resume', id: run.id, text: 'Continue'})
+  assert.equal(jobs.length, 1)
+ }
+})
+
+test('only a queue that the restart paused continues after the pass', async t => {
+ for (const fields of [{pausedBy: 'operator'}, {pausedBy: 'budget'}, {pausedBy: 'scheduler'}, {}]) {
+  const {board, run, jobs, due} = await reopen(t, {board: {paused: true, ...fields}})
+  due()
+  assert.equal(board.paused, true)
+  assert.equal(board.pausedBy, 'pausedBy' in fields ? fields.pausedBy : undefined)
+  assert.equal(run.status, 'Interrupted')
+  assert.equal(jobs.length, 0)
+ }
+ const spent = await reopen(t, {board: {budget: 10, used: 10}})
+ spent.due()
+ assert.deepEqual([spent.board.paused, spent.board.pausedBy], [true, 'restart'])
+ assert.equal(spent.jobs.length, 0)
+})
+
+test('operator stops, denials and failed checks before a restart are never resumed automatically', async t => {
+ for (const saved of [{stop: 'Stopped by operator'}, {approvalDenied: true}, {checkStatus: 'failed'}, {reviewStatus: 'failed'}]) {
+  const {board, run, task, jobs, due} = await reopen(t, {run: saved, board: {retries: 5}})
+  due()
+  assert.deepEqual([run.status, task.status, board.paused], ['Interrupted', 'Interrupted', true])
+  for (const [key, value] of Object.entries(saved)) assert.equal(run[key], value)
+  assert.ok(manualOnly(run))
+  assert.equal(jobs.length, 0)
+ }
+})
+
+test('work the owner already changed, finished or replaced is not resumed after a restart', async t => {
+ const step = {id: 'step', title: 'Inspect', profile: 'Researcher', depends: [], attempts: 1}
+ for (const status of ['Planned', 'Stopped', 'Succeeded']) {
+  const {task, jobs, due} = await reopen(t, {board: {tasks: [{...step, status}]}})
+  due()
+  assert.equal(task.status, status)
+  assert.equal(jobs.length, 0)
+ }
+ const newer = {id: 'newer', task: 'step', role: 'Researcher', profile: 'Researcher', main: true, live: false, status: 'Failed', attempt: 1}
+ const older = {...newer, id: 'older', live: true}
+ const {task, jobs, due} = await reopen(t, {board: {runs: [newer, older]}})
+ due()
+ assert.equal(task.status, 'Interrupted')
+ assert.equal(jobs.length, 0)
+})
+
+test('a retry that a second restart interrupts is scheduled again and does not use up an attempt', async t => {
+ const step = {id: 'step', title: 'Inspect', status: 'Retrying', profile: 'Researcher', depends: [], attempts: 1, retryAt: 1, retryRun: 'old', retryMerge: true}
+ const {board, run, task, jobs, due} = await reopen(t, {
+  run: {live: false, status: 'Interrupted', phase: 'Reconciling after restart'},
+  board: {tasks: [step], auto: ['step'], paused: true, pausedBy: 'restart'}
+ })
+ assert.deepEqual([task.status, task.attempts, 'retryMerge' in task], ['Retrying', 1, false])
+ assert.deepEqual([board.paused, board.auto], [false, ['step']])
+ assert.equal(run.phase, 'Interrupted')
+ due()
+ assert.equal(jobs.length, 1)
+})
+
+test('without the recovery setting or in maintenance a restart leaves interrupted work and its queue alone', async t => {
+ for (const options of [{board: {delivery: undefined}}, {board: {delivery: {recovery: {resumeInterrupted: false}}}}, {maintenance: true}]) {
+  const {board, run, task, jobs, due} = await reopen(t, options)
+  due()
+  assert.deepEqual([run.status, run.phase, task.status], ['Interrupted', 'Inspecting', 'Interrupted'])
+  assert.deepEqual([board.paused, board.auto], [true, []])
+  assert.ok(manualOnly(run))
+  assert.equal(jobs.length, 0)
+ }
+})
+
 test('backpressure holds a queued builder while readers and other projects start', async t => {
  const {c, b, db, jobs, send, add} = fixture(t)
  const other: any = project('other', process.cwd())
