@@ -28,10 +28,11 @@ import {applyRestore, checkRestore} from './restore.mjs'
  * @typedef {object} StoredBoard
  * @property {string} name
  * @property {boolean} [paused]
+ * @property {string} [pausedBy]
  * @property {string[]} auto
  * @property {string[]} supervised
  * @property {{status: string}[]} tasks
- * @property {{live: boolean, status: string, approvals: string[], pending?: string}[]} runs
+ * @property {{live: boolean, status: string, approvals: string[], pending?: string, finished?: number}[]} runs
  * @property {{text: string}[]} chat
  * @property {{status: string}} verification
  * @property {{enabled: boolean, deploy: boolean}} [publishing]
@@ -259,6 +260,74 @@ test('restored jobs cannot resume automatically or reuse pending and revoked per
   )
   assert.equal(b.verification.status, 'failed')
   assert.equal(b.publishing, undefined)
+ } finally {
+  conn.close()
+ }
+})
+
+test('a restored project stays paused without a reason that lets the engine resume it', async t => {
+ const reasons = ['operator', 'budget', 'scheduler']
+ const {base, stage, header} = await fixture(t, ({saved, folder}) => {
+  Object.assign(saved.boards[0], {
+   paused: true,
+   pausedBy: 'restart',
+   delivery: {recovery: {resumeInterrupted: true}},
+   tasks: [{id: 'one', title: 'work', status: 'Running'}],
+   runs: [{id: 'run', taskId: 'one', live: true, status: 'Running', approvals: []}],
+   auto: ['one']
+  })
+  for (const pausedBy of reasons) {
+   const idle = {name: pausedBy, root: folder(pausedBy), chat: [], tasks: [], runs: [], auto: []}
+   saved.boards.push(Object.assign(idle, {paused: true, pausedBy}))
+  }
+ })
+ assert.equal(applyRestore(base, stage, header).interrupted, 1)
+ const conn = db(base)
+ try {
+  const {boards} = workspace(conn)
+  assert.equal(boards.length, 1 + reasons.length)
+  for (const b of boards) {
+   assert.equal(b.paused, true, b.name)
+   assert.equal('pausedBy' in b, false, b.name)
+   assert.equal(b.auto.length, 0, b.name)
+  }
+  const [b] = boards
+  assert.equal(b.tasks.map(t => t.status).join(), 'Interrupted')
+  assert.equal(b.runs.map(r => r.status).join(), 'Interrupted')
+  assert.equal(b.runs[0].live, false)
+ } finally {
+  conn.close()
+ }
+})
+
+test('a backup without a pause reason restores as before', async t => {
+ const {base, stage, header, saved} = await fixture(t, ({saved, folder}) => {
+  Object.assign(saved.boards[0], {
+   tasks: [{id: 'one', title: 'work', status: 'Running'}],
+   runs: [{id: 'run', taskId: 'one', live: true, status: 'Running', approvals: ['once']}],
+   auto: ['one']
+  })
+  const paused = {name: 'Paused', root: folder('Paused'), chat: [], tasks: [], runs: [], auto: []}
+  saved.boards.push(Object.assign(paused, {paused: true}))
+  saved.boards.push({name: 'Open', root: folder('Open'), chat: [], tasks: [], runs: [], auto: []})
+ })
+ assert.deepEqual(applyRestore(base, stage, header), {projects: 3, interrupted: 1, revoked: 0, publishingDisabled: 0})
+ const conn = db(base)
+ try {
+  const {boards} = workspace(conn)
+  const finished = boards[0].runs[0].finished
+  assert.equal(typeof finished, 'number')
+  const [working, ...idle] = saved.boards
+  assert.deepEqual(boards, [
+   {
+    ...working,
+    paused: true,
+    auto: [],
+    tasks: [{id: 'one', title: 'work', status: 'Interrupted', retryAt: 0, retryRun: null}],
+    runs: [{id: 'run', taskId: 'one', live: false, status: 'Interrupted', phase: 'Interrupted', approvals: [], finished}]
+   },
+   ...idle
+  ])
  } finally {
   conn.close()
  }

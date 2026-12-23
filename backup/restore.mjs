@@ -32,6 +32,7 @@ import {restore as migrateWorkspace} from '../engine/workspace/store.ts'
  * @property {{access?: unknown, proposals?: {approval?: unknown, status?: unknown, updated?: unknown}[]}} [nexus]
  * @property {unknown[]} [auto]
  * @property {unknown} [paused]
+ * @property {unknown} [pausedBy]
  * @property {unknown} [pendingPlan]
  * @property {RestoreMessage[]} [chat]
  * @property {{chat?: RestoreMessage[]}[]} [sessions]
@@ -212,6 +213,8 @@ function prepareWorkspace(saved, current) {
   }
   if (b.auto?.length) b.paused = true
   b.auto = []
+  // The engine un-pauses a queue by itself when the reason is a restart. After a restore only the owner does.
+  delete b.pausedBy
   delete b.pendingPlan
   for (const chat of [b.chat, ...(b.sessions || []).map(s => s.chat)]) {
    for (const m of chat || [])
