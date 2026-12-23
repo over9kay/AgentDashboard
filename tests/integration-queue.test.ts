@@ -101,13 +101,35 @@ test('overlaps compares case-insensitively with backslashes and folder prefixes'
  assert.equal(overlaps(['', '  '], ['src']), false)
 })
 
+test('a root path overlaps everything and a mid-name wildcard is cut back to its folder', () => {
+ for (const root of ['.', './', '/', '*', ' . ', '\\', './*']) {
+  assert.equal(overlaps([root], ['src/a.ts']), true, root)
+  assert.equal(overlaps(['deep/nested/file.md'], [root]), true, root)
+ }
+ assert.equal(overlaps(['src/a*.ts'], ['src/b.ts']), true)
+ assert.equal(overlaps(['SRC\\deep\\a?.ts'], ['src/deep/other/c.ts']), true)
+ assert.equal(overlaps(['src/a*.ts'], ['lib/a.ts']), false)
+ assert.equal(overlaps(['src/a*.ts'], ['srcx/a.ts']), false)
+ const plan = planBatch([entry('a', {scope: 'lib'}), entry('b', {scope: '.'}), entry('c', {scope: 'src/a*.ts'}), entry('d', {scope: 'src/z.ts'})], {size: 8})
+ assert.deepEqual(runs(plan.members), ['a', 'c'])
+ assert.deepEqual(plan.deferred, [
+  {run: 'b', reason: 'scope-overlap'},
+  {run: 'd', reason: 'scope-overlap'}
+ ])
+})
+
 test('overlapping declared scopes are kept apart in either order', () => {
  const pairs: [string, string][] = [
   ['src/App.tsx', 'SRC\\app.TSX'],
   ['engine', 'engine/coordinator/core.ts'],
   ['Engine\\Coordinator\\', 'tests/x.test.ts, engine/coordinator/core.ts'],
   ['docs/a.md, tests', 'TESTS\\Deep\\one.test.ts'],
-  ['./src/a.ts', 'src/a.ts']
+  ['./src/a.ts', 'src/a.ts'],
+  ['src/ui;tests', 'tests/a.ts'],
+  ['src/ui;tests', 'src/ui/x.ts'],
+  ['src/ui\ntests', 'src/ui/x.ts'],
+  ['docs;\r\nengine', 'ENGINE\\core.ts'],
+  ['lib, docs; src\nassets', 'Assets\\logo.svg']
  ]
  for (const [one, two] of pairs) {
   for (const [first, second] of [
@@ -132,6 +154,64 @@ test('overlapping declared scopes are kept apart in either order', () => {
  )
  assert.deepEqual(runs(mixed.members), ['a', 'b', 'd', 'e', 'f'])
  assert.deepEqual(mixed.deferred, [{run: 'c', reason: 'scope-overlap'}])
+ const separated = planBatch([entry('a', {scope: 'src/ui;tests'}), entry('b', {scope: 'lib\ndocs'}), entry('c', {scope: ' ; \n '})], {size: 8})
+ assert.deepEqual(runs(separated.members), ['a', 'b', 'c'])
+})
+
+/** Records whose runtime shape the declared types rule out, as any-typed board and run data could produce. */
+const brokenEntry = (run: string, json: string): Entry => ({...entry(run), ...JSON.parse(json)})
+const brokenStaged = (run: string, json: string): Staged => ({...staged(run, []), ...JSON.parse(json)})
+
+test('malformed files, dependencies and scopes fail closed', () => {
+ for (const json of ['{"files":null}', '{"files":"src/a.ts"}', '{"files":[1]}', '{"files":["src/a.ts",null]}']) {
+  const broken = brokenStaged('x', json)
+  assert.deepEqual(admits([], broken), {ok: true}, json)
+  assert.deepEqual(admits([staged('a', ['lib/a.ts'])], broken), {ok: false, reason: 'file-overlap'}, json)
+  assert.deepEqual(admits([broken], staged('b', ['docs/b.md'])), {ok: false, reason: 'file-overlap'}, json)
+  assert.deepEqual(admits([staged('a', ['lib/a.ts']), broken], staged('b', ['docs/b.md'])), {ok: false, reason: 'file-overlap'}, json)
+  assert.deepEqual(stage([broken, staged('b', ['docs/b.md']), staged('c', ['src/c.ts'])]), ['x'], json)
+  assert.deepEqual(stage([staged('b', ['docs/b.md']), broken, staged('c', ['src/c.ts'])]), ['b', 'c'], json)
+ }
+ assert.equal(overlaps(JSON.parse('null'), ['src']), true)
+ assert.equal(overlaps(['src'], JSON.parse('[2]')), true)
+ for (const json of ['{"depends":null}', '{"depends":"t-a"}', '{"depends":[7]}', '{"task":null}']) {
+  // Unknown dependencies relate the entry to everything, so nothing after it jumps ahead either.
+  const later = planBatch([entry('a'), entry('x'), brokenEntry('b', json), entry('c')], {size: 8})
+  assert.deepEqual(runs(later.members), ['a', 'x'], json)
+  assert.deepEqual(
+   later.deferred,
+   [
+    {run: 'b', reason: 'dependent'},
+    {run: 'c', reason: 'dependent'}
+   ],
+   json
+  )
+  const head = planBatch([brokenEntry('a', json), entry('b'), entry('c')], {size: 8})
+  assert.deepEqual(runs(head.members), ['a'], json)
+  assert.deepEqual(
+   head.deferred,
+   [
+    {run: 'b', reason: 'dependent'},
+    {run: 'c', reason: 'dependent'}
+   ],
+   json
+  )
+ }
+ for (const json of ['{"scope":null}', '{"scope":["src"]}', '{"scope":7}']) {
+  const later = planBatch([entry('a'), brokenEntry('b', json), entry('c', {scope: 'lib'})], {size: 8})
+  assert.deepEqual(runs(later.members), ['a', 'c'], json)
+  assert.deepEqual(later.deferred, [{run: 'b', reason: 'scope-overlap'}], json)
+  const head = planBatch([brokenEntry('a', json), entry('b'), entry('c', {scope: 'lib'})], {size: 8})
+  assert.deepEqual(runs(head.members), ['a'], json)
+  assert.deepEqual(
+   head.deferred,
+   [
+    {run: 'b', reason: 'scope-overlap'},
+    {run: 'c', reason: 'scope-overlap'}
+   ],
+   json
+  )
+ }
 })
 
 test('admits keeps overlapping real files apart, including case, backslash and folder prefix variants', () => {
@@ -344,8 +424,7 @@ test('inputs are never mutated', () => {
  assert.notEqual(plan.members, queue)
  admits(chosen, next)
  splitOnCheck(queue)
- const rejected = splitOnReject(queue, culprits)
- assert.notEqual(rejected.keep, culprits)
+ assert.deepEqual(splitOnReject(queue, culprits), {keep: ['a'], rejected: ['b'], rebuild: ['c', 'd', 'e']})
  onConflict(queue, 'a')
  assert.deepEqual(queue, before)
  assert.deepEqual(front, [entry('c', {attempts: 1}), entry('x')])

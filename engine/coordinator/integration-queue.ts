@@ -84,32 +84,53 @@ function normalise(path: string): string {
  return value === '.' ? '' : value
 }
 
-function paths(list: readonly string[]): string[] {
- return Array.isArray(list) ? list.filter(path => typeof path === 'string' && path.trim() !== '').map(normalise) : []
+/**
+ * The normalised non-blank paths of list, or null when list is not an array of strings.
+ * The records may come from any-typed board and run data, so a malformed list is unknown work and callers treat it as overlapping everything.
+ */
+function paths(list: unknown): string[] | null {
+ if (!Array.isArray(list)) return null
+ const out: string[] = []
+ for (const path of list) {
+  if (typeof path !== 'string') return null
+  if (path.trim() !== '') out.push(normalise(path))
+ }
+ return out
 }
 
 function covers(one: string, two: string) {
  return one === '' || two === '' || one === two || two.startsWith(one + '/') || one.startsWith(two + '/')
 }
 
-/** True when any path of a equals, or is a folder prefix of, a path in b or the other way round. Case-insensitive, with backslashes read as '/'. */
+/**
+ * True when any path of a equals, or is a folder prefix of, a path in b or the other way round. Case-insensitive, with backslashes read as '/'.
+ * A list that is not an array of strings overlaps everything.
+ */
 export function overlaps(a: readonly string[], b: readonly string[]): boolean {
  const left = paths(a)
  const right = paths(b)
+ if (left === null || right === null) return true
  return left.some(one => right.some(two => covers(one, two)))
 }
 
-function scopeOf(entry: Entry): string[] {
- return typeof entry.scope === 'string' ? entry.scope.split(',').filter(path => path.trim() !== '') : []
+/** The declared scope paths, split on commas, semicolons and newlines like every other scope parser, or null when scope is not a string. */
+function scopeOf(entry: Entry): string[] | null {
+ const scope: unknown = entry.scope
+ return typeof scope === 'string' ? scope.split(/[,;\n]/).filter(path => path.trim() !== '') : null
 }
 
-function dependsOf(entry: Entry): string[] {
- return Array.isArray(entry.depends) ? entry.depends : []
+/** The task ids entry depends on, or null when depends is not an array of strings. */
+function dependsOf(entry: Entry): string[] | null {
+ const list: unknown = entry.depends
+ return Array.isArray(list) && list.every(id => typeof id === 'string') ? list : null
 }
 
-/** Two entries are related when they are runs of the same task or either task depends on the other. */
+/** Two entries are related when they are runs of the same task or either task depends on the other. Malformed tasks or dependencies count as related. */
 function related(one: Entry, two: Entry) {
- return one.task === two.task || dependsOf(one).includes(two.task) || dependsOf(two).includes(one.task)
+ const mine = dependsOf(one)
+ const theirs = dependsOf(two)
+ if (mine === null || theirs === null || typeof one.task !== 'string' || typeof two.task !== 'string') return true
+ return one.task === two.task || mine.includes(two.task) || theirs.includes(one.task)
 }
 
 function refuse(head: Entry, members: readonly Entry[], skipped: readonly Entry[], entry: Entry, limit: number): DeferReason | null {
@@ -118,11 +139,11 @@ function refuse(head: Entry, members: readonly Entry[], skipped: readonly Entry[
  // A skipped entry ahead counts too, so a dependent pair never changes its relative order.
  if (members.some(other => related(other, entry)) || skipped.some(other => related(other, entry))) return 'dependent'
  const scope = scopeOf(entry)
- if (scope.length > 0) {
-  for (const other of members) {
-   const theirs = scopeOf(other)
-   if (theirs.length > 0 && overlaps(scope, theirs)) return 'scope-overlap'
-  }
+ for (const other of members) {
+  const theirs = scopeOf(other)
+  // A scope that is not a string is unknown and overlaps every member.
+  if (scope === null || theirs === null) return 'scope-overlap'
+  if (scope.length > 0 && theirs.length > 0 && overlaps(scope, theirs)) return 'scope-overlap'
  }
  if (members.length >= limit) return 'size'
  return null
@@ -151,12 +172,21 @@ export function planBatch(queue: readonly Entry[], {size}: {size: number}): Plan
  return {members, deferred}
 }
 
-/** The check after staging: next joins the chosen members only when its real files overlap none of theirs and no manifest is involved, so a manifest change always integrates alone. */
+/**
+ * The check after staging: next joins the chosen members only when its real files overlap none of theirs and no manifest is involved, so a manifest change always integrates alone.
+ * When chosen is not empty, files that are not an array of strings on either side are unknown and refused as a file overlap.
+ */
 export function admits(chosen: readonly Staged[], next: Staged): Admission {
- const taken = chosen.flatMap(member => paths(member.files))
- if (paths(next.files).some(one => taken.some(two => covers(one, two)))) return {ok: false, reason: 'file-overlap'}
- const manifest = (member: Staged) => Array.isArray(member.files) && member.files.some(isManifest)
- if (chosen.some(manifest) || (chosen.length > 0 && manifest(next))) return {ok: false, reason: 'manifest'}
+ if (chosen.length === 0) return {ok: true}
+ const taken: string[] = []
+ for (const member of chosen) {
+  const files = paths(member.files)
+  if (files === null) return {ok: false, reason: 'file-overlap'}
+  taken.push(...files)
+ }
+ const mine = paths(next.files)
+ if (mine === null || mine.some(one => taken.some(two => covers(one, two)))) return {ok: false, reason: 'file-overlap'}
+ if (next.files.some(isManifest) || chosen.some(member => member.files.some(isManifest))) return {ok: false, reason: 'manifest'}
  return {ok: true}
 }
 
