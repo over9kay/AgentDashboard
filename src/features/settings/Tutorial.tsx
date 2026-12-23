@@ -893,6 +893,60 @@ const routing: Lesson = {
  ]
 }
 
+const effortByRisk: Lesson = {
+ name: 'Effort by risk',
+ title: 'Let effort follow risk',
+ picture: (
+  <Example label="Adaptive effort">
+   <Line>
+    <FileCode2 />
+    <b>Routine review</b>
+    <Chip>Medium</Chip>
+   </Line>
+   <Line>
+    <Users />
+    <b>Implementation · QA</b>
+    <Chip tone="active">High</Chip>
+   </Line>
+   <Line>
+    <ShieldCheck />
+    <b>Architecture · Sensitive review</b>
+    <Chip tone="warning">Max</Chip>
+   </Line>
+   <Line>
+    <Lock />
+    <b>Max · sensitive review · adaptive</b>
+    <small>credentials</small>
+   </Line>
+  </Example>
+ ),
+ caption: 'Routine reviews use less effort and sensitive changes get the strictest review. The model never changes.',
+ steps: [
+  <>
+   On the PC, switch on <b>Adaptive effort</b> under <b>Settings → General → Faster verified delivery</b>. The default is <b>Medium</b> for routine review,{' '}
+   <b>High</b> for implementation and QA, and <b>Max</b> for architecture and sensitive review. You can change each level there.
+  </>,
+  <>
+   A change is sensitive when it touches one of six areas: permissions, sandbox, credentials, data recovery, Git advancement or publication. Nexus looks at the
+   changed files and at the task’s title and instructions. Add your own folders or files under <b>Sensitive paths · one per line</b>.
+  </>,
+  <>
+   For a stricter review of one task, ask the coordinator in <b>Chat</b> when you plan it. With <b>Adaptive effort</b> on, it can give a new step a minimum
+   review effort or mark it as sensitive.
+  </>,
+  <>
+   Profile pins and task choices are kept. Only a review requirement can raise their effort, and nothing lowers it. If no Reviewer in the original or current
+   team offers the required effort, the merge is blocked instead of getting a weaker review.
+  </>,
+  <>When a batch contains one sensitive change, the combined result is reviewed at the sensitive level as a whole.</>,
+  <>
+   <b>Agents → Active Runs</b> shows each choice, for example <b>Max · sensitive review · adaptive</b>, with the reason below it. If the reported effort differs
+   from the requested one, the reason turns gold and names both: <b>High requested, but the provider reported Medium</b>. The Activity drawer’s{' '}
+   <b>Agent runs</b> tab marks the choice in gold too.
+  </>
+ ]
+}
+
 const fable: Lesson = {
  name: 'Claude Fable',
  title: 'Use Claude Fable through Claude Code',
@@ -1413,6 +1467,80 @@ function FileActivity() {
  )
 }
 
+// Three candidates in review at the same time, then one serialized advance per candidate on the branch line.
+function ReviewTrain() {
+ const lanes = [
+  {name: 'Filter', end: 230},
+  {name: 'Search', end: 250},
+  {name: 'Tests', end: 215}
+ ]
+ return (
+  <div className="lesson-road">
+   <Line>
+    <GitMerge />
+    <strong>Three reviews, one branch</strong>
+    <small>EXAMPLE</small>
+   </Line>
+   <svg viewBox="0 0 360 140" aria-hidden="true">
+    {lanes.map(({name, end}, i) => (
+     <g key={name}>
+      <text x="2" y={24 + i * 30}>
+       {i + 1 + ' ' + name}
+      </text>
+      <rect x="96" y={12 + i * 30} width="44" height="14" rx="3" fill={ROLE.blue} fillOpacity=".82" />
+      <rect x="144" y={12 + i * 30} width={end - 144} height="14" rx="3" fill={ROLE.violet} fillOpacity=".82" />
+     </g>
+    ))}
+    <text x="2" y="123">
+     main
+    </text>
+    <path d="M96 118H356M350 113l6 5-6 5" fill="none" stroke={ROLE.mint} strokeWidth="2" />
+    {lanes.map(({name}, i) => (
+     <g key={name}>
+      <circle cx={268 + i * 34} cy="118" r="11" fill="#111b24" stroke={ROLE.mint} strokeWidth="2" />
+      <text x={268 + i * 34} y="123" textAnchor="middle" fontSize="13">
+       {i + 1}
+      </text>
+     </g>
+    ))}
+   </svg>
+   <div style={keyRow}>
+    <Swatch fill={ROLE.blue} label="Check" />
+    <Swatch fill={ROLE.violet} label="Independent review" />
+    <Swatch fill={ROLE.mint} label="Branch advance, one at a time" />
+   </div>
+  </div>
+ )
+}
+
+const fasterDelivery: Lesson = {
+ name: 'Faster delivery',
+ title: 'Integrate faster without skipping a gate',
+ picture: <ReviewTrain />,
+ caption: 'Reviews can overlap. The branch still advances one verified commit at a time.',
+ steps: [
+  <>
+   On the PC, open <b>Settings → General</b> and find <b>Faster verified delivery</b>. Its options are off until you switch them on for this project and
+   confirm. Parallel reviews and batches apply to <b>Verified automatic</b> merging.
+  </>,
+  <>
+   <b>Parallel reviews</b> lets up to four candidates get their independent reviews together. Set how many under <b>Reviews at the same time</b>.
+  </>,
+  <>
+   <b>Batch integration</b> tests several changes together, up to <b>Maximum changes per batch</b>. Each change is still reviewed on its own, and so is the
+   combined result. A batch that fails its check never lands. Nexus splits it into smaller groups and tests those instead.
+  </>,
+  <>
+   What never changes: the configured check runs on the exact commit that will land. An independent reviewer approves it and is never the builder. The branch
+   only fast-forwards to that tested and reviewed commit. If the branch moved in the meantime, Nexus rebuilds the candidate and collects new evidence.
+  </>,
+  <>
+   With both options off, Nexus integrates a single candidate at a time, as in 3.7. <b>Saved settings</b> lists what is on, and <b>Turn all off</b> switches
+   every delivery option off again.
+  </>
+ ]
+}
+
 const openActivity: Lesson = {
  name: 'Open visualizers',
  title: 'Add a visualizer to the Mission map',
@@ -1589,6 +1717,67 @@ const activityDrawer: Lesson = {
    In <b>Agents</b>, select a role for its quick action. It assigns the role to the selected task, asks which task, or starts <b>New task for</b> that role when
    no task can take an agent. You can also pick a task under <b>Choose a task</b> and select <b>Assign</b>, or drag the role onto a task card on the map. Each
    path opens <b>Assign agent</b>. Nothing starts until you confirm there.
+  </>
+ ]
+}
+
+const estimates: Lesson = {
+ name: 'Estimates & waiting',
+ title: 'Read estimates and waiting reasons',
+ picture: (
+  <Example label="Active Runs · Developer">
+   <Line>
+    <Chip>Work 14m</Chip>
+    <Chip>Install 2m</Chip>
+    <Chip tone="active">Queue 3m</Chip>
+   </Line>
+   <Line>
+    <Hourglass />
+    <b>Waiting for integration</b>
+    <small>Position 2 of 3</small>
+   </Line>
+   <Line>
+    <Clock3 />
+    <b>Est. 8-14 min</b>
+    <Chip>Cancel wait</Chip>
+   </Line>
+   <Line>
+    <ArrowRight />
+    <b>Next: One run integrates before this one</b>
+   </Line>
+   <Line>
+    <Chip>Est. 5-30 min (rough)</Chip>
+    <small>Few finished runs</small>
+   </Line>
+   <Line>
+    <Chip>No estimate yet</Chip>
+    <small>Too little history</small>
+   </Line>
+  </Example>
+ ),
+ caption: 'Each live run shows where its time went, what it is waiting for and what happens next.',
+ steps: [
+  <>
+   Open <b>Agents → Active Runs</b>. The chips show the time spent in each stage a run has reached: <b>Work</b>, <b>Install</b>, <b>Queue</b>, <b>Test</b>,{' '}
+   <b>Review</b> and <b>Publish</b>. Runs without recorded stages or waits leave this part out.
+  </>,
+  <>
+   A run in the integration queue shows its place, such as <b>Position 2 of 3</b>. The blocking reason says why it waits, for example{' '}
+   <b>Waiting for integration</b> or <b>Waiting for a review slot</b>. <b>Next:</b> tells you what happens after that.
+  </>,
+  <>
+   <b>Est.</b> is a range for the remaining time, based on the recorded durations of finished runs with the same role. <b>(rough)</b> means there are only a few
+   of them. With even fewer there is no range, and the status line above the map can say <b>No estimate yet</b>.
+  </>,
+  <>
+   Estimates are not promises. They change after failures, pauses and new work. While the queue is paused, the status line shows <b>Queue paused</b> instead.
+  </>,
+  <>
+   <b>Cancel wait</b> stops the waiting run after you confirm and keeps its worktree. It does not move the run ahead in the queue.
+  </>,
+  <>
+   In the map’s <b>Activity</b> drawer, <b>Agent runs</b> puts the same details on one line. The collapsed bar adds how many runs are{' '}
+   <b>waiting to integrate</b> and the estimate when there is one.
   </>
  ]
 }
@@ -1846,6 +2035,10 @@ const activityLimits: Lesson = {
    <b>end not recorded</b>. Nexus never fills gaps with estimates.
   </>,
   <>
+   Estimates of remaining time appear only where they are labeled, such as <b>Est.</b> in <b>Active Runs</b>, the Activity drawer and the status line above the
+   map. They are never drawn into a chart.
+  </>,
+  <>
    History is limited to what the board still holds: the newest tasks, the latest runs and a recent event feed. Each chart notes when older items are left out.
    The task graph covers only the last 60 seconds.
   </>,
@@ -1900,6 +2093,63 @@ const failures: Lesson = {
    Only a retry or resume can happen automatically, only after a failed or stalled main run, and only within <b>Maximum retries</b>, with no more than three
    automatic attempts. Verification and permission failures, approvals and reruns of checks are never automatic. The one opt-in exception is{' '}
    <b>Return failed checks to the builder for repair</b>. After a restart, interrupted runs wait for you and their queue is paused.
+  </>,
+  <>
+   You can opt in to resuming interrupted runs after a restart with <b>Recovery</b> under <b>Settings → General → Faster verified delivery</b>. Nexus compares
+   each run with Git first and stays within the same limit. Permission denials, review rejections, conflicts, failed checks and runs you stopped still wait for
+   you.
+  </>
+ ]
+}
+
+const restartRecovery: Lesson = {
+ name: 'After a restart',
+ title: 'Recover after a restart',
+ picture: (
+  <Example label="Reconciling after restart">
+   <Line>
+    <GitMerge />
+    <b>Merge found in Git</b>
+    <small>Recorded, never repeated</small>
+   </Line>
+   <Line>
+    <RotateCcw />
+    <b>Unfinished work</b>
+    <Chip tone="active">Resumes</Chip>
+   </Line>
+   <Line>
+    <ShieldCheck />
+    <b>Finished work</b>
+    <small>New check and review</small>
+   </Line>
+   <Line>
+    <CircleAlert />
+    <b>Failed check</b>
+    <Chip tone="warning">Waits for you</Chip>
+   </Line>
+  </Example>
+ ),
+ caption: 'Nexus compares interrupted runs with Git before anything continues. Automatic resume is off until you switch it on.',
+ steps: [
+  <>
+   Without the option, interrupted runs wait for inspection after a restart and their queues are paused. To let safe work continue, switch on{' '}
+   <b>Recovery · resume interrupted runs after reconciliation</b> under <b>Settings → General → Faster verified delivery</b> on the PC.
+  </>,
+  <>
+   Nexus then compares each <b>Interrupted</b> run with Git, its recorded check and review, and the publication records. A merge that already landed is recorded
+   and never repeated. With automatic publishing on, it is published only if that has not happened yet and both its check and review are on record as passed.
+  </>,
+  <>
+   Unfinished work resumes in its own worktree. Finished work goes back to integration as a new candidate with a new check and independent review. Earlier
+   results are not reused.
+  </>,
+  <>
+   Automatic resumes stay within <b>Maximum retries</b>, with no more than three automatic attempts. A queue that the restart paused continues when work
+   resumes. A queue you paused stays paused.
+  </>,
+  <>
+   Never resumed automatically: permission denials, review rejections, conflicts, failed checks and anything you stopped. Work that Nexus cannot find or confirm
+   waits too. Look under <b>Needs attention</b> in <b>Agents → Active Runs</b>.
   </>
  ]
 }
@@ -2271,6 +2521,7 @@ const lessons: Chapter[] = [
    </>
   ]
  },
+ effortByRisk,
  {
   name: 'Tests & setup',
   title: 'Check a project before running it',
@@ -2392,6 +2643,12 @@ const lessons: Chapter[] = [
     a decision blocks work, inspect it before choosing <b>Approve decision</b>.
    </>,
    <>
+    Two options under <b>Settings → General → Faster verified delivery</b> change this when switched on. With <b>Scheduling</b>, tasks of equal priority that
+    unlock the most work start first, and new builders wait while too many runs are waiting to integrate. The map then shows{' '}
+    <b>New starts slowed · integration is behind</b>. With <b>Time limits</b>, time in the integration queue has its own limit, <b>Queue wait · min</b>, and no
+    longer counts as builder runtime.
+   </>,
+   <>
     Use <b>Pause queue</b> to prevent new starts while current workers finish. Resume when ready. To interrupt an active worker, open its run and choose Stop.
    </>
   ]
@@ -2441,6 +2698,7 @@ const lessons: Chapter[] = [
    </>
   ]
  },
+ fasterDelivery,
  {
   name: 'Trace & recovery',
   label: 'Live runs',
@@ -2486,6 +2744,7 @@ const lessons: Chapter[] = [
    </>
   ]
  },
+ restartRecovery,
  {
   name: 'Activity',
   label: 'Task graph',
@@ -2517,6 +2776,7 @@ const lessons: Chapter[] = [
    </>
   ]
  },
+ estimates,
  {
   name: 'Git & sync',
   label: 'Sync',
