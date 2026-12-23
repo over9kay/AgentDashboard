@@ -31,14 +31,14 @@ import {DatabaseSync} from 'node:sqlite'
  * @property {string} [action]
  * @property {string} [checkStatus]
  * @property {string} [reviewStatus]
- * @property {string} dir Builder worktree. Checked before use while builders run.
+ * @property {string} [dir] Builder worktree, set once prepare() runs.
  * @property {string} [base]
  * @property {string} [commit]
  * @property {string} [merge]
  * @property {boolean} [cleaned]
  * @property {string} [files] Changed files, one per line.
- * @property {number} time Start time. Read only after every run ended.
- * @property {number} finished End time. Read only after every run ended.
+ * @property {number} [time] Start time.
+ * @property {number | null} [finished] End time. Null while the run is active.
  */
 /**
  * The first board of the saved workspace document, limited to the fields this script reads.
@@ -227,6 +227,7 @@ try {
     if (!state.runs.some(r => r.live)) break
     if (!simultaneous && state.runs.every(r => r.live && r.dir)) {
      const edited = state.runs.every(r => {
+      if (!r.dir) return false
       const task = state.tasks.find(t => t.id === r.task)
       if (!task) throw Error('No saved task for run ' + r.id)
       const filename = task.title.slice(5)
@@ -252,11 +253,12 @@ try {
    assert.notEqual(state.runs[0].dir, state.runs[1].dir)
    assert.equal(state.runs[0].base, state.runs[1].base)
    assert(simultaneous, 'No concurrent edits observed before the first merge')
-   assert(Math.min(...state.runs.map(r => r.finished)) > Math.max(...state.runs.map(r => r.time)))
+   assert(Math.min(...state.runs.map(r => Number(r.finished))) > Math.max(...state.runs.map(r => Number(r.time))))
    assert.deepEqual(state.runs.map(r => r.files).sort(), ['alpha.txt', 'beta.txt'])
    for (const r of state.runs) {
     assert.equal(git('rev-parse', r.commit + '^'), r.base)
     assert.equal(git('rev-parse', r.merge + '^2'), r.commit)
+    if (r.dir === undefined) throw Error('Run ' + r.id + ' saved no builder worktree')
     assert(!fs.existsSync(r.dir))
    }
    await page.waitForFunction(() => {

@@ -1,6 +1,9 @@
 import assert from 'node:assert/strict'
+import fs from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
 import test from 'node:test'
-import {discoverTests, EXCLUDED_DIRS, SOURCE_ROOTS} from './checks.mjs'
+import {discoverTests, EXCLUDED_DIRS, listDirectory, main, SOURCE_ROOTS} from './checks.mjs'
 
 /** @typedef {import('./checks.mjs').EntryKind} EntryKind */
 /** @typedef {import('./checks.mjs').ListDirectory} ListDirectory */
@@ -286,5 +289,34 @@ test('the real repository lists this file and nothing excluded', () => {
   assert.ok(!file.includes('\\'), file)
   assert.doesNotMatch(file, /smoke/i)
   assert.doesNotMatch(file, /(^|\/)(node_modules|dist|build|generated|state|worktrees?)(\/|$)|(^|\/)\./i)
+ }
+})
+
+test('a missing folder or a file lists as empty', () => {
+ const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'orbit-checks-'))
+ try {
+  const file = path.join(dir, 'file.txt')
+  fs.writeFileSync(file, '')
+  assert.deepEqual(listDirectory(dir), [{name: 'file.txt', kind: 'file'}])
+  assert.deepEqual(listDirectory(path.join(dir, 'missing')), [])
+  assert.deepEqual(listDirectory(file), [])
+ } finally {
+  fs.rmSync(dir, {recursive: true, force: true})
+ }
+})
+
+test('a failed discovery prints its reason and exits with 2', async t => {
+ const root = fs.mkdtempSync(path.join(os.tmpdir(), 'orbit-checks-'))
+ try {
+  const deep = 'src/d0/d1/d2/d3/d4/d5/d6/d7/d8/d9/d10/d11'
+  fs.mkdirSync(path.join(root, deep), {recursive: true})
+  const logged = t.mock.method(console, 'error', () => {})
+  assert.equal(await main(['--list'], root), 2)
+  assert.deepEqual(
+   logged.mock.calls.map(call => call.arguments),
+   [['checks: test discovery failed: Test discovery exceeded 12 folder levels at ' + deep + '.']]
+  )
+ } finally {
+  fs.rmSync(root, {recursive: true, force: true})
  }
 })
