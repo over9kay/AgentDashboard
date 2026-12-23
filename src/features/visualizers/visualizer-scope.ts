@@ -49,7 +49,7 @@ function mapFilter(filter: ScopeFilter): ((task: any) => boolean) | null {
 export function resolveScope(board: any, node: ScopeNode | null | undefined, filter?: ScopeFilter): ResolvedScope {
  const tasks: any[] = Array.isArray(board?.tasks) ? board.tasks : []
  const out: ResolvedScope = {ids: [], total: 0, hidden: 0, hiddenIds: []}
- if (followsAll(node)) {
+ if (node && followsAll(node)) {
   const own = isStatusFilter(node.status) ? node.status : null
   const shown = mapFilter(filter)
   const seen = new Set<string>()
