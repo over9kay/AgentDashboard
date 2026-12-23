@@ -1,7 +1,8 @@
 import {destination, publish} from '../git/publishing.ts'
 import {manager} from '../../integrations/cloudflare/cloud.ts'
-import {tmpdir} from 'node:os'
-import {prepareDependencies, type Environment} from '../verification/dependencies.ts'
+import {homedir, tmpdir} from 'node:os'
+import {prepareDependencies, type DependencyOptions, type Environment} from '../verification/dependencies.ts'
+import {openStore, type DependencyStore} from '../verification/dependency-store.ts'
 import {randomUUID as uid} from 'node:crypto'
 import {execFile} from 'node:child_process'
 import {setTimeout as delay} from 'node:timers/promises'
@@ -42,6 +43,21 @@ import {fileStatsTracker} from '../workspace/file-stats.ts'
 import {guidanceSnapshot, guidancePrompt, deliverGuidance, type GuidanceReceipt} from './guidance.ts'
 import {parseChat, requestsGuidance, requestsStart} from '../../src/shared/chat-request.ts'
 import {classifyFailure, nextRecovery, redactSummary, type Failure} from './failure-class.ts'
+import {
+ closeStages,
+ enterStage,
+ parseDelivery,
+ readDelivery,
+ readTimings,
+ stageOfPhase,
+ type BatchRecord,
+ type DeliverySettings,
+ type InstallMetric,
+ type PublicationRecord,
+ type RouteRecord,
+ type RunTimings,
+ type RunWait
+} from '../../src/shared/delivery.ts'
 
 // Automatic recovery is the existing retry/resume path only and never runs more often than this,
 // whatever the project's retry setting allows.
@@ -62,6 +78,12 @@ const isRecord = (value: unknown): value is Record<string, unknown> => !!value &
 function errorMessage(e: unknown): string {
  if (typeof e === 'string') return e
  return typeof e === 'object' && e !== null && 'message' in e && typeof e.message === 'string' ? e.message : ''
+}
+
+// The verified dependency store sits beside the worktrees folder, or at ORBIT_DEPS.
+function dependencyFolder() {
+ const local = process.env.LOCALAPPDATA || path.join(homedir(), '.local', 'share')
+ return process.env.ORBIT_DEPS || path.join(local, 'Orbit', 'deps')
 }
 
 type Mode = git.IntegrationOptions['mode']
@@ -117,7 +139,15 @@ interface ControlRun extends Run {
  backend?: string
  plan?: unknown
  actual?: {model?: string; effort?: string; modelSource: string; effortSource: string}
+ // Delivery records. Older runs lack them. batch is the id of the BatchRecord the run was integrated with.
+ timings?: RunTimings
+ wait?: RunWait
+ route?: RouteRecord
+ batch?: BatchRecord['id']
+ install?: InstallMetric
 }
+// Saved timings are read leniently: a missing or damaged record starts empty.
+const timingsOf = (r: ControlRun): RunTimings => readTimings(r.timings) ?? {spans: []}
 interface ChatMessage extends Message {
  receipts?: GuidanceReceipt[]
  planIds?: string[]
@@ -148,6 +178,12 @@ interface ControlBoard extends Board {
  publishing?: {url: string; branch: string; enabled: boolean; deploy: boolean}
  publishStatus?: string
  verification?: Verification
+ // Validated settings from the delivery request. A missing field or section means exact 3.7 behaviour.
+ delivery?: DeliverySettings
+ hold?: RunWait
+ batches?: BatchRecord[]
+ publications?: PublicationRecord[]
+ pausedBy?: string
 }
 // A guidance message waiting for a worker's next turn, and the receipt that reports what happened to it.
 type InboxItem = {text: string; status?: string; reason?: string; receipt?: GuidanceReceipt}
@@ -213,9 +249,29 @@ export function controller(store: any, launch: any = runAgent, clone?: typeof im
   return slot
  }
  const phase = (b: ControlBoard, r: ControlRun, text: string) => {
+  const now = Date.now()
   r.phase = text
-  r.last = Date.now()
+  r.last = now
+  const stage = stageOfPhase(text)
+  if (stage) r.timings = enterStage(timingsOf(r), stage, now, r.attempt)
   log(b, r.profile, text, r, 'phase')
+ }
+ let dependencyStore: Promise<DependencyStore> | undefined
+ // Records the install metric. The verified store is offered only when the project's cache setting switches reuse on.
+ // It only saves work, so a store that cannot be opened is skipped and the install runs as usual.
+ async function installOptions(b: ControlBoard, r: ControlRun): Promise<DependencyOptions> {
+  const onMetric = (metric: InstallMetric) => {
+   r.install = metric
+  }
+  if (readDelivery(b).cache?.reuse !== true) return {onMetric}
+  try {
+   dependencyStore ??= openStore(dependencyFolder())
+   return {store: await dependencyStore, onMetric}
+  } catch {
+   dependencyStore = undefined
+   log(b, 'Verification', 'Dependency reuse is unavailable. Installing as usual.', r, 'info')
+   return {onMetric}
+  }
  }
  const verification = verificationManager(store, consult)
  const imports = projectImports(store, clone, verification.register)
@@ -349,6 +405,7 @@ export function controller(store: any, launch: any = runAgent, clone?: typeof im
   r.dismissed = false
   r.workingFiles = []
   r.attempt = (r.attempt || 0) + 1
+  r.timings = enterStage(timingsOf(r), 'active', r.time, r.attempt)
   r.approvalDenied = false
   const slot: Slot = {b, r, control: new AbortController()}
   active.set(r.id, slot)
@@ -410,6 +467,7 @@ export function controller(store: any, launch: any = runAgent, clone?: typeof im
   const t = subject(b, r)
   for (const item of active.get(r.id)?.inbox || []) updateReceipt(item, 'failed', 'The run ended before this was delivered.')
   r.finished = Date.now()
+  if (r.timings) r.timings = closeStages(timingsOf(r), r.finished)
   r.live = false
   r.approvals = []
   r.status = status
@@ -744,7 +802,7 @@ export function controller(store: any, launch: any = runAgent, clone?: typeof im
     onCandidate: async cwd => {
      try {
       await assertSuite(b, cwd)
-      deps = await prepareDependencies(b, cwd, signal, label => phase(b, r, label))
+      deps = await prepareDependencies(b, cwd, signal, label => phase(b, r, label), git.runCheck, false, await installOptions(b, r))
      } catch (e) {
       r.checkStatus = 'failed'
       r.checkOutput = errorMessage(e)
@@ -867,7 +925,15 @@ export function controller(store: any, launch: any = runAgent, clone?: typeof im
     assertLive(r)
     if (b.setup || b.verification?.selected) {
      phase(b, r, 'Preparing worktree')
-     const deps = await prepareDependencies(b, cwd, slotOf(r).control.signal, label => log(b, r.profile, label, r, 'phase'), git.runCheck, true)
+     const deps = await prepareDependencies(
+      b,
+      cwd,
+      slotOf(r).control.signal,
+      label => log(b, r.profile, label, r, 'phase'),
+      git.runCheck,
+      true,
+      await installOptions(b, r)
+     )
      r.setupLog = deps.output
      await deps.cleanup()
     }
@@ -1095,7 +1161,7 @@ export function controller(store: any, launch: any = runAgent, clone?: typeof im
   const b = getBoard(d.board)
   if (
    (verification.active.has(b) || b.runs.some(r => r.live && r.role === 'Verification')) &&
-   oneOf(['config', 'queue', 'resumeQueue', 'deploy', 'chat', 'resume', 'approve', 'retryMerge', 'rollback'], d.op)
+   oneOf(['config', 'delivery', 'queue', 'resumeQueue', 'deploy', 'chat', 'resume', 'approve', 'retryMerge', 'rollback'], d.op)
   ) {
    throw Error('Wait for project verification to finish')
   }
@@ -1179,6 +1245,16 @@ export function controller(store: any, launch: any = runAgent, clone?: typeof im
     db.backend = d.backend
     if (b.mode !== settings.mode || b.check !== settings.check || b.setup !== settings.setup) delete b.verification
     Object.assign(b, settings)
+    break
+   }
+   case 'delivery': {
+    // Managed only on This PC. Only the parser's normalized copy is stored, never the request itself.
+    check(!remote, 'Delivery settings require This PC mode.')
+    check(!b.runs.some(r => r.live), 'Finish active work before updating delivery settings')
+    const parsed = parseDelivery(d.settings)
+    if (!parsed.ok) throw Error(parsed.reason)
+    if (Object.keys(parsed.settings).length) b.delivery = parsed.settings
+    else delete b.delivery
     break
    }
    case 'github': {
