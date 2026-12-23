@@ -2,8 +2,8 @@ import {copyEngine} from './tests/copy-engine.mjs'
 // After npm run build, run with node ui-smoke.mjs. No Codex installation or
 // credentials are copied. The fixture and its SQLite database stay in TEMP.
 import assert from 'node:assert/strict'
-import {execFileSync, spawn} from 'node:child_process'
-import {EventEmitter, once} from 'node:events'
+import {ChildProcess, execFileSync, spawn} from 'node:child_process'
+import {once} from 'node:events'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
@@ -69,6 +69,9 @@ let browser
 // Opened once the browser is up. Every check runs after that.
 /** @type {Page} */
 let page
+// The same page for the failure screenshot. Startup can fail before it opens.
+/** @type {Page | undefined} */
+let openedPage
 /** @type {string[]} */
 const failures = []
 async function start() {
@@ -89,10 +92,6 @@ async function stop() {
  const ended = once(server, 'exit')
  server.kill()
  await ended
-}
-// Startup can fail before the page opens, so the failure screenshot is best effort.
-async function captureFailure() {
- await page?.screenshot({path: path.join(tmp, 'failure.png')}).catch(() => {})
 }
 /**
  * A value a check reads. A missing value fails here, as reading from it would.
@@ -1444,10 +1443,14 @@ async function teamPersistenceChecks() {
  console.log('PASS team presets and project teams persist after an engine restart')
 }
 
-// Engine records as the engine checks and the saved workspace read them.
-/** @typedef {Routing & {id: string, title: string, status: string, retryAt: number, depends: string[], parent: string}} Task */
-/** @typedef {Routing & {id: string, task: string, live: boolean, status: string, result: string, time: number, teamId: string}} Run */
-/** @typedef {{title: string, msg: string, type?: string, run?: string, time: number}} BoardEvent */
+// Engine records as the engine checks and the saved workspace read them, built on the shared
+// workspace records. The controller's record() and occupy() set each run's routing, team, time,
+// status and live fields. The checks read a run's result only after it ends.
+/** @typedef {import('./engine/workspace/graph.ts').Board} GraphBoard */
+/** @typedef {import('./engine/workspace/graph.ts').Task} GraphTask */
+/** @typedef {import('./engine/workspace/graph.ts').Run} GraphRun */
+/** @typedef {GraphTask & {retryAt?: number, model?: string, effort?: string}} Task */
+/** @typedef {GraphRun & Routing & {live: boolean, status: string, result: string, time: number, teamId: string}} Run */
 /**
  * @typedef {object} Board
  * @property {string} name
@@ -1456,32 +1459,41 @@ async function teamPersistenceChecks() {
  * @property {Task[]} tasks
  * @property {Run[]} runs
  * @property {string[]} auto
+ * @property {GraphBoard['chat']} chat
+ * @property {GraphBoard['events']} events
  * @property {Record<string, TeamSettings>} snapshots
- * @property {BoardEvent[]} events
  * @property {{name: string, root: string}} [ownerProject]
+ */
+/**
+ * A GitHub import as engine/workspace/projects.ts saves it.
+ * @typedef {object} ImportJob
+ * @property {string} id
+ * @property {string} source
+ * @property {string} name
+ * @property {'cloning' | 'failed' | 'ready'} status
+ * @property {string} error
  */
 /**
  * @typedef {object} Workspace
  * @property {string} model
  * @property {string} effort
  * @property {CoordinatorRouting} coordinator
- * @property {Board[]} boards
+ * @property {(Board & import('./integrations/remote/remote-bridge.mjs').SavedBoard)[]} boards
  * @property {Team[]} presets
- * @property {{status: string}[]} imports
+ * @property {ImportJob[]} imports
  */
 /** @typedef {{name: string, levels: string[]}} ModelChoice */
 /**
- * @typedef {object} Controller
- * @property {(request: EngineRequest, remote?: boolean) => Promise<Record<string, unknown>>} handle
- * @property {() => void} monitor
- * @property {() => void} shutdown
- */
-/**
+ * The store members the controller reads, as control.ts declares them in ControlStore.
  * @typedef {object} EngineStore
  * @property {Workspace} db
  * @property {ModelChoice[]} choices
  * @property {() => void} flush
- * @property {(board: Board, title: string, msg: string, run?: Run | null, type?: string) => void} log
+ * @property {(board: Board, title: string, msg: string, run: Run | undefined, type: string, task?: string) => void} log
+ */
+/**
+ * The engine side of the Remote bridge. The bridge forwards checked requests and awaits each reply.
+ * @typedef {{handle: (request: Record<string, unknown>, remote?: boolean) => Promise<unknown>}} BridgeEngine
  */
 /** @typedef {import('./engine/providers/runtime.ts').AgentRun} AgentRun */
 /** @typedef {import('./engine/providers/runtime.ts').RuntimeOptions} RuntimeOptions */
@@ -1490,10 +1502,7 @@ async function teamPersistenceChecks() {
  * A mocked Codex run that the checks complete or fail by hand.
  * @typedef {AgentRun & {options: RuntimeOptions, emit: RuntimeOptions['onEvent'], complete: (text?: string) => void, fail: (reason: string) => void}} Job
  */
-/**
- * The mocked native Claude Code CLI process.
- * @typedef {EventEmitter & {stdin: import('node:stream').Writable, stdout: import('node:stream').Readable, stderr: import('node:stream').Readable, kill: () => void}} CliProcess
- */
+/** @typedef {import('node:child_process').ChildProcessWithoutNullStreams} ChildProcessWithoutNullStreams */
 /**
  * @typedef {object} CliInit
  * @property {'system'} type
@@ -1515,14 +1524,10 @@ async function teamPersistenceChecks() {
  * @property {string} session_id
  * @property {{input_tokens: number, output_tokens: number}} usage
  */
-/** @typedef {{controller: (store: EngineStore, launch: (options: RuntimeOptions) => AgentRun) => Controller}} ControlModule */
-/** @typedef {{migrate: (raw: unknown, base: string) => unknown, migrateTeams: (raw: unknown) => Workspace, profiles: () => Profile[]}} CoreModule */
-/** @typedef {{teamFor: (db: Workspace, board: Board) => Team}} PresetModule */
-/**
- * @typedef {object} ClaudeModule
- * @property {() => ModelChoice[]} claudeModels
- * @property {(options: RuntimeOptions, launch: (cwd: string, args: string[]) => CliProcess) => AgentRun} runClaude
- */
+/** @typedef {typeof import('./engine/coordinator/control.ts')} ControlModule */
+/** @typedef {typeof import('./engine/coordinator/core.ts')} CoreModule */
+/** @typedef {typeof import('./engine/coordinator/team-presets.ts')} PresetModule */
+/** @typedef {typeof import('./engine/providers/claude.ts')} ClaudeModule */
 
 // Engine scenarios with mocked providers on in-memory fixtures. The sources are loaded from the
 // temporary copy, so a missing source in the copy list fails here too.
@@ -1530,13 +1535,16 @@ async function engineChecks() {
  /** @param {string} file */
  const load = file => import(pathToFileURL(path.join(app, file)).href)
  /** @type {[ControlModule, CoreModule, PresetModule, ClaudeModule]} */
- const [{controller}, core, {teamFor}, {claudeModels, runClaude}] = await Promise.all([
+ const [{controller}, core, presetModule, {claudeModels, runClaude}] = await Promise.all([
   load('engine/coordinator/control.ts'),
   load('engine/coordinator/core.ts'),
   load('engine/coordinator/team-presets.ts'),
   load('engine/providers/claude.ts')
  ])
  const {migrate, migrateTeams} = core
+ // team-presets.ts declares teamFor with any. This is the team the checks read from it.
+ /** @type {(workspace: Workspace, board: Board) => Team} */
+ const teamFor = presetModule.teamFor
  assert.deepEqual(claudeModels().find(m => m.name === 'claude-fable')?.levels, fableLevels)
 
  // Original configuration migration. Default captures the legacy setup once and every board owns a copy.
@@ -1550,6 +1558,7 @@ async function engineChecks() {
    {name: 'Engine other', root: engineOther}
   ]
  }
+ /** @type {Workspace} */
  const db = migrateTeams(migrate(structuredClone(legacy), app))
  const [main, other] = db.boards
  const base = db.presets[0]
@@ -1570,8 +1579,10 @@ async function engineChecks() {
   assert.notEqual(b.team, base)
  }
  assert.notEqual(main.team.profiles, other.team.profiles)
+ /** @type {Workspace} */
  const later = JSON.parse(JSON.stringify(db))
  Object.assign(later, {model: 'claude-opus', effort: 'max'})
+ /** @type {Workspace} */
  const reloaded = migrateTeams(migrate(later, app))
  assert.deepEqual(reloaded.presets, db.presets, 'Default is never regenerated from later global settings')
  assert.deepEqual(
@@ -1615,19 +1626,24 @@ async function engineChecks() {
   source: name + '@builtin'
  }))
  /**
+  * The mocked CLI launcher. Its child process object has piped streams and is never spawned.
   * @param {string} _cwd
   * @param {string[]} args
+  * @returns {ChildProcessWithoutNullStreams}
   */
  function claudeCli(_cwd, args) {
   cli.push(args)
   const stdin = new PassThrough(),
    stdout = new PassThrough(),
    stderr = new PassThrough()
+  /** @type {ChildProcessWithoutNullStreams['stdio']} */
+  const stdio = [stdin, stdout, stderr, undefined, undefined]
   let closed = false
-  const child = Object.assign(new EventEmitter(), {
+  const child = Object.assign(new ChildProcess(), {
    stdin,
    stdout,
    stderr,
+   stdio,
    kill() {
     end(1)
    }
@@ -1680,10 +1696,13 @@ async function engineChecks() {
    b.events.unshift({title, msg: String(msg), type, run: r?.id, time: Date.now()})
   }
  }
- const c = controller(store, options => (options.model.startsWith('claude-') ? runClaude(options, claudeCli) : codex(options)))
+ /** @param {RuntimeOptions} options */
+ const launch = options => (options.model.startsWith('claude-') ? runClaude(options, claudeCli) : codex(options))
+ const c = controller(store, launch)
  /**
   * @param {string} op
   * @param {Record<string, unknown>} [fields]
+  * @returns {Promise<Record<string, unknown>>}
   */
  const send = (op, fields = {}) => c.handle({board: main.name, op, ...fields})
  /** @param {string} title */
@@ -1699,7 +1718,7 @@ async function engineChecks() {
   assert(test(), label)
  }
  const remoteStore = {db, choices, payload: () => JSON.stringify({resources: {history: []}})}
- /** @type {Pick<Controller, 'handle'>} */
+ /** @type {BridgeEngine} */
  const remoteEngine = {
   handle(d, remote) {
    failures.push('Remote request reached the engine: ' + d.op)
@@ -1844,6 +1863,7 @@ async function engineChecks() {
    for (const secret of ['ENGINE_PRIVATE', 'engine-private', 'Maximum quality focus', 'private-']) assert(!text.includes(secret), secret)
   }
   // Persistence after reload keeps the project team and the snapshot of retained runs.
+  /** @type {Workspace} */
   const restored = migrateTeams(migrate(JSON.parse(JSON.stringify(db)), app))
   assert.deepEqual(restored.presets, JSON.parse(JSON.stringify(db.presets)))
   assert.deepEqual(restored.boards[0].team, JSON.parse(JSON.stringify(teamFor(db, main))))
@@ -1999,6 +2019,7 @@ try {
   return route.abort()
  })
  page = await context.newPage()
+ openedPage = page
  page.setDefaultTimeout(10000)
  page.on('pageerror', e => failures.push(e.message))
  await page.goto(origin)
@@ -2071,10 +2092,17 @@ try {
   for (const name of ['AgentDashboard', 'Scratch', 'New project']) assert.deepEqual(saved(name).team, base, name)
   console.log('PASS saved library, immutable Default and isolated project teams after restart')
   const store = {db, payload: () => JSON.stringify({resources: {history: []}})}
+  // Remote reads are answered by the bridge alone. As with no engine at all, any call is declined.
+  /** @type {BridgeEngine} */
+  const noEngine = {
+   async handle() {
+    throw Error('Remote reads never reach the engine')
+   }
+  }
   const added = ['Scratch', 'New project', 'Linked']
   if (liveGitHub) added.push('Hello-World')
   for (const board of added) {
-   const {dashboard} = await remoteRequest(store, {}, {op: 'dashboard', board})
+   const {dashboard} = await remoteRequest(store, noEngine, {op: 'dashboard', board})
    assert(dashboard, 'Remote dashboard for ' + board)
    assert.equal(dashboard.board, board)
    const listed = dashboard.boards.find(/** @param {{name: string}} b */ b => b.name === board)
@@ -2085,8 +2113,8 @@ try {
   if (liveGitHub) assert.equal(db.imports[0].status, 'ready')
   console.log('PASS newly added projects still visible to Studio after restart')
   // Remote views of the Linked project expose only the active label and routing.
-  const {dashboard: linkedView} = await remoteRequest(store, {}, {op: 'dashboard', board: 'Linked'})
-  const {state: linkedState} = await remoteRequest(store, {}, {op: 'state', board: 'Linked'})
+  const {dashboard: linkedView} = await remoteRequest(store, noEngine, {op: 'dashboard', board: 'Linked'})
+  const {state: linkedState} = await remoteRequest(store, noEngine, {op: 'state', board: 'Linked'})
   assert(linkedView && linkedState, 'Remote views of Linked')
   assert.equal(linkedView.team, 'Linked team')
   assert.equal(linkedState.team, 'Linked team')
@@ -2095,8 +2123,9 @@ try {
   for (const text of [JSON.stringify(linkedView), JSON.stringify(linkedState)]) {
    for (const marker of privateMarkers) assert(!text.includes(marker), marker)
   }
+  /** @type {BridgeEngine} */
   const refuse = {
-   handle() {
+   async handle() {
     failures.push('Remote team preset request reached the engine')
    }
   }
@@ -2116,7 +2145,7 @@ try {
  console.log('PASS restart persistence and zero agent runs')
 } catch (error) {
  console.error(failures)
- await captureFailure()
+ await openedPage?.screenshot({path: path.join(tmp, 'failure.png')}).catch(() => {})
  throw error
 } finally {
  try {
