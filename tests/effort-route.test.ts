@@ -86,6 +86,20 @@ test('text matches the same words only as whole words', () => {
  assert.deepEqual(sensitiveAreas({paths: ['README.md'], text: 'Restyle the sandbox badge'}), ['sandbox'])
 })
 
+test('text matches inflected forms, including a dropped e and -ies', () => {
+ assert.deepEqual(sensitiveAreas({paths: [], text: 'Stop releasing on merging'}), ['git-advancement', 'publication'])
+ assert.deepEqual(sensitiveAreas({paths: [], text: 'Restoring the database'}), ['data-recovery'])
+ assert.deepEqual(sensitiveAreas({paths: [], text: 'Approving the change'}), ['permissions'])
+ assert.deepEqual(sensitiveAreas({paths: [], text: 'Update the policies'}), ['permissions'])
+ const past = sensitiveAreas({paths: [], text: 'Merged, released, restored and approved'})
+ assert.deepEqual(past, ['permissions', 'data-recovery', 'git-advancement', 'publication'])
+ assert.deepEqual(sensitiveAreas({paths: [], text: 'Merges, releases and worktrees'}), ['git-advancement', 'publication'])
+ assert.deepEqual(sensitiveAreas({paths: [], text: 'Sandboxed tokens, deployed and publishing'}), ['sandbox', 'credentials', 'publication'])
+ assert.deepEqual(sensitiveAreas({paths: [], text: 'Recovery after a deployment'}), ['data-recovery', 'publication'])
+ assert.deepEqual(sensitiveAreas({paths: [], text: 'Authentication for the publication'}), ['credentials', 'publication'])
+ assert.deepEqual(sensitiveAreas({paths: [], text: 'Emerging releasers and policyholders'}), [])
+})
+
 test('configured paths add configured for the entry itself and anything below it', () => {
  assert.deepEqual(sensitiveAreas({paths: ['engine/coordinator/estimate.ts'], configured: ['engine/coordinator/estimate.ts']}), ['configured'])
  assert.deepEqual(sensitiveAreas({paths: ['src/billing/invoice.ts'], configured: ['src/billing']}), ['configured'])
@@ -188,6 +202,31 @@ test('an unmet floor blocks and names the effort instead of downgrading', () => 
  const unknown = routeEffort(input({rule: 'sensitive-review', floor: 'C:/Users/me/secret'}))
  assert.ok(unknown.blocked)
  assert.doesNotMatch(unknown.blocked ?? '', /secret|users/i)
+})
+
+test('an explicit effort the model does not offer blocks with enabled true and no floor', () => {
+ for (const source of ['pin', 'task'] as const) {
+  const result = routeEffort(input({enabled: true, levels: ['low', 'high'], explicit: {model: 'claude-sonnet', effort: 'max', source}}))
+  assert.equal(result.blocked, 'This run needs max effort, but the chosen model does not offer it or any higher level.')
+  assert.equal(result.model, 'claude-sonnet')
+  assert.equal(result.effort, 'max')
+  assert.equal(result.record.source, source)
+  assert.equal(result.record.mismatch, undefined)
+ }
+})
+
+test('sensitive areas are kept on the record in SENSITIVE_AREAS order without duplicates', () => {
+ const result = routeEffort(input({enabled: true, rule: 'sensitive-review', floor: 'max', sensitive: ['publication', 'git-advancement', 'publication']}))
+ assert.equal(result.blocked, undefined)
+ assert.deepEqual(result.record.sensitive, ['git-advancement', 'publication'])
+ assert.deepEqual(readRoute(result.record), result.record)
+ assert.deepEqual(describeRoute(result.record), {
+  label: 'Max · sensitive review · adaptive',
+  detail: 'Max required for a sensitive change: Git advancement, publication'
+ })
+ const off = routeEffort(input({sensitive: ['sandbox']}))
+ assert.deepEqual(off.record.sensitive, ['sandbox'])
+ assert.equal(routeEffort(input({sensitive: []})).record.sensitive, undefined)
 })
 
 test('an unmet table value records a mismatch and never blocks', () => {

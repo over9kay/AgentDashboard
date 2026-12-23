@@ -19,22 +19,56 @@ export const DEFAULT_TABLE: EffortTable = DELIVERY_DEFAULTS.effort.table
 
 // Sensitivity
 
-type AreaRule = {area: SensitiveArea; words: readonly string[]; stems: readonly string[]; folders: readonly string[]; files: readonly string[]}
+type AreaRule = {
+ area: SensitiveArea
+ words: readonly string[]
+ stems: readonly string[]
+ folders: readonly string[]
+ files: readonly string[]
+ /** Extra whole words for task text only, such as related forms the path words do not cover. */
+ texts: readonly string[]
+}
 
 // In SENSITIVE_AREAS order. words and stems match inside any path segment; in text they match whole words only.
+// texts deliberately widen text matching to closely related words ('approving', 'deployment', 'authentication'),
+// because missing a sensitive task lowers its effort while a false match only raises it.
 const AREA_RULES: readonly AreaRule[] = [
- {area: 'permissions', words: ['permission', 'approval', 'policy'], stems: [], folders: [], files: []},
- {area: 'sandbox', words: ['sandbox'], stems: [], folders: ['providers'], files: []},
- {area: 'credentials', words: ['credential', 'secret', 'token', 'oauth', 'auth', 'pair', '.env', 'dpapi'], stems: [], folders: [], files: []},
- {area: 'data-recovery', words: ['backup', 'restore', 'recover', 'sqlite'], stems: ['migrat'], folders: [], files: ['store.ts']},
- {area: 'git-advancement', words: ['git2', 'merge', 'worktree'], stems: ['integrat'], folders: ['git'], files: ['control.ts']},
- {area: 'publication', words: ['publish', 'deploy', 'release', 'wrangler'], stems: [], folders: [], files: []}
+ {area: 'permissions', words: ['permission', 'approval', 'policy'], stems: [], folders: [], files: [], texts: ['approve']},
+ {area: 'sandbox', words: ['sandbox'], stems: [], folders: ['providers'], files: [], texts: []},
+ {
+  area: 'credentials',
+  words: ['credential', 'secret', 'token', 'oauth', 'auth', 'pair', '.env', 'dpapi'],
+  stems: [],
+  folders: [],
+  files: [],
+  texts: ['authenticate', 'authentication', 'authorize', 'authorization']
+ },
+ {
+  area: 'data-recovery',
+  words: ['backup', 'restore', 'recover', 'sqlite'],
+  stems: ['migrat'],
+  folders: [],
+  files: ['store.ts'],
+  texts: ['recovery', 'restoration']
+ },
+ {area: 'git-advancement', words: ['git2', 'merge', 'worktree'], stems: ['integrat'], folders: ['git'], files: ['control.ts'], texts: []},
+ {area: 'publication', words: ['publish', 'deploy', 'release', 'wrangler'], stems: [], folders: [], files: [], texts: ['deployment', 'publication']}
 ]
 
-// A text word may carry a plural or -ed/-ing ending ('tokens', 'merged', 'publishing'); a stem completes to any word
-// ('migration', 'integrate'). Letters or digits on either side do not count, so 'author' and 'repair' never match.
+// The inflected forms of one whole word. A final 'e' is dropped before -ed and -ing ('merged', 'releasing', 'approving'),
+// a consonant before a final 'y' takes -ies ('policies', 'recoveries'), and other words take -s, -es, -ed or -ing
+// ('tokens', 'sandboxes', 'deployed', 'publishing').
+function forms(word: string): string {
+ const escaped = word.replaceAll('.', '\\.')
+ if (word.endsWith('e')) return `${escaped.slice(0, -1)}(?:e|es|ed|ing)`
+ if (/[^aeiou]y$/.test(word)) return `${escaped.slice(0, -1)}(?:y|ies)`
+ return `${escaped}(?:s|es|ed|ing)?`
+}
+
+// A stem completes to any word ('migration', 'integrate'). Letters or digits on either side do not count,
+// so 'author', 'repair', 'emerging' and 'policyholder' never match.
 function textPattern(rule: AreaRule): RegExp {
- const words = rule.words.map(word => `${word.replaceAll('.', '\\.')}(?:s|es|d|ed|ing|y)?`)
+ const words = [...rule.words, ...rule.texts].map(forms)
  const stems = rule.stems.map(stem => `${stem}[a-z]*`)
  return new RegExp(`(?<![a-z0-9])(?:${[...words, ...stems].join('|')})(?![a-z0-9])`, 'i')
 }
