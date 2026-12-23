@@ -12,15 +12,56 @@ Keep the engine and browser entry points on the same revision. The working folde
 | Engine | `engine/coordinator`, `engine/providers`, `engine/workspace`, `engine/git`, `engine/system` and `engine/verification` own local behavior. |
 | Integrations | `integrations/remote`, `integrations/github` and `integrations/cloudflare` own external protocols. The private Studio build and Worker entry points stay at the root. |
 | Separate tools | `backup/` and `monitor/` have independent installation or deployment procedures. A dashboard release does not install or deploy them. |
-| Verification | Unit tests live in `tests/` and alongside standalone tooling. `control.test.ts`, `github.test.ts` and `runtime.test.ts` stay at the root for installed verification policies. `tests/copy-engine.mjs` builds temporary engine fixtures without copying state. |
+| Verification | Unit tests live in `tests/` and alongside the standalone tooling in `backup/`, `monitor/` and `scripts/`. `scripts/checks.mjs` discovers and runs them. `control.test.ts`, `github.test.ts` and `runtime.test.ts` stay at the root for installed verification policies, as do the browser smokes (`*-smoke.mjs`), `integration.mjs`, `sandbox-test.mjs` and `runtime-live.ts`. `tests/copy-engine.mjs` builds temporary engine fixtures without copying state. |
+| Docs and tooling | `docs/` holds this guide and the historical [foundations review](FOUNDATIONS.md). `tsconfig.json`, `tsconfig.strict.json`, `biome.json` and `.editorconfig` hold the type-check, lint and formatting settings. `.github/workflows/ci.yml` runs CI, and `.github/dependabot.yml` opens weekly npm and GitHub Actions update pull requests. |
+
+**Checked folders.** `tsconfig.json` and `biome.json` both include every `.ts`, `.tsx`, `.mjs` and `.js` file at the root and under `src/`, `engine/`, `integrations/`, `tests/`, `scripts/`, `backup/` and `monitor/`, so all of these are type-checked and linted. Both leave out `node_modules`, `dist`, `build`, `.wrangler`, `.state*`, `worktrees` and `generated`. Biome also skips `.git`, `.env*` files and paths ignored by Git. `docs/` and `.github/` hold no checked source. A new top-level source folder needs entries in both files, and in `SOURCE_ROOTS` in `scripts/checks.mjs` if it holds tests.
 
 ## Checks
 
-Use Node 26.13.1 or later in the 26.x series on Windows. The lockfile uses npm 11.20.0. Run `npm ci` in a clean checkout, then `npm run verify` for both TypeScript checks, lint, formatting, unit tests and the local build. The strict check covers the modules listed in `tsconfig.strict.json`. Use `npm run test:list` to audit discovery when moving files. Run `node studio-build.mjs --worker` for the private bundle and asset boundaries. CI runs these steps on Windows and skips deployment branches.
+Use Node 26.13.1 or later in the 26.x series on Windows. The lockfile uses npm 11.20.0. Run `npm ci` in a clean checkout, then `npm run verify`, which runs `npm run check`, `npm run lint`, `npm run format:check`, `npm test` and `npm run build` in that order. Use `npm run test:list` to audit discovery when moving files. Run `node studio-build.mjs --worker` for the private bundle and asset boundaries.
 
 Run the browser checks from the same directory after building, with Edge installed. Use `node ui-smoke.mjs`, `node chat-smoke.mjs`, `node visualizer-smoke.mjs`, `node backup-smoke.mjs` and `node deployments-smoke.mjs`. Use `npm run test:scale` for the large map, bounded conversation, task removal and deferred Help recovery checks. For the full This PC and Remote integration, keep a matching `liquidbrain-start` checkout alongside the dashboard and run `node desktop-smoke.mjs`. The Git-only integration test is `node integration.mjs --git-only`. Live agent tests use provider accounts and require an intentional run.
 
 See [HANDOFF.md](../HANDOFF.md) for deployment and recovery. Keep private state, credentials, recovery material, screenshots and logs out of commits.
+
+### Type checking and lint
+
+- **One strict project.** `tsconfig.json` sets `strict`, `allowJs` and `checkJs` for every project TS, TSX, JS and MJS file in the [checked folders](#source-layout). That includes the root entry points and scripts, tests and test harnesses, the smokes, `backup/`, `monitor/` and both Worker entry points, `orbit-worker.mjs` and `monitor/worker.mjs`. `tsconfig.strict.json` only extends `tsconfig.json`, so `npm run check` and `npm run check:strict` check the same files with the same options. Change compiler options, `include` and `exclude` in `tsconfig.json` only.
+- **Lint.** `npm run lint` runs `biome lint --error-on-warnings`. A warning fails it like an error, including warnings from the rules that `biome.json` sets to `warn`, so the standard is zero errors and zero warnings. `npm run format:check` reports formatting differences and `npm run format` writes the fixes.
+- **No way around a diagnostic.** Fix the cause. The following are not accepted as a way to pass: suppression comments (`@ts-ignore`, `@ts-expect-error`, `@ts-nocheck`, `biome-ignore`), `as any` or a new explicit `any`, broad assertions such as `as unknown as T`, new `exclude` entries, disabled rules and relaxed compiler options.
+- **Existing `any`.** `biome.json` sets `noExplicitAny` to `off`, and strict mode does not reject an explicit `any`. Older TypeScript in the engine, UI and tests still contains explicit `any` annotations and `as any` casts. Do not add more. Replace them when a task's scope covers that code.
+- **Declaration files.** `skipLibCheck: true` also applies to the project's own `.d.ts` files, so errors inside them are not reported. Keep each one minimal and in line with the code it describes.
+- **Generated bundle.** `exclude` does not apply to imported files. After `node studio-build.mjs --worker`, the generated `.state-cloud/orbit-bundle.js` is type-checked through `orbit-worker.mjs`, `backup-smoke.mjs` and `chat-smoke.mjs`. Before that build, as in CI, `src/shared/studio-assets.d.ts` types those imports.
+
+### Before handing work over
+
+Contributors and agents run these from the repository root and report which ones they ran. A check that was not run is reported as not run, never as passed.
+
+1. `npm run check` and `npm run check:strict` must report no errors.
+2. `npm run lint` must report no errors and no warnings.
+3. `npm run format:check` must report no formatting differences.
+4. `npm test`: every discovered suite must pass. Some suites run only on Windows.
+5. `npm run build` and `node studio-build.mjs --worker` must complete.
+6. For UI work, the browser checks above that cover the change: `npm run test:ui` for the local UI, `npm run test:chat` for chat, the header switcher and the Activity drawer, `npm run test:visualizers` or `npm run test:scale` for visualizers and large maps, `npm run test:backups` for backups, `node deployments-smoke.mjs` for deployments and `node desktop-smoke.mjs` for This PC and Remote.
+
+What must hold in the code:
+
+- **JS and MJS stay JS and MJS.** Keep the file extension and type the code with precise JSDoc: `@param`, `@returns`, `@typedef`, `@type` and type guards. Do not use `{any}`, `{*}`, `{Object}` or `{Function}`. Imports keep their `.ts`, `.mjs` or `.js` extension so Node can run them directly.
+- **Untrusted input is `unknown` until validated.** Parsed JSON, requests, messages from other processes, dynamically imported modules and caught errors start as `unknown`. Narrow them with checks or type guards before use, as `validateDescriptor` in `src/shared/contract.ts` and `isReportModule` in `desktop-smoke.mjs` do.
+- **Ambient declarations cover only what the type check cannot compile, and only the parts the code uses.**
+  - `tests/website-fixtures.d.ts` declares the two `liquidbrain-start` modules that `desktop-smoke.mjs` loads by file URL at run time, with only the exports the smoke uses. The smoke holds the loaded modules as `unknown` and checks them with type guards. The type check therefore never compiles the website checkout, and a clone without it still type-checks.
+  - `monitor/cloudflare.d.ts` maps the `cloudflare:workers` import in `monitor/worker.mjs` to `DurableObject` from `@cloudflare/workers-types` without adding Workers globals. Other Worker types are JSDoc imports from `@cloudflare/workers-types`. The `types` list in `tsconfig.json` stays `node` and `vite/client`.
+  - `src/shared/studio-assets.d.ts` types the generated Studio bundle, and `studio-build.mjs` writes the same JSDoc types into it.
+- **Blockers are reported, not hidden.** A diagnostic that cannot be fixed soundly within the task's scope is reported as a blocker with its file, line and message. It is not suppressed, cast away, excluded or removed by a configuration change.
+
+### Continuous integration
+
+`.github/workflows/ci.yml` runs on Windows for pull requests and for pushes to every branch except `orbit-deploy` and `orbit-preview`, with read-only repository access and no secrets. It runs `npm ci`, `npm run check`, `npm run lint`, `npm run format:check`, `npm test` after preparing the Windows sandbox, `npm run build` and `node studio-build.mjs --worker`. It does not repeat `npm run check:strict`, which is the same check. Browser smokes, integration tests and live agent tests stay out of CI. Section 8 of [FOUNDATIONS.md](FOUNDATIONS.md) describes the workflow step by step.
+
+### History: the staged strict subset (superseded)
+
+The staged snapshot recorded in [FOUNDATIONS.md](FOUNDATIONS.md) left `tsconfig.json` at `strict: false` and `checkJs: false`, so JS and MJS files were not type-checked. It ran a second strict check only over the modules listed in `tsconfig.strict.json`, and lint and formatting were not yet part of CI. This guide used to say that the strict check covered the modules listed in `tsconfig.strict.json`. Repository-wide enforcement has superseded all of this. The current rules are under [Type checking and lint](#type-checking-and-lint), and section 5 of FOUNDATIONS.md keeps the full record.
 
 ## File moves in 3.7
 

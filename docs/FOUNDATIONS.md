@@ -1,6 +1,8 @@
 # Nexus 3.7 foundations, pre-migration snapshot
 
-> Historical review. For the shipped folder layout, runtime, commands and complete move list, use [LAYOUT.md](LAYOUT.md). Paths and proposed checks below refer only to the staged snapshot.
+> Historical review. For the shipped folder layout, runtime, commands and complete move list, use [LAYOUT.md](LAYOUT.md). Paths and proposed checks below refer only to the staged snapshot, except the blocks marked **Current configuration** or **Current workflow**.
+>
+> **Superseded: the staged type-check and lint setup.** This review records a strict subset in `tsconfig.strict.json`, `strict: false`, JS and MJS files that were not type-checked, and lint and formatting outside CI. All of that is historical. Repository-wide enforcement replaced it: strict TypeScript with `checkJs` covers every project TS, TSX, JS and MJS file, `npm run check` and `npm run check:strict` cover that same set, and lint fails on any warning. Sections 1, 5, 7 and 8 open with the current configuration. The current rules and the checks to run are in [LAYOUT.md](LAYOUT.md#type-checking-and-lint).
 
 This document describes how AgentDashboard builds, type checks and tests. It also proposes a folder layout for a later bulk move run by the operator. Items marked **to confirm by operator** are inferences that nobody has run or checked yet.
 
@@ -8,7 +10,7 @@ This change adds `tsconfig.strict.json`, `.github/workflows/ci.yml` and `.editor
 
 ### Sources
 
-Everything in this document describes **staged snapshot `0e3fda4` on `codex/nexus-3.7`**, recorded 2026-12-22. It combines two sources:
+Everything in this document, except the blocks marked **Current configuration** or **Current workflow**, describes **staged snapshot `0e3fda4` on `codex/nexus-3.7`**, recorded 2026-12-22. It combines two sources:
 
 - **Read by the author:** files read directly from the retained worktree, which predates 3.7 (baseline `f6e7ce2`). The 153 baseline rows of the move table, the baseline import graph and the code-level findings come from this.
 - **Confirmed by the operator for `0e3fda4`:** facts from the independent review of that snapshot, which the operator confirmed. They cover `scripts/checks.mjs`, `package.json` (scripts, `engines`), `tsconfig.json` (`include`, `exclude`), `biome.json` (file includes, indent width, line width), `.github/dependabot.yml`, the 16 root files added since the baseline, and their import edges. These files are not present in the retained worktree, so the author did not re-read them; they are marked **confirmed by the operator** below. Where the two sources disagree, the operator-confirmed snapshot wins.
@@ -35,7 +37,13 @@ Paths added after `0e3fda4` are not in this document. The operator adds them in 
 
 All script rows are **confirmed by the operator**. `package.json:23-25` declares `engines.node: ^26.13.1`. The operator will pin `@biomejs/biome` at `2.6.11`. The exact Biome and `verify` arguments are in `package.json`.
 
+**Current configuration.** The current `package.json` also has `check:strict` (`tsc --noEmit -p tsconfig.strict.json`), which checks the same project as `check`, and its `lint` script is `biome lint --error-on-warnings`. See sections 5 and 7.
+
 ### Type checking
+
+**Current configuration.** `tsconfig.json` sets `strict: true`, `allowJs: true` and `checkJs: true`. Its `include` covers `.ts`, `.tsx`, `.mjs` and `.js` files at the root and under `src/`, `engine/`, `integrations/`, `tests/`, `scripts/`, `backup/` and `monitor/`. `tsconfig.strict.json` only extends `tsconfig.json`, so `npm run check` and `npm run check:strict` check the same files with the same options. See section 5.
+
+**Snapshot `0e3fda4` (historical, superseded by the configuration above):**
 
 - In the baseline, `tsconfig.json` sets `target: ES2024`, `module: ESNext`, `moduleResolution: bundler`, `jsx: react-jsx`, `strict: false`, `allowJs: true`, `checkJs: false`, `allowImportingTsExtensions: true`, `noEmit: true`, `skipLibCheck: true`, `esModuleInterop: true` and `types: ["node", "vite/client"]`.
 - In snapshot `0e3fda4`, `include` covers (**confirmed by the operator**, `tsconfig.json:8-11`):
@@ -44,7 +52,7 @@ All script rows are **confirmed by the operator**. `package.json:23-25` declares
   - `.ts` files under `scripts/`
 
   The `exclude` list (`tsconfig.json:11`) does not match `src/features/*` or `src/shared` (**confirmed by the operator**).
-- `monitor/` and `backup/` contain only `.mjs` files. Because `checkJs` is `false`, type errors in them are not reported.
+- `monitor/` and `backup/` contain only `.mjs` files. Because `checkJs` is `false`, type errors in them are not reported. *Superseded: `checkJs` is now `true`, and both folders are in the type check.*
 - The compiler is `typescript` 7.1.2. Its executable comes from a platform package such as `@typescript/typescript-win32-x64`.
 - New in this change: `tsconfig.strict.json` (see section 5).
 
@@ -401,7 +409,7 @@ The bulk move is not just a rename. Apply all of the following in the same commi
    - Do **not** edit the `package.json` `test` script.
    - Compare `npm run test:list` before and after the move. The output should list the same tests under their new paths, with no file listed twice. Read section 2 before adding any shim.
 2. **`tsconfig.json`: no change.** `include` already covers `src/**/*.ts` and `src/**/*.tsx`, and the `exclude` list (`tsconfig.json:11`) does not match `src/features/*` or `src/shared`. **Confirmed by the operator.**
-3. **`tsconfig.strict.json` include.** This is the only TypeScript config that lists root paths. Change it to `src/shared/task-ink.ts`, `src/shared/chat-request.ts` and `src/features/engine/publishing.ts`.
+3. **`tsconfig.strict.json` include.** *Historical, superseded: `tsconfig.strict.json` now only extends `tsconfig.json` and has no `include` list (section 5).* This is the only TypeScript config that lists root paths. Change it to `src/shared/task-ink.ts`, `src/shared/chat-request.ts` and `src/features/engine/publishing.ts`.
 4. **`index.html` entry.** Change `src="/main.tsx"` to `src="/src/main.tsx"`. `index.html` stays at the root, because Vite and `studio-build.mjs` both use the repository root as the Vite root.
 5. **`studio-build.mjs`: no change**, as long as `index.html` and `orbit-worker.mjs` stay at the root. `root: import.meta.dirname` and `import('./orbit-worker.mjs')` keep working. Recheck the `assets/` filename assertion after the first build.
 6. **`ui-smoke.mjs` copy list.** In the baseline, lines 29–33 copy a flat list of engine files into a temporary app folder and start `server.mjs` from it. Line 929 loads `control.ts`, `core.ts`, `team-presets.ts` and `claude.ts` from that copy. After the move:
@@ -442,9 +450,15 @@ The bulk move is not just a rename. Apply all of the following in the same commi
 11. **Documentation and release rules.**
     - Update the development map in `HANDOFF.md` and the file references in `README.md`.
     - In `publishing.ts`, `needsRelease` treats `docs/`, tests and the README as non-release paths. Moving files into `src/` counts as a release change, and it updates `orbit-deploy` when deployment is enabled.
-12. **CI.** `.github/workflows/ci.yml` calls only npm scripts and `tsconfig.strict.json`, so it needs no change.
+12. **CI.** `.github/workflows/ci.yml` calls only npm scripts and `tsconfig.strict.json`, so it needs no change. *Historical: the current workflow has no separate strict step (section 8).*
 
-## 5. Strict type-check subset
+## 5. Strict type checking
+
+**Current configuration.** Strict TypeScript with `checkJs` applies to every project TS, TSX, JS and MJS file, including scripts, tests, test harnesses, smokes, `backup/`, `monitor/` and the Worker files. `tsconfig.strict.json` contains only comments and `"extends": "./tsconfig.json"`. As a result, `npm run check` (`tsc --noEmit`) and `npm run check:strict` (`tsc --noEmit -p tsconfig.strict.json`) check the same set. Options, `include` and `exclude` change in `tsconfig.json` only. Suppressions, `as any`, broad assertions and relaxed settings are not accepted as a way to pass. A diagnostic that cannot be fixed soundly within a task's scope is reported as a blocker. [LAYOUT.md](LAYOUT.md#type-checking-and-lint) has the full rules and the checks to run.
+
+### Historical: the staged strict subset (superseded)
+
+> Superseded by the repository-wide enforcement above and kept only as the record of snapshot `0e3fda4`. `tsconfig.strict.json` no longer has an `include` list. Do not add one, do not follow the next step below, and run `npm run check:strict` instead of the command at the end.
 
 `tsconfig.strict.json` extends `tsconfig.json` with `strict: true`. It has its own explicit `include`: `task-ink.ts`, `chat-request.ts` and `publishing.ts`. TypeScript also checks every file those three import, which brings in `import-github.ts` through `publishing.ts`. Reading `import-github.ts`, the author found no strict-only errors. The strict project overrides `include` but inherits the base `exclude`.
 
@@ -496,6 +510,10 @@ To check locally, run `npx tsc -p tsconfig.strict.json --noEmit`. **It was not r
 
 ## 7. Lint, format and dependency review
 
+**Current configuration.** `package.json` pins `@biomejs/biome` at `2.6.11`. `npm run lint` runs `biome lint --error-on-warnings`, so a warning fails it like an error and the standard is zero errors and zero warnings. `biome.json` lints and formats `.ts`, `.tsx`, `.mjs` and `.js` files at the root and under `src/`, `engine/`, `integrations/`, `tests/`, `scripts/`, `backup/` and `monitor/`. It enables the recommended `correctness` and `suspicious` rules and sets several of them to `warn`, which the flag turns into failures. It sets `noExplicitAny` to `off`. `npm run format:check` runs `biome format` and `npm run format` writes the changes. CI runs lint and the formatting check (section 8). Suppression comments and disabled rules are not accepted as a way to pass. See [LAYOUT.md](LAYOUT.md#type-checking-and-lint).
+
+The rest of this section records snapshot `0e3fda4`.
+
 These tools already exist in snapshot `0e3fda4` (**confirmed by the operator**):
 
 - **Biome** is configured in `biome.json` and runs through the `lint`, `format` and `format:check` scripts. The operator is pinning `@biomejs/biome` at `2.6.11`.
@@ -503,26 +521,40 @@ These tools already exist in snapshot `0e3fda4` (**confirmed by the operator**):
 
 Do not add ESLint or Prettier. They would duplicate Biome.
 
-The following are recommendations only. The operator decides whether to apply them, and nothing below exists yet.
+The following were the snapshot's recommendations. The operator decides whether to apply them. The italic notes give their status in the current files.
 
-- **Lint and format in CI:** add `npm run lint` and `npm run format:check` steps after `npm run check`. Wait until the Biome pin has landed in `package-lock.json` and both commands pass on the main branch. They are left out of `ci.yml` for now, because this retained worktree's `package.json` does not have those scripts yet.
-- **`.editorconfig` and Biome (done in this change):** `biome.json:47-51` sets `indentWidth: 1` and `lineWidth: 160` for every `.ts`, `.tsx`, `.mjs` and `.js` file (**confirmed by the operator**). `.editorconfig` now uses the same values (`indent_size = 1`, `max_line_length = 160`) for those files. Some UI and test files currently nest with two spaces; `npm run format` rewrites them to one space, which is the configured style.
-- **Dependency review on pull requests:** add `actions/dependency-review-action` with a pinned major version and `contents: read` permission. It reviews the lockfile diff in Dependabot pull requests and other pull requests. It needs the repository dependency graph, and private repositories may need GitHub Code Security. **To confirm by operator.**
-- **Registry signatures:** add `npm audit signatures` after `npm ci` in CI. It verifies registry signatures and provenance for the installed tree.
-- **Known vulnerabilities:** run `npm audit --omit=dev` as a non-blocking report until a baseline has been triaged.
-- **Action pinning:** Dependabot already updates `github-actions`. Consider pinning actions to full commit SHAs, with the major version in a comment.
+- **Lint and format in CI:** *Historical, superseded: `ci.yml` now runs `npm run lint` and `npm run format:check`, and lint fails on any warning.* add `npm run lint` and `npm run format:check` steps after `npm run check`. Wait until the Biome pin has landed in `package-lock.json` and both commands pass on the main branch. They are left out of `ci.yml` for now, because this retained worktree's `package.json` does not have those scripts yet.
+- **`.editorconfig` and Biome (done in this change):** *The values are still current. The `biome.json` line numbers and the note about two-space files describe the snapshot.* `biome.json:47-51` sets `indentWidth: 1` and `lineWidth: 160` for every `.ts`, `.tsx`, `.mjs` and `.js` file (**confirmed by the operator**). `.editorconfig` now uses the same values (`indent_size = 1`, `max_line_length = 160`) for those files. Some UI and test files currently nest with two spaces; `npm run format` rewrites them to one space, which is the configured style.
+- **Dependency review on pull requests:** *Not in the current `ci.yml`.* add `actions/dependency-review-action` with a pinned major version and `contents: read` permission. It reviews the lockfile diff in Dependabot pull requests and other pull requests. It needs the repository dependency graph, and private repositories may need GitHub Code Security. **To confirm by operator.**
+- **Registry signatures:** *Not in the current `ci.yml`.* add `npm audit signatures` after `npm ci` in CI. It verifies registry signatures and provenance for the installed tree.
+- **Known vulnerabilities:** *Not in the current `ci.yml`.* run `npm audit --omit=dev` as a non-blocking report until a baseline has been triaged.
+- **Action pinning:** *Done: `ci.yml` pins both actions to full commit SHAs, with the major version in a comment.* Dependabot already updates `github-actions`. Consider pinning actions to full commit SHAs, with the major version in a comment.
 
 ## 8. Continuous integration
 
-`.github/workflows/ci.yml` runs on `push` and `pull_request`. It has no secrets, no deployment, and no live, integration or smoke jobs.
+**Current workflow.** `.github/workflows/ci.yml` runs on `pull_request` and on `push` to every branch except `orbit-deploy` and `orbit-preview`. A newer run for the same ref cancels one in progress. It has no secrets, no deployment, and no live, integration or smoke jobs.
 
 **Permissions:** `contents: read` only. Checkout uses `persist-credentials: false`.
 
-**Runner:** `windows-latest`. Nexus targets Windows. On Linux, the Windows-only suites listed in section 1 would be reported as skipped, not as passed. GitHub's Windows image provides Git for Windows at `C:\Program Files\Git`.
+**Runner:** `windows-latest`, with a 30-minute timeout. Nexus targets Windows. On Linux, the Windows-only suites listed in section 1 would be reported as skipped, not as passed. GitHub's Windows image provides Git for Windows at `C:\Program Files\Git`.
 
-**Setup:** `actions/checkout@v5`, then `actions/setup-node@v5` with the npm cache and Node `26`. Node `26` resolves to the latest 26.x release, which satisfies `package.json` `engines.node: ^26.13.1`.
+**Setup:** `actions/checkout` and `actions/setup-node`, each pinned to a full commit SHA with a `# v5` comment. Setup uses the npm cache and Node `26`, which resolves to the latest 26.x release and satisfies `package.json` `engines.node: ^26.13.1`.
 
 **Steps:**
+
+1. `npm ci`, using the committed lockfile
+2. `npm run check`, which is strict TypeScript with `checkJs` over the whole project. `tsconfig.strict.json` only extends `tsconfig.json`, so `npm run check:strict` is the same check and is not repeated.
+3. `npm run lint`, which passes `--error-on-warnings`, so any warning fails the step
+4. `npm run format:check`
+5. `npm test`. The step first points `TEMP`, `TMP`, `CODEX_HOME`, `GIT_CONFIG_GLOBAL` and `LOCALAPPDATA` at runner folders, configures the elevated Windows sandbox and a fixture Git identity, and runs one sandboxed write as a warm-up.
+6. `npm run build`
+7. `node studio-build.mjs --worker`
+
+### Historical: snapshot `0e3fda4` workflow (superseded)
+
+> Superseded by the current workflow above and kept as the record of the snapshot. Its separate strict-subset step no longer exists, and lint and formatting now run in CI.
+
+In the snapshot the workflow ran on every `push` and `pull_request` and used `actions/checkout@v5` and `actions/setup-node@v5`. Its steps were:
 
 1. `npm ci`, using the committed lockfile
 2. `npm run check`

@@ -1,6 +1,6 @@
 # Nexus 3.7 handoff
 
-Updated 22 December 2026. Start here after closing a chat. [README.md](README.md) covers the controls and operating procedures. [docs/LAYOUT.md](docs/LAYOUT.md) covers build, tests, CI, supported runtimes and the folder layout. The current task list and conversations live in Nexus.
+Updated 23 December 2026. Start here after closing a chat. [README.md](README.md) covers the controls and operating procedures. [docs/LAYOUT.md](docs/LAYOUT.md) covers build, tests, CI, supported runtimes and the folder layout. The current task list and conversations live in Nexus.
 
 ## Start here
 
@@ -23,7 +23,7 @@ Updated 22 December 2026. Start here after closing a chat. [README.md](README.md
 - **Guidance delivery.** `engine/coordinator/guidance.ts` `deliverGuidance` returns `sent`, `queued`, `unsupported` or `failed` receipts with reasons. `engine/coordinator/control.ts` marks a queued receipt sent only when the next turn launches, or failed if the run ends first. `src/features/chat/ConversationFeed.tsx` renders them under **Guidance**.
 - **Capability contract.** `src/shared/contract.ts` defines a versioned descriptor (contract number, model and effort IDs, feature names) with strict validation that rejects anything able to carry paths or secrets. `engine/workspace/store.ts` publishes the engine's descriptor. `integrations/remote/remote-bridge.mjs` and `sync.ts` check peers with `peerStatus`. `src/app/client.tsx` derives `useCompatibility()`, and `src/features/settings/Settings.tsx` `VersionCompatibility` shows it in **Settings → General** on This PC and Remote. Only an incompatible engine shows the hideable `CompatibilityNotice`. An engine without a descriptor is treated as legacy and keeps working.
 - **Planning status.** `src/features/mission-map/PlanningStatus.tsx` with `src/features/mission-map/planning-status.ts` shows coordinator planning progress above the map in `src/app/main.tsx`. It is empty while idle.
-- **Tooling.** `tsconfig.strict.json`, `.github/workflows/ci.yml`, `.editorconfig`, `biome.json`, `.github/dependabot.yml` and `scripts/checks.mjs` are described in [docs/LAYOUT.md](docs/LAYOUT.md). Biome is pinned in the lockfile. CI runs lint and checks formatting.
+- **Tooling.** `tsconfig.json`, `tsconfig.strict.json`, `.github/workflows/ci.yml`, `.editorconfig`, `biome.json`, `.github/dependabot.yml` and `scripts/checks.mjs` are described in [docs/LAYOUT.md](docs/LAYOUT.md). Biome is pinned in the lockfile. CI runs the strict type check, lint with warnings as errors and the formatting check. See [Strict type checking and lint](#strict-type-checking-and-lint).
 
 ## New modules and their owners
 
@@ -50,6 +50,17 @@ Keep the shared descriptor in `src/shared/contract.ts` synchronized with both tr
 - Engine code never returns raw provider diagnostics, paths or secrets to Remote. Use `redactSummary` and the existing remote cleaning.
 - `control.test.ts`, `github.test.ts` and `runtime.test.ts` are Nexus check entry points and must stay at the root.
 
+## Strict type checking and lint
+
+The whole codebase is held to one standard. [docs/LAYOUT.md](docs/LAYOUT.md#type-checking-and-lint) has the rules and the [checks to run before handing work over](docs/LAYOUT.md#before-handing-work-over).
+
+- **Scope.** `tsconfig.json` applies `strict` with `checkJs` to every project TS, TSX, JS and MJS file at the root and under `src/`, `engine/`, `integrations/`, `tests/`, `scripts/`, `backup/` and `monitor/`. That includes scripts, tests, test harnesses, smokes and the Worker files. `tsconfig.strict.json` only extends it, so `npm run check` and `npm run check:strict` cover the same set. Change compiler options, `include` and `exclude` in `tsconfig.json` only.
+- **Lint.** `npm run lint` passes `--error-on-warnings` to Biome, so the standard is zero errors and zero warnings. `biome.json` covers the same folders.
+- **No suppressions.** Fix each diagnostic at its cause. Suppression comments, `as any`, broad assertions, new excludes and relaxed settings are not accepted as a way to pass. A diagnostic that cannot be fixed soundly within a task's scope is reported as a blocker instead.
+- **Conventions.** JS and MJS files keep their extensions and are typed with precise JSDoc. Untrusted input is `unknown` until validated. Ambient declarations cover only what the type check cannot compile: `tests/website-fixtures.d.ts` for the website modules that `desktop-smoke.mjs` loads, `monitor/cloudflare.d.ts` for the `cloudflare:workers` import in `monitor/worker.mjs` and `src/shared/studio-assets.d.ts` for the generated Studio bundle.
+- **Existing checkouts.** If the strict check reports TS7053 where `orbit-worker.mjs`, `backup-smoke.mjs` or `chat-smoke.mjs` index `assets` from a previously generated `.state-cloud/orbit-bundle.js`, run `node studio-build.mjs --worker` once to refresh the bundle's generated type annotations, then rerun `npm run check`. Do not edit the generated bundle. Clean checkouts do not need this step.
+- **History (superseded).** The earlier staged approach left `tsconfig.json` at `strict: false` without `checkJs` and ran a separate strict check over the modules listed in `tsconfig.strict.json`, adding modules one at a time. Its last recorded step was to make `engine/coordinator/core.ts`, `engine/system/performance.ts`, `engine/workspace/graph.ts`, `engine/workspace/archive.ts`, `engine/providers/claude.ts` and `engine/coordinator/team-presets.ts` strict-clean, then add `engine/workspace/roadmap.ts`, `engine/workspace/store.ts` and `engine/workspace/projects.ts` to `tsconfig.strict.json`. Repository-wide enforcement replaced that plan. Those files are already in the strict project, and `tsconfig.strict.json` has no include list. Section 5 of [docs/FOUNDATIONS.md](docs/FOUNDATIONS.md) keeps the full record.
+
 ## Source layout
 
 The [3.7 layout guide](docs/LAYOUT.md) maps each moved file and lists the release checks. Keep smoke-test fixture copies aligned with the actual installation using `tests/copy-engine.mjs`. Compare `npm run test:list` before and after future moves.
@@ -59,7 +70,11 @@ The [3.7 layout guide](docs/LAYOUT.md) maps each moved file and lists the releas
 - **Codex model check.** `engine/providers/runtime.ts` requires the reported model ID to equal the requested one exactly. A server that reports an alias or dated ID would fail every Codex run as `provider`. This has not been checked against a real server.
 - **More browser coverage.** Add a focused test for the milestone-suggestion undo toast and the Tools retry boundary. `npm run test:scale` covers the feed window, large graphs and Help recovery. `node chat-smoke.mjs` covers keyboard confirmation.
 - **Previous-attempt note.** On a live run, a failure note from an earlier attempt shows under **Previous attempt**, and its **Inspect the run output** button stays active.
-- **Strict type checking.** Make `engine/coordinator/core.ts`, `engine/system/performance.ts`, `engine/workspace/graph.ts`, `engine/workspace/archive.ts`, `engine/providers/claude.ts` and `engine/coordinator/team-presets.ts` strict-clean, then add `engine/workspace/roadmap.ts`, `engine/workspace/store.ts` and `engine/workspace/projects.ts` to `tsconfig.strict.json`.
+- **Strict project follow-ups.** These were found by reading the configuration, not by running the tools. The earlier subset plan that used to be listed here is superseded and recorded under [Strict type checking and lint](#strict-type-checking-and-lint).
+  - `tsconfig.json` keeps `skipLibCheck: true`. That also skips the three project `.d.ts` files, so errors inside them are not reported.
+  - `@cloudflare/workers-types` is used by `monitor/cloudflare.d.ts` and the JSDoc types in `monitor/worker.mjs`, but `package.json` does not list it. `package-lock.json` installs it only as a dependency of `wrangler` and `miniflare`. Decide whether to pin it as a devDependency.
+  - `.state*` folders are excluded, but after a local `node studio-build.mjs --worker` the type check also reaches the generated `.state-cloud/orbit-bundle.js` through its importers. CI type-checks before that build, so a local run can check a file that CI does not.
+  - `biome.json` sets `noExplicitAny` to `off`, and older TypeScript still contains explicit `any` annotations and `as any` casts. Examples are in `engine/coordinator/control.ts`, `engine/coordinator/core.ts`, `engine/coordinator/team-presets.ts`, `src/app/client.tsx`, `sync.ts` and several tests. The current settings do not flag them. Replace them, then decide whether to enable the rule.
 
 ## Where earlier work ended
 
@@ -122,7 +137,7 @@ Coordinator and worker choices are per project. Pinned profiles take priority. A
 
 ## Verification and release
 
-- Run `npm ci`, `npm run verify` and `node studio-build.mjs --worker` in a clean checkout. See [docs/LAYOUT.md](docs/LAYOUT.md) for the strict subset, runtime and discovery. Check the browser suites separately. For cache changes run `node --test tests/dependencies-npm.test.ts`.
+- Run `npm ci`, `npm run verify` and `node studio-build.mjs --worker` in a clean checkout. `npm run verify` runs the strict type check, lint with warnings as errors, the formatting check, unit tests and the local build. See [docs/LAYOUT.md](docs/LAYOUT.md) for the strict type check, runtime, discovery and the checks to run before handing work over. Check the browser suites separately. For cache changes run `node --test tests/dependencies-npm.test.ts`.
 - For the local UI run `npm run build` then `npm run test:ui`. For chat, the header switcher and the Activity drawer run `npm run test:chat`. For visualizers build both editions with the local build and `node studio-build.mjs --worker`, then run `npm run test:visualizers`. The desktop integration test `node desktop-smoke.mjs` also uses the adjacent website checkout. Live agent tests spend account quota.
 - Verified merging tests the combined candidate and requires independent review. Automatic publishing checks that the configured GitHub branch is still at the merge parent. A local merge can succeed while the push pauses. Inspect branch tips and reconcile without force pushing.
 - Local engine changes take effect after a supervised restart. Local UI changes need a new `dist` build. Remote UI changes use the separate `orbit-deploy` branch and Cloudflare Builds. Only recognized test and documentation paths skip that branch. For example, `docs/` and `README.md` qualify, while root `HANDOFF.md` and `AGENTS.md` count as release changes under `engine/git/publishing.ts`. Other workflows may watch `main` directly.
