@@ -44,6 +44,7 @@ import {guidanceSnapshot, guidancePrompt, deliverGuidance, type GuidanceReceipt}
 import {parseChat, requestsGuidance, requestsStart} from '../../src/shared/chat-request.ts'
 import {classifyFailure, nextRecovery, redactSummary, type Failure} from './failure-class.ts'
 import {limitDecision, QUEUE_LIMIT, REVIEW_LIMIT} from './run-limits.ts'
+import {startGate} from './start-policy.ts'
 import {
  closeStages,
  enterStage,
@@ -394,12 +395,37 @@ export function controller(store: any, launch: any = runAgent, clone?: typeof im
    })
   return {id: r.id}
  }
+ // Whether enough of this project's runs wait to integrate that no new builder may start. Never without a schedule section.
+ function buildersHeld(b: ControlBoard) {
+  const backpressure = readDelivery(b).schedule?.backpressure
+  if (!backpressure) return false
+  const waiting = b.runs.filter(r => r.live && r.wait?.reason === 'integration-queue').length
+  return startGate({role: 'Builder', waiting, backpressure}).hold
+ }
+ // Whether dispatch would start this step as a new builder. Retries of an existing run, checks and other roles are never held.
+ const newBuilder = (b: ControlBoard, t: ControlTask) =>
+  t.kind !== 'verification' && !(t.retryAt && find(b, t.retryRun)) && profile(b, t.profile)?.role === 'Builder'
+ // The next step to start. While builders are held, work that is never held still starts from the same queue.
+ function nextTask(b: ControlBoard): ControlTask | undefined {
+  const t: ControlTask | undefined = readyTask(db, b)
+  if (!t || !newBuilder(b, t) || !buildersHeld(b)) return t
+  // Display data only. The original time stays while the hold lasts.
+  b.hold ??= {reason: 'backpressure', since: Date.now()}
+  const free = b.tasks.filter(a => !newBuilder(b, a)).map(a => a.id)
+  return readyTask(db, {...b, auto: b.auto.filter(id => free.includes(id))})
+ }
+ // Removes a hold once the queue has cleared or no queued builder is left that could start without it.
+ function refreshHold(b: ControlBoard) {
+  if (!buildersHeld(b) || !b.tasks.some(t => b.auto.includes(t.id) && newBuilder(b, t) && !blockedBy(db, b, t))) delete b.hold
+ }
  function dispatch() {
   if (closing || store.maintenance) return
+  // Every project is refreshed, also when all slots are busy and the loop below visits none.
+  for (const b of db.boards) refreshHold(b)
   for (let n = 0; n < db.boards.length && workerCount() < db.slots; n++) {
    const b = db.boards[cursor++ % db.boards.length]
    if (verification.active.has(b) || b.runs.some(r => r.live && r.role === 'Verification')) continue
-   const t: ControlTask | undefined = readyTask(db, b)
+   const t = nextTask(b)
    if (!t) continue
    try {
     const old = t.retryAt && find(b, t.retryRun)

@@ -14,6 +14,7 @@ import {
  project,
  promptFor,
  pruneSnapshots,
+ readyTask,
  routingChoices,
  teamKey,
  teamOf,
@@ -184,4 +185,57 @@ test('Mixed routing offers Fable at every Claude effort and plans with an explic
  const {added} = createPlan(db, b, plan, choices, snapshot)
  assert.deepEqual([added[0].model, added[0].effort], [F, 'max'])
  assert.doesNotMatch(promptFor(db, b, r, undefined, b.team.profiles[0], 'Plan', choices), /Mixed routing is enabled/)
+})
+
+// A leaf listed before a prerequisite that two further steps share. Every step is queued.
+function queue() {
+ const db: any = workspace()
+ const b = db.boards[0]
+ const leaf = editTask(db, b, {title: 'leaf'})
+ const shared = editTask(db, b, {title: 'shared'})
+ const dependent = editTask(db, b, {title: 'dependent', depends: [shared.id]})
+ const other = editTask(db, b, {title: 'other', depends: [shared.id]})
+ b.auto = [leaf.id, shared.id, dependent.id, other.id]
+ return {db, b, leaf, shared, dependent}
+}
+
+test('readyTask keeps the 3.7 order without a schedule section or with unlockFirst off', () => {
+ const {db, b, leaf, shared} = queue()
+ // A section that does not parse counts as missing.
+ for (const delivery of [undefined, {}, {cache: {reuse: true}}, {schedule: {unlockFirst: false, backpressure: 4}}, {schedule: {unlockFirst: 'yes'}}]) {
+  b.delivery = delivery
+  shared.priority = 0
+  assert.equal(readyTask(db, b).id, leaf.id, 'equal priorities keep the board order')
+  shared.priority = 1
+  assert.equal(readyTask(db, b).id, shared.id, 'a higher priority goes first')
+ }
+})
+
+test('readyTask with unlockFirst prefers a shared prerequisite and still honors priority and the queue list', () => {
+ const {db, b, leaf, shared} = queue()
+ b.delivery = {schedule: {unlockFirst: true, backpressure: 0}}
+ assert.equal(readyTask(db, b).id, shared.id)
+ leaf.priority = 1
+ assert.equal(readyTask(db, b).id, leaf.id)
+ leaf.priority = 0
+ b.auto = [leaf.id]
+ assert.equal(readyTask(db, b).id, leaf.id, 'a step outside the queue is never chosen')
+})
+
+test('readyTask with unlockFirst still returns nothing for a paused, exhausted, full or blocked board', () => {
+ const {db, b, shared, dependent} = queue()
+ b.delivery = {schedule: {unlockFirst: true, backpressure: 0}}
+ b.paused = true
+ assert.equal(readyTask(db, b), undefined)
+ b.paused = false
+ Object.assign(b, {budget: 10, used: 10})
+ assert.equal(readyTask(db, b), undefined)
+ b.budget = 0
+ b.runs = Array.from({length: b.slots}, (_, n) => ({id: 'live' + n, role: 'Researcher', live: true}))
+ assert.equal(readyTask(db, b), undefined)
+ b.runs = []
+ b.auto = [dependent.id]
+ assert.equal(readyTask(db, b), undefined)
+ shared.status = 'Succeeded'
+ assert.equal(readyTask(db, b).id, dependent.id)
 })
