@@ -1,13 +1,29 @@
 import assert from 'node:assert/strict'
+import fs from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
 import test from 'node:test'
-import {discoverTests, EXCLUDED_DIRS, SOURCE_ROOTS} from './checks.mjs'
+import {discoverTests, EXCLUDED_DIRS, listDirectory, main, SOURCE_ROOTS} from './checks.mjs'
+
+/** @typedef {import('./checks.mjs').EntryKind} EntryKind */
+/** @typedef {import('./checks.mjs').ListDirectory} ListDirectory */
 
 // In-memory directory tree. files may use Windows separators. links and others
 // are entries that are neither files nor directories. Listing a path that is not
 // a known directory fails the test, so following a link or file is detected.
+/**
+ * @param {string} root
+ * @param {readonly string[]} files
+ * @param {{links?: readonly string[], others?: readonly string[], reverse?: boolean, duplicate?: boolean}} [options]
+ */
 function memory(root, files, {links = [], others = [], reverse = false, duplicate = false} = {}) {
  const base = root.replace(/\\/g, '/').replace(/\/+$/, '')
+ /** @type {Map<string, Map<string, EntryKind>>} */
  const dirs = new Map([['', new Map()]])
+ /**
+  * @param {string} rel
+  * @returns {Map<string, EntryKind>}
+  */
  const ensure = rel => {
   let entries = dirs.get(rel)
   if (!entries) {
@@ -18,6 +34,10 @@ function memory(root, files, {links = [], others = [], reverse = false, duplicat
   }
   return entries
  }
+ /**
+  * @param {string} file
+  * @param {EntryKind} kind
+  */
  const add = (file, kind) => {
   const rel = file.replace(/\\/g, '/')
   const i = rel.lastIndexOf('/')
@@ -26,12 +46,14 @@ function memory(root, files, {links = [], others = [], reverse = false, duplicat
  for (const file of files) add(file, 'file')
  for (const file of links) add(file, 'link')
  for (const file of others) add(file, 'other')
+ /** @type {string[]} */
  const calls = []
+ /** @type {ListDirectory} */
  const listDir = dir => {
   calls.push(dir)
   const rel = dir === base ? '' : dir.startsWith(base + '/') ? dir.slice(base.length + 1) : null
   assert.notEqual(rel, null, 'listed outside root: ' + dir)
-  const entries = dirs.get(rel)
+  const entries = rel === null ? undefined : dirs.get(rel)
   assert.ok(entries, 'listed a path that is not a directory: ' + dir)
   let list = [...entries].map(([name, kind]) => ({name, kind}))
   if (reverse) list = list.reverse()
@@ -124,6 +146,7 @@ const IGNORED = [
  'public/x.test.ts',
  'vendor/v.test.ts'
 ]
+/** @param {Iterable<string>} list */
 const sorted = list => [...list].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0))
 
 test('discovers root, backup, monitor, scripts and nested src/engine/integrations/tests tests only', () => {
@@ -217,6 +240,7 @@ test('Windows roots and backslash paths produce forward-slash results', () => {
 })
 
 test('unsafe entry names are ignored', () => {
+ /** @type {ListDirectory} */
  const listDir = dir =>
   dir === ROOT
    ? [
@@ -265,5 +289,34 @@ test('the real repository lists this file and nothing excluded', () => {
   assert.ok(!file.includes('\\'), file)
   assert.doesNotMatch(file, /smoke/i)
   assert.doesNotMatch(file, /(^|\/)(node_modules|dist|build|generated|state|worktrees?)(\/|$)|(^|\/)\./i)
+ }
+})
+
+test('a missing folder or a file lists as empty', () => {
+ const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'orbit-checks-'))
+ try {
+  const file = path.join(dir, 'file.txt')
+  fs.writeFileSync(file, '')
+  assert.deepEqual(listDirectory(dir), [{name: 'file.txt', kind: 'file'}])
+  assert.deepEqual(listDirectory(path.join(dir, 'missing')), [])
+  assert.deepEqual(listDirectory(file), [])
+ } finally {
+  fs.rmSync(dir, {recursive: true, force: true})
+ }
+})
+
+test('a failed discovery prints its reason and exits with 2', async t => {
+ const root = fs.mkdtempSync(path.join(os.tmpdir(), 'orbit-checks-'))
+ try {
+  const deep = 'src/d0/d1/d2/d3/d4/d5/d6/d7/d8/d9/d10/d11'
+  fs.mkdirSync(path.join(root, deep), {recursive: true})
+  const logged = t.mock.method(console, 'error', () => {})
+  assert.equal(await main(['--list'], root), 2)
+  assert.deepEqual(
+   logged.mock.calls.map(call => call.arguments),
+   [['checks: test discovery failed: Test discovery exceeded 12 folder levels at ' + deep + '.']]
+  )
+ } finally {
+  fs.rmSync(root, {recursive: true, force: true})
  }
 })
