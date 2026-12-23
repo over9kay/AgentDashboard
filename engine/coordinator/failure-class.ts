@@ -243,7 +243,10 @@ export function resumePlan(input: ResumeInput): ResumePlan {
  if (kind === 'permission' || kind === 'verification') return manual(kind)
  if (!kind || !RESUMABLE.has(kind)) return manual('unsafe')
  if (input.conflicts !== false) return manual('conflicts')
- const used = Math.max(0, count(input.attempts) - 1)
- if (used >= Math.min(count(input.retries), count(input.limit), AUTOMATIC_CEILING)) return manual('exhausted')
+ // A missing or non-finite usage counter cannot prove the limit holds, so it counts as exhausted rather than as zero.
+ const attempts: unknown = input.attempts
+ if (typeof attempts !== 'number' || !Number.isFinite(attempts)) return manual('exhausted')
+ const used = Math.max(0, count(attempts) - 1)
+ if (used >=Math.min(count(input.retries), count(input.limit), AUTOMATIC_CEILING)) return manual('exhausted')
  return {automatic: true, action, reason: RESUME_REASONS[action]}
 }

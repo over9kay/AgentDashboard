@@ -21,6 +21,8 @@ export type ReconcileRun = {
 export type ReconcileSeen = {
  head: string | null
  clean: boolean
+ // The tip on the target branch that contains this run, in the same form publication records use (the run's merge
+ // commit), so the publish-once check below matches them.
  merged: string | null
  worktree: 'present' | 'missing' | 'dirty'
  branchExists: boolean
@@ -56,6 +58,8 @@ export function reconcileRun(run: ReconcileRun, seen: ReconcileSeen): Reconcilia
  if (merged) return result('merged-unrecorded', ['record-merge', ...publish(merged)], false)
  if (role !== 'Builder') return result('work-pending', ['discard-evidence', 'resume-work'], true)
  const worktree = seen?.worktree
+ // Rule 6 is checked before rules 4 and 5 on purpose: cleaned is only set after the worktree was removed, so a cleaned
+ // run that still looks present or dirty is never trusted for resume or integration and goes to an operator instead.
  if (run.cleaned === true || (worktree !== 'present' && worktree !== 'dirty')) return result('lost', ['inspect'], true)
  const committed = text(run.commit) !== null && worktree === 'present' && seen.clean === true
  if (committed) return result('integration-pending', ['discard-evidence', 'retry-integration'], true)

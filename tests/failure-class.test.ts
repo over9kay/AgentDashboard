@@ -493,6 +493,19 @@ test('resumePlan stays inside min(retries, limit, AUTOMATIC_CEILING)', () => {
   assert.equal(resumePlan({...plan, retries: bad}).automatic, false, String(bad))
   assert.equal(resumePlan({...plan, limit: bad}).automatic, false, String(bad))
  }
+ // A bad usage counter counts as exhausted, never as zero attempts used.
+ for (const bad of [Number.NaN, Number.POSITIVE_INFINITY, Number.NEGATIVE_INFINITY, undefined, null, '9', '0', {}]) {
+  for (const state of ['work-pending', 'integration-pending'] as const) {
+   const input: ResumeInput = {...plan, state, retries: 99, limit: 99}
+   Object.assign(input, {attempts: bad})
+   const r = resumePlan(input)
+   assert.equal(r.automatic, false, String(bad))
+   assert.equal(r.reason, 'The automatic resume limit has been reached.', String(bad))
+  }
+ }
+ // Finite counters still follow the formula, including values below one.
+ assert.equal(resumePlan({...plan, attempts: -1}).automatic, true)
+ assert.equal(resumePlan({...plan, attempts: 0}).automatic, true)
 })
 
 test('resumePlan is never automatic for stops, denials, failed checks, rejected reviews, conflicts or lost work', () => {
