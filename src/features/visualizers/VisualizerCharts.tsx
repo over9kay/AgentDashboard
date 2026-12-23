@@ -94,10 +94,11 @@ function useSystemReducedMotion() {
 // Ticks only while an open interval is on screen and the page is visible. Board updates refresh it too.
 function useNow(active: boolean, board: unknown) {
  const [now, setNow] = useState(() => Date.now())
- const sampled = useRef(board)
+ // The board the clock was last sampled for. Empty until the first commit, so mounting samples it too.
+ const sampled = useRef<{board: unknown} | null>(null)
  useEffect(() => {
-  if (sampled.current === board) return
-  sampled.current = board
+  if (sampled.current && sampled.current.board === board) return
+  sampled.current = {board}
   setNow(Date.now())
  }, [board])
  useEffect(() => {

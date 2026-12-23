@@ -51,7 +51,7 @@ type Rect = {x: number; y: number; w: number; h: number}
 // only: the board, controller and scheduler never see it.
 type Win = {id: string; view: View; ids: string[]; rect: Rect; pinned: boolean; z: number; mode?: 'all'; status?: StatusFilter}
 // The board fields this hook reads. Tasks and runs keep their other board fields.
-type DockBoard = {name: string; tasks: {id: string}[]; runs: {task: string; live?: boolean}[]}
+type DockBoard = {name: string; tasks: {id: string}[]; runs: {task?: string; live?: boolean}[]}
 type BoardProps = {
  board: DockBoard
  panel: {current: HTMLDivElement | null}
@@ -758,7 +758,7 @@ export function useVisualizers({board, panel, tasks, positions, moving, reduced,
        ? titleOf(lookup.get(ids[0]))
        : ids.length + ' threads'
   const active = win.z === wins.length
-  const live = board.runs.filter(r => r.live && lookup.has(r.task) && selected(lookup.get(r.task))).length
+  const live = board.runs.filter(r => r.live && r.task !== undefined && lookup.has(r.task) && selected(lookup.get(r.task))).length
   const data: VizData = {
    win,
    label,
