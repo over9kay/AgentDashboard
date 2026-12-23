@@ -5,9 +5,27 @@ import path from 'node:path'
 import test from 'node:test'
 import {setImmediate, setTimeout} from 'node:timers/promises'
 import {blockedBy, migrate, project, readyTask, teamOf} from '../engine/coordinator/core.ts'
-import {activeBoard, graphAction, runnable} from '../engine/workspace/graph.ts'
+import {activeBoard, graphAction, runnable, type Task} from '../engine/workspace/graph.ts'
 import {validWorkspaceAction} from '../src/shared/orbit-actions.js'
 import {controller} from '../engine/coordinator/control.ts'
+import type {RuntimeOptions} from '../engine/providers/runtime.ts'
+
+type GraphResult = ReturnType<typeof graphAction>
+// Team profiles, limited to the fields these tests read.
+type Profile = {name: string; role: string}
+// graphAction reports optional fields. Each action used below reports the field read from it, so a missing one fails the test.
+function createdId({id}: GraphResult) {
+ assert.ok(id, 'the graph action reported no node id')
+ return id
+}
+function createdIds({ids}: GraphResult) {
+ assert.ok(ids, 'the graph action reported no node ids')
+ return ids
+}
+function templateList({items}: GraphResult) {
+ assert.ok(items, 'the graph action listed no templates')
+ return items
+}
 
 function fixture() {
  const db = migrate({boards: [project('Map fixture', 'in-memory')]}, '')
@@ -27,8 +45,8 @@ function fixture() {
  }
  const request = (action: string, data: object = {}) => ({op: 'graph', board: b.name, action, ...data})
  const act = (action: string, data: object = {}, remote = false) => graphAction(db, b, request(action, data), store, remote)
- const add = (title: string, kind = 'task', fields: object = {}) => act('save', {title, kind, profile: 'Researcher', ...fields}).id
- const node = (id: string) => b.tasks.find(t => t.id === id)
+ const add = (title: string, kind = 'task', fields: object = {}) => createdId(act('save', {title, kind, profile: 'Researcher', ...fields}))
+ const node = (id: string) => b.tasks.find((t: Task) => t.id === id)
  function reject(action: string, data: object, reason: RegExp, remote = false) {
   const snapshot = structuredClone(b),
    before = writes
@@ -57,7 +75,7 @@ test('Studio preserves idle map positions and task placement across creation, ed
  act('layout', {layout: structuredClone(idle)}, true)
  assert.deepEqual(b.layout, idle)
  const position = {x: 480, y: 135}
- const {id} = act('save', {kind: 'task', title: 'Draft', position: {...position}}, true)
+ const id = createdId(act('save', {kind: 'task', title: 'Draft', position: {...position}}, true))
  const expected = {...idle, [id]: position}
  assert.deepEqual(b.layout, expected)
  act('save', {id, kind: 'task', title: 'Revised draft'}, true)
@@ -141,7 +159,7 @@ test('grouping keeps nested relationships and cannot partly move a protected sel
  b.auto.push(z)
  reject('group', {ids, position}, /finish/)
  b.auto = []
- const {id} = act('group', {ids, position})
+ const id = createdId(act('group', {ids, position}))
  assert.equal(node(id).kind, 'group')
  assert.equal(node(a).parent, id)
  assert.equal(node(child).parent, a)
@@ -167,9 +185,7 @@ test('duplicates rewire only the selection, map old positions and reset executio
  const z = add('Next', 'milestone', {parent: a, depends: [a, outside]})
  Object.assign(node(a), {status: 'Succeeded', attempts: 3, retryRun: 'old', completedAt: 1, model: 'old-model'})
  const positions = {[a]: {x: 101.5, y: -5}, [z]: {x: 284, y: 100}}
- const {
-  ids: [copy, next]
- } = act('duplicate', {ids: [a, z], positions})
+ const [copy, next] = createdIds(act('duplicate', {ids: [a, z], positions}))
  assert.equal(new Set([a, z, copy, next]).size, 4)
  assert.equal(node(copy).parent, '')
  assert.deepEqual(node(copy).depends, [])
@@ -187,9 +203,9 @@ test('duplicates rewire only the selection, map old positions and reset executio
 
 test('custom templates are reusable snapshots and built-ins have ordered, typed steps', () => {
  const {b, db, act, add, node, reject} = fixture()
- const {items} = act('templates')
+ const items = templateList(act('templates'))
  assert(items.some(t => t.id === 'feature' && !t.custom))
- const {ids} = act('applyTemplate', {id: 'feature'})
+ const ids = createdIds(act('applyTemplate', {id: 'feature'}))
  assert.deepEqual(
   ids.map(id => node(id).kind),
   ['task', 'task', 'verification', 'decision']
@@ -200,14 +216,15 @@ test('custom templates are reusable snapshots and built-ins have ordered, typed 
  )
  const a = add('Original'),
   note = add('Instructions', 'note', {parent: a, detail: 'Initial context'})
- const {id} = act('saveTemplate', {name: '  My pattern  ', ids: [a, note]})
- const summary = act('templates').items.find(t => t.id === id)
+ const id = createdId(act('saveTemplate', {name: '  My pattern  ', ids: [a, note]}))
+ const summary = templateList(act('templates')).find(t => t.id === id)
+ assert.ok(summary, 'the saved template is listed')
  assert.equal(summary.name, 'My pattern')
  assert.equal(summary.custom, true)
  assert.equal(summary.count, 2)
  act('save', {id: a, kind: 'task', title: 'Updated'})
- const first = act('applyTemplate', {id}).ids
- const second = act('applyTemplate', {id}).ids
+ const first = createdIds(act('applyTemplate', {id}))
+ const second = createdIds(act('applyTemplate', {id}))
  assert.equal(new Set([...first, ...second, a, note]).size, 6)
  for (const [root, child] of [first, second]) {
   assert.equal(node(root).title, 'Original')
@@ -217,10 +234,10 @@ test('custom templates are reusable snapshots and built-ins have ordered, typed 
  // Templates are validated against this project's team, not the global settings.
  db.profiles = []
  act('applyTemplate', {id: 'bug'})
- b.team.profiles = b.team.profiles.filter(p => p.name !== 'Researcher')
+ b.team.profiles = b.team.profiles.filter((p: Profile) => p.name !== 'Researcher')
  reject('applyTemplate', {id}, /profiles/)
  act('removeTemplate', {id})
- assert(!act('templates').items.some(t => t.id === id))
+ assert(!templateList(act('templates')).some(t => t.id === id))
  assert.equal(b.tasks.length, 13)
 })
 
@@ -230,12 +247,12 @@ test('graph edits use the project team and the owner projection omits internal t
  db.boards.push(other)
  teamOf(db, b).profiles.push({name: 'Writer', role: 'Builder', prompt: 'Write', model: '', effort: '', scope: '', minutes: 0})
  const {id} = act('save', {kind: 'task', title: 'Docs', profile: 'Writer'})
- assert.equal(b.tasks.find(t => t.id === id).profile, 'Writer')
+ assert.equal(b.tasks.find((t: Task) => t.id === id).profile, 'Writer')
  assert.throws(
   () => graphAction(db, other, {op: 'graph', board: other.name, action: 'save', kind: 'task', title: 'Docs', profile: 'Writer'}, {flush() {}, log() {}}),
   /worker profile/
  )
- b.team.profiles = b.team.profiles.filter(p => p.name !== 'Writer')
+ b.team.profiles = b.team.profiles.filter((p: Profile) => p.name !== 'Writer')
  reject('save', {kind: 'task', title: 'Again', profile: 'Writer'}, /worker profile/)
  Object.assign(b, {snapshots: {key: {model: 'private'}}, threadTeams: [['thread', 'key']]})
  const view = activeBoard(b)
@@ -324,7 +341,7 @@ test('queue eligibility respects manual gates and never runs archived nodes', ()
  node(archived).archivedAt = Date.now()
  b.auto = [note, group, archived, check]
  assert.deepEqual(
-  b.tasks.filter(runnable).map(t => t.id),
+  b.tasks.filter(runnable).map((t: Task) => t.id),
   [check]
  )
  assert.equal(readyTask(db, b), undefined)
@@ -347,7 +364,7 @@ test('controller dispatches a reader only after approval and supplies only its a
  add('Unrelated note', 'note', {parent: gate, detail: 'Different task'})
  add('Phase', 'group')
  const prompts: string[] = []
- const c = controller(store, options => {
+ const c = controller(store, (options: RuntimeOptions) => {
   assert.equal(options.write, false)
   prompts.push(options.prompt)
   return {result: Promise.resolve({backend: 'cli', tokens: 0, text: 'Read complete'})}

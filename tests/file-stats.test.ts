@@ -30,7 +30,11 @@ function mock(responses: {diff?: any; list?: any; measure?: (name: string) => an
  const exec: Exec = async (args, options) => {
   calls.push({args, options})
   if (args.includes('ls-files')) return typeof responses.list === 'function' ? responses.list() : (responses.list ?? {code: 0, stdout: '', truncated: false})
-  if (args.includes('--no-index')) return responses.measure ? responses.measure(args.at(-1)) : {code: 1, stdout: '', truncated: false}
+  if (args.includes('--no-index')) {
+   // A measurement always names the untracked file last.
+   const name = args.at(-1)
+   return responses.measure && name !== undefined ? responses.measure(name) : {code: 1, stdout: '', truncated: false}
+  }
   return typeof responses.diff === 'function' ? responses.diff() : (responses.diff ?? {code: 0, stdout: '', truncated: false})
  }
  return {exec, calls}

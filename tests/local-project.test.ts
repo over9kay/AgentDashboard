@@ -11,6 +11,11 @@ import {registeredProject} from '../engine/workspace/projects.ts'
 
 const url = 'https://github.com/orbit-fixture/demo'
 const git = (cwd: string, ...args: string[]) => execFileSync('git', args, {cwd, windowsHide: true, stdio: 'pipe', encoding: 'utf8'}).trim()
+// add() reports a recoverable GitHub problem as a warning. A missing warning fails the test.
+function warningOf(result: {warning?: string}) {
+ assert.ok(result.warning, 'expected a warning')
+ return result.warning
+}
 function fixture(t: TestContext, create?: (name: string, signal: AbortSignal) => Promise<string>) {
  const parent = fs.realpathSync.native(tmpdir())
  const base = fs.mkdtempSync(path.join(parent, 'orbit-local-'))
@@ -104,7 +109,7 @@ test('private creation reserves the project, makes a single request and never re
  await assert.rejects(engine.connect(b, {privateRepo: 'demo'}), /in progress/)
  git(root, 'remote', 'add', 'origin', 'git@example.invalid:existing.git')
  pending.resolve(url)
- assert.match((await result).warning, /Created https:.*privately/)
+ assert.match(warningOf(await result), /Created https:.*privately/)
  assert.equal(git(root, 'remote', 'get-url', 'origin'), 'git@example.invalid:existing.git')
  assert.equal(b.github, '')
  assert.equal(provision.mock.callCount(), 1)
@@ -117,7 +122,7 @@ test('unsupported existing origins are preserved without exposing credentials or
  const origin = 'https://private:fixture-password@example.invalid/old.git'
  git(root, 'remote', 'add', 'origin', origin)
  const result = await engine.add({root, privateRepo: 'demo'})
- assert.match(result.warning, /already has an origin/)
+ assert.match(warningOf(result), /already has an origin/)
  assert.equal(result.github, '')
  assert.doesNotMatch(JSON.stringify(result), /fixture-password/)
  assert.equal(git(root, 'remote', 'get-url', 'origin'), origin)
@@ -130,7 +135,7 @@ test('private creation can be retried after failure without registering or uploa
   return url
  })
  const result = await engine.add({root, create: true, privateRepo: 'taken'})
- assert.match(result.warning, /different name/)
+ assert.match(warningOf(result), /different name/)
  assert.equal(git(root, 'remote'), '')
  db.boards[1].runs.push({live: true, verificationAdvice: true})
  assert.deepEqual(await engine.connect(db.boards[1], {privateRepo: 'demo'}), {url})

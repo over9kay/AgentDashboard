@@ -7,6 +7,10 @@ import {GitHubImportError} from '../integrations/github/import-github.ts'
 import {registeredProject} from '../engine/workspace/projects.ts'
 import {remoteRequest} from '../integrations/remote/remote-bridge.mjs'
 
+// Owner dashboard entries, limited to the fields these tests read.
+type BoardView = {name: string; canRun: boolean}
+type ImportView = {id: string; name: string; status: string; error: string}
+
 // The default pairing is matched by string only. No folder, checkout, agent or device is opened.
 const board = 'AgentDashboard'
 const root = 'C:\\AIProjects\\AgentDashboard'
@@ -71,7 +75,7 @@ function fixture(t: TestContext, saved?: any) {
 test('remote import forwards only URL and label, exposes safe progress and registers a planning-only board', async t => {
  const {db, begin, remote, dashboard, calls, clones, snapshots} = fixture(t)
  assert.deepEqual(
-  (await dashboard()).boards.map(b => b.name),
+  (await dashboard()).boards.map((b: BoardView) => b.name),
   [board]
  )
  assert.deepEqual(await begin({board: 'Unpaired'}), {error: 'project'})
@@ -97,7 +101,7 @@ test('remote import forwards only URL and label, exposes safe progress and regis
  assert.equal(view.board, 'Example')
  assert.equal(view.imports[0].status, 'ready')
  assert.deepEqual(
-  view.boards.map(b => b.canRun),
+  view.boards.map((b: BoardView) => b.canRun),
   [false, false]
  )
  assert.doesNotMatch(JSON.stringify(view), /PrivateClones|Injected|github\.com|untrusted|not-a-token|ownerProject|Hidden/)
@@ -132,7 +136,7 @@ test('a project remains paired across migration only while the original folder a
   assert.deepEqual(await remote(op, {board: 'example', url}), {error: 'project'})
  }
  assert.deepEqual(
-  (await dashboard()).boards.map(b => b.name),
+  (await dashboard()).boards.map((b: BoardView) => b.name),
   [board]
  )
  b.root = checkout
@@ -199,7 +203,7 @@ test('a conflicting local registration during cloning cannot overwrite or expose
  assert.equal(db.imports[0].status, 'failed')
  assert.equal(db.boards.length, 3)
  assert.deepEqual(
-  (await dashboard()).boards.map(b => b.name),
+  (await dashboard()).boards.map((b: BoardView) => b.name),
   [board]
  )
 })
@@ -234,6 +238,6 @@ test('bounded history retains an active import while later jobs complete', async
  assert.equal(db.imports.length, 8)
  const jobs = (await dashboard()).imports
  assert.equal(jobs.length, 8)
- assert.equal(jobs.find(j => j.id === active.id).status, 'cloning')
+ assert.equal(jobs.find((j: ImportView) => j.id === active.id).status, 'cloning')
  assert.equal(jobs[0].name, 'example9')
 })

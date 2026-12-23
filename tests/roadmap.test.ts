@@ -6,6 +6,9 @@ import path from 'node:path'
 import test from 'node:test'
 import {roadmap} from '../engine/workspace/roadmap.ts'
 
+// One changed file in a commit detail, as the roadmap reports it.
+type ChangedFile = {file: string; added: string; removed: string}
+
 test('roadmap follows both merge parents, tags and linked task history, hiding private paths', async t => {
  const root = mkdtempSync(path.join(tmpdir(), 'orbit-history-'))
  t.after(() => rmSync(root, {recursive: true, force: true}))
@@ -55,7 +58,7 @@ test('roadmap follows both merge parents, tags and linked task history, hiding p
  assert.deepEqual((await req('page', {offset: 1})).items, page.items.slice(1))
  const diff = await req('commit', {id: merge})
  assert.deepEqual(
-  diff.files.map(f => f.file),
+  diff.files.map((f: ChangedFile) => f.file),
   ['[private file]']
  )
  const task = (await req('tasks')).items[0]

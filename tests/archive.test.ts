@@ -2,6 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import {archiveAction, autoArchive, historySummary, validArchive} from '../engine/workspace/archive.ts'
 import {bindThread, makeTask, migrate, project, profiles, teamKey, threadFor, validateGraph, blockedBy} from '../engine/coordinator/core.ts'
+import type {Message, Session, Task} from '../engine/workspace/graph.ts'
 
 function fixture() {
  const b: any = project('Sample', 'unused')
@@ -96,7 +97,7 @@ test('changing the coordinator between Astra and Claude Fable keeps chat text bu
  assert.equal(b.sessionId, astra)
  assert.equal(b.coordinatorThread, null)
  assert.deepEqual(
-  b.chat.map(m => m.text),
+  b.chat.map((m: Message) => m.text),
   ['Astra request', 'Astra reply']
  )
  b.chat.push({who: 'You', text: 'Fable follow-up'})
@@ -110,7 +111,7 @@ test('changing the coordinator between Astra and Claude Fable keeps chat text bu
  send('continue', {id: astra})
  assert.equal(b.coordinatorThread, null)
  assert.deepEqual(
-  b.chat.map(m => m.text),
+  b.chat.map((m: Message) => m.text),
   ['Astra request', 'Astra reply', 'Fable follow-up']
  )
  // A fresh compatible session created after the change continues under the same model.
@@ -200,7 +201,7 @@ test('switching conversations in one project leaves other projects histories and
  send('continue', {id: 'mine'})
  assert.equal(b.coordinatorThread, null)
  assert.deepEqual(other, before)
- assert.ok(!b.sessions.some(s => s.id.startsWith('other')))
+ assert.ok(!b.sessions.some((s: Session) => s.id.startsWith('other')))
  archiveAction(db, other, {action: 'continue', id: 'other-saved'}, {log() {}})
  assert.equal(other.coordinatorThread, 'other-old')
  assert.equal(other.sessionId, 'other-saved')
@@ -318,7 +319,7 @@ test('duplicate creates an independent unqueued assignment without copying evide
   sessionId: 'prior'
  })
  const {id} = send('duplicateTask', {id: old.id})
- const copy = b.tasks.find(t => t.id === id)
+ const copy = b.tasks.find((t: Task) => t.id === id)
  assert.notEqual(id, old.id)
  assert.equal(copy.detail, 'Implement')
  assert.equal(copy.criteria, 'Test')
