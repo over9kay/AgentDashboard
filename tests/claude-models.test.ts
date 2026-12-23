@@ -187,7 +187,10 @@ test('claudeVersionIds appends only new valid local ids after the built-in list'
  assert.deepEqual(claudeVersionIds(), builtIn)
  assert.deepEqual(claudeVersionIds([]), builtIn)
  assert.deepEqual(claudeVersionIds('claude-opus-5-7'), builtIn)
- assert.deepEqual(claudeVersionIds(['claude-opus-5-6', 'claude-opus-5-7', 'claude-opus-5.8', 'claude-opus-5-7', 'claude-haiku-4-5']), [...builtIn, 'claude-opus-5-7'])
+ assert.deepEqual(claudeVersionIds(['claude-opus-5-6', 'claude-opus-5-7', 'claude-opus-5.8', 'claude-opus-5-7', 'claude-haiku-4-5']), [
+  ...builtIn,
+  'claude-opus-5-7'
+ ])
  const list = claudeVersionIds(['claude-opus-5-7'])
  list.push('changed')
  assert.deepEqual([...CLAUDE_VERSIONS], builtIn)

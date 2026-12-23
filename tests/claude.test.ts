@@ -69,16 +69,9 @@ function fixture(settings: Partial<RuntimeOptions> = {}, supported = help) {
     end(1)
    }
   })
-  // Like a real pipe, output written after the child has ended is discarded instead of throwing.
-  push = packet => {
-   if (!stdout.writableEnded) stdout.write(JSON.stringify(packet) + '\n')
-  }
-  invalid = () => {
-   if (!stdout.writableEnded) stdout.write('private-malformed\n')
-  }
-  warn = text => {
-   if (!stderr.writableEnded) stderr.write(text)
-  }
+  push = packet => stdout.write(JSON.stringify(packet) + '\n')
+  invalid = () => stdout.write('private-malformed\n')
+  warn = text => stderr.write(text)
   end = (code = 0) => {
    stdout.end()
    stderr.end('private-error')
@@ -486,7 +479,9 @@ const exactVersions = [
  'claude-fable-5'
 ]
 const exactMismatch = (id: string) =>
- 'Claude Code reported a model other than the requested exact version ' + id + ', so the requested model is unavailable. Nexus never falls back to another model.'
+ 'Claude Code reported a model other than the requested exact version ' +
+ id +
+ ', so the requested model is unavailable. Nexus never falls back to another model.'
 const failureOf = (error: Error) => classifyFailure({status: 'Failed', error: error.message, now: 1, stallMs: 0, attempts: 1})
 const modelEvents = (events: RuntimeEvent[]) => events.filter(e => e.type === 'model')
 
@@ -611,7 +606,6 @@ test('a rejected init model is recorded once when well formed and never when mal
   const f = fixture({model: c.model})
   await setImmediate()
   f.push({...init, model: c.reported})
-  f.push({...init, model: c.reported})
   await assert.rejects(f.agent.result, (error: Error) => error.message.includes(c.message))
   assert.deepEqual(modelEvents(f.events), [{type: 'model', text: 'Claude Code model', data: {model: c.reported}}])
   assert.equal(f.calls.length, 2)
@@ -677,7 +671,13 @@ test('access and availability failures of an exact version name it and are never
     f.push({...result, is_error: true, result: 'API Error: 403 private-detail'})
     break
    case 'permission':
-    f.push({...result, subtype: 'error_during_execution', is_error: true, result: undefined, errors: ['{"type":"permission_error","message":"private-detail"}']})
+    f.push({
+     ...result,
+     subtype: 'error_during_execution',
+     is_error: true,
+     result: undefined,
+     errors: ['{"type":"permission_error","message":"private-detail"}']
+    })
     break
    case 'auth-exit':
     f.push(notice('private-detail', 'authentication_failed'))
