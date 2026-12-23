@@ -1,0 +1,20 @@
+/* Board-level delivery status line. Tones come from the shared .muted, .gold and .green classes. */
+.delivery-status {
+  display:flex;align-items:center;max-width:100%;min-width:0;
+  padding:var(--ds-space-1) var(--ds-space-3);
+  border:1px solid var(--line);border-radius:var(--ds-radius-pill);background:var(--panel);
+  font-size:var(--ds-text-label);line-height:var(--ds-leading-label);font-variant-numeric:tabular-nums;white-space:nowrap
+}
+.delivery-status>span {min-width:0;overflow:hidden;text-overflow:ellipsis}
+/* The second value hides the separator from assistive technology where alternative text is supported. */
+.delivery-status>span+span::before {content:"·";content:"·" / "";margin:0 var(--ds-space-2);color:var(--dim)}
+
+/* Beside the coordinator planning pill, wrap to a second row instead of squeezing both. */
+.map-planning:has(>.delivery-status) {flex-wrap:wrap;gap:var(--ds-space-1) var(--ds-space-2)}
+
+/* Narrow screens: the first two parts on at most two lines. The accessible label keeps every part. */
+@media (max-width:639.98px) {
+  .delivery-status {flex-wrap:wrap;justify-content:center;border-radius:var(--ds-radius-lg)}
+  .delivery-status>span {max-width:100%}
+  .delivery-status>span:nth-child(n+3) {display:none}
+}

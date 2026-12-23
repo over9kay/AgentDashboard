@@ -47,6 +47,7 @@ import {BackupWarning} from '../features/settings/BackupWarning'
 import ActivityDrawer from '../features/mission-map/ActivityDrawer'
 import {boardProfiles, buildAgentRows, quickAction} from '../features/mission-map/activity-drawer.ts'
 import PlanningStatus from '../features/mission-map/PlanningStatus'
+import DeliveryStatus from '../features/mission-map/DeliveryStatus'
 import {ConfirmDialog, StateBlock, Tooltip} from '../components/ui-kit'
 const nodeKinds: Record<string, string> = {
  task: 'Task',
@@ -1405,6 +1406,7 @@ function Workspace({edit, deploy, act, reduced}: any) {
         covers map controls, the header switcher or the drawer bar. Empty (and hidden) while idle. */}
    <div className="map-planning">
     <PlanningStatus board={b} />
+    <DeliveryStatus board={b} />
    </div>
    <MissionMap onAction={act} onChat={openChat} onSettings={() => setView('agents')} onNew={newTask} onDeploy={assign} />
    {/* Docked below the graph, outside the React Flow viewport, so map transforms never move it. */}
