@@ -1341,6 +1341,67 @@ test('a retry records its spans with the next attempt number', async t => {
  }
 })
 
+// Moves a live run's start back and spreads the elapsed time over its first attempt.
+function elapse(run: any, activeMinutes: number, queueMinutes: number) {
+ const start = Date.now() - 60_000 * (activeMinutes + queueMinutes),
+  queued = start + 60_000 * activeMinutes
+ run.time = start
+ run.timings = {
+  spans: [
+   {stage: 'active', start, end: queued, attempt: 1},
+   {stage: 'queue', start: queued, attempt: 1}
+  ]
+ }
+}
+
+test('with a timeouts section queue time is not runtime, and a run without timings keeps the elapsed rule', async t => {
+ const {b, c, jobs, send, add} = fixture(t)
+ await send('delivery', {settings: {timeouts: {queueMinutes: 240, reviewMinutes: 30}}})
+ const ids: string[] = []
+ for (const title of ['queued', 'untimed', 'busy']) ids.push(await add(title))
+ await send('queue', {parallel: true})
+ assert.equal(jobs.length, 3)
+ const [queued, untimed, busy] = ids.map(id => b.runs.find((r: any) => r.task === id))
+ elapse(queued, 1, b.minutes + 60)
+ elapse(untimed, 1, b.minutes + 60)
+ delete untimed.timings
+ elapse(busy, b.minutes + 1, 1)
+ c.monitor()
+ await setImmediate()
+ assert.equal(queued.live, true)
+ assert.equal(queued.stop, '')
+ for (const run of [untimed, busy]) {
+  assert.equal(run.status, 'Stopped')
+  assert.match(run.result, /Runtime limit/)
+ }
+ jobs[0].complete()
+ await setImmediate()
+ assert.equal(queued.status, 'Succeeded')
+})
+
+test('without a timeouts section queue time still counts as elapsed runtime', async t => {
+ const {b, c, send, add} = fixture(t)
+ await send('delivery', {settings: {review: {parallel: 2}}})
+ await add('queued')
+ await send('queue')
+ elapse(b.runs[0], 1, b.minutes + 60)
+ c.monitor()
+ await setImmediate()
+ assert.equal(b.runs[0].status, 'Stopped')
+ assert.match(b.runs[0].result, /Runtime limit/)
+})
+
+test('a restart clears the wait reason of a run that was queued for integration', t => {
+ const b: any = project('restored', process.cwd())
+ b.runs = [{id: 'old', role: 'Builder', profile: 'Developer', live: true, attempt: 1, wait: {reason: 'integration-queue', since: 1, position: 1, of: 1}}]
+ const db = migrate({boards: [b]}, process.cwd())
+ const c = controller({db, log() {}, flush() {}, choices: []})
+ t.after(() => c.shutdown())
+ const [run] = db.boards[0].runs
+ assert.equal(run.status, 'Interrupted')
+ assert.equal('wait' in run, false)
+})
+
 test('a damaged timings record is replaced instead of stopping the run', async t => {
  const {b, jobs, send, add} = fixture(t)
  const id = await add('inspect')

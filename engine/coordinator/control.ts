@@ -43,6 +43,7 @@ import {fileStatsTracker} from '../workspace/file-stats.ts'
 import {guidanceSnapshot, guidancePrompt, deliverGuidance, type GuidanceReceipt} from './guidance.ts'
 import {parseChat, requestsGuidance, requestsStart} from '../../src/shared/chat-request.ts'
 import {classifyFailure, nextRecovery, redactSummary, type Failure} from './failure-class.ts'
+import {limitDecision, QUEUE_LIMIT, REVIEW_LIMIT} from './run-limits.ts'
 import {
  closeStages,
  enterStage,
@@ -78,6 +79,29 @@ const isRecord = (value: unknown): value is Record<string, unknown> => !!value &
 function errorMessage(e: unknown): string {
  if (typeof e === 'string') return e
  return typeof e === 'object' && e !== null && 'message' in e && typeof e.message === 'string' ? e.message : ''
+}
+
+const QUEUE_TIMEOUT_NOTE = 'Integration queue wait limit reached. The work is preserved. Retry the merge when the queue is clear.'
+const REVIEW_TIMEOUT_NOTE = 'Review time limit reached. Retry the merge to request a new review.'
+// Thrown when the reviewer ran out of time, so merge() can tell it from a rejected review.
+class ReviewTimeout extends Error {}
+
+// Waits for the previous holder of a repository lock and returns whether the lock is now held.
+// With a signal, an abort ends the wait early and returns false.
+async function lockTurn(previous: Promise<void>, signal?: AbortSignal): Promise<boolean> {
+ if (!signal) {
+  await previous
+  return true
+ }
+ const {promise: left, resolve} = Promise.withResolvers<boolean>()
+ const leave = () => resolve(false)
+ signal.addEventListener('abort', leave, {once: true})
+ if (signal.aborted) leave()
+ try {
+  return await Promise.race([previous.then(() => true), left])
+ } finally {
+  signal.removeEventListener('abort', leave)
+ }
 }
 
 // The verified dependency store sits beside the worktrees folder, or at ORBIT_DEPS.
@@ -213,7 +237,9 @@ type Action = Record<string, unknown>
 export function controller(store: any, launch: any = runAgent, clone?: typeof import('../../integrations/github/import-github.ts').cloneGitHub) {
  const {db, choices, log, flush}: ControlStore = store
  const active = new Map<string, Slot>(),
-  locks = new Map<string, Promise<void>>()
+  locks = new Map<string, Promise<void>>(),
+  // The ids of the runs waiting for each repository lock, in merge order.
+  waiting = new Map<string, string[]>()
  // Every project reads and updates its own effective team. Global settings are never swapped.
  const team = (b: ControlBoard): Team => teamOf(db, b)
  const member = (tm: Team, name: unknown) => tm.profiles.find(a => a.name === name)
@@ -331,6 +357,8 @@ export function controller(store: any, launch: any = runAgent, clone?: typeof im
  for (const b of db.boards || [])
   for (const r of b.runs || []) {
    if (r.status !== 'Interrupted' || r.live) continue
+   // The queue it waited in ended with the previous process.
+   delete r.wait
    if (r.failure?.kind === 'interrupted' && !(Number(r.failure.at) < Number(r.time || 0))) continue
    const failure = classifyFailure({status: 'Interrupted', now: r.finished || Date.now(), stallMs: 0, attempts: r.attempt})
    if (failure) {
@@ -469,6 +497,7 @@ export function controller(store: any, launch: any = runAgent, clone?: typeof im
   r.finished = Date.now()
   if (r.timings) r.timings = closeStages(timingsOf(r), r.finished)
   r.live = false
+  delete r.wait
   r.approvals = []
   r.status = status
   r.result = text
@@ -759,8 +788,9 @@ export function controller(store: any, launch: any = runAgent, clone?: typeof im
    check(/(^|\n)APPROVE$/.test(result), 'Reviewer requested changes.\n' + result)
    finish(b, r, 'Succeeded', result)
   } catch (e) {
-   finish(b, r, 'Blocked', errorMessage(e))
-   throw e
+   const failure = r.stop === REVIEW_LIMIT ? new ReviewTimeout(REVIEW_LIMIT) : e
+   finish(b, r, 'Blocked', errorMessage(failure))
+   throw failure
   }
  }
  async function requireSynced(b: ControlBoard, r: ControlRun) {
@@ -768,14 +798,53 @@ export function controller(store: any, launch: any = runAgent, clone?: typeof im
   assertLive(r)
   if (result) check(result.state === 'synced', 'Local Git sync paused. ' + result.message)
  }
+ // Gives every run waiting for a repository its current place in the queue.
+ function refreshQueue(root: string) {
+  const ids = waiting.get(root) ?? []
+  for (const [index, id] of ids.entries()) {
+   const wait = active.get(id)?.r.wait
+   if (wait) Object.assign(wait, {position: index + 1, of: ids.length})
+  }
+ }
+ function joinQueue(b: ControlBoard, r: ControlRun) {
+  waiting.set(b.root, [...(waiting.get(b.root) ?? []), r.id])
+  r.wait = {reason: 'integration-queue', since: Date.now()}
+  refreshQueue(b.root)
+ }
+ function leaveQueue(b: ControlBoard, r: ControlRun) {
+  const ids = (waiting.get(b.root) ?? []).filter(id => id !== r.id)
+  if (ids.length) waiting.set(b.root, ids)
+  else waiting.delete(b.root)
+  delete r.wait
+  refreshQueue(b.root)
+ }
+ // Ends a merge whose run was stopped. The queue limit leaves the work ready for Retry merge instead of stopping the step.
+ function finishStopped(b: ControlBoard, r: ControlRun) {
+  const expired = r.stop === QUEUE_LIMIT
+  finish(b, r, expired ? 'Needs review' : 'Stopped', (r.report || '') + '\n' + (expired ? QUEUE_TIMEOUT_NOTE : r.stop))
+ }
  async function merge(b: ControlBoard, r: ControlRun, approve = false) {
   phase(b, r, 'Waiting for integration')
   // Capture final statistics while the worktree still exists. Bounded, never rejects.
   const finalStats = stats.finalize(b.root, r)
-  const previous = locks.get(b.root) || Promise.resolve()
+  const holder = locks.get(b.root)
+  const previous = holder || Promise.resolve()
   const {promise: lock, resolve: release} = Promise.withResolvers<void>()
   locks.set(b.root, lock)
-  await previous
+  const unlock = () => {
+   release()
+   if (locks.get(b.root) === lock) locks.delete(b.root)
+  }
+  if (holder) joinQueue(b, r)
+  // Only a timeouts section lets a stopped run leave the queue before its turn.
+  const held = await lockTurn(previous, readDelivery(b).timeouts ? active.get(r.id)?.control.signal : undefined)
+  leaveQueue(b, r)
+  if (!held) {
+   // Later merges already wait on this run's lock. It opens only after the earlier merge has let go of the repository.
+   void previous.then(unlock)
+   finishStopped(b, r)
+   return
+  }
   let deps: Environment | undefined
   try {
    while (b.runs.some(o => o.live && o.reading === r.id)) {
@@ -838,10 +907,14 @@ export function controller(store: any, launch: any = runAgent, clone?: typeof im
      message: 'Candidate verification failed. The project was not advanced. Inspect the run or assign a repair.'
     })
    }
-   finish(b, r, r.stop ? 'Stopped' : 'Needs review', (r.report || '') + '\n' + (r.stop || errorMessage(e)), errorMessage(e))
+   if (r.stop) finishStopped(b, r)
+   else if (e instanceof ReviewTimeout) {
+    // A review that ran out of time is not a rejection, so the repair rule must not see a failed review.
+    r.reviewStatus = 'timeout'
+    finish(b, r, 'Needs review', (r.report || '') + '\n' + REVIEW_TIMEOUT_NOTE, REVIEW_TIMEOUT_NOTE)
+   } else finish(b, r, 'Needs review', (r.report || '') + '\n' + errorMessage(e), errorMessage(e))
   } finally {
-   release()
-   if (locks.get(b.root) === lock) locks.delete(b.root)
+   unlock()
    await deps?.cleanup().catch(() => log(b, 'Verification', 'Unable to remove temporary dependencies.', r, 'info'))
   }
  }
@@ -1117,9 +1190,21 @@ export function controller(store: any, launch: any = runAgent, clone?: typeof im
    }
    // Counts can change while the file list stays the same, so statistics refresh on their own schedule.
    if (r.phase === 'Implementing' && r.role === 'Builder' && r.dir && now - (slot.statsAt || 0) > 6000 && stats.sample(b.root, r)) slot.statsAt = now
-   // Number() converts exactly as the subtraction already did, including NaN for a missing time.
-   if (!r.stop && now - Number(r.time) > 60000 * (member(pinned(b, r), r.profile)?.minutes || b.minutes)) stop(r, 'Runtime limit reached')
-   else if (!r.stop && slot.agent && now - Number(r.last) > b.stall * 60000) stop(r, 'No agent activity within stall limit')
+   if (r.stop) continue
+   // Without a timeouts section this returns the 3.7 verdicts.
+   const reason = limitDecision({
+    now,
+    startedAt: r.time,
+    lastEventAt: r.last,
+    hasAgent: !!slot.agent,
+    attempt: r.attempt,
+    timings: r.timings,
+    runtimeMinutes: member(pinned(b, r), r.profile)?.minutes || b.minutes,
+    stallMinutes: b.stall,
+    reviewChild: !!r.parentRun,
+    timeouts: readDelivery(b).timeouts
+   })
+   if (reason) stop(r, reason)
   }
   for (const b of db.boards) {
    if (b.autoArchiveDays && autoArchive(b, now)) log(b, 'History', 'Archived completed tasks', undefined, 'task')
