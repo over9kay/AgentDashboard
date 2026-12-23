@@ -85,3 +85,8 @@ jobs:
 
       - name: Build and verify private Studio assets
         run: node studio-build.mjs --worker
+
+      - name: Type check again with the generated bundle
+        # The Studio build has written .state-cloud/orbit-bundle.js, which the type check
+        # reaches through orbit-worker.mjs, backup-smoke.mjs and chat-smoke.mjs.
+        run: npm run check

@@ -4,7 +4,7 @@
   "type": "module",
   "scripts": {
     "build": "vite build",
-    "check": "tsc --noEmit",
+    "check": "tsc --noEmit && tsc --noEmit -p tsconfig.declarations.json",
     "start": "node server.mjs",
     "test": "node scripts/checks.mjs",
     "test:list": "node scripts/checks.mjs --list",
@@ -19,7 +19,7 @@
     "lint": "biome lint --error-on-warnings",
     "format": "biome format --write",
     "format:check": "biome format",
-    "check:strict": "tsc --noEmit -p tsconfig.strict.json",
+    "check:strict": "tsc --noEmit -p tsconfig.strict.json && tsc --noEmit -p tsconfig.declarations.json",
     "test:scale": "node visualizer-smoke.mjs --scale"
   },
   "engines": {
@@ -40,6 +40,7 @@
   },
   "devDependencies": {
     "@biomejs/biome": "2.6.11",
+    "@cloudflare/workers-types": "5.20261217.1",
     "@types/node": "26.6.12",
     "@types/react": "19.3.4",
     "@types/react-dom": "19.3.0",
