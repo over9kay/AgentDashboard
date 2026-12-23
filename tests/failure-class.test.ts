@@ -1,7 +1,19 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
-import {classifyFailure, nextRecovery, redactSummary, SUMMARY_LIMIT, type Failure, type FailureInput} from '../engine/coordinator/failure-class.ts'
+import {
+ AUTOMATIC_CEILING,
+ classifyFailure,
+ nextRecovery,
+ OWNER_STOPS,
+ redactSummary,
+ resumePlan,
+ SUMMARY_LIMIT,
+ type Failure,
+ type FailureInput,
+ type ReconcileState,
+ type ResumeInput
+} from '../engine/coordinator/failure-class.ts'
 
 const now = 1_000_000,
  stallMs = 60_000
@@ -429,4 +441,137 @@ test('module imports nothing and has no top-level side effects', () => {
  const source = fs.readFileSync(new URL('../engine/coordinator/failure-class.ts', import.meta.url), 'utf8')
  assert.doesNotMatch(source, /^\s*import\b|\brequire\(|\bimport\(/m)
  assert.doesNotMatch(source, /Date\.now|Math\.random|process\.|console\./)
+})
+
+const interruptedFailure = classifyFailure({...base, interrupted: true, attempts: 1})!
+const stallFailure = classifyFailure({...base, status: 'Running', lastEventAt: 0, attempts: 1})!
+const plan: ResumeInput = {
+ enabled: true,
+ state: 'work-pending',
+ failure: interruptedFailure,
+ attempts: 1,
+ retries: 3,
+ limit: 3,
+ conflicts: false
+}
+
+test('owner stops are a frozen fixed list', () => {
+ assert.deepEqual([...OWNER_STOPS], ['Stopped by operator', 'Verification cancelled'])
+ assert.ok(Object.isFrozen(OWNER_STOPS))
+})
+
+test('resumePlan resumes pending work automatically only for interrupted or stalled runs', () => {
+ assert.deepEqual(resumePlan(plan), {automatic: true, action: 'resume', reason: 'The interrupted work can resume automatically.'})
+ assert.deepEqual(resumePlan({...plan, state: 'integration-pending'}), {
+  automatic: true,
+  action: 'retry-merge',
+  reason: 'The pending integration can be retried automatically.'
+ })
+ assert.equal(resumePlan({...plan, failure: stallFailure}).automatic, true)
+ assert.equal(resumePlan({...plan, failure: stallFailure, state: 'integration-pending'}).action, 'retry-merge')
+ assert.equal(resumePlan({...plan, stop: 'Runtime limit reached'}).automatic, true)
+ assert.equal(resumePlan({...plan, stop: 'stopped by operator'}).automatic, true)
+})
+
+test('resumePlan stays inside min(retries, limit, AUTOMATIC_CEILING)', () => {
+ for (const retries of [0, 1, 2, 4, 9])
+  for (const limit of [0, 1, 3, 5, 99])
+   for (const attempts of [0, 1, 2, 3, 4, 5, 6, 7, 10])
+    for (const state of ['work-pending', 'integration-pending'] as const) {
+     const max = Math.min(retries, limit, AUTOMATIC_CEILING)
+     const expected = Math.max(0, attempts - 1) < max
+     const r = resumePlan({...plan, state, retries, limit, attempts})
+     assert.equal(r.automatic, expected, JSON.stringify({state, retries, limit, attempts}))
+     assert.equal(r.action, state === 'work-pending' ? 'resume' : 'retry-merge')
+     if (!expected) assert.equal(r.reason, 'The automatic resume limit has been reached.')
+    }
+ // The ceiling holds whatever the caller allows.
+ assert.equal(resumePlan({...plan, retries: 99, limit: 99, attempts: AUTOMATIC_CEILING}).automatic, true)
+ assert.equal(resumePlan({...plan, retries: 99, limit: 99, attempts: AUTOMATIC_CEILING + 1}).automatic, false)
+ assert.equal(resumePlan({...plan, retries: 2, limit: 99, attempts: 3}).automatic, false)
+ assert.equal(resumePlan({...plan, retries: 99, limit: 2, attempts: 3}).automatic, false)
+ for (const bad of [Number.NaN, -1, Number.POSITIVE_INFINITY]) {
+  assert.equal(resumePlan({...plan, retries: bad}).automatic, false, String(bad))
+  assert.equal(resumePlan({...plan, limit: bad}).automatic, false, String(bad))
+ }
+ // A bad usage counter counts as exhausted, never as zero attempts used.
+ for (const bad of [Number.NaN, Number.POSITIVE_INFINITY, Number.NEGATIVE_INFINITY, undefined, null, '9', '0', {}]) {
+  for (const state of ['work-pending', 'integration-pending'] as const) {
+   const input: ResumeInput = {...plan, state, retries: 99, limit: 99}
+   Object.assign(input, {attempts: bad})
+   const r = resumePlan(input)
+   assert.equal(r.automatic, false, String(bad))
+   assert.equal(r.reason, 'The automatic resume limit has been reached.', String(bad))
+  }
+ }
+ // Finite counters still follow the formula, including values below one.
+ assert.equal(resumePlan({...plan, attempts: -1}).automatic, true)
+ assert.equal(resumePlan({...plan, attempts: 0}).automatic, true)
+})
+
+test('resumePlan is never automatic for stops, denials, failed checks, rejected reviews, conflicts or lost work', () => {
+ const verification = classifyFailure({...base, verification: {passed: false, reason: 'Checks failed.'}})!
+ const rejected = classifyFailure({...base, verification: {passed: false, reason: 'Review rejected the change.'}})!
+ const cases: {name: string; input: ResumeInput; reason: RegExp}[] = [
+  ...OWNER_STOPS.map(stop => ({name: stop, input: {...plan, stop}, reason: /stopped on purpose/})),
+  {name: 'approval denied', input: {...plan, failure: classifyFailure({...base, approvalDenied: true})}, reason: /permission or approval/},
+  {
+   name: 'sandbox denial',
+   input: {...plan, failure: classifyFailure({...base, status: 'Failed', error: 'Permission denied'})},
+   reason: /permission or approval/
+  },
+  {name: 'failed check', input: {...plan, failure: verification}, reason: /Checks or review/},
+  {name: 'rejected review', input: {...plan, state: 'integration-pending', failure: rejected}, reason: /Checks or review/},
+  {name: 'conflict', input: {...plan, state: 'integration-pending', conflicts: true}, reason: /conflicts/},
+  {name: 'lost work', input: {...plan, state: 'lost'}, reason: /could not be found/},
+  {name: 'merged', input: {...plan, state: 'merged'}, reason: /already merged/},
+  {name: 'merged unrecorded', input: {...plan, state: 'merged-unrecorded'}, reason: /already merged/},
+  {name: 'not applicable', input: {...plan, state: 'not-applicable'}, reason: /cannot be resumed/},
+  {name: 'provider', input: {...plan, failure: classifyFailure({...base, status: 'Failed', error: 'rate limit'})}, reason: /not safe/},
+  {name: 'unclassified', input: {...plan, failure: classifyFailure({...base, status: 'Failed', error: 'boom'})}, reason: /not safe/},
+  {name: 'no failure', input: {...plan, failure: null}, reason: /not safe/}
+ ]
+ for (const c of cases)
+  for (const attempts of [0, 1, 2])
+   for (const enabled of [true, false]) {
+    const r = resumePlan({...c.input, attempts, enabled})
+    assert.equal(r.automatic, false, c.name)
+    assert.match(r.reason, enabled ? c.reason : /turned off/, c.name)
+   }
+ const states: ReconcileState[] = ['merged', 'merged-unrecorded', 'lost', 'not-applicable']
+ for (const state of states) assert.equal(resumePlan({...plan, state}).action, 'none', state)
+})
+
+test('resumePlan with resume disabled is never automatic, matching 3.7', () => {
+ for (const state of ['work-pending', 'integration-pending'] as const)
+  for (const failure of [interruptedFailure, stallFailure])
+   for (const attempts of [0, 1, 2]) {
+    const r = resumePlan({...plan, enabled: false, state, failure, attempts, retries: 5, limit: 5})
+    assert.equal(r.automatic, false)
+    assert.equal(r.reason, 'Automatic resume is turned off for this project.')
+   }
+})
+
+test('resumePlan reasons come from a fixed table and never repeat input text', () => {
+ const reasons = new Set<string>()
+ const failures = [
+  interruptedFailure,
+  stallFailure,
+  classifyFailure({...base, approvalDenied: true}),
+  classifyFailure({...base, verification: {passed: false, reason: 'secret C:\\Users\\Kay\\x failed.'}}),
+  null
+ ]
+ const states: ReconcileState[] = ['merged', 'merged-unrecorded', 'integration-pending', 'work-pending', 'lost', 'not-applicable']
+ for (const state of states)
+  for (const failure of failures)
+   for (const stop of [undefined, 'Stopped by operator', 'secret-stop /home/kay'])
+    for (const conflicts of [false, true])
+     for (const attempts of [1, 9]) {
+      const r = resumePlan({...plan, state, failure, stop, conflicts, attempts})
+      assert.doesNotMatch(r.reason, /secret|kay|Kay|Users|home/)
+      assert.match(r.reason, /^[A-Z][^\n\r]+\.$/)
+      assert.deepEqual(resumePlan({...plan, state, failure, stop, conflicts, attempts}), r)
+      reasons.add(r.reason)
+     }
+ assert.ok(reasons.size <= 12)
 })
