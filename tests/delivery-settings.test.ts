@@ -132,6 +132,17 @@ test('summary describes empty, single and full settings', () => {
  ])
 })
 
+test('summary names a crash or a forced exit only when interrupted runs resume', () => {
+ const line = 'After a crash or a forced exit, interrupted runs resume once Nexus has compared them with Git.'
+ assert.deepEqual(summary({recovery: {resumeInterrupted: true}}), [line])
+ assert.ok(summary(full).includes(line))
+ for (const recovery of [undefined, {resumeInterrupted: false}]) {
+  const lines = summary({...full, recovery})
+  assert.equal(lines.length, summary(full).length - 1)
+  assert.ok(!lines.some(text => /interrupted runs/i.test(text)))
+ }
+})
+
 test('changes lists only the sections that go from off to on', () => {
  assert.deepEqual(changes({}, full), [
   'Parallel reviews',

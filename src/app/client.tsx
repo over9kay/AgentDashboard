@@ -828,7 +828,7 @@ export function Heading({children, caption}: {children: any; caption: string}) {
  const {b} = useOrbit()
  return (
   <div className="heading">
-   <span className="eyebrow">{b.name} / Nexus 3.7</span>
+   <span className="eyebrow">{b.name} / Nexus 3.8</span>
    <h1>{children}</h1>
    <p>{caption}</p>
   </div>

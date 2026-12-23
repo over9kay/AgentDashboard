@@ -57,6 +57,7 @@ import {
 } from 'lucide-react'
 import {studio} from '../../../integrations/remote/studio'
 import {Heading} from '../../app/client'
+import {CONTRACT_VERSION} from '../../shared/contract'
 import './tutorial.css'
 
 function Chip({children, tone = ''}: {children: ReactNode; tone?: string}) {
@@ -2208,11 +2209,11 @@ const compatibility: Lesson = {
    </Line>
    <Line>
     <b>Dashboard (browser bundle)</b>
-    <small>Nexus · contract 1</small>
+    <small>Nexus · contract {CONTRACT_VERSION}</small>
    </Line>
    <Line>
     <b>Engine</b>
-    <small>Nexus · contract 1</small>
+    <small>Nexus · contract {CONTRACT_VERSION}</small>
    </Line>
    <Line>
     <Chip tone="active">
@@ -2995,7 +2996,7 @@ function Guide({close, start}: {close: () => void; start: Page}) {
    <header>
     <CircleHelp />
     <h2 id="guide-label">
-     Help &amp; Tutorial <span className="guide-version">3.7</span>
+     Help &amp; Tutorial <span className="guide-version">3.8</span>
     </h2>
     <small>{studio ? 'Studio' : 'Local dashboard'}</small>
     <button id="tutorial-close" aria-label="Close tutorial" onClick={close}>
@@ -3044,7 +3045,7 @@ function Guide({close, start}: {close: () => void; start: Page}) {
      </ol>
      {index === 0 && section === 0 && (
       <div className="guide-jump">
-       <h3>Explore Nexus 3.7</h3>
+       <h3>Explore Nexus 3.8</h3>
        <p>
         Open stats.liquidbrain.games/nexus each day. This PC gives you full controls. If you see Remote on the paired computer, choose Remote → Connect this PC.
         If the engine is offline, use Start Nexus on this PC or double-click Start Dashboard.cmd in the AgentDashboard folder.
