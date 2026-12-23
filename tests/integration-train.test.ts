@@ -65,7 +65,7 @@ function harness(options: Partial<TrainOptions> = {}) {
  const calls: Call[] = []
  const parents = new Map<string, string>()
  const candidates = new Map<string, string[]>()
- const script = new Map<string, ('conflict' | 'unchanged')[]>()
+ const script = new Map<string, ('conflict' | 'unchanged' | 'covered')[]>()
  const state = {depth: 0, deepest: 0, reviews: 0, publishFailures: 0, race: false, next: 0x100}
  const settings: TrainOptions = {parallel: 1, batch: {enabled: false, max: 4}, rebuilds: 3, ...options}
 
@@ -118,6 +118,7 @@ function harness(options: Partial<TrainOptions> = {}) {
    const step = script.get(r.id)?.shift()
    if (step === 'conflict') return {status: 'conflict'}
    if (step === 'unchanged') return {status: 'unchanged'}
+   if (step === 'covered') return {status: 'covered'}
    state.next += 1
    const candidate = hex(state.next)
    const base = onto ?? git.head
@@ -426,6 +427,97 @@ test('a conflict in the head is rejected, a later conflict is retried after the 
  )
  const retry = h.log.findIndex(e => e.op === 'stage' && e.run === 'c' && e.onto === null)
  assert.ok(retry > h.log.findIndex(e => e.op === 'advance' && e.tip === h.merge('b')), 'the conflict is retried after the round')
+ await settled(h)
+})
+
+const stagesOf = (h: Harness) => h.log.filter(e => e.op === 'stage').map(e => [e.run, e.onto])
+
+test('a member covered by the candidate ahead waits for it to land and only then ends unchanged', async () => {
+ const h = harness({parallel: 2, batch: {enabled: true, max: 4}})
+ h.script.set('b', ['covered', 'unchanged'])
+ const outcomes = ['a', 'b'].map(id => h.train.submit(run(id)))
+ await h.pass('check', ['a'])
+ const review = await h.next('review', ['a'])
+ await flush()
+ // Not finished and not staged again while the round of a is open.
+ assert.equal(h.train.size(), 2)
+ assert.equal(h.train.position(run('b')), 1)
+ assert.equal(h.count('stage'), 2)
+ review.pass()
+ assert.deepEqual((await Promise.all(outcomes)).map(kindOf), ['merged', 'unchanged'])
+ assert.deepEqual(stagesOf(h), [
+  ['a', null],
+  ['b', h.merge('a')],
+  ['b', null]
+ ])
+ const retry = h.log.findIndex(e => e.op === 'stage' && e.run === 'b' && e.onto === null)
+ assert.ok(retry > h.log.findIndex(e => e.op === 'advance'), 'the member is staged again after the advance')
+ assert.deepEqual(h.advances(), [{base: BASE, tip: h.merge('a')}])
+ assert.equal(h.count('publish'), 1)
+ await settled(h)
+})
+
+test('a covered member gets its own candidate, check and review when the member ahead is rejected', async () => {
+ for (const enabled of [false, true]) {
+  const h = harness({parallel: 2, batch: {enabled, max: 4}})
+  h.script.set('b', ['covered'])
+  const outcomes = ['a', 'b'].map(id => h.train.submit(run(id)))
+  await h.fail('check', ['a'], 'a breaks the build')
+  const check = await h.next('check', ['b'])
+  assert.equal(check.tip, h.merge('b'))
+  assert.equal(check.base, BASE)
+  assert.equal(h.count('advance'), 0)
+  check.pass()
+  await h.pass('review', ['b'])
+  assert.deepEqual((await Promise.all(outcomes)).map(kindOf), ['check', 'merged'])
+  assert.deepEqual(stagesOf(h), [
+   ['a', null],
+   ['b', h.merge('a')],
+   ['b', null]
+  ])
+  assert.deepEqual(h.advances(), [{base: BASE, tip: h.merge('b')}])
+  assert.equal(h.count('publish'), 1)
+  await settled(h)
+ }
+})
+
+test('a covered member waits behind both halves of a split round and is staged once more', async () => {
+ const h = harness({parallel: 2, batch: {enabled: true, max: 4}})
+ h.script.set('c', ['covered'])
+ const outcomes = ['a', 'b', 'c'].map(id => h.train.submit(run(id)))
+ await h.fail('check', ['a', 'b'], 'b breaks the build')
+ await h.pass('check', ['a'])
+ await h.pass('review', ['a'])
+ await h.fail('check', ['b'], 'b breaks the build')
+ await h.pass('check', ['c'])
+ await h.pass('review', ['c'])
+ assert.deepEqual((await Promise.all(outcomes)).map(kindOf), ['merged', 'check', 'merged'])
+ assert.deepEqual(stagesOf(h), [
+  ['a', null],
+  ['b', h.merge('a')],
+  ['c', h.merge('b')],
+  ['a', null],
+  ['b', null],
+  ['c', null]
+ ])
+ assert.deepEqual(h.advances(), [
+  {base: BASE, tip: h.merge('a', 1)},
+  {base: h.merge('a', 1), tip: h.merge('c')}
+ ])
+ await settled(h)
+})
+
+test('a covered result without a member ahead is rejected and nothing advances', async () => {
+ const h = harness({parallel: 2, batch: {enabled: true, max: 4}})
+ h.script.set('a', ['covered'])
+ const result = await h.train.submit(run('a'))
+ assert.equal(kindOf(result), 'conflict')
+ assert.match(messageOf(result), /unknown result/)
+ assert.deepEqual(stagesOf(h), [['a', null]])
+ assert.equal(h.count('check'), 0)
+ assert.equal(h.count('advance'), 0)
+ assert.equal(h.count('publish'), 0)
+ assert.equal(h.git.head, BASE)
  await settled(h)
 })
 

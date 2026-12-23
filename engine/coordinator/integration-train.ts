@@ -15,8 +15,15 @@ type Maybe<T> = T | Promise<T>
 /** What the train needs to know about a run. A missing scope means no declared scope and missing depends means none, as in 3.7. */
 export type RunFacts = {run: string; task: string; target: string; mode: string; scope?: string; depends?: string[]}
 export type HeadState = {branch: string; head: string; clean: boolean}
-/** candidate is the merge commit, base its first parent. commit, when given, is the builder's own commit. */
-export type StageResult = {status: 'staged'; candidate: string; base: string; files: string[]; commit?: string} | {status: 'unchanged'} | {status: 'conflict'}
+/**
+ * candidate is the merge commit, base its first parent. commit, when given, is the builder's own commit.
+ * unchanged means the target branch already contains the change, covered that only the unlanded candidate ahead does.
+ */
+export type StageResult =
+ | {status: 'staged'; candidate: string; base: string; files: string[]; commit?: string}
+ | {status: 'unchanged'}
+ | {status: 'covered'}
+ | {status: 'conflict'}
 export type Approval = {reviewer: string; reviewerRole: string; reviewerMain: boolean; effort: string}
 export type ReviewRequest<R> = {scope: 'member' | 'batch'; target: string; base: string; runs: R[]; floor: string}
 export type Advance = {branch: string; base: string; tip: string}
@@ -458,6 +465,11 @@ export function integrationTrain<R>(ports: TrainPorts<R>, options: () => TrainOp
     // The head conflicts with the real target; a later member only with work ahead of it and is retried after this round.
     if ('reject' in onConflict(lineup.map(other => ({run: other.id})), item.id)) reject(item, 'conflict', 'The change conflicts with the target branch')
     else putBack(round, item)
+    continue
+   }
+   if (result.status === 'covered' && onto !== null) {
+    // The candidate ahead may still be rejected, so the member is staged again after this round. Without one ahead the result is invalid.
+    putBack(round, item)
     continue
    }
    if (result.status !== 'staged') {
