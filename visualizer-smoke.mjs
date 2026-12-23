@@ -242,7 +242,13 @@ async function setup(browser, remote) {
   }
   if (!remote && (path === '/' || /^\/assets\/[\w.-]+$/.test(path))) return route.fulfill({path: join(dist, path === '/' ? 'index.html' : path)})
   if (remote && path === '/orbit/data') {
-   const json = await remoteRequest(store, {}, {op: 'dashboard', board: url.searchParams.get('board')})
+   // A dashboard read returns before remoteRequest() forwards anything, so this stub is never called.
+   const readOnlyEngine = {
+    handle() {
+     throw Error('Unexpected forwarding of a read-only dashboard request')
+    }
+   }
+   const json = await remoteRequest(store, readOnlyEngine, {op: 'dashboard', board: url.searchParams.get('board')})
    if (!json.dashboard || JSON.stringify(json).includes(marker)) errors.push('Invalid remote projection')
    return route.fulfill({json})
   }
