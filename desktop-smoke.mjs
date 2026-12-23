@@ -8,9 +8,39 @@ import {once} from 'node:events'
 import fs from 'node:fs'
 import {tmpdir} from 'node:os'
 import {join} from 'node:path'
-import {layout} from '../liquidbrain-start/report.js'
-import {orbitView, orbitScript} from '../liquidbrain-start/orbit-view.js'
 import service from './orbit-worker.mjs'
+
+// tests/website-fixtures.d.ts types the website checkout. It loads by file URL below, so the typecheck never compiles it.
+/** @typedef {typeof import('liquidbrain-start/report.js')} ReportModule */
+/** @typedef {typeof import('liquidbrain-start/orbit-view.js')} OrbitViewModule */
+/**
+ * A JSON-RPC request for the Nexus MCP transports. Notifications have no id.
+ * @typedef {{jsonrpc: '2.0', method: string, id?: number, params?: {name: string, arguments: Record<string, unknown>}}} RpcRequest
+ */
+
+/**
+ * @param {unknown} value
+ * @returns {value is ReportModule}
+ */
+function isReportModule(value) {
+ return typeof value === 'object' && value !== null && 'layout' in value && typeof value.layout === 'function'
+}
+/**
+ * @param {unknown} value
+ * @returns {value is OrbitViewModule}
+ */
+function isOrbitViewModule(value) {
+ if (typeof value !== 'object' || value === null) return false
+ return 'orbitView' in value && typeof value.orbitView === 'function' && 'orbitScript' in value && typeof value.orbitScript === 'string'
+}
+/** @type {unknown} */
+const report = await import(new URL('../liquidbrain-start/report.js', import.meta.url).href)
+/** @type {unknown} */
+const view = await import(new URL('../liquidbrain-start/orbit-view.js', import.meta.url).href)
+assert(isReportModule(report), '../liquidbrain-start/report.js must export layout')
+assert(isOrbitViewModule(view), '../liquidbrain-start/orbit-view.js must export orbitView and orbitScript')
+const {layout} = report
+const {orbitView, orbitScript} = view
 
 const origin = 'https://stats.liquidbrain.games',
  port = String(18000 + Math.floor(Math.random() * 10000)),
@@ -27,6 +57,7 @@ const checkout = join(root, 'LOCAL_PRIVATE_CHECKOUT'),
  name = 'Desktop sample'
 fs.mkdirSync(checkout)
 for (const cwd of [repo, checkout]) {
+ /** @param {...string} args */
  const git = (...args) => execFileSync('git', args, {cwd, windowsHide: true})
  git('init', '-b', 'main')
  git('-c', 'user.name=Test', '-c', 'user.email=test@example.invalid', 'commit', '--allow-empty', '-m', 'Initial')
@@ -39,6 +70,8 @@ fs.appendFileSync(
 const child = fork('server.mjs', [], {cwd: dir, silent: true, windowsHide: true, env: {...process.env, ORBIT_PORT: port}})
 let browser
 try {
+ // silent: true pipes both output streams.
+ assert.ok(child.stdout && child.stderr)
  child.stderr.on('data', d => process.stderr.write(d))
  await Promise.race([
   once(child.stdout, 'data'),
@@ -56,17 +89,23 @@ try {
  const wrong = await fetch(local + '/desktop/challenge', {method: 'POST', headers: {Origin: origin, 'Content-Type': 'application/json'}, body: '{}'})
  assert.equal(wrong.status, 400)
  assert.equal(wrong.headers.get('access-control-allow-origin'), null)
- assert.match((await fetch(local)).headers.get('content-security-policy'), /frame-ancestors 'none'/)
+ const policy = (await fetch(local)).headers.get('content-security-policy')
+ assert.ok(policy !== null)
+ assert.match(policy, /frame-ancestors 'none'/)
  browser = await chromium.launch({channel: 'msedge', headless: true})
  const ctx = await browser.newContext({reducedMotion: 'reduce'})
  // Model the owner's permission in this disposable, intercepted browser only.
  await ctx.grantPermissions(['local-network-access'], {origin})
  let denied = false,
   expired = false,
-  monitor = 0,
-  remoteBoard
- const errors = [],
-  leaks = []
+  monitor = 0
+ // The owner projection Studio serves once the frame switches to remote.
+ /** @type {Record<string, unknown> | undefined} */
+ let remoteBoard
+ /** @type {string[]} */
+ const errors = []
+ /** @type {string[]} */
+ const leaks = []
  await ctx.route('**/*', async route => {
   const req = route.request(),
    url = new URL(req.url()),
@@ -122,18 +161,35 @@ try {
  // Exercise both transports on the disposable PC. Proposing and rejecting cannot start work.
  await frame.locator('#tab-connections').click()
  const inbox = frame.getByRole('region', {name: 'Proposal inbox'})
+ /**
+  * @param {string} label
+  * @param {boolean} enabled
+  */
  const toggle = async (label, enabled) => {
   const button = frame.getByRole('switch', {name: label + ' access'})
   page.once('dialog', d => d.accept())
   await button.click()
   await frame.locator('[role="switch"][aria-label="' + label + ' access"][aria-checked="' + enabled + '"]').waitFor()
  }
+ /**
+  * @param {string} tool
+  * @param {Record<string, unknown>} [args]
+  * @returns {RpcRequest}
+  */
  const rpc = (tool, args = {}) => ({id: 42, jsonrpc: '2.0', method: 'tools/call', params: {name: tool, arguments: args}})
+ /**
+  * @param {string} client
+  * @param {RpcRequest} packet
+  */
  const ask = async (client, packet) => {
   const reply = once(child, 'message')
   child.send({op: 'nexusMcp', client, rpc: packet, connectionId: '00000000-0000-4000-8000-000000000001'})
   return (await reply)[0]
  }
+ /**
+  * @param {RpcRequest} packet
+  * @param {Record<string, string>} [headers]
+  */
  const stdio = (packet, headers = {}) =>
   fetch(local + '/nexus-local', {
    method: 'POST',
