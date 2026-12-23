@@ -9,15 +9,45 @@ import {createTickets} from './engine/system/desktop-proof.mjs'
 import {startLocalSync} from './sync.ts'
 import {nexusAdmin, nexusRpc} from './integrations/remote/nexus-mcp.ts'
 
+/** @import {IncomingMessage} from 'node:http' */
+/** @import {Board} from './engine/workspace/graph.ts' */
+/** @typedef {ReturnType<typeof createTickets>} Tickets */
+/** @typedef {ReturnType<typeof import('./backup/dashboard.mjs').backups>} Backups */
+/** @typedef {ReturnType<typeof controller>} Engine */
+/**
+ * The open workspace with the fields this server reads or attaches. The workspace
+ * document is typed by the only field read here.
+ * @typedef {Omit<ReturnType<typeof openStore>, 'db'> & {
+ *  db: {boards: Board[]},
+ *  desktop: {challenges: Tickets, grants: Tickets},
+ *  backups?: Backups,
+ *  maintenance?: boolean,
+ *  syncBusy?: () => boolean
+ * }} Store
+ */
+
 process.chdir(import.meta.dirname)
 const port = Number(process.env.ORBIT_PORT || 4782)
 const host = '127.0.0.1:' + port
+/** @param {IncomingMessage} req */
 const same = req => req.headers.host === host && req.headers.origin === 'http://' + host
+// Thrown values are untrusted. Read a message as property access would, without assuming an Error.
+/** @param {unknown} e */
+const messageOf = e => (((typeof e === 'object' && e !== null) || typeof e === 'function') && 'message' in e ? e.message : undefined)
 const sockets = new WebSocketServer({noServer: true, maxPayload: 128000})
-let store, engine, stopSync, remote
+// Set when the server starts listening, before it accepts any connection.
+/** @type {Store} */
+let store
+/** @type {Engine} */
+let engine
+/** @type {ReturnType<typeof startLocalSync>} */
+let stopSync
+/** @type {ReturnType<typeof startRemote>} */
+let remote
 const installed = port === 4782 && process.cwd().toLowerCase() === 'c:\\aiprojects\\agentdashboard'
-let backupManager,
- restoring = false
+/** @type {Backups | undefined} */
+let backupManager
+let restoring = false
 function maintenance() {
  if (
   engine.active.size ||
@@ -34,6 +64,7 @@ function maintenance() {
   if (!restoring) store.maintenance = false
  }
 }
+/** @param {() => void} apply */
 function cutover(apply) {
  if (!store.maintenance || engine.active.size || engine.imports.size || engine.verifications.size || engine.busy || store.syncBusy?.())
   throw Error('Nexus is busy. Check running work before restoring.')
@@ -51,9 +82,11 @@ function cutover(apply) {
 }
 if (installed) {
  const {backups} = await import('./backup/dashboard.mjs')
+ const localAppData = process.env.LOCALAPPDATA
+ if (localAppData === undefined) throw TypeError('LOCALAPPDATA is required for backups')
  backupManager = backups({
   base: import.meta.dirname,
-  home: path.join(process.env.LOCALAPPDATA, 'NexusBackup'),
+  home: path.join(localAppData, 'NexusBackup'),
   maintenance,
   cutover,
   canRestart: () => process.connected === true
@@ -133,6 +166,7 @@ const server = http.createServer(async (req, res) => {
    res.writeHead(200, {'Content-Type': 'application/json'})
    return res.end(JSON.stringify(reply))
   }
+  if (req.url === undefined) throw Error('Unknown route')
   if (
    req.method === 'POST' &&
    ['/api', '/desktop/challenge', '/desktop/claim'].includes(req.url) &&
@@ -173,28 +207,27 @@ const server = http.createServer(async (req, res) => {
   const route = req.url.split('?')[0]
   const desktop = req.url === '/desktop'
   if (req.method !== 'GET' || !(desktop || route === '/' || /^\/assets\/[\w.-]+\.(js|css|woff2|svg)$/.test(route))) throw Error('Unknown route')
-  if (desktop)
-   res.setHeader(
-    'Content-Security-Policy',
-    res.getHeader('Content-Security-Policy').replace("frame-ancestors 'none'", 'frame-ancestors https://stats.liquidbrain.games')
-   )
+  if (desktop) {
+   const policy = res.getHeader('Content-Security-Policy')
+   if (typeof policy !== 'string') throw Error('Missing Content-Security-Policy')
+   res.setHeader('Content-Security-Policy', policy.replace("frame-ancestors 'none'", 'frame-ancestors https://stats.liquidbrain.games'))
+  }
   const file = path.join('dist', desktop || route === '/' ? 'index.html' : route)
   const data = await fs.promises.readFile(file)
   if (desktop && !data.includes('data-orbit-desktop="1"')) throw Error('Rebuild Nexus before connecting to Studio.')
-  res.setHeader(
-   'Content-Type',
-   {
-    '.html': 'text/html;charset=utf-8',
-    '.js': 'text/javascript;charset=utf-8',
-    '.css': 'text/css;charset=utf-8',
-    '.woff2': 'font/woff2',
-    '.svg': 'image/svg+xml'
-   }[path.extname(file)]
-  )
+  const contentType = {
+   '.html': 'text/html;charset=utf-8',
+   '.js': 'text/javascript;charset=utf-8',
+   '.css': 'text/css;charset=utf-8',
+   '.woff2': 'font/woff2',
+   '.svg': 'image/svg+xml'
+  }[path.extname(file)]
+  if (contentType === undefined) throw Error('Unknown route')
+  res.setHeader('Content-Type', contentType)
   res.end(data)
  } catch (e) {
   if (!res.headersSent) res.writeHead(400, {'Content-Type': 'application/json'})
-  res.end(JSON.stringify({error: e.message}))
+  res.end(JSON.stringify({error: messageOf(e)}))
  }
 })
 server.on('upgrade', (req, socket, head) => {
@@ -210,15 +243,16 @@ server.on('upgrade', (req, socket, head) => {
     const result = await engine.handle(msg.request)
     ws.send(JSON.stringify({key, result}))
    } catch (e) {
-    ws.send(JSON.stringify({key, error: e.message}))
+    ws.send(JSON.stringify({key, error: messageOf(e)}))
    }
   })
  })
 })
 server.listen(port, '127.0.0.1', () => {
- store = openStore(import.meta.dirname, backupManager?.status)
- store.backups = backupManager
- store.desktop = {challenges: createTickets(), grants: createTickets()}
+ store = Object.assign(openStore(import.meta.dirname, backupManager?.status), {
+  backups: backupManager,
+  desktop: {challenges: createTickets(), grants: createTickets()}
+ })
  stopSync = startLocalSync(store)
  engine = controller(store)
  if (installed) remote = startRemote(store, engine)
@@ -240,5 +274,5 @@ process.once('SIGINT', shutdown)
 process.once('SIGTERM', shutdown)
 if (process.send)
  process.on('message', message => {
-  if (message?.type === 'shutdown') void shutdown()
+  if (typeof message === 'object' && message !== null && 'type' in message && message.type === 'shutdown') void shutdown()
  })
