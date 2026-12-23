@@ -101,9 +101,11 @@ test('manual project scan finds committed Node cases and enables verification wi
  assert.equal(b.verification.status, 'configured')
  assert.equal(b.verification.selected, 'node-test')
  const {verification} = await snapshot()
+ assert(verification)
  assert.equal(verification.status, 'configured')
  assert.equal(verification.selected, 'node-test')
  const option = verification.options.find((item: SuiteOption) => item.id === 'node-test')
+ assert(option)
  assert.deepEqual(Object.keys(option).sort(), ['id', 'label', 'reason'])
 })
 
@@ -120,7 +122,9 @@ test('verified custom checks, manual overrides and direct mode survive owner sca
   assert.deepEqual(await remote({action: 'scan'}), {ok: true})
   await idle()
   assert.deepEqual(config(b), settings)
-  assert((await snapshot()).verification.options.some((item: SuiteOption) => item.id === 'node-test'))
+  const view = await snapshot()
+  assert(view.verification)
+  assert(view.verification.options.some((item: SuiteOption) => item.id === 'node-test'))
  }
 })
 
@@ -173,7 +177,9 @@ for (const [id, check] of [
   await idle()
   assert.equal(b.mode, 'verified')
   assert.equal(b.check, check)
-  assert.equal((await snapshot()).verification.selected, id)
+  const view = await snapshot()
+  assert(view.verification)
+  assert.equal(view.verification.selected, id)
  })
 }
 
