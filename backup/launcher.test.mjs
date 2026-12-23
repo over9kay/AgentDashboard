@@ -7,6 +7,7 @@ import test from 'node:test'
 
 test('scheduled backups mark launch and run failures, suppress retry alerts and clear on recovery', {skip: process.platform !== 'win32'}, t => {
  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'nexus launcher test-'))
+ /** @param {string} name */
  const file = name => path.join(dir, name)
  t.after(() => {
   assert.equal(path.dirname(dir), os.tmpdir())
@@ -22,7 +23,10 @@ test('scheduled backups mark launch and run failures, suppress retry alerts and 
  assert.equal(script.match(/host\.Run\b/gi)?.length, 1)
  assert.match(script, /WriteMarker files\.BuildPath\(home,"notification\.txt"\)/)
  fs.writeFileSync(file('test.vbs'), script)
- const system = path.join(process.env.SystemRoot, 'System32')
+ const systemRoot = process.env.SystemRoot
+ if (systemRoot === undefined) throw Error('SystemRoot is not set')
+ const system = path.join(systemRoot, 'System32')
+ /** @param {number} expected Exit status of the launcher. */
  const invoke = expected => {
   const notice = file('notification.txt')
   if (fs.existsSync(notice)) fs.unlinkSync(notice)
@@ -39,6 +43,7 @@ test('scheduled backups mark launch and run failures, suppress retry alerts and 
  const failure = file('automatic-failure.json'),
   success = file('automatic-success.json')
  const worker = file('nexus-backup.mjs')
+ /** @param {string} p */
  const marker = p => JSON.parse(fs.readFileSync(p, 'utf8'))
  fs.writeFileSync(file('status.json'), '{"ok":true}')
  const warning = invoke(1)

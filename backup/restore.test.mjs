@@ -9,16 +9,56 @@ import path from 'node:path'
 import {capture, seal, recover} from './nexus-backup.mjs'
 import {applyRestore, checkRestore} from './restore.mjs'
 
+/**
+ * A project board that the fixture saves. The jobs test adds job and permission fields with Object.assign.
+ * @typedef {object} FixtureBoard
+ * @property {string} name
+ * @property {string} root
+ * @property {{name: string, root: string}} [ownerProject]
+ * @property {unknown[]} tasks
+ * @property {unknown[]} runs
+ * @property {{text: string}[]} chat
+ * @property {string[]} [auto]
+ */
+/** @typedef {{boards: FixtureBoard[]}} FixtureWorkspace */
+/**
+ * A board as the tests read it back. These boards have auto and run approvals, because board() writes auto
+ * and no runs, and restore resets both. Only the jobs test saves supervised, verification and nexus, and only
+ * that test reads them.
+ * @typedef {object} StoredBoard
+ * @property {string} name
+ * @property {boolean} [paused]
+ * @property {string[]} auto
+ * @property {string[]} supervised
+ * @property {{status: string}[]} tasks
+ * @property {{live: boolean, status: string, approvals: string[], pending?: string}[]} runs
+ * @property {{text: string}[]} chat
+ * @property {{status: string}} verification
+ * @property {{enabled: boolean, deploy: boolean}} [publishing]
+ * @property {{access: Record<string, boolean>, proposals: {status: string, approval?: string}[]}} nexus
+ */
+
 const file = '.state-orbit.sqlite',
  sync = '.state-sync.json'
+/** @param {string} dir */
 const db = dir => new DatabaseSync(path.join(dir, file))
-const workspace = conn => JSON.parse(conn.prepare('SELECT doc FROM workspace WHERE id=1').get().doc)
+/**
+ * String() is the conversion JSON.parse applies itself to a missing or non-text value.
+ * @param {DatabaseSync} conn
+ * @returns {{boards: StoredBoard[]}}
+ */
+const workspace = conn => JSON.parse(String(conn.prepare('SELECT doc FROM workspace WHERE id=1').get()?.doc))
+/** @param {DatabaseSync} conn */
 const seq = conn =>
  conn
   .prepare('SELECT seq FROM events ORDER BY seq')
   .all()
   .map(row => row.seq)
 
+/**
+ * @param {import('node:test').TestContext} t
+ * @param {(docs: {current: FixtureWorkspace, saved: FixtureWorkspace, folder: (name: string) => string}) => void} [modify]
+ */
 async function fixture(t, modify = () => {}, constraint = '', paired = true) {
  const temp = fs.realpathSync.native(os.tmpdir())
  const root = fs.mkdtempSync(path.join(temp, 'nx-restore-test-'))
@@ -27,6 +67,7 @@ async function fixture(t, modify = () => {}, constraint = '', paired = true) {
   assert.match(path.basename(root), /^nx-restore-test-[a-zA-Z0-9]{6}$/)
   fs.rmSync(root, {recursive: true, maxRetries: 3})
  })
+ /** @param {string} name */
  const folder = name => {
   const dir = path.join(root, name)
   fs.mkdirSync(dir)
@@ -35,11 +76,22 @@ async function fixture(t, modify = () => {}, constraint = '', paired = true) {
  const base = folder('destination'),
   src = folder('archive'),
   stage = path.join(root, 'unpacked')
+ /**
+  * @param {string} name
+  * @param {string} dir
+  * @returns {FixtureBoard}
+  */
  const board = (name, dir) => ({name, root: dir, ownerProject: {name, root: dir}, tasks: [], runs: [], chat: [], auto: []})
  const current = {boards: [board('Example', folder('Project'))]}
  const saved = structuredClone(current)
  saved.boards[0].chat = [{text: 'Restored'}]
  modify({current, saved, folder})
+ /**
+  * @param {string} dir
+  * @param {FixtureWorkspace} doc
+  * @param {number[]} ids Event sequence numbers.
+  * @param {string} guard Extra SQL for the events.seq column.
+  */
  const create = (dir, doc, ids, guard) => {
   const c = db(dir)
   try {
