@@ -42,12 +42,12 @@ jobs:
         run: npm ci
 
       - name: Type check
+        # Strict, with checkJs, over the whole project. tsconfig.strict.json only extends
+        # tsconfig.json, so npm run check:strict is the same check and is not repeated.
         run: npm run check
 
-      - name: Strict type check (subset)
-        run: npm run check:strict
-
       - name: Lint
+        # The lint script passes --error-on-warnings, so any warning fails this step.
         run: npm run lint
 
       - name: Check formatting
