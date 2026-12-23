@@ -1344,7 +1344,13 @@ async function teamChecks() {
  assert.deepEqual(Object.keys(exported.team).sort(), ['coordinator', 'effort', 'model', 'profiles'])
  assert.deepEqual(exported.team.coordinator, {model: 'claude-fable', effort: 'max', mixed: true})
  for (const p of exported.team.profiles) assert.deepEqual(Object.keys(p).sort(), ['effort', 'enforce', 'minutes', 'model', 'name', 'prompt', 'role', 'scope'])
- assert.equal(present(exported.team.profiles.find(p => p.name === 'Developer'), 'Exported Developer').minutes, 30)
+ assert.equal(
+  present(
+   exported.team.profiles.find(p => p.name === 'Developer'),
+   'Exported Developer'
+  ).minutes,
+  30
+ )
  assert.doesNotMatch(JSON.stringify(exported), /orbit-ui-test-|"id"|builtin/)
  const imported = {
   ...exported,
@@ -1569,7 +1575,15 @@ async function engineChecks() {
  assert(db.presets.every(p => p.builtin === true && Object.isFrozen(p)))
  assert.deepEqual([base.name, base.model, base.effort], ['Default', 'gpt-6.3-astra', 'medium'])
  assert.deepEqual(base.coordinator, {model: 'claude-sonnet', effort: 'high', mixed: true})
- assert.deepEqual(routing(present(base.profiles.find(p => p.name === 'Reviewer'), 'Default Reviewer')), {model: 'claude-opus', effort: 'high'})
+ assert.deepEqual(
+  routing(
+   present(
+    base.profiles.find(p => p.name === 'Reviewer'),
+    'Default Reviewer'
+   )
+  ),
+  {model: 'claude-opus', effort: 'high'}
+ )
  assert.deepEqual(
   base.profiles.map(p => p.name),
   defaultProfiles
@@ -1708,7 +1722,11 @@ async function engineChecks() {
  /** @param {string} title */
  const add = async title => (await send('add', {title, profile: 'Researcher'})).id
  /** @param {string} name */
- const member = name => present(teamFor(db, main).profiles.find(p => p.name === name), name + ' profile')
+ const member = name =>
+  present(
+   teamFor(db, main).profiles.find(p => p.name === name),
+   name + ' profile'
+  )
  /**
   * @param {() => boolean} test
   * @param {string} label
@@ -1741,7 +1759,10 @@ async function engineChecks() {
   assert.equal(jobs.length, 1)
   assert.deepEqual(routing(jobs[0].options), {model: 'gpt-6.3-astra', effort: 'medium'})
   assert.match(jobs[0].options.prompt, /ENGINE_PRIVATE original focus/)
-  const run = present(main.runs.find(r => r.task === first), 'First run')
+  const run = present(
+   main.runs.find(r => r.task === first),
+   'First run'
+  )
 
   // Management stays on This PC. Remote requests are rejected before reaching the engine.
   await assert.rejects(c.handle({board: main.name, op: 'preset', action: 'reset'}, true), /This PC/)
@@ -1751,7 +1772,13 @@ async function engineChecks() {
     {error: 'invalid'}
    )
   }
-  assert.equal(present(teamFor(db, main).profiles.find(p => p.name === 'Researcher'), 'Researcher profile').prompt, 'ENGINE_PRIVATE original focus')
+  assert.equal(
+   present(
+    teamFor(db, main).profiles.find(p => p.name === 'Researcher'),
+    'Researcher profile'
+   ).prompt,
+   'ENGINE_PRIVATE original focus'
+  )
 
   // Switching teams while the job runs keeps the job's configuration.
   await send('preset', {action: 'apply', presetId: 'maximum-quality'})
@@ -1763,11 +1790,20 @@ async function engineChecks() {
   assert.deepEqual(routing(member('QA Engineer')), {model: '', effort: ''})
   assert.equal(run.live, true)
   assert.deepEqual(routing(run), {model: 'gpt-6.3-astra', effort: 'medium'})
-  assert.equal(present(main.snapshots[run.teamId].profiles.find(p => p.name === 'Researcher'), 'Retained profile').prompt, 'ENGINE_PRIVATE original focus')
+  assert.equal(
+   present(
+    main.snapshots[run.teamId].profiles.find(p => p.name === 'Researcher'),
+    'Retained profile'
+   ).prompt,
+   'ENGINE_PRIVATE original focus'
+  )
   assert.deepEqual(other.team, db.presets[0])
   jobs[0].emit({type: 'thread', text: 'engine-session'})
   jobs[0].fail('temporary connection failure')
-  const firstTask = present(main.tasks.find(t => t.id === first), 'First task')
+  const firstTask = present(
+   main.tasks.find(t => t.id === first),
+   'First task'
+  )
   await settle(() => firstTask.status === 'Retrying', 'transient failure schedules a retry')
   firstTask.retryAt = Date.now() - 1
   c.monitor()
@@ -1813,7 +1849,14 @@ async function engineChecks() {
    JSON.stringify({reply: 'Ready', steps: fableLevels.map(effort => ({title: 'Fable ' + effort, profile: 'Researcher', model: 'claude-fable', effort}))})
   )
   await settle(() => main.tasks.filter(t => t.model === 'claude-fable').length === 5, 'Mixed plan routes five Fable steps')
-  for (const effort of fableLevels) assert.equal(present(main.tasks.find(t => t.title === 'Fable ' + effort), 'Fable ' + effort).effort, effort)
+  for (const effort of fableLevels)
+   assert.equal(
+    present(
+     main.tasks.find(t => t.title === 'Fable ' + effort),
+     'Fable ' + effort
+    ).effort,
+    effort
+   )
   await settle(() => !main.runs.some(r => r.live), 'planner finishes')
   const count = main.tasks.length
   await send('chat', {text: 'Plan an unsupported Fable effort'})
@@ -1832,7 +1875,10 @@ async function engineChecks() {
   assert.equal(main.tasks.length, count)
 
   // An unavailable model fails explicitly without falling back to another model.
-  const target = present(main.tasks.find(t => t.title === 'Fable xhigh'), 'Fable xhigh task')
+  const target = present(
+   main.tasks.find(t => t.title === 'Fable xhigh'),
+   'Fable xhigh task'
+  )
   const launched = jobs.length
   await send('deploy', {id: target.id, profile: 'Researcher'})
   const attempt = main.runs[0]
@@ -1868,7 +1914,10 @@ async function engineChecks() {
   assert.deepEqual(restored.presets, JSON.parse(JSON.stringify(db.presets)))
   assert.deepEqual(restored.boards[0].team, JSON.parse(JSON.stringify(teamFor(db, main))))
   assert.equal(
-   present(restored.boards[0].snapshots[run.teamId].profiles.find(p => p.name === 'Researcher'), 'Restored profile').prompt,
+   present(
+    restored.boards[0].snapshots[run.teamId].profiles.find(p => p.name === 'Researcher'),
+    'Restored profile'
+   ).prompt,
    'ENGINE_PRIVATE original focus'
   )
   assert.deepEqual(restored.boards[1].team, JSON.parse(JSON.stringify(db.presets[0])))
@@ -2082,12 +2131,30 @@ try {
   assert.deepEqual([db.model, db.effort, db.coordinator], ['gpt-6.3-astra', 'low', astraLow], 'project changes never edit global settings')
   assert(!JSON.stringify(db).includes('IMPORT_PRIVATE'))
   /** @param {string} name */
-  const saved = name => present(db.boards.find(b => b.name === name), 'Saved ' + name)
+  const saved = name =>
+   present(
+    db.boards.find(b => b.name === name),
+    'Saved ' + name
+   )
   const linkedTeam = saved('Linked').team
   assert.deepEqual([linkedTeam.id, linkedTeam.name], [db.presets[10].id, 'Linked team'])
   assert.deepEqual(linkedTeam.coordinator, {model: 'claude-fable', effort: 'max', mixed: true})
-  assert.deepEqual(routing(present(linkedTeam.profiles.find(p => p.name === 'Reviewer'), 'Linked Reviewer')), {model: 'claude-opus', effort: 'high'})
-  assert.equal(present(linkedTeam.profiles.find(p => p.name === 'Developer'), 'Linked Developer').prompt, customPrompt)
+  assert.deepEqual(
+   routing(
+    present(
+     linkedTeam.profiles.find(p => p.name === 'Reviewer'),
+     'Linked Reviewer'
+    )
+   ),
+   {model: 'claude-opus', effort: 'high'}
+  )
+  assert.equal(
+   present(
+    linkedTeam.profiles.find(p => p.name === 'Developer'),
+    'Linked Developer'
+   ).prompt,
+   customPrompt
+  )
   assert.deepEqual([saved('Kugelbrause').team.id, saved('Kugelbrause').team.coordinator], ['default', {model: 'claude-sonnet', effort: 'high', mixed: true}])
   for (const name of ['AgentDashboard', 'Scratch', 'New project']) assert.deepEqual(saved(name).team, base, name)
   console.log('PASS saved library, immutable Default and isolated project teams after restart')

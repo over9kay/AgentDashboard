@@ -956,11 +956,12 @@ function deviceCredential() {
  const systemRoot = process.env.SystemRoot
  // A missing SystemRoot fails here, as path.join would, and startRemote reports pairing as unavailable.
  if (systemRoot === undefined) throw new TypeError('SystemRoot is not set')
- const key = execFileSync(
-  join(systemRoot, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe'),
-  ['-NoProfile', '-NonInteractive', '-Command', command],
-  {windowsHide: true, encoding: 'utf8', timeout: 6000, stdio: ['ignore', 'pipe', 'ignore']}
- )
+ const key = execFileSync(join(systemRoot, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe'), ['-NoProfile', '-NonInteractive', '-Command', command], {
+  windowsHide: true,
+  encoding: 'utf8',
+  timeout: 6000,
+  stdio: ['ignore', 'pipe', 'ignore']
+ })
  if (/^[A-Za-z0-9+/]{43}=$/.test(key)) return key
 }
 

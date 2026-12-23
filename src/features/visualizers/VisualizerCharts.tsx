@@ -591,46 +591,44 @@ function TimelineChart({
        </text>
       ) : (
        <>
-        {row.segments
-         .filter(ended)
-         .map(s => {
-          const a = sx(s.start),
-           width = Math.max(1.5, sx(s.end) - a - 1)
-          const room = Math.floor((width - 12) / 6.8)
-          const full = s.kind === 'unrecorded' ? 'No phase log' : s.label
-          const caption = full.length <= room ? full : brief[s.kind]
-          const phase =
-           s.kind === 'wait'
-            ? 'var(--gold)'
-            : s.kind === 'test'
-              ? 'var(--blue)'
-              : s.kind === 'review'
-                ? 'var(--vc-violet)'
-                : s.kind === 'unrecorded' || s.kind === 'phase'
-                  ? '#9dadbf'
-                  : tone
-          return (
-           <g key={s.key} color={phase}>
-            <title>{s.label + ' · ' + formatDuration(s.end - s.start)}</title>
-            <rect
-             x={f(a)}
-             y={bar.y}
-             width={f(width)}
-             height={bar.h}
-             rx={Math.min(5, width / 5)}
-             className={'vc-bar vc-kind-' + s.kind + (s.current ? ' is-current' : '')}
-             style={fills[s.kind] ? {fill: fills[s.kind]} : undefined}
-            />
-            {caption.length <= room && (
-             <svg x={f(a + 6)} y={bar.y} width={f(width - 12)} height={bar.h} overflow="hidden">
-              <text y={bar.h / 2 + 4} className="vc-phase">
-               {caption}
-              </text>
-             </svg>
-            )}
-           </g>
-          )
-         })}
+        {row.segments.filter(ended).map(s => {
+         const a = sx(s.start),
+          width = Math.max(1.5, sx(s.end) - a - 1)
+         const room = Math.floor((width - 12) / 6.8)
+         const full = s.kind === 'unrecorded' ? 'No phase log' : s.label
+         const caption = full.length <= room ? full : brief[s.kind]
+         const phase =
+          s.kind === 'wait'
+           ? 'var(--gold)'
+           : s.kind === 'test'
+             ? 'var(--blue)'
+             : s.kind === 'review'
+               ? 'var(--vc-violet)'
+               : s.kind === 'unrecorded' || s.kind === 'phase'
+                 ? '#9dadbf'
+                 : tone
+         return (
+          <g key={s.key} color={phase}>
+           <title>{s.label + ' · ' + formatDuration(s.end - s.start)}</title>
+           <rect
+            x={f(a)}
+            y={bar.y}
+            width={f(width)}
+            height={bar.h}
+            rx={Math.min(5, width / 5)}
+            className={'vc-bar vc-kind-' + s.kind + (s.current ? ' is-current' : '')}
+            style={fills[s.kind] ? {fill: fills[s.kind]} : undefined}
+           />
+           {caption.length <= room && (
+            <svg x={f(a + 6)} y={bar.y} width={f(width - 12)} height={bar.h} overflow="hidden">
+             <text y={bar.h / 2 + 4} className="vc-phase">
+              {caption}
+             </text>
+            </svg>
+           )}
+          </g>
+         )
+        })}
         {row.endState === 'unknown' && (
          <>
           <path
