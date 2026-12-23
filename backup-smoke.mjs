@@ -8,7 +8,6 @@ import os from 'node:os'
 import fs from 'node:fs'
 import path from 'node:path'
 import {gunzipSync} from 'node:zlib'
-import {setTimeout as delay} from 'node:timers/promises'
 import {chromium} from 'playwright-core'
 import {DatabaseSync} from 'node:sqlite'
 import {html, assets} from './.state-cloud/orbit-bundle.js'
@@ -21,10 +20,17 @@ const app = path.join(tmp, 'Test'),
 const cli = path.join(home, 'node_modules', 'cf', 'bin', 'cf')
 const port = '16781',
  origin = 'http://127.0.0.1:' + port
-let child,
- browser,
- errors = []
+/**
+ * The server from the latest launch(). The finally block clears it, so stopping that server does not start another.
+ * @type {import('node:child_process').ChildProcess | null | undefined}
+ */
+let child
+let browser
+/** @type {string[]} */
+let errors = []
+/** @param {string} name */
 const state = name => path.join(home, name)
+/** @param {Record<string, unknown>} data Fields merged over the default backup request. */
 const request = async data => {
  const r = await fetch(origin + '/api', {
   method: 'POST',
@@ -33,18 +39,25 @@ const request = async data => {
  })
  return r.json()
 }
+/** @param {Record<string, unknown>} data Message for the server's test hook. */
 async function rpc(data) {
+ if (!child) throw Error('Nexus server is not running')
  const p = once(child, 'message')
  child.send(data)
  return (await p)[0]
 }
+/** @returns {import('node:child_process').ChildProcess} The new server. Callers store it in child. */
 function launch() {
- const s = (child = fork('server.mjs', [], {cwd: app, windowsHide: true, silent: true, env: {...process.env, ORBIT_PORT: port, LOCALAPPDATA: tmp}}))
+ const s = fork('server.mjs', [], {cwd: app, windowsHide: true, silent: true, env: {...process.env, ORBIT_PORT: port, LOCALAPPDATA: tmp}})
+ // silent: true pipes the server's output.
+ if (!s.stderr) throw Error('Nexus server output is not piped')
  s.stderr.on('data', v => process.stderr.write(v))
  s.on('exit', code => {
-  if (child === s && code === 0) launch()
+  if (child === s && code === 0) child = launch()
  })
+ return s
 }
+/** @param {import('playwright-core').Page} page */
 async function settings(page) {
  await page.locator('.rail [data-section="settings"]').click()
  await page.locator('#tab-backups').click()
@@ -104,7 +117,8 @@ try {
    'else if(args[2]==="get")console.log(fs.readFileSync(f,"utf8"));else process.exit(1)'
   ].join('\n')
  )
- launch()
+ child = launch()
+ if (!child.stdout) throw Error('Nexus server output is not piped')
  await once(child.stdout, 'data')
  browser = await chromium.launch({channel: 'msedge', headless: true})
  const page = await browser.newPage({viewport: {width: 1360, height: 840}})
@@ -128,7 +142,8 @@ try {
  assert.ok((await request({action: 'restore', id, token: 'missing', confirm: 'RESTORE'})).error)
  assert.ok((await rpc({op: 'backup', action: 'restore', board: 'Test', id})).error)
  const db = new DatabaseSync(path.join(app, '.state-orbit.sqlite'), {readOnly: true})
- const count = () => JSON.parse(db.prepare('SELECT doc FROM workspace').get().doc).boards[0].tasks.length
+ // String() is the conversion JSON.parse applies itself to a missing or non-text value.
+ const count = () => JSON.parse(String(db.prepare('SELECT doc FROM workspace').get()?.doc)).boards[0].tasks.length
  assert.equal(count(), 0)
  const change = await request({op: 'add', title: 'Newer task', profile: 'Developer', detail: 'Changed', scope: '', criteria: '', priority: 0, depends: []})
  assert.ok(change.id, JSON.stringify(change))
@@ -175,7 +190,7 @@ try {
  await page.waitForFunction(() => !document.querySelector('.bk-dialog') && !!document.querySelector('.rail'))
  assert.notEqual(previous.pid, child.pid)
  const reopened = new DatabaseSync(path.join(app, '.state-orbit.sqlite'), {readOnly: true})
- const restored = JSON.parse(reopened.prepare('SELECT doc FROM workspace').get().doc)
+ const restored = JSON.parse(String(reopened.prepare('SELECT doc FROM workspace').get()?.doc))
  assert.equal(restored.boards[0].tasks.length, 0)
  assert.equal(restored.boards[0].chat[0].text, 'Original saved conversation')
  reopened.close()

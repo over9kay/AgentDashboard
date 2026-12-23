@@ -7,7 +7,20 @@ import path from 'node:path'
 import os from 'node:os'
 import {capture, seal, recover, prune, save, cloud} from './nexus-backup.mjs'
 
+/** @typedef {import('./nexus-backup.mjs').BackupState} BackupState */
+/** @typedef {import('./nexus-backup.mjs').BackupPoint} BackupPoint */
+/** @typedef {import('./nexus-backup.mjs').UploadTarget} UploadTarget */
+
 const file = '.state-orbit.sqlite'
+/**
+ * Archive name of a point that save() recorded. Throws a TypeError, like reading .name directly, when there is none.
+ * @param {BackupPoint | undefined} point
+ */
+const nameOf = point => {
+ if (!point) throw TypeError('save() recorded no backup point')
+ return point.name
+}
+/** @param {import('node:test').TestContext} t */
 function fixture(t) {
  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'nexus-backup-test-'))
  const writer = new DatabaseSync(path.join(root, file))
@@ -52,12 +65,12 @@ test('online snapshot includes committed WAL data, archives and settings, exclud
  assert.deepEqual(counts, {projects: 1, tasks: 2, archivedTasks: 1, runs: 1, archivedChats: 1, messages: 2, events: 1, lastEvent: 1})
  const copy = new DatabaseSync(path.join(out, file), {readOnly: true})
  try {
-  assert.equal(copy.prepare('SELECT doc FROM workspace').get().doc, doc)
+  assert.equal(copy.prepare('SELECT doc FROM workspace').get()?.doc, doc)
  } finally {
   copy.close()
  }
  assert.equal(fs.readFileSync(path.join(out, '.state-sync.json'), 'utf8'), '{"branch":"main"}')
- assert.equal(writer.prepare('SELECT count(*) n FROM events').get().n, 2)
+ assert.equal(writer.prepare('SELECT count(*) n FROM events').get()?.n, 2)
  assert.throws(() => recover(text, key, out), /EEXIST/)
 })
 test('wrong keys and damaged archives fail before creating output', async t => {
@@ -75,10 +88,13 @@ test('one destination may fail independently, only prune after cloud verificatio
  const {root, key, writer} = fixture(t)
  const local = path.join(root, 'dest')
  fs.mkdirSync(local)
- const state = {},
-  config = {local, source: root}
+ /** @type {BackupState} */
+ const state = {}
+ // save() only uses the injected stub, so it never reads these cloud settings. cloud() would reject the empty IDs.
+ const config = {local, source: root, cli: '', account: '', namespace: ''}
  let uploads = 0,
   trims = 0
+ /** @type {UploadTarget} */
  const cloud = {
   put: async () => {
    uploads++
@@ -90,18 +106,18 @@ test('one destination may fail independently, only prune after cloud verificatio
  }
  await assert.rejects(save(config, key, root, state, cloud))
  assert.equal(trims, 0)
- const original = fs.readFileSync(path.join(local, state.local.name), 'utf8')
+ const original = fs.readFileSync(path.join(local, nameOf(state.local)), 'utf8')
  recover(original, key, path.join(root, 'offline'))
  cloud.put = async () => {
   uploads++
  }
  await assert.rejects(save({...config, local: path.join(root, 'missing')}, key, root, state, cloud))
  assert.equal(trims, 1)
- assert.ok(state.cloud.at)
+ assert.ok(state.cloud?.at)
  writer.exec('DELETE FROM workspace')
  await assert.rejects(save(config, key, root, state, cloud))
  assert.equal(uploads, 2)
- assert.equal(fs.readFileSync(path.join(local, state.local.name), 'utf8'), original)
+ assert.equal(fs.readFileSync(path.join(local, nameOf(state.local)), 'utf8'), original)
 })
 test('retention keeps recent, daily and weekly points and leaves foreign names alone', () => {
  const rows = Array.from({length: 4000}, (_, i) => 'nx1-' + (1700000000000 - i * 1800000) + '-1234567890abcdef-500000.nxb')
@@ -142,9 +158,11 @@ test('cloud listing uses every page, skips parts and reports incomplete retentio
  await assert.rejects(remote.trim(latest), /Incomplete cloud retention/)
 })
 
+/** @param {string} root */
 function simulatedKV(root) {
- const cli = path.join(root, 'offline-cli.mjs'),
-  delays = []
+ const cli = path.join(root, 'offline-cli.mjs')
+ /** @type {(number | undefined)[]} */
+ const delays = []
  fs.writeFileSync(
   cli,
   `
@@ -176,6 +194,7 @@ function simulatedKV(root) {
  const local = path.join(root, 'local')
  fs.mkdirSync(local)
  const config = {cli, account: '1'.repeat(32), namespace: '2'.repeat(32), local, source: root}
+ /** @type {BackupState} */
  const state = {}
  const remote = () =>
   cloud(config, root, async ms => {
@@ -186,6 +205,7 @@ function simulatedKV(root) {
   state,
   delays,
   remote,
+  /** @param {string} value */
   mode: value => fs.writeFileSync(path.join(root, 'mode'), value),
   calls: () => fs.readFileSync(path.join(root, 'requests'), 'utf8').trim().split('\n')
  }
@@ -198,9 +218,9 @@ test('lost upload response retries identical bytes and accepts a delayed read-ba
  const name = await save(kv.config, key, root, kv.state, kv.remote())
  assert.deepEqual(kv.delays, [3000, 5000])
  assert.deepEqual(kv.calls(), ['put ' + name, 'put ' + name, 'get ' + name, 'get ' + name, 'list --prefix'])
- assert.equal(kv.state.cloud.name, name)
- assert.equal(kv.state.local.name, name)
- assert.equal(kv.state.lastCloudIssue.stage, 'read-back')
+ assert.equal(kv.state.cloud?.name, name)
+ assert.equal(kv.state.local?.name, name)
+ assert.equal(kv.state.lastCloudIssue?.stage, 'read-back')
  assert.ok(!fs.existsSync(path.join(root, 'upload.nxb')))
  assert.doesNotMatch(JSON.stringify(kv.state), /PRIVATE_SENTINEL/)
 })
@@ -209,12 +229,12 @@ test('an outage stops rotation and the next good run verifies the newest copy be
   kv = simulatedKV(root)
  kv.mode('offline')
  await assert.rejects(save(kv.config, key, root, kv.state, kv.remote()), /incomplete/)
- const missing = kv.state.local.name
+ const missing = nameOf(kv.state.local)
  assert.deepEqual(kv.delays, [3000, 12000, 30000])
  assert.deepEqual(kv.calls(), Array(4).fill('put ' + missing))
  assert.equal(kv.state.cloud, undefined)
- assert.equal(kv.state.lastCloudIssue.reason, 'network')
- assert.equal(kv.state.lastCloudIssue.attempt, 4)
+ assert.equal(kv.state.lastCloudIssue?.reason, 'network')
+ assert.equal(kv.state.lastCloudIssue?.attempt, 4)
  assert.deepEqual(kv.state.pendingUploads, [missing])
  assert.ok(!fs.existsSync(path.join(root, 'upload.nxb')))
  kv.mode('ok')
@@ -231,17 +251,17 @@ test('permanent denial stops immediately, CLI output stays private and corrupt b
   kv = simulatedKV(root)
  kv.mode('denied')
  await assert.rejects(save(kv.config, key, root, kv.state, kv.remote()))
- const bad = kv.state.local.name
+ const bad = nameOf(kv.state.local)
  assert.deepEqual(kv.calls(), ['put ' + bad])
- assert.equal(kv.state.lastCloudIssue.reason, 'access')
+ assert.equal(kv.state.lastCloudIssue?.reason, 'access')
  assert.doesNotMatch(JSON.stringify(kv.state), /PRIVATE_SENTINEL/)
  await assert.rejects(save(kv.config, key, root, kv.state, kv.remote()))
- const good = kv.state.local.name
+ const good = nameOf(kv.state.local)
  assert.deepEqual(kv.delays, [])
  fs.writeFileSync(path.join(kv.config.local, bad), 'corrupt')
  kv.mode('ok')
  await save(kv.config, key, root, kv.state, kv.remote())
- assert.equal(kv.state.lastCloudIssue.stage, 'catch-up')
+ assert.equal(kv.state.lastCloudIssue?.stage, 'catch-up')
  assert.deepEqual(kv.state.pendingUploads, [good, bad])
  await save(kv.config, key, root, kv.state, kv.remote())
  assert.ok(!fs.existsSync(path.join(root, bad)))
