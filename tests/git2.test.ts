@@ -436,9 +436,12 @@ test('advanceTo refuses a cancelled advance, an unrelated tip, a dirty target an
  write(root, 'beta', 'initial')
  assert.equal(head(), initial)
  await assertBuilderUnchanged(root, r)
+ // Restore the exact checked-out bytes. Git may have converted line endings on
+ // checkout, and status treats a changed file size as a change without comparing content.
+ const checkedOut = fs.readFileSync(path.join(r.dir, 'beta'))
  write(r.dir, 'beta', 'late edit')
  await assert.rejects(assertBuilderUnchanged(root, r), /Builder changed during verification/)
- write(r.dir, 'beta', 'initial')
+ fs.writeFileSync(path.join(r.dir, 'beta'), checkedOut)
  await assertBuilderUnchanged(root, r)
  const moved = commitOnTarget(root, 'beta', 'moved')
  let checked = false
