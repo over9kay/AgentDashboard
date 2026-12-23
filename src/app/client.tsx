@@ -9,6 +9,7 @@ import ActiveRuns from '../features/agents/ActiveRuns'
 import {Profiles, Settings, Verification, Publishing, TeamPresets, TeamSummary, VersionCompatibility} from '../features/settings/Settings'
 import {studio, hosted, watchStudio, studioAction, toggleStudio} from '../../integrations/remote/studio'
 import {monitorRequest, tellStudio} from '../../integrations/remote/desktop'
+import {claudeLabel} from '../shared/claude-models.ts'
 import {compatibilityStatus, describeLocal, type CompatibilityStatus} from '../shared/contract.ts'
 // Third-party storage can be disabled when the local app runs in Studio.
 function saved(key: string, value?: string) {
@@ -589,12 +590,7 @@ export const claude = (model: string) => typeof model === 'string' && model.star
 const effortLabels: Record<string, string> = {low: 'Low', medium: 'Medium', high: 'High', xhigh: 'Extra high', max: 'Max', ultra: 'Ultra'}
 export const effortName = (model: string, level: string) =>
  !level ? '—' : level === 'low' && !claude(model) ? 'Lite' : effortLabels[level] || level.charAt(0).toUpperCase() + level.slice(1)
-// Claude families, including versioned run models such as claude-fable-5-2.
-const claudeFamilies: Record<string, string> = {sonnet: 'Claude Sonnet', opus: 'Claude Opus', fable: 'Claude Fable'}
-export const modelName = (model: string) => {
- const family = typeof model === 'string' ? /^claude-(sonnet|opus|fable)(?:-\d+)*$/.exec(model)?.[1] : ''
- return family ? claudeFamilies[family] : model
-}
+export const modelName = (model: string) => claudeLabel(model) || model
 export const disclosure = 'Claude sends prompts and project data, which may include source code, to Anthropic.'
 
 export function confirmWorker(previous: string, next: string, project = 'this project') {
