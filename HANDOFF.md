@@ -116,9 +116,8 @@ All planned 3.8 capabilities landed. These points remain:
 - **Measure the dependency store.** Compare it with a plain offline install on the paired PC before recommending it. The benchmark only simulates install times.
 - **Run the formatter.** File-only agents cannot run commands, so run `npm run format` and review the result before the release.
 - **Version strings outside the release files.** `engine/providers/runtime.ts` and `integrations/remote/nexus-mcp.ts` still send a fixed `3.7.0` as their client or server version.
-- **Tutorial.** `src/features/settings/Tutorial.tsx` still names 3.7, uses contract 1 in its examples and says that interrupted runs always wait. It has no lesson on the delivery options.
+- **Tutorial labels.** `src/features/settings/Tutorial.tsx` still shows 3.7 in its version label and welcome heading, and contract 1 in its version and compatibility examples.
 - **Dependency store limits.** Nothing calls the store's cleanup, so its folder grows until someone clears it. **Test now** and verification nodes do not use the store.
-- **Restore and automatic resume.** `backup/restore.mjs` does not clear `pausedBy`. Keep the recovery option off, or check the queue, after restoring a snapshot.
 - **Retry while a reader is active.** A review reported that a due merge retry can pause the queue with **Task still active** when another agent is still reading the same task. Reproduce it before changing the scheduler.
 - **Codex model check.** `engine/providers/runtime.ts` requires the reported model ID to equal the requested one exactly. A server that reports an alias or dated ID would fail every Codex run as `provider`. This has not been checked against a real server.
 - **More browser coverage.** Add a focused test for the milestone-suggestion undo toast and the Tools retry boundary. `npm run test:scale` covers the feed window, large graphs and Help recovery. `node chat-smoke.mjs` covers keyboard confirmation.
