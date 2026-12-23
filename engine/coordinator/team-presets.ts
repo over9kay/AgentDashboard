@@ -380,17 +380,18 @@ function requestSize(d: any, b: any) {
  }
 }
 
+// The caller's model list is untrusted. presetAction() checks every entry against exactly this shape before use.
+type Choice = {name: string; levels: unknown[]}
+const isChoice = (c: unknown): c is Choice => isObject(c) && typeof c.name === 'string' && Array.isArray(c.levels)
+
 const ACTIONS = ['apply', 'reset', 'save', 'rename', 'delete', 'import']
-export function presetAction(db: any, b: any, d: any, choices: any[]) {
+export function presetAction(db: any, b: any, d: any, choices: unknown) {
  requireThat(isObject(d), 'Invalid team request')
  requireThat(ACTIONS.includes(d.action), 'Unsupported team action')
  requireThat(d.confirm == null || typeof d.confirm === 'boolean', 'Confirm with true or false')
  const size = requestSize(d, b)
  requireThat(size <= MAX_REQUEST, 'This team request is too large (' + size + ' of ' + MAX_REQUEST + ' characters). Shorten instructions or remove profiles.')
- requireThat(
-  Array.isArray(choices) && choices.every(c => isObject(c) && typeof c.name === 'string' && Array.isArray(c.levels)),
-  'Model choices are unavailable'
- )
+ if (!Array.isArray(choices) || !choices.every(isChoice)) throw new Error('Model choices are unavailable')
  // Nothing is stored until a branch has validated completely and calls commit().
  const {list: presets, commit} = library(db)
  const current = working(presets, b)
