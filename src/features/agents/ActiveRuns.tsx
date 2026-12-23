@@ -1,8 +1,11 @@
-import {useEffect, useState} from 'react'
+import {useEffect, useMemo, useState} from 'react'
 import {Activity, ArrowRight, Bot, ChevronRight, Clock3, ListChecks} from 'lucide-react'
 import {Heading, effortName, issues, modelName, useOrbit} from '../../app/client'
 import {ChangedFiles, runFiles, titleOf} from '../review/Review'
 import {studio} from '../../../integrations/remote/studio'
+import {STAGES, currentStage, readRoute, readTimings, readWait, stageTotals, type Stage} from '../../shared/delivery'
+import {describeRoute} from '../../shared/effort-route'
+import {boardOutlook, formatOutlook, runOutlook, type Outlook} from '../../shared/estimate'
 import './activeRuns.css'
 
 function elapsed(start: number, now: number) {
@@ -26,6 +29,15 @@ type ActiveRun = {
  parentRun?: string
  conversationTurn?: boolean
  actual?: {model?: string; effort?: string} | null
+ wait?: unknown
+}
+
+const MINUTE = 60_000
+const stageNames: Record<Stage, string> = {active: 'Work', install: 'Install', queue: 'Queue', test: 'Test', review: 'Review', publish: 'Publish'}
+function shortTime(ms: number) {
+ const minutes = Math.floor(ms / MINUTE)
+ if (minutes < 1) return '<1m'
+ return minutes < 60 ? minutes + 'm' : Math.floor(minutes / 60) + 'h ' + (minutes % 60) + 'm'
 }
 
 const failureKinds: Record<string, string> = {
@@ -49,11 +61,65 @@ function RunModel({r}: {r: any}) {
     : a.modelSource === 'provider'
       ? 'Model reported · effort as requested'
       : 'As requested'
+ // Why this effort was chosen. The detail also names the wanted and the used effort when they differ.
+ const route = readRoute(r.route)
+ const routing = route && describeRoute(route)
+ const differs = !!route?.mismatch && route.mismatch.wanted !== route.mismatch.used
  return (
   <div className="stack">
    <span>{modelName(model) || (r.role === 'Verification' ? 'Configured check' : 'Model unavailable')}</span>
    {effort && <small>{effortName(r.model, effort)} effort</small>}
    {source && <small className="active-source">{source}</small>}
+   {routing && <small>{routing.label}</small>}
+   {routing && <small className={differs ? 'gold' : undefined}>{routing.detail}</small>}
+  </div>
+ )
+}
+
+// Time per stage, queue position, blocking reason, estimate and next action, from the validated delivery
+// records alone. This PC and Remote render the same block, and a run without those records renders nothing.
+function RunOutlook({r, name, title, stopping, now, outlook}: {r: any; name: string; title: string; stopping: boolean; now: number; outlook: Outlook | null}) {
+ const {online, send} = useOrbit()
+ const [busy, setBusy] = useState(false)
+ const timings = readTimings(r.timings)
+ const wait = readWait(r.wait)
+ if (!wait && !timings?.spans.length) return null
+ const totals = timings && stageTotals(timings, now)
+ const open = timings && currentStage(timings)?.stage
+ const stages = totals ? STAGES.filter(stage => totals[stage] > 0 || stage === open) : []
+ async function cancel() {
+  // The wait ends by stopping the run, so this asks first like every other stop control.
+  if (busy || !confirm('Cancel this wait? The run stops and its worktree is kept.')) return
+  setBusy(true)
+  await send('stop', {id: r.id})
+  setBusy(false)
+ }
+ return (
+  <div className="active-outlook stack">
+   {totals && stages.length > 0 && (
+    <div className="row" role="group" aria-label="Time per stage">
+     {stages.map(stage => (
+      <span key={stage} className="active-stage" aria-current={stage === open ? 'step' : undefined}>
+       {stageNames[stage]} {shortTime(totals[stage])}
+      </span>
+     ))}
+    </div>
+   )}
+   <div className="row">
+    {outlook?.queuePosition != null && outlook.queueOf != null && (
+     <span>
+      Position {outlook.queuePosition} of {outlook.queueOf}
+     </span>
+    )}
+    {outlook && outlook.blocking !== 'none' && <span>{outlook.blockingLabel}</span>}
+    {outlook?.remaining && <span>{formatOutlook(outlook).estimate}</span>}
+    {outlook && <span className="muted">Next: {outlook.next}</span>}
+    {wait && (
+     <button type="button" aria-label={'Cancel wait for ' + name + ' · ' + title} disabled={busy || stopping || !online} onClick={cancel}>
+      Cancel wait
+     </button>
+    )}
+   </div>
   </div>
  )
 }
@@ -107,6 +173,9 @@ function LiveRuns({runs}: {runs: any[]}) {
   const tick = setInterval(() => setNow(Date.now()), 1000)
   return () => clearInterval(tick)
  }, [online])
+ // An outlook reads the whole board, so it is recalculated for a new board and once a minute, not on every tick of the clock.
+ const minute = Math.floor(now / MINUTE)
+ const outlooks = useMemo(() => new Map(runs.map(r => [r.id, runOutlook(b, r.id, minute * MINUTE)] as const)), [b, runs, minute])
  return (
   <div className="active-list">
    {runs.map(r => {
@@ -156,6 +225,7 @@ function LiveRuns({runs}: {runs: any[]}) {
        Open run
        <ChevronRight />
       </button>
+      <RunOutlook r={r} name={name} title={title} stopping={stopping} now={now} outlook={outlooks.get(r.id) ?? null} />
       {(work || files.length > 0) && (
        <div className="active-work stack">
         {work && <p>{work}</p>}
@@ -181,6 +251,9 @@ export default function ActiveRuns() {
  const pending: ActiveRun[] = issues(b).filter((r: ActiveRun) => !r.live)
  // Independent review runs share their builder's slot.
  const occupied = live.filter(r => !r.parentRun && !r.conversationTurn).length
+ // The same count and estimate as the Activity drawer's bar. Both stay hidden while the board has no delivery data.
+ const waiting = live.filter(r => readWait(r.wait)?.reason === 'integration-queue').length
+ const outlook = useMemo(() => boardOutlook(b, Date.now()), [b])
  return (
   <section className="active-runs">
    <Heading
@@ -200,6 +273,8 @@ export default function ActiveRuns() {
      {occupied} / {b.slots} project slots
     </span>
     <span>{b.auto.length} queued</span>
+    {waiting > 0 && <span>{waiting} waiting to integrate</span>}
+    {outlook.remaining && <span>{outlook.label}</span>}
     {b.paused && <span className="gold">Queue paused</span>}
     {!online && (
      <span className="gold" role="status">

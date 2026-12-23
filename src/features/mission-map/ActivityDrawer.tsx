@@ -23,6 +23,7 @@ import {
  keyHeight,
  loadState,
  maxHeight,
+ outlookText,
  quickAction,
  safeStorage,
  saveState,
@@ -126,6 +127,7 @@ function RunItem({row, now, onOpenTask}: {row: RunRow; now: number; onOpenTask: 
  const model = modelName(row.model) || (row.role === 'Verification' ? 'Configured check' : 'Model unavailable')
  const effort = row.effort ? effortName(row.model, row.effort) + ' effort' : ''
  const time = elapsedLabel(row.start, row.end, now)
+ const outlook = row.outlook ? outlookText(row.outlook, now) : ''
  return (
   <Row taskId={row.taskId} className="nx-activity-run" onOpenTask={onOpenTask} label={'Open task ' + row.title + ' · ' + row.profile + ' · ' + row.status}>
    <span className="nx-activity-main">
@@ -143,11 +145,22 @@ function RunItem({row, now, onOpenTask}: {row: RunRow; now: number; onOpenTask: 
    <span className="nx-activity-model">
     <span className="truncate">{model}</span>
     {effort && <small className="truncate">{effort}</small>}
+    {row.route && (
+     <small className={'truncate' + (row.route.mismatch ? ' gold' : '')} title={row.route.detail}>
+      {row.route.label}
+      {row.route.mismatch && <span className="nx-activity-sr"> · {row.route.detail}</span>}
+     </small>
+    )}
    </span>
    <span className="nx-activity-time row mono" title={row.live ? 'Elapsed' : 'Duration'}>
     <Clock3 />
     {time}
    </span>
+   {outlook && (
+    <span className="nx-activity-outlook truncate muted" title={outlook}>
+     {outlook}
+    </span>
+   )}
    {row.failure && (
     <span className="nx-activity-failure row">
      <span className="nx-activity-chip red">

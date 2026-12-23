@@ -22,6 +22,7 @@ import {
  keyHeight,
  loadState,
  maxHeight,
+ outlookText,
  pathLike,
  quickAction,
  saveState,
@@ -422,4 +423,179 @@ test('built rows contain no path-like fields or values', () => {
  })
  const text = JSON.stringify(rows)
  for (const secret of ['someone', 'Users', 'home/', 'recovery']) assert.ok(!text.includes(secret), secret)
+})
+
+const MIN = 60_000
+type Fields = Record<string, unknown>
+
+// Ten finished builder runs with the same stage times, enough history for a fair estimate:
+// 15 min of work, then 5 min queued, 4 min testing, 6 min in review and 1 min publishing.
+function builderHistory(): Fields[] {
+ return Array.from({length: 10}, (_, index) => {
+  const finished = T - (index + 1) * 60 * MIN
+  const start = finished - 31 * MIN
+  const spans = [
+   {stage: 'active', start, end: start + 15 * MIN, attempt: 1},
+   {stage: 'queue', start: start + 15 * MIN, end: start + 20 * MIN, attempt: 1},
+   {stage: 'test', start: start + 20 * MIN, end: start + 24 * MIN, attempt: 1},
+   {stage: 'review', start: start + 24 * MIN, end: start + 30 * MIN, attempt: 1},
+   {stage: 'publish', start: start + 30 * MIN, end: finished, attempt: 1}
+  ]
+  return {id: 'h' + index, task: 'done' + index, role: 'Builder', profile: 'Developer', status: 'Succeeded', time: start, finished, timings: {spans}}
+ })
+}
+// A builder that worked for 12 minutes and has been in the integration queue for 3.
+const queuedTimings = () => ({
+ spans: [
+  {stage: 'active', start: T - 15 * MIN, end: T - 3 * MIN, attempt: 1},
+  {stage: 'queue', start: T - 3 * MIN, attempt: 1}
+ ]
+})
+function deliveryBoard(run: Fields, others: Fields[] = builderHistory(), status = 'Running') {
+ return {
+  slots: 3,
+  tasks: [{id: 't', title: 'Build queue', status, profile: 'Developer'}],
+  runs: [{id: 'live', task: 't', role: 'Builder', profile: 'Developer', live: true, status: 'Running', time: T - 15 * MIN, ...run}, ...others]
+ }
+}
+
+test('a live run with timings and a wait record yields its outlook in shared wording', () => {
+ const wait = {reason: 'integration-queue', since: T - 3 * MIN, position: 2, of: 5}
+ const rows = buildRunRows(deliveryBoard({timings: queuedTimings(), wait}), T)
+ const outlook = rows[0].outlook
+ assert.deepEqual(outlook, {
+  stage: 'Waiting for integration',
+  stageStart: T - 3 * MIN,
+  queue: '2 of 5',
+  blocking: 'Waiting for integration',
+  estimate: 'Est. 13 min',
+  next: 'One run integrates before this one'
+ })
+ assert.ok(outlook)
+ assert.equal(outlookText(outlook, T), 'Waiting for integration 3m 0s · 2 of 5 · Est. 13 min · One run integrates before this one')
+ assert.equal(rows[0].route, null)
+ // Finished runs that need no attention keep neither, even with timings.
+ assert.ok(rows.slice(1).every(row => row.outlook === null && row.route === null))
+ assert.deepEqual(
+  filterRows(rows, 'waiting integration', ALL).rows.map(row => row.id),
+  ['live']
+ )
+ // Missing parts are left out: no queue position and no history for an estimate.
+ const review = {spans: [{stage: 'review', start: T - MIN, attempt: 1}]}
+ const slot = buildRunRows(deliveryBoard({timings: review, wait: {reason: 'review-slot', since: T - MIN}}, []), T)[0].outlook
+ assert.ok(slot)
+ assert.deepEqual([slot.queue, slot.estimate], ['', ''])
+ assert.equal(outlookText(slot, T), 'In independent review 1m 0s · Waiting for a review slot · Independent review starts when a review slot is free')
+ // A wait record alone still names the stage, without an elapsed time.
+ const untimed = buildRunRows(deliveryBoard({phase: 'Waiting for integration', wait}, []), T)[0].outlook
+ assert.ok(untimed)
+ assert.equal(untimed.stageStart, null)
+ assert.equal(outlookText(untimed, T), 'Waiting for integration · 2 of 5 · One run integrates before this one')
+})
+
+test('runs without delivery fields yield no outlook and no route', () => {
+ assert.ok(buildRunRows(fixture(), T).every(row => row.outlook === null && row.route === null))
+ const empty = buildRunRows(deliveryBoard({timings: {spans: []}}), T)[0]
+ assert.equal(empty.outlook, null)
+ assert.equal(empty.route, null)
+})
+
+test("only a task's newest attention run shows an outlook", () => {
+ const spans = [
+  {stage: 'active', start: T - 20 * MIN, end: T - 10 * MIN, attempt: 1},
+  {stage: 'queue', start: T - 10 * MIN, end: T - 5 * MIN, attempt: 1}
+ ]
+ const failed = {live: false, status: 'Failed', finished: T - 5 * MIN, timings: {spans}}
+ const older = {id: 'older', task: 't', role: 'Reviewer', profile: 'Reviewer', status: 'Failed', time: T - 90 * MIN, finished: T - 80 * MIN, timings: {spans}}
+ const rows = buildRunRows(deliveryBoard(failed, [older], 'Failed'), T)
+ assert.deepEqual(
+  rows.map(row => [row.id, row.group]),
+  [
+   ['live', 'Needs attention'],
+   ['older', 'Needs attention']
+  ]
+ )
+ assert.deepEqual(rows[0].outlook, {
+  stage: 'Needs attention',
+  stageStart: null,
+  queue: '',
+  blocking: 'Failed',
+  estimate: '',
+  next: 'Inspect the run and retry the merge'
+ })
+ assert.equal(rows[1].outlook, null)
+})
+
+test('a route record yields its label, detail and mismatch flag', () => {
+ const route = {rule: 'implementation', source: 'adaptive', effort: 'high'}
+ const plain = buildRunRows(deliveryBoard({route}), T)
+ assert.deepEqual(plain[0].route, {label: 'High · implementation · adaptive', detail: 'Adaptive table value for implementation', mismatch: false})
+ assert.equal(plain[0].outlook, null)
+ assert.deepEqual(
+  filterRows(plain, 'adaptive', ALL).rows.map(row => row.id),
+  ['live']
+ )
+ const mismatch = {wanted: 'max', used: 'high', why: 'not-offered'}
+ assert.deepEqual(buildRunRows(deliveryBoard({route: {...route, mismatch}}), T)[0].route, {
+  label: 'High · implementation · adaptive',
+  detail: 'Adaptive table value for implementation. Max wanted, but the model does not offer it, so High was used',
+  mismatch: true
+ })
+})
+
+test('unknown ids and path-like strings in delivery fields never reach a row', () => {
+ const path = 'C:\\Users\\someone\\repo\\src\\app.ts'
+ const home = '/home/someone/repo/app.ts'
+ const cases: Fields[] = [
+  {timings: queuedTimings(), wait: {reason: path, since: T}, route: {rule: home, source: 'adaptive', effort: 'high'}},
+  {timings: {spans: [{stage: home, start: T, attempt: 1}]}, wait: {reason: 'someone-else', since: T}, route: {rule: 'qa', source: 'team', effort: path}},
+  {
+   timings: {...queuedTimings(), note: path},
+   wait: {reason: 'integration-queue', since: T, position: 1, of: 2, file: home},
+   route: {rule: 'qa', source: 'team', effort: 'high', reason: path}
+  },
+  {wait: {reason: 'integration-queue', since: T, position: path, of: 2}, route: {rule: 'qa', source: 'team', effort: 'high', sensitive: [home]}}
+ ]
+ const rows = cases.map(run => buildRunRows(deliveryBoard(run), T)[0])
+ assert.equal(rows[0].outlook?.stage, 'Waiting for integration')
+ assert.equal(rows[0].outlook?.blocking, '')
+ assert.equal(rows[0].route, null)
+ assert.deepEqual([rows[1].outlook, rows[1].route], [null, null])
+ assert.equal(rows[2].outlook?.queue, '1 of 2')
+ assert.equal(rows[2].route?.label, 'High · QA · team')
+ assert.deepEqual([rows[3].outlook, rows[3].route], [null, null])
+ const text = JSON.stringify(rows)
+ for (const secret of ['someone', 'Users', 'home', 'app.ts']) assert.ok(!text.includes(secret), secret)
+})
+
+test('the bar gains the queue and estimate segments only when the board carries delivery data', () => {
+ const wait = {reason: 'integration-queue', since: T - 3 * MIN, position: 1, of: 1}
+ const busy = summarize(deliveryBoard({timings: queuedTimings(), wait}), T)
+ assert.equal(busy.waiting, 1)
+ assert.equal(busy.estimate, 'Est. 13 min')
+ assert.deepEqual(
+  barSegments(busy).map(s => [s.key, s.value, s.label]),
+  [
+   ['active', '1', 'active'],
+   ['slots', '1 / 3', 'slots'],
+   ['queue', '1', 'waiting to integrate'],
+   ['estimate', 'Est. 13 min', '']
+  ]
+ )
+ assert.equal(barLabel(busy, false), 'Activity · 1 active run · 1 / 3 worker slots used · 1 waiting to integrate · Est. 13 min')
+ // Timings without a wait or enough history: nothing waits and there is no estimate to show.
+ const working = summarize(deliveryBoard({timings: {spans: [{stage: 'active', start: T - MIN, attempt: 1}]}}, []), T)
+ assert.equal(working.waiting, 0)
+ assert.equal(working.estimate, '')
+ assert.equal(barLabel(working, false), 'Activity · 1 active run · 1 / 3 worker slots used')
+ // Without delivery fields the count is unknown, even when a phase label names the queue.
+ const plain = summarize(deliveryBoard({phase: 'Waiting for integration'}, []), T)
+ assert.equal(plain.waiting, null)
+ assert.equal(plain.estimate, '')
+ assert.deepEqual(
+  barSegments(plain).map(s => s.key),
+  ['active', 'slots']
+ )
+ assert.equal(summarize(fixture(), T).waiting, null)
+ assert.equal(summarize(undefined, T).waiting, null)
 })
