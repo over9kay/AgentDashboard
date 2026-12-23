@@ -12,21 +12,35 @@ const dbName = '.state-orbit.sqlite',
  syncName = '.state-sync.json'
 const fileRE = /^nx1-(\d{13})-([0-9a-f]{16})-(\d{1,9})\.nxb$/
 const partSize = 16 * 1024 * 1024
+/**
+ * @param {string} dir
+ * @param {string} name
+ */
 const read = (dir, name) => fs.readFileSync(path.join(dir, name))
+/** @param {string | NodeJS.ArrayBufferView} bytes */
 const hash = bytes => createHash('sha256').update(bytes).digest('hex')
+/** @type {(ok: unknown, msg: string) => asserts ok} */
 const verify = (ok, msg) => {
  if (!ok) throw Error(msg)
 }
 const iso = () => new Date().toISOString()
 const magic = Buffer.from('NEXUS-BACKUP-1\n')
+/** @param {string} p */
 const safeFile = p => {
  const s = fs.lstatSync(p)
  verify(s.isFile() && !s.isSymbolicLink(), 'Expected a regular file')
 }
+/** @param {string} p */
 function folder(p) {
  const s = fs.lstatSync(p)
  verify(s.isDirectory() && !s.isSymbolicLink(), 'Expected a real directory')
 }
+/**
+ * @template T
+ * @param {string} dir
+ * @param {(root: string) => T | PromiseLike<T>} fn Runs in a private workspace that is removed afterwards.
+ * @returns {Promise<T>}
+ */
 function temp(dir, fn) {
  const root = fs.mkdtempSync(path.join(dir, 'nx-work-'))
  return Promise.resolve()
@@ -37,6 +51,10 @@ function temp(dir, fn) {
    fs.rmdirSync(root)
   })
 }
+/**
+ * @param {string} dest
+ * @param {string | NodeJS.ArrayBufferView} bytes
+ */
 function atomic(dest, bytes) {
  const stage = dest + '.' + randomBytes(8).toString('hex') + '.tmp'
  fs.writeFileSync(stage, bytes, {flag: 'wx', flush: true, mode: 0o600})
@@ -48,15 +66,42 @@ function atomic(dest, bytes) {
  }
 }
 
+/**
+ * The parts of a Nexus board that a backup counts. inspect() checks their shape.
+ * @typedef {object} WorkspaceBoard
+ * @property {{archivedAt?: unknown}[]} tasks
+ * @property {unknown[]} runs
+ * @property {unknown[]} chat
+ * @property {{chat: unknown[]}[]} [sessions] Archived chats.
+ */
+/**
+ * Totals that recover() recomputes from the restored database and compares.
+ * @typedef {object} Counts
+ * @property {number} projects
+ * @property {number} tasks
+ * @property {number} archivedTasks
+ * @property {number} runs
+ * @property {number} archivedChats
+ * @property {number} messages
+ * @property {import('node:sqlite').SQLOutputValue} events
+ * @property {import('node:sqlite').SQLOutputValue} lastEvent
+ */
+
+/**
+ * @param {import('node:sqlite').DatabaseSync} db
+ * @returns {Counts}
+ */
 function inspect(db) {
  db.exec('PRAGMA trusted_schema=OFF')
  const integrity = db.prepare('PRAGMA integrity_check').all()
  verify(integrity.length === 1 && integrity[0].integrity_check === 'ok', 'SQLite integrity check failed')
  const raw = db.prepare('SELECT doc FROM workspace WHERE id=1').get()?.doc
- const workspace = JSON.parse(raw)
+ // String() is the conversion JSON.parse applies itself to a missing or non-text value.
+ /** @type {{boards: WorkspaceBoard[]}} */
+ const workspace = JSON.parse(String(raw))
  verify(Array.isArray(workspace.boards) && workspace.boards.length > 0, 'Missing Nexus workspace')
  const e = db.prepare('SELECT count(*) n, max(seq) last, sum(NOT json_valid(doc)) invalid FROM events').get()
- verify(!e.invalid, 'Invalid event data')
+ verify(e && !e.invalid, 'Invalid event data')
  const totals = {projects: workspace.boards.length, tasks: 0, archivedTasks: 0, runs: 0, archivedChats: 0, messages: 0, events: e.n, lastEvent: e.last}
  for (const b of workspace.boards) {
   verify([b.tasks, b.runs, b.chat, b.sessions ?? []].every(Array.isArray), 'Unexpected Nexus board format')
@@ -72,6 +117,7 @@ function inspect(db) {
  return totals
 }
 
+/** @param {string} dir */
 function syncFile(dir) {
  const name = path.join(dir, syncName)
  if (!fs.existsSync(name)) return null
@@ -81,6 +127,29 @@ function syncFile(dir) {
  return data
 }
 
+/**
+ * A consistent copy of the Nexus state before encryption.
+ * @typedef {object} Snapshot
+ * @property {Buffer} database SQLite file bytes.
+ * @property {Buffer | null} sync Sync settings file, null without one.
+ * @property {Counts} counts
+ */
+/**
+ * Authenticated header at the start of every sealed archive.
+ * @typedef {object} BackupHeader
+ * @property {number} version
+ * @property {string} created
+ * @property {Counts} counts
+ * @property {number} dbBytes
+ * @property {string} dbHash
+ * @property {string | null} syncHash Null without a sync file.
+ */
+
+/**
+ * @param {string} source
+ * @param {string} work
+ * @returns {Promise<Snapshot>}
+ */
 export async function capture(source, work) {
  const input = path.join(source, dbName),
   output = path.join(work, 'snapshot.sqlite')
@@ -107,6 +176,10 @@ export async function capture(source, work) {
  fs.unlinkSync(output)
  return {database, sync, counts}
 }
+/**
+ * @param {Snapshot} snapshot
+ * @param {Buffer} key
+ */
 export function seal(snapshot, key) {
  const {database, sync, counts} = snapshot
  const header = {version: 1, created: iso(), counts, dbBytes: database.length, dbHash: hash(database), syncHash: sync ? hash(sync) : null}
@@ -117,6 +190,10 @@ export function seal(snapshot, key) {
  const data = Buffer.concat([cipher.update(compressed), cipher.final()])
  return Buffer.concat([magic, nonce, cipher.getAuthTag(), data]).toString('base64')
 }
+/**
+ * @param {string} text
+ * @param {Buffer} key
+ */
 export function unseal(text, key) {
  const bytes = Buffer.from(text, 'base64'),
   i = magic.length
@@ -127,6 +204,7 @@ export function unseal(text, key) {
  const raw = gunzipSync(Buffer.concat([decipher.update(bytes.subarray(i + 28)), decipher.final()]), {maxOutputLength: 1024 ** 3})
  const cut = raw.indexOf(10)
  verify(cut > 0 && cut < 65536, 'Invalid backup header')
+ /** @type {BackupHeader} */
  const header = JSON.parse(raw.subarray(0, cut).toString())
  const database = raw.subarray(cut + 1, cut + 1 + header.dbBytes),
   sync = raw.subarray(cut + 1 + header.dbBytes)
@@ -135,6 +213,11 @@ export function unseal(text, key) {
 }
 
 // Never overwrite an existing folder or start a restored controller.
+/**
+ * @param {string} text
+ * @param {Buffer} key
+ * @param {string} out
+ */
 export function recover(text, key, out) {
  const {header, database, sync} = unseal(text, key)
  fs.mkdirSync(out, {mode: 0o700})
@@ -158,6 +241,11 @@ export function recover(text, key, out) {
   throw e
  }
 }
+/**
+ * @param {string} text
+ * @param {Buffer} key
+ * @param {string} work
+ */
 function verifyRestore(text, key, work) {
  const out = path.join(work, 'verify')
  const header = recover(text, key, out)
@@ -166,6 +254,7 @@ function verifyRestore(text, key, work) {
  return header
 }
 
+/** @param {string[]} names */
 export function prune(names) {
  // Keep the newest copies, then the latest representative of each older
  // half-hour, day and week. Only manage this tool's unique archive names.
@@ -179,7 +268,9 @@ export function prune(names) {
   .filter(n => fileRE.test(n))
   .sort()
   .reverse()) {
-  const [, stamp, , size] = name.match(fileRE)
+  const match = name.match(fileRE)
+  verify(match, 'Invalid archive name')
+  const [, stamp, , size] = match
   const slot = Math.floor(+stamp / 1800000),
    d = Math.floor(slot / 48),
    w = Math.floor(d / 7)
@@ -199,13 +290,25 @@ export function prune(names) {
 // CLI output can contain paths, credentials or backup data. Only fixed categories
 // cross the subprocess boundary into status files and user-facing errors.
 const cloudReasons = ['access', 'configuration', 'rate limit', 'service', 'timeout', 'network', 'command', 'verification', 'staging']
+/**
+ * The fixed category that a failed cloud command attaches to its error, if any.
+ * @param {unknown} err
+ */
+const reasonOf = err => (typeof err === 'object' && err !== null && 'reason' in err ? err.reason : undefined)
+/**
+ * @param {import('node:child_process').ExecException} err
+ * @param {string} out
+ * @param {string} stderr
+ */
 function commandFailure(err, out, stderr) {
  const message = stderr + '\n' + (out || '').slice(0, 2048)
+ // Exit statuses are numeric codes and never match a system error name.
+ const code = typeof err.code === 'string' ? err.code : ''
  const reason = err.killed
   ? 'timeout'
   : /\b(?:401|403|unauthorized|forbidden|not authenticated|authentication error|permission denied|login required|please log in)\b/i.test(message)
     ? 'access'
-    : ['ENOENT', 'EACCES', 'EPERM'].includes(err.code) || /\b(?:400|404|unknown option|invalid argument|invalid namespace|cannot find module)\b/i.test(message)
+    : ['ENOENT', 'EACCES', 'EPERM'].includes(code) || /\b(?:400|404|unknown option|invalid argument|invalid namespace|cannot find module)\b/i.test(message)
       ? 'configuration'
       : /\b(?:429|too many requests|rate limit)\b/i.test(message)
         ? 'rate limit'
@@ -218,6 +321,21 @@ function commandFailure(err, out, stderr) {
               : 'command'
  return Object.assign(Error('Backup command failed (' + reason + ')'), {reason})
 }
+/**
+ * Pagination details that the Cloudflare CLI prints on stderr.
+ * @typedef {object} PageInfo
+ * @property {string} [cursor]
+ */
+
+/**
+ * @param {string} command
+ * @param {string[]} args
+ * @param {string} cwd
+ * @param {NodeJS.ProcessEnv} [env]
+ * @param {PageInfo} [info] Receives the listing cursor.
+ * @param {number} [timeout]
+ * @returns {Promise<string>} Trimmed standard output.
+ */
 function call(command, args, cwd, env = process.env, info, timeout = 90000) {
  return new Promise((resolve, reject) => {
   const child = execFile(command, args, {cwd, env, timeout, maxBuffer: 26 * 1024 * 1024, windowsHide: true, encoding: 'utf8'}, (err, out, stderr) => {
@@ -236,6 +354,7 @@ function call(command, args, cwd, env = process.env, info, timeout = 90000) {
   child.stdin?.end()
  })
 }
+/** @param {string} name */
 const blocks = name => {
  const match = name.match(fileRE)
  verify(match && Number(match[3]) > 0, 'Invalid archive name')
@@ -243,6 +362,7 @@ const blocks = name => {
  return Array.from({length: count}, (_, i) => (i === 0 ? name : name + '.part' + i))
 }
 
+/** @param {string} text */
 function parseResult(text) {
  try {
   return JSON.parse(text)
@@ -250,6 +370,36 @@ function parseResult(text) {
   throw Error('Invalid Cloudflare response')
  }
 }
+/**
+ * Cloudflare settings from cloud.json or host.json.
+ * @typedef {object} CloudConfig
+ * @property {string} account Cloudflare account ID.
+ * @property {string} namespace Workers KV namespace ID.
+ * @property {string} cli Cloudflare CLI entry script.
+ */
+/**
+ * Receives each failed cloud step. reason may be any thrown value.
+ * @callback RecordIssue
+ * @param {string} stage
+ * @param {unknown} reason
+ * @param {number} attempt
+ * @returns {void}
+ */
+/**
+ * @typedef {object} CloudStore
+ * @property {() => Promise<string[]>} list Archive names, newest first.
+ * @property {(name: string) => Promise<string>} get
+ * @property {(name: string, text: string, record?: RecordIssue) => Promise<void>} put Uploads, then verifies the read-back.
+ * @property {(name: string) => Promise<void>} trim
+ * @property {() => boolean} canCatchUp
+ */
+
+/**
+ * @param {CloudConfig} config
+ * @param {string} work
+ * @param {(ms?: number) => Promise<void>} [wait]
+ * @returns {CloudStore}
+ */
 export function cloud(config, work, wait = delay) {
  const {account, namespace, cli} = config
  verify(
@@ -260,17 +410,25 @@ export function cloud(config, work, wait = delay) {
  // Share an eight-minute ceiling across uploads, read-back and rotation.
  // Leave time for the scheduler lock, local snapshot and final status write.
  let deadline = Infinity
+ /**
+  * @param {string[]} args
+  * @param {PageInfo} [info]
+  */
  function request(args, info) {
   const remaining = Math.floor(deadline - performance.now())
   if (remaining <= 0) throw Object.assign(Error('Cloud backup timed out'), {reason: 'timeout'})
   return call(process.execPath, [cli, 'kv', 'keys', ...args, '--namespace-id', namespace], work, env, info, Math.min(90000, remaining))
  }
+ /** @param {string[]} args */
  const run = (...args) => request(args)
+ /** @returns {Promise<string[]>} */
  async function list() {
   const keys = new Set(),
    seen = new Set()
+  /** @type {string | undefined} */
   let cursor = ''
   do {
+   /** @type {PageInfo} */
    const info = {}
    const args = ['list', '--prefix', 'nx1-', '--limit', '1000']
    if (cursor) args.push('--cursor', cursor)
@@ -283,13 +441,20 @@ export function cloud(config, work, wait = delay) {
   } while (cursor)
   return [...keys].sort().reverse()
  }
+ /** @param {string} name */
  async function get(name) {
   const values = []
   for (const k of blocks(name)) values.push(await run('get', k))
   const text = values.join('')
-  verify(String(text.length) === name.match(fileRE)[3] && hash(text).startsWith(name.match(fileRE)[2]), 'Incomplete cloud download')
+  const match = name.match(fileRE)
+  verify(match && String(text.length) === match[3] && hash(text).startsWith(match[2]), 'Incomplete cloud download')
   return text
  }
+ /**
+  * @param {string} name
+  * @param {string} text
+  * @param {RecordIssue} [record]
+  */
  async function put(name, text, record = () => {}) {
   if (!Number.isFinite(deadline)) deadline = performance.now() + 480000
   // One retry budget for the entire snapshot, including multipart uploads.
@@ -306,8 +471,9 @@ export function cloud(config, work, wait = delay) {
       await run('put', keys[i], '--file', part)
       break
      } catch (err) {
-      record('upload', err.reason, attempt)
-      if (!waits.length || performance.now() + waits[0] >= deadline || ['access', 'configuration'].includes(err.reason)) throw err
+      const reason = reasonOf(err)
+      record('upload', reason, attempt)
+      if (!waits.length || performance.now() + waits[0] >= deadline || (typeof reason === 'string' && ['access', 'configuration'].includes(reason))) throw err
       // A lost response may follow a successful write. Reuse exactly the
       // same content-addressed key and staged bytes for an idempotent retry.
       await wait(waits.shift())
@@ -326,13 +492,14 @@ export function cloud(config, work, wait = delay) {
     verify((await get(name)) === text, 'Cloud copy differs')
     return
    } catch (err) {
-    record('read-back', err.reason || 'verification', attempt)
+    record('read-back', reasonOf(err) || 'verification', attempt)
     // A just-uploaded key can still return a temporary 404 on read-back.
-    if (err.reason === 'access') throw err
+    if (reasonOf(err) === 'access') throw err
    }
   }
   throw Error('Could not verify cloud read-back')
  }
+ /** @param {string} name */
  async function trim(name) {
   const rows = await list()
   if (!rows.includes(name) || rows[0] !== name) return
@@ -345,22 +512,65 @@ export function cloud(config, work, wait = delay) {
  return {list, get, put, trim, canCatchUp: () => deadline - performance.now() > 240000}
 }
 
+/** @param {string} file */
 function portableKey(file) {
  const raw = fs.readFileSync(file, 'utf8').trim()
  const key = Buffer.from(raw, 'base64')
  verify(key.length === 32 && key.toString('base64') === raw, 'Invalid recovery key')
  return key
 }
+/** @param {string} home */
 async function windowsKey(home) {
- const exe = path.join(process.env.SystemRoot, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe')
+ const root = process.env.SystemRoot
+ verify(root !== undefined, 'Unable to open Windows backup key')
+ const exe = path.join(root, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe')
  const script =
   "$ErrorActionPreference='Stop';Add-Type -AssemblyName System.Security; $data=[IO.File]::ReadAllBytes((Join-Path $PWD 'backup.dpapi'));[Convert]::ToBase64String([Security.Cryptography.ProtectedData]::Unprotect($data,$null,'CurrentUser'))"
  const key = Buffer.from(await call(exe, ['-NoProfile', '-NonInteractive', '-Command', script], home), 'base64')
  verify(key.length === 32, 'Unable to open Windows backup key')
  return key
 }
+/**
+ * @typedef {CloudConfig & {source: string, local: string}} BackupConfig
+ */
+/**
+ * @typedef {object} BackupPoint
+ * @property {string} at
+ * @property {string} name
+ */
+/**
+ * @typedef {object} CloudIssue
+ * @property {string} at
+ * @property {string} stage upload, read-back, catch-up or retention.
+ * @property {string} reason One of cloudReasons.
+ * @property {number} attempt
+ */
+/**
+ * Contents of status.json. Only fixed categories, times, counts and archive names.
+ * @typedef {object} BackupState
+ * @property {string} [attempt]
+ * @property {boolean} [ok]
+ * @property {string} [warning]
+ * @property {Counts} [counts]
+ * @property {BackupPoint} [local] Last verified local copy.
+ * @property {BackupPoint} [cloud] Last verified Cloudflare copy.
+ * @property {CloudIssue} [lastCloudIssue]
+ * @property {string[]} [pendingUploads] Local archives that still need a cloud copy.
+ */
+/**
+ * The cloud operations that save() uses. An injected store may omit canCatchUp.
+ * @typedef {Pick<CloudStore, 'put' | 'trim'> & Partial<Pick<CloudStore, 'canCatchUp'>>} UploadTarget
+ */
+
 // A failed point stays eligible only while its authenticated local file is
 // retained. Repair one per later job, after the new upload has been verified.
+/**
+ * @param {BackupConfig} config
+ * @param {Buffer} key
+ * @param {BackupState} state
+ * @param {Pick<CloudStore, 'put'>} remote
+ * @param {RecordIssue} record
+ */
 async function catchUp(config, key, state, remote, record) {
  if (!state.pendingUploads?.length) return
  folder(config.local)
@@ -371,7 +581,9 @@ async function catchUp(config, key, state, remote, record) {
  const file = path.join(config.local, name)
  try {
   safeFile(file)
-  const [, , prefix, size] = name.match(fileRE)
+  const match = name.match(fileRE)
+  verify(match, 'Invalid archive name')
+  const [, , prefix, size] = match
   verify(fs.statSync(file).size === +size, 'Local archive changed')
   const text = fs.readFileSync(file, 'utf8')
   verify(text.length === +size && hash(text).startsWith(prefix), 'Local archive changed')
@@ -380,11 +592,19 @@ async function catchUp(config, key, state, remote, record) {
   state.pendingUploads.shift()
  } catch (err) {
   // One damaged point must not prevent other valid points from catching up.
-  state.pendingUploads.push(state.pendingUploads.shift())
+  state.pendingUploads.push(...state.pendingUploads.splice(0, 1))
   throw err
  }
 }
 
+/**
+ * @param {BackupConfig} config
+ * @param {Buffer} key
+ * @param {string} work
+ * @param {BackupState} state Updated in place.
+ * @param {UploadTarget} [remote]
+ * @param {boolean} [safety] Safety copy before a restore: no pruning, catch-up or cloud retention.
+ */
 export async function save(config, key, work, state, remote = cloud(config, work), safety = false) {
  const snapshot = await capture(config.source, work)
  const text = seal(snapshot, key)
@@ -410,8 +630,13 @@ export async function save(config, key, work, state, remote = cloud(config, work
   failures++
   state.warning = 'Check the local backup drive.'
  }
+ /**
+  * @param {string} stage
+  * @param {unknown} reason Any thrown value. Only a known category is stored.
+  * @param {number} [attempt]
+  */
  const record = (stage, reason, attempt = 1) => {
-  state.lastCloudIssue = {at: iso(), stage, reason: cloudReasons.includes(reason) ? reason : 'command', attempt}
+  state.lastCloudIssue = {at: iso(), stage, reason: typeof reason === 'string' && cloudReasons.includes(reason) ? reason : 'command', attempt}
  }
  let stage = 'upload'
  const previous = state.lastCloudIssue
@@ -424,7 +649,7 @@ export async function save(config, key, work, state, remote = cloud(config, work
    try {
     if (remote.canCatchUp?.() !== false) await catchUp(config, key, state, remote, record)
    } catch (err) {
-    if (state.lastCloudIssue === latest) record(stage, err.reason || 'verification')
+    if (state.lastCloudIssue === latest) record(stage, reasonOf(err) || 'verification')
    }
    stage = 'retention'
    await remote.trim(name)
@@ -434,8 +659,9 @@ export async function save(config, key, work, state, remote = cloud(config, work
   if (stage === 'upload' && state.local?.name === name) {
    state.pendingUploads = [...new Set([...(state.pendingUploads || []), name])].slice(-64)
   }
-  if (stage === 'retention' || state.lastCloudIssue === previous) record(stage, err.reason || 'staging')
+  if (stage === 'retention' || state.lastCloudIssue === previous) record(stage, reasonOf(err) || 'staging')
   const issue = state.lastCloudIssue
+  verify(issue, 'Backup was incomplete')
   state.warning = (state.warning || '') + ' Cloudflare KV ' + issue.stage + ' failed (' + issue.reason + ').'
  }
  verify(!failures, 'Backup was incomplete')
@@ -445,6 +671,13 @@ export {fileRE, hash, windowsKey, temp}
 
 // The Windows task and the local dashboard share this lock. SQLite releases it
 // automatically even if Windows terminates a process during a backup.
+/**
+ * @template T
+ * @param {string} home
+ * @param {() => Promise<T>} fn
+ * @param {number} [timeout] Milliseconds to wait for the lock.
+ * @returns {Promise<T>}
+ */
 export async function locked(home, fn, timeout = 0) {
  const owner = new DatabaseSync(path.join(home, 'job.sqlite'), {timeout})
  try {
@@ -459,12 +692,20 @@ export async function locked(home, fn, timeout = 0) {
  }
 }
 
+/**
+ * @param {string} home
+ * @param {boolean} [interactive]
+ * @param {boolean} [safety]
+ */
 export async function runBackup(home, interactive = false, safety = false) {
- const config = JSON.parse(read(home, 'host.json'))
+ const config = JSON.parse(read(home, 'host.json').toString('utf8'))
  const statusFile = path.join(home, 'status.json')
  // A missing or damaged status report must never block the next backup.
+ /** @type {BackupState} */
  const state = {}
  try {
+  // Written by an earlier run. Reused fields are checked again below.
+  /** @type {BackupState} */
   const prior = JSON.parse(fs.readFileSync(statusFile, 'utf8'))
   state.local = prior.local
   state.cloud = prior.cloud
@@ -541,7 +782,11 @@ async function main() {
    const remote = cloud(config, work)
    const names = requested ? [requested] : await remote.list()
    if (command === 'list') {
-    for (const n of names) console.log(new Date(+n.match(fileRE)[1]).toISOString(), n)
+    for (const n of names) {
+     const match = n.match(fileRE)
+     verify(match, 'Invalid snapshot name')
+     console.log(new Date(+match[1]).toISOString(), n)
+    }
     return
    }
    const key = portableKey(keyFile)
