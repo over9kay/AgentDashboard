@@ -1,4 +1,4 @@
-# Nexus 3.7 handoff
+# Nexus 3.8 handoff
 
 Updated 23 December 2026. Start here after closing a chat. [README.md](README.md) covers the controls and operating procedures. [docs/LAYOUT.md](docs/LAYOUT.md) covers build, tests, CI, supported runtimes and the folder layout. The current task list and conversations live in Nexus.
 
@@ -10,6 +10,35 @@ Updated 23 December 2026. Start here after closing a chat. [README.md](README.md
 4. Mission Control has no separate tab row. Use the **Map / Task Board / Chat** switcher in each page's header. **Chat** holds coordinator settings, plan cards, task details and history. Chat text alone never starts a plan, and a message never starts tasks that are already planned. Review all planned and retrying tasks, then choose **Run parallel** or **Run in order** on the map. To start a new proposal automatically, enable **Start proposed tasks automatically** before sending the request and confirm **Send and start**. The project’s merge and publishing settings apply.
 5. Chat stays available when workers fill the slots. Ask “Tell the frontend agent to keep the menu visible” or select one or all active workers. Check individual delivery receipts: **Sent**, **Queued**, **Unsupported** or **Failed** with a reason. Codex App Server supports live guidance. Claude and Codex CLI get queued guidance on the same assignment’s next turn before integration.
 6. If **Settings → General → Version and compatibility** or a **Version mismatch** notice reports a problem, follow its advice before relying on Remote or local sync features.
+
+## 3.8 architecture additions
+
+Every option below is off until it is saved for a project in **Settings → General → Faster verified delivery** on This PC. [README.md](README.md#faster-verified-delivery) explains the options to users. [docs/LAYOUT.md](docs/LAYOUT.md#modules-added-in-38) lists the files with their tests.
+
+- **Settings shape.** The optional `board.delivery` object holds one optional section per option. A missing section means 3.7 behavior. `src/shared/delivery.ts` validates it: `parseDelivery` is strict and guards saving, while `readDelivery` drops an invalid section when reading. The `delivery` request in `engine/coordinator/control.ts` saves it. It works only on This PC and is refused during live runs and project verification. An empty object removes the settings.
+
+  | Section | Keys | Read in |
+  | --- | --- | --- |
+  | `review` | `parallel` 1 to 4 | `control.ts` `merge()` and `trainOf()` |
+  | `batch` | `enabled`, `max` 2 to 8 | `control.ts` `merge()` and `trainOf()` |
+  | `schedule` | `unlockFirst`, `backpressure` 0 to 16 | `core.ts` `readyTask()` for the order, `control.ts` `buildersHeld()`, `nextTask()` and `refreshHold()` for the hold, `estimate.ts` |
+  | `timeouts` | `queueMinutes`, `reviewMinutes`, each 1 to 1440 | `control.ts` `merge()` and `monitor()` |
+  | `effort` | `enabled`, `table`, `sensitivePaths` | `control.ts` `adaptive()`, `core.ts` for the coordinator prompt |
+  | `recovery` | `resumeInterrupted` | `control.ts` when the controller starts |
+  | `cache` | `reuse` | `control.ts` `installOptions()` |
+
+- **Integration train.** `engine/coordinator/integration-train.ts` drives verified automatic merges when more than one parallel review or batch integration is on. Every other merge uses the single-candidate path, `integrate()` in `engine/git/git2.ts`. `trainOf()` in `control.ts` keeps one train per repository and supplies its ports: `facts`, `floor`, `lock`, `head`, `stage`, `check`, `review`, `unchanged`, `advance`, `settle`, `publish`, `report` and an optional clock. The train itself touches no Git, process or provider. `engine/coordinator/integration-queue.ts` holds the order, grouping and splitting rules. When the target branch moved, the evidence is discarded and the candidates are rebuilt, at most three times per run. When a builder's work changed after staging, `advanceInLock()` returns `changed` and `attempt()` rejects that run as `stale` without rebuilding it. The run ends as **Needs review**, for uncommitted changes with **Builder changed during verification. Review the new changes.** Only the members behind it are staged again, and that does not count toward the three rebuilds. The latest 20 rounds are kept in `board.batches`.
+- **Evidence gate.** `engine/coordinator/evidence.ts` is pure and has the last word before the branch moves. Each check and review is bound to one exact pair of candidate and base commit. The branch advances only when it is clean, still at that base and every required check and review for that pair is present. An approval counts only from a separate Reviewer run that is no member of the group and meets the minimum effort.
+- **Staging and advancing.** In `engine/git/git2.ts`, `targetState()` reads the branch and `stageCandidate()` builds a candidate commit without moving it. `inCandidate()` runs work in a detached worktree at that exact commit, and `assertBuilderUnchanged()` confirms the builder branch. `advanceTo()` fast-forwards from the exact base to the exact tested commit, or fails with `BASE_MOVED`. `settle()` cleans up afterwards. `observeRun()` is read-only and serves reconciliation.
+- **Publishing once.** `publishOnce()` in `engine/git/publishing.ts` serves the train and reconciliation. It reads the GitHub branch before writing, reports a commit that is already there and never forces or retries a push. `board.publications` keeps the latest 20 publication records. The single-candidate path still uses `publish()`.
+- **Dependency store.** `engine/verification/dependency-store.ts` keeps verified npm installs in `%LOCALAPPDATA%\Orbit\deps`, or in the folder named by `ORBIT_DEPS`. `prepareDependencies()` in `engine/verification/dependencies.ts` uses it for builder worktrees and merge candidates. The key covers the lockfile, `package.json`, `.npmrc`, Node, npm, platform, architecture and the command policy. Files are copied and hash-checked, never linked. A resumed builder keeps its own `node_modules` when the stamp `.orbit-deps.json` matches. Runs record the result in `install`.
+- **Start policy and limits.** `engine/coordinator/start-policy.ts` orders ready tasks of equal priority by the work they unlock and holds new builders while integration is behind. The hold is stored in `board.hold`. `engine/coordinator/run-limits.ts` decides the runtime, stall, queue wait and review limits for `monitor()`. With `timeouts` set, a builder's runtime ends when it first joins the queue. A queue or review limit ends as **Needs review**, keeps the work and is not counted as a rejection.
+- **Adaptive effort.** `src/shared/effort-route.ts` picks an effort and never a model. `adaptive()` in `control.ts` applies it to workers, and `reviewerFor()` finds a Reviewer that meets the minimum: the team the run started with first, then the project's current team. Without one, no review starts and the run waits as **Needs review**. The task fields `review` and `sensitive` are stored by `editTask` in `core.ts`. Each run records its choice in `route`.
+- **Reconciliation.** With `recovery` on, `reconcileBoard()` in `control.ts` runs once at engine start. It examines each interrupted main run. Only Builder runs are observed in Git with `observeRun()`. Runs of other roles get the fixed `UNSEEN` record. `engine/coordinator/reconcile.ts` compares the record with Git, and `resumePlan()` in `engine/coordinator/failure-class.ts` decides whether it may continue, below the lower of **Maximum retries** and three attempts. A landed merge is recorded and never repeated. The queue continues only when `pausedBy` is `restart` and a run was scheduled.
+- **Estimates and their surfaces.** Runs record stage spans in `timings` and the current reason in `wait`, with or without delivery settings. `src/shared/estimate.ts` turns the recorded durations into ranges and next actions. `src/features/mission-map/delivery-status.ts` (the line above the map), `src/features/mission-map/activity-drawer.ts` (the bar and the **Agent runs** rows) and `src/features/agents/ActiveRuns.tsx` render them. The visualizer charts do not use estimates.
+- **Remote fields.** `integrations/remote/remote-bridge.mjs` adds `timings`, `wait`, `route` and `install` to each run and `waitingToIntegrate` to the board. It rebuilds every field from validated numbers and known ids, and phase text comes from the fixed `PHASES` list. Delivery settings, holds, batches and publication records are not sent.
+- **Contract 2.** `src/shared/contract.ts` adds `deliverySettings`, `stageTiming`, `parallelReview`, `batchIntegration`, `adaptiveEffort`, `dependencyReuse` and `boundedResume`. No existing operation requires one of them. A 3.7 browser bundle shows the hideable version notice until the local `dist` and the Studio bundle are rebuilt. Contract 1 relay and local sync peers keep every earlier feature.
+- **Benchmark.** `scripts/delivery-benchmark.mjs` runs the pure modules on a virtual clock. Its times are simulated. See [Checks](docs/LAYOUT.md#checks).
 
 ## 3.7 architecture additions
 
@@ -27,7 +56,7 @@ Updated 23 December 2026. Start here after closing a chat. [README.md](README.md
 
 ## New modules and their owners
 
-Feature code stays with its view. Unit tests for these modules live in `tests/`.
+Feature code stays with its view. Unit tests for these modules live in `tests/`, except the benchmark's, which sits beside its script.
 
 | Module | Owner (feature area) | Used by |
 | --- | --- | --- |
@@ -38,6 +67,19 @@ Feature code stays with its view. Unit tests for these modules live in `tests/`.
 | `src/shared/ui-prefs.ts`, `tests/ui-prefs.test.ts` | shared | `src/features/chat/MissionChat.tsx` |
 | `engine/coordinator/failure-class.ts`, `tests/failure-class.test.ts` | engine | `engine/coordinator/control.ts`, `integrations/remote/remote-bridge.mjs` (`redactSummary`), `tests/claude.test.ts`, `runtime.test.ts` |
 | `src/shared/contract.ts`, `tests/contract.test.ts` | shared (browser and engine) | `src/app/client.tsx`, `engine/workspace/store.ts`, `integrations/remote/remote-bridge.mjs`, `sync.ts` and their tests |
+| `src/shared/delivery.ts`, `tests/delivery.test.ts` | shared (browser and engine) | the engine modules below, `engine/coordinator/control.ts`, `engine/coordinator/core.ts`, `engine/git/publishing.ts`, `engine/verification/dependencies.ts`, `integrations/remote/remote-bridge.mjs`, `src/features/agents/ActiveRuns.tsx`, `src/features/visualizers/activity.ts`, the mission map and settings modules below |
+| `src/shared/effort-route.ts`, `tests/effort-route.test.ts` | shared (browser and engine) | `engine/coordinator/control.ts`, `src/features/agents/ActiveRuns.tsx`, `src/features/mission-map/activity-drawer.ts`, `src/features/settings/delivery-settings.ts` |
+| `src/shared/estimate.ts`, `tests/estimate.test.ts` | shared (browser and benchmark) | `src/features/agents/ActiveRuns.tsx`, `src/features/mission-map/activity-drawer.ts`, `src/features/mission-map/delivery-status.ts`, `scripts/delivery-benchmark.mjs` |
+| `engine/coordinator/integration-train.ts`, `tests/integration-train.test.ts` | engine | `engine/coordinator/control.ts`, `scripts/delivery-benchmark.mjs` |
+| `engine/coordinator/integration-queue.ts`, `engine/coordinator/evidence.ts`, `tests/integration-queue.test.ts`, `tests/evidence.test.ts` | engine | `engine/coordinator/integration-train.ts`. The benchmark also uses the queue rules |
+| `engine/coordinator/run-limits.ts`, `engine/coordinator/reconcile.ts`, `tests/run-limits.test.ts`, `tests/reconcile.test.ts` | engine | `engine/coordinator/control.ts`, `scripts/delivery-benchmark.mjs` |
+| `engine/coordinator/start-policy.ts`, `tests/start-policy.test.ts` | engine | `engine/coordinator/control.ts`, `engine/coordinator/core.ts`, `scripts/delivery-benchmark.mjs` |
+| `engine/verification/dependency-store.ts`, `tests/dependency-store.test.ts` | engine (verification) | `engine/coordinator/control.ts`, `engine/verification/dependencies.ts`, `scripts/delivery-benchmark.mjs` |
+| `src/features/settings/DeliverySettings.tsx`, `src/features/settings/delivery-settings.ts`, `src/features/settings/delivery-settings.css`, `tests/delivery-settings.test.ts` | settings | `src/features/settings/Settings.tsx` |
+| `src/features/mission-map/DeliveryStatus.tsx`, `src/features/mission-map/delivery-status.ts`, `src/features/mission-map/delivery-status.css`, `tests/delivery-status.test.ts` | mission map | `src/app/main.tsx` |
+| `scripts/delivery-benchmark.mjs`, `scripts/delivery-benchmark.test.mjs` | tooling | `npm run bench:delivery` |
+
+`tests/delivery-wiring.test.ts` covers how `control.ts` connects these modules, using real Git repositories.
 
 Keep the shared descriptor in `src/shared/contract.ts` synchronized with both transports. The standalone `sync.ts` entry point loads this contract dynamically.
 
@@ -63,10 +105,19 @@ The whole codebase is held to one standard. [docs/LAYOUT.md](docs/LAYOUT.md#type
 
 ## Source layout
 
-The [3.7 layout guide](docs/LAYOUT.md) maps each moved file and lists the release checks. Keep smoke-test fixture copies aligned with the actual installation using `tests/copy-engine.mjs`. Compare `npm run test:list` before and after future moves.
+The [3.8 layout guide](docs/LAYOUT.md) lists the modules added in 3.8, maps each file moved in 3.7 and lists the release checks. Keep smoke-test fixture copies aligned with the actual installation using `tests/copy-engine.mjs`. Compare `npm run test:list` before and after future moves.
 
 ## Open follow-ups
 
+All planned 3.8 capabilities landed. These points remain:
+
+- **Task editor control for the review field.** A task's `review` and `sensitive` fields can be set by the coordinator or through the engine's task edit, but the task editor shows no control for them.
+- **Browser smoke coverage of the 3.8 surfaces.** The Delivery panel, the line above the map, the new Activity drawer and Active Runs details and **Cancel wait** have tests for their logic only.
+- **Measure the dependency store.** Compare it with a plain offline install on the paired PC before recommending it. The benchmark only simulates install times.
+- **Run the formatter.** File-only agents cannot run commands, so run `npm run format` and review the result before the release.
+- **Version strings outside the release files.** `engine/providers/runtime.ts` and `integrations/remote/nexus-mcp.ts` still send a fixed `3.7.0` as their client or server version. `index.html` (page title, line 2) and `src/app/client.tsx` (page heading, near line 831) still say "Nexus 3.7".
+- **Tutorial labels.** `src/features/settings/Tutorial.tsx` still shows 3.7 in its version label and welcome heading, and contract 1 in its version and compatibility examples.
+- **Dependency store limits.** Nothing calls the store's cleanup, so its folder grows until someone clears it. **Test now** and verification nodes do not use the store.
 - **Codex model check.** `engine/providers/runtime.ts` requires the reported model ID to equal the requested one exactly. A server that reports an alias or dated ID would fail every Codex run as `provider`. This has not been checked against a real server.
 - **More browser coverage.** Add a focused test for the milestone-suggestion undo toast and the Tools retry boundary. `npm run test:scale` covers the feed window, large graphs and Help recovery. `node chat-smoke.mjs` covers keyboard confirmation.
 - **Previous-attempt note.** On a live run, a failure note from an earlier attempt shows under **Previous attempt**, and its **Inspect the run output** button stays active.
@@ -97,6 +148,8 @@ Invoke-RestMethod http://127.0.0.1:4782/health
 - **If Studio cannot connect**, check the owner's sign-in, the browser's local connection permission, the engine health response and `.state-server.log`. Health `version: 3` denotes the protocol. `remote: true` confirms relay connectivity. It does not confirm the browser's This PC grant. The relay connects from the fixed installation path on port 4782. Keep the port local.
 - **Before maintenance**, check that `active`, `imports` and `verifications` are zero and that nothing is queued. The Windows sign-in entry and `orbit-desktop` launch link run `Start Engine.vbs`, which starts `supervisor.mjs` and its `server.mjs` child. The supervisor restarts a stopped child. Avoid launching a second controller or stopping unrelated Node processes.
 - **If a run failed**, read its failure kind and recovery options in **Agents → Active Runs**, then inspect the latest attempt, its setup log and retained worktree. Fix the cause and resume the existing assignment when possible. A failure during setup can occur before any model sees the task. Recheck the combined tests, independent review, Git result and publish status separately. Archive old exercises instead of erasing evidence.
+- **To try the delivery options**, start with an idle project that has no active runs. Switch on one option in **Settings → General → Faster verified delivery**, save, and let a few small tasks finish. Check their stages, review and Git result before switching on the next one. Try **Recovery** last, because it lets the queue continue after a restart.
+- **To switch every delivery option off**, wait until the project has no active runs and choose **Turn all off**. This restores 3.7 scheduling, integration and recovery. Recorded stages and estimates stay visible, and the files in the dependency store remain until you delete the folder.
 
 ## What survives a deleted chat
 
@@ -116,7 +169,7 @@ Deleting an external chat leaves the checkout and Nexus database in place. A fre
 
 ## Development map
 
-See [the 3.7 source layout and release checks](docs/LAYOUT.md) before moving entry points or changing test discovery.
+See [the 3.8 source layout and release checks](docs/LAYOUT.md) before moving entry points or changing test discovery.
 
 | Change | Start with |
 | --- | --- |
@@ -126,6 +179,7 @@ See [the 3.7 source layout and release checks](docs/LAYOUT.md) before moving ent
 | Task graph, roadmap, files and history | `engine/workspace/graph.ts`, `engine/workspace/roadmap.ts`, `src/features/timeline/ProjectRoadmap.tsx`, `engine/workspace/project-files.ts`, `engine/workspace/archive.ts`, `engine/workspace/store.ts` |
 | Chat, plan cards, planning status and worker guidance | `src/app/main.tsx`, `src/features/chat/MissionChat.tsx`, `src/features/chat/ConversationFeed.tsx`, `src/features/mission-map/PlanningStatus.tsx`, `src/features/mission-map/planning-status.ts`, `engine/coordinator/guidance.ts`, `engine/coordinator/control.ts` |
 | Teams, queue, steering, failures and review | `engine/coordinator/team-presets.ts`, `engine/coordinator/core.ts`, `engine/coordinator/control.ts`, `engine/coordinator/failure-class.ts`, `engine/providers/runtime.ts`, `engine/providers/claude.ts`, `src/features/agents/ActiveRuns.tsx`, `src/features/review/Review.tsx` |
+| Delivery options, integration train, limits, resume and estimates | `src/shared/delivery.ts`, `src/shared/effort-route.ts`, `src/shared/estimate.ts`, `engine/coordinator/integration-train.ts`, `engine/coordinator/integration-queue.ts`, `engine/coordinator/evidence.ts`, `engine/coordinator/run-limits.ts`, `engine/coordinator/start-policy.ts`, `engine/coordinator/reconcile.ts`, `engine/coordinator/control.ts`, `engine/git/git2.ts`, `engine/verification/dependency-store.ts`, `src/features/settings/DeliverySettings.tsx`, `src/features/mission-map/delivery-status.ts`, `scripts/delivery-benchmark.mjs` |
 | Imports, worktrees, verification and synchronization | `engine/workspace/local-project.ts`, `integrations/github/import-github.ts`, `engine/git/git2.ts`, `engine/verification/verification-detect.ts`, `engine/verification/verification.ts`, `engine/verification/dependencies.ts`, `engine/verification/dependencies-npm.ts`, `engine/verification/dependencies-python.ts`, `sync.ts` |
 | Local access, remote relay, compatibility and assistant connections | `server.mjs`, `integrations/remote/desktop.ts`, `integrations/remote/remote-bridge.mjs`, `src/shared/contract.ts`, `integrations/remote/studio.ts`, `src/features/settings/Settings.tsx`, `src/features/settings/Connections.tsx`, `integrations/remote/nexus-mcp.ts`, `nexus-stdio.mjs` |
 | Releases and health monitoring | `engine/git/publishing.ts`, `integrations/cloudflare/cloud.ts`, `studio-build.mjs`, `orbit-worker.mjs`, `monitor/watch.mjs` |

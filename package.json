@@ -20,7 +20,8 @@
     "format": "biome format --write",
     "format:check": "biome format",
     "check:strict": "tsc --noEmit -p tsconfig.strict.json && tsc --noEmit -p tsconfig.declarations.json",
-    "test:scale": "node visualizer-smoke.mjs --scale"
+    "test:scale": "node visualizer-smoke.mjs --scale",
+    "bench:delivery": "node scripts/delivery-benchmark.mjs"
   },
   "engines": {
     "node": "^26.13.1"
@@ -49,6 +50,6 @@
     "typescript": "7.1.2",
     "vite": "8.4.5"
   },
-  "version": "3.7.0",
+  "version": "3.8.0",
   "packageManager": "npm@11.20.0"
 }

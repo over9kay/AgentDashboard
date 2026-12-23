@@ -22,6 +22,7 @@ import {
 import {mixedModels, models} from '../engine/coordinator/core.ts'
 import {claudeModels} from '../engine/providers/claude.ts'
 import {ensureTeams} from '../engine/coordinator/team-presets.ts'
+import {remoteRequest} from '../integrations/remote/remote-bridge.mjs'
 
 const local = describeLocal()
 const older = {...local, contract: CONTRACT_VERSION - 1, features: featuresAt(CONTRACT_VERSION - 1)}
@@ -138,8 +139,15 @@ for (const [name, remote, level, missing] of cases) {
 test('an older peer is degraded with named missing features', () => {
  const result = compatible(local, older)
  assert.equal(result.level, 'degraded')
- assert.ok(result.missingFeatures.includes('capabilityContract'))
- assert.ok(result.reasons.some(r => r.includes('capabilityContract')))
+ // Exactly the features the current contract version introduced, whatever that version is.
+ const added = featuresAt(CONTRACT_VERSION).filter(f => !featuresAt(CONTRACT_VERSION - 1).includes(f))
+ assert.ok(added.length > 0)
+ assert.deepEqual(result.missingFeatures, added)
+ for (const f of added)
+  assert.ok(
+   result.reasons.some(r => r.includes(f)),
+   f
+  )
  const status = peerStatus(undefined)
  assert.deepEqual([status.level, status.legacy, status.peerContract], ['degraded', true, LEGACY_CONTRACT])
  assert.equal(supports(status, 'tasks'), true)
@@ -350,6 +358,57 @@ test('compatibilityStatus output stays bounded', () => {
  assert.ok(status.missingFeatures.length <= 16)
  assert.ok(status.detail.length <= 480)
  assert.ok(JSON.stringify(status).length < 4096)
+})
+
+// Contract 2 adds the 3.8 delivery features. A contract 1 peer is a 3.7 build.
+const deliveryFeatures = ['deliverySettings', 'stageTiming', 'parallelReview', 'batchIntegration', 'adaptiveEffort', 'dependencyReuse', 'boundedResume']
+const contract1 = {...local, contract: 1, features: featuresAt(1)}
+
+test('contract 2 adds exactly the delivery features', () => {
+ assert.equal(CONTRACT_VERSION, 2)
+ assert.deepEqual(featuresAt(2), [...featuresAt(1), ...deliveryFeatures])
+ for (const f of deliveryFeatures) assert.equal(featuresAt(1).includes(f), false, f)
+ assert.equal(new Set(featuresAt(2)).size, featuresAt(2).length)
+})
+
+test('a contract 1 peer is degraded and still supports every earlier feature', () => {
+ const status = peerStatus(contract1)
+ assert.deepEqual([status.ok, status.level, status.legacy, status.peerContract], [true, 'degraded', false, 1])
+ assert.deepEqual(status.missingFeatures, deliveryFeatures)
+ for (const f of [...featuresAt(1), 'localSync', 'tasks', 'chat', 'publishing']) assert.equal(supports(status, f), true, f)
+ for (const f of deliveryFeatures) assert.equal(supports(status, f), false, f)
+})
+
+test('a contract 1 bundle reports itself as older than this engine and advises a reload', () => {
+ const status = compatibilityStatus(contract1, describeEngine([{name: 'gpt-6.3-astra', levels: [...EFFORTS]}, ...claudeModels()]))
+ assert.deepEqual([status.level, status.bundleVersion, status.engineVersion], ['incompatible', 1, 2])
+ assert.equal(status.title, 'This dashboard is older than the engine')
+ assert.equal(status.action, 'Reload this page to get the current dashboard.')
+})
+
+test('no existing operation requires a delivery feature', async () => {
+ const source = (file: string) => fs.readFileSync(new URL(file, import.meta.url), 'utf8')
+ const status = peerStatus(contract1)
+ // The feature table of the Remote bridge is private, so its entries are read from source independent of whitespace and quote style.
+ const table = /\bopFeatures\s*=\s*new Map\(\s*Object\.entries\(\s*\{([^}]*)\}/.exec(source('../integrations/remote/remote-bridge.mjs'))?.[1]
+ assert.ok(table, 'remote-bridge.mjs defines opFeatures')
+ const operations = [...table.matchAll(/(\w+)\s*:\s*(['"])(\w+)\2/g)].map(m => ({op: m[1], feature: m[3]}))
+ for (const op of ['add', 'deploy', 'queue', 'pause', 'resumeQueue', 'stop', 'chat', 'verification', 'publishing', 'importGitHub'])
+  assert.ok(
+   operations.some(entry => entry.op === op),
+   op
+  )
+ // A store without a workspace answers the contract check first. Whatever happens after it is no contract refusal.
+ const refused = async (op: string, peer: typeof status) => (await remoteRequest({}, undefined, {op}, peer).catch(() => null))?.error === 'unsupported'
+ for (const {op, feature} of operations) {
+  assert.ok(featuresAt(1).includes(feature), op + ' needs ' + feature)
+  assert.equal(await refused(op, status), false, op)
+  assert.equal(await refused(op, peerStatus({...local, contract: CONTRACT_VERSION + 1})), true, op)
+ }
+ // Local sync takes its write mode from this one check, so a pair installed by a contract 1 build keeps fast-forwarding.
+ const checks = [...source('../sync.ts').matchAll(/\bsupports\(\s*\w+\s*,\s*(['"])(\w+)\1/g)].map(m => m[2])
+ assert.deepEqual(checks, ['localSync'])
+ assert.equal(supports(status, 'localSync'), true)
 })
 
 test('describeEngine keeps the offered ids in order and leaves out anything that is not an id', () => {

@@ -3,7 +3,7 @@
 // A descriptor names versions, model ids, effort levels and features. It never carries paths,
 // project names, account data or secrets, and validation rejects anything that could hold them.
 
-export const CONTRACT_VERSION = 1
+export const CONTRACT_VERSION = 2
 // Peers that predate capability descriptors send none. Policy: such a peer is always a degraded
 // legacy peer that supports exactly the contract 0 features, whatever CONTRACT_VERSION becomes.
 // The one-version window applies only to peers that send a descriptor.
@@ -33,7 +33,9 @@ const FEATURE_HISTORY: readonly (readonly string[])[] = Object.freeze([
   'localSync'
  ]),
  // 1: capability descriptors and version checks.
- Object.freeze(['capabilityContract'])
+ Object.freeze(['capabilityContract']),
+ // 2: the 3.8 delivery features. No existing operation requires one of them.
+ Object.freeze(['deliverySettings', 'stageTiming', 'parallelReview', 'batchIntegration', 'adaptiveEffort', 'dependencyReuse', 'boundedResume'])
 ])
 export function featuresAt(version: number): string[] {
  return FEATURE_HISTORY.slice(0, Math.max(0, version) + 1).flat()
