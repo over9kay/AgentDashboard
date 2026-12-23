@@ -1208,3 +1208,150 @@ test('guidance receipts report queueing, delivery and undeliverable reasons from
  assert.equal(b.runs[0].status, 'Failed')
  assert.equal(b.runs[0].failure.kind, 'provider')
 })
+
+test('the delivery request stores a normalized copy and an empty object removes the setting', async t => {
+ const {b, send} = fixture(t)
+ const table = {'routine-review': 'medium', implementation: 'high', qa: 'high', architecture: 'max', 'sensitive-review': 'max'}
+ const settings = {cache: {reuse: true}, effort: {enabled: true, table, sensitivePaths: ['src/billing', 'src/billing']}}
+ assert.deepEqual(await send('delivery', {settings}), {})
+ const stored = {cache: {reuse: true}, effort: {enabled: true, table: {...table}, sensitivePaths: ['src/billing']}}
+ assert.deepEqual(b.delivery, stored)
+ // Later changes to the request object never reach the board.
+ settings.cache.reuse = false
+ table.qa = 'low'
+ settings.effort.sensitivePaths.push('src/other')
+ assert.deepEqual(b.delivery, stored)
+ assert.ok(b.events.some((e: any) => e.text.startsWith('delivery · ')))
+ // A request replaces the whole setting.
+ await send('delivery', {settings: {review: {parallel: 2}}})
+ assert.deepEqual(b.delivery, {review: {parallel: 2}})
+ await send('delivery', {settings: {}})
+ assert.equal('delivery' in b, false)
+})
+
+test('a delivery change is flushed with its request', async t => {
+ const b: any = project('saved', process.cwd())
+ const db = migrate({boards: [b]}, process.cwd())
+ const board = db.boards[0]
+ let saved: any
+ const flush = () => {
+  saved = structuredClone(board)
+ }
+ // The real store flushes when it logs an operator request of this type.
+ const log = (_b: any, _title: string, _text: string, _run: unknown, type: string) => {
+  if (type === 'queue') flush()
+ }
+ const c = controller({db, log, flush})
+ t.after(() => c.shutdown())
+ await c.handle({board: 'saved', op: 'delivery', settings: {review: {parallel: 2}}})
+ assert.deepEqual(saved.delivery, {review: {parallel: 2}})
+ await c.handle({board: 'saved', op: 'delivery', settings: {}})
+ assert.equal('delivery' in saved, false)
+})
+
+test('invalid delivery settings are refused with the parser reason and leave the board unchanged', async t => {
+ const {b, send} = fixture(t)
+ const cases: [unknown, string][] = [
+  [{review: {parallel: 9}}, 'review.parallel must be a whole number from 1 to 4'],
+  [{review: {parallel: 2}, cache: {reuse: 'yes'}}, 'cache.reuse must be true or false'],
+  [{cache: {reuse: true, dir: 'x'}}, 'unknown key cache.dir'],
+  [{turbo: true}, 'unknown key turbo'],
+  [undefined, 'delivery must be an object'],
+  [null, 'delivery must be an object'],
+  ['on', 'delivery must be an object'],
+  [[], 'delivery must be an object']
+ ]
+ const refuseAll = async () => {
+  const before = structuredClone(b)
+  for (const [settings, message] of cases) await assert.rejects(send('delivery', {settings}), {message})
+  assert.deepEqual(b, before)
+ }
+ await refuseAll()
+ assert.equal('delivery' in b, false)
+ await send('delivery', {settings: {cache: {reuse: false}}})
+ await refuseAll()
+ assert.deepEqual(b.delivery, {cache: {reuse: false}})
+})
+
+test('delivery settings are refused from Remote, during live runs and during project verification', async t => {
+ const {c, b, jobs, send, add} = fixture(t)
+ const settings = {cache: {reuse: true}}
+ await assert.rejects(c.handle({board: b.name, op: 'delivery', settings}, true), {message: 'Delivery settings require This PC mode.'})
+ const id = await add('inspect')
+ await send('deploy', {id, profile: 'Researcher'})
+ await assert.rejects(send('delivery', {settings}), {message: 'Finish active work before updating delivery settings'})
+ assert.equal('delivery' in b, false)
+ jobs[0].complete()
+ await setImmediate()
+ b.runs.unshift({id: 'checks', role: 'Verification', live: true})
+ await assert.rejects(send('delivery', {settings}), {message: 'Wait for project verification to finish'})
+ b.runs.shift()
+ assert.equal('delivery' in b, false)
+ await send('delivery', {settings})
+ assert.deepEqual(b.delivery, settings)
+})
+
+test('a reader run records one closed active span and its board gains no delivery field', async t => {
+ const {b, jobs, send, add} = fixture(t)
+ const id = await add('inspect')
+ await send('deploy', {id, profile: 'Researcher'})
+ const run = b.runs[0]
+ assert.deepEqual(run.timings, {spans: [{stage: 'active', start: run.time, attempt: 1}]})
+ jobs[0].complete()
+ await setImmediate()
+ assert.equal(run.status, 'Succeeded')
+ assert.deepEqual(run.timings, {spans: [{stage: 'active', start: run.time, end: run.finished, attempt: 1}]})
+ assert.ok(run.timings.spans[0].end >= run.timings.spans[0].start)
+ for (const key of ['wait', 'route', 'batch', 'install']) assert.equal(key in run, false, key)
+ for (const key of ['delivery', 'hold', 'batches', 'publications', 'pausedBy']) assert.equal(key in b, false, key)
+})
+
+test('a retry records its spans with the next attempt number', async t => {
+ const {b, c, jobs, send, add} = fixture(t)
+ b.retries = 1
+ await add('retry')
+ await send('queue')
+ const run = b.runs[0]
+ jobs[0].fail('temporary connection failure')
+ await setImmediate()
+ assert.equal(b.tasks[0].status, 'Retrying')
+ assert.equal(run.timings.spans.length, 1)
+ const first = structuredClone(run.timings.spans[0])
+ assert.equal(first.end, run.finished)
+ b.tasks[0].retryAt = Date.now() - 1
+ c.monitor()
+ assert.equal(jobs.length, 2)
+ assert.deepEqual(run.timings.spans, [first, {stage: 'active', start: run.time, attempt: 2}])
+ jobs[1].complete()
+ await setImmediate()
+ assert.equal(run.status, 'Succeeded')
+ const {spans} = run.timings
+ assert.deepEqual(
+  spans.map((s: any) => [s.stage, s.attempt]),
+  [
+   ['active', 1],
+   ['active', 2]
+  ]
+ )
+ assert.equal(spans[1].end, run.finished)
+ let previous = 0
+ for (const {start, end} of spans) {
+  assert.ok(start >= previous && end >= start)
+  previous = end
+ }
+})
+
+test('a damaged timings record is replaced instead of stopping the run', async t => {
+ const {b, jobs, send, add} = fixture(t)
+ const id = await add('inspect')
+ await send('deploy', {id, profile: 'Researcher'})
+ const run = b.runs[0]
+ jobs[0].fail('Agent returned no report')
+ await setImmediate()
+ run.timings = {spans: 'broken'}
+ await send('resume', {id: run.id, text: 'Continue'})
+ assert.deepEqual(run.timings, {spans: [{stage: 'active', start: run.time, attempt: 2}]})
+ jobs[1].complete()
+ await setImmediate()
+ assert.equal(run.status, 'Succeeded')
+})
