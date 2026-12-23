@@ -13,7 +13,7 @@ Keep the engine and browser entry points on the same revision. The working folde
 | Integrations | `integrations/remote`, `integrations/github` and `integrations/cloudflare` own external protocols. The private Studio build and Worker entry points stay at the root. |
 | Separate tools | `backup/` and `monitor/` have independent installation or deployment procedures. A dashboard release does not install or deploy them. |
 | Verification | Unit tests live in `tests/` and alongside the standalone tooling in `backup/`, `monitor/` and `scripts/`. `scripts/checks.mjs` discovers and runs them. `control.test.ts`, `github.test.ts` and `runtime.test.ts` stay at the root for installed verification policies, as do the browser smokes (`*-smoke.mjs`), `integration.mjs`, `sandbox-test.mjs` and `runtime-live.ts`. `tests/copy-engine.mjs` builds temporary engine fixtures without copying state. |
-| Docs and tooling | `docs/` holds this guide and the historical [foundations review](FOUNDATIONS.md). `tsconfig.json`, `tsconfig.strict.json`, `biome.json` and `.editorconfig` hold the type-check, lint and formatting settings. `.github/workflows/ci.yml` runs CI, and `.github/dependabot.yml` opens weekly npm and GitHub Actions update pull requests. |
+| Docs and tooling | `docs/` holds this guide and the historical [foundations review](FOUNDATIONS.md). `tsconfig.json`, `tsconfig.strict.json`, `tsconfig.declarations.json`, `biome.json` and `.editorconfig` hold the type-check, lint and formatting settings. `.github/workflows/ci.yml` runs CI, and `.github/dependabot.yml` opens weekly npm and GitHub Actions update pull requests. |
 
 **Checked folders.** `tsconfig.json` and `biome.json` both include every `.ts`, `.tsx`, `.mjs` and `.js` file at the root and under `src/`, `engine/`, `integrations/`, `tests/`, `scripts/`, `backup/` and `monitor/`, so all of these are type-checked and linted. Both leave out `node_modules`, `dist`, `build`, `.wrangler`, `.state*`, `worktrees` and `generated`. Biome also skips `.git`, `.env*` files and paths ignored by Git. `docs/` and `.github/` hold no checked source. A new top-level source folder needs entries in both files, and in `SOURCE_ROOTS` in `scripts/checks.mjs` if it holds tests.
 
@@ -31,8 +31,8 @@ See [HANDOFF.md](../HANDOFF.md) for deployment and recovery. Keep private state,
 - **Lint.** `npm run lint` runs `biome lint --error-on-warnings`. A warning fails it like an error, including warnings from the rules that `biome.json` sets to `warn`, so the standard is zero errors and zero warnings. `npm run format:check` reports formatting differences and `npm run format` writes the fixes.
 - **No way around a diagnostic.** Fix the cause. The following are not accepted as a way to pass: suppression comments (`@ts-ignore`, `@ts-expect-error`, `@ts-nocheck`, `biome-ignore`), `as any` or a new explicit `any`, broad assertions such as `as unknown as T`, new `exclude` entries, disabled rules and relaxed compiler options.
 - **Existing `any`.** `biome.json` sets `noExplicitAny` to `off`, and strict mode does not reject an explicit `any`. Older TypeScript in the engine, UI and tests still contains explicit `any` annotations and `as any` casts. Do not add more. Replace them when a task's scope covers that code.
-- **Declaration files.** `skipLibCheck: true` also applies to the project's own `.d.ts` files, so errors inside them are not reported. Keep each one minimal and in line with the code it describes.
-- **Generated bundle.** `exclude` does not apply to imported files. After `node studio-build.mjs --worker`, the generated `.state-cloud/orbit-bundle.js` is type-checked through `orbit-worker.mjs`, `backup-smoke.mjs` and `chat-smoke.mjs`. Before that build, as in CI, `src/shared/studio-assets.d.ts` types those imports.
+- **Declaration files.** `tsconfig.declarations.json` extends `tsconfig.json` with only `skipLibCheck: false` and `include: ["**/*.d.ts"]`, so errors inside the project's own `.d.ts` files, and in the other declaration files that project loads such as `@types/node`, are reported. `npm run check` and `npm run check:strict` each run it after the main project. `tsconfig.json` keeps `skipLibCheck: true` for third-party declarations, because `false` there reports TS2536 inside `node_modules/elkjs/lib/elk-api.d.ts`. Keep each project `.d.ts` file minimal and in line with the code it describes.
+- **Generated bundle.** `exclude` does not apply to imported files. After `node studio-build.mjs --worker`, the generated `.state-cloud/orbit-bundle.js` is type-checked through `orbit-worker.mjs`, `backup-smoke.mjs` and `chat-smoke.mjs`. Before that build, `src/shared/studio-assets.d.ts` types those imports. CI runs `npm run check` both before and after the build, so it checks both cases.
 
 ### Before handing work over
 
@@ -42,7 +42,7 @@ Contributors and agents run these from the repository root and report which ones
 2. `npm run lint` must report no errors and no warnings.
 3. `npm run format:check` must report no formatting differences.
 4. `npm test`: every discovered suite must pass. Some suites run only on Windows.
-5. `npm run build` and `node studio-build.mjs --worker` must complete.
+5. `npm run build` and `node studio-build.mjs --worker` must complete. A following `npm run check` must also report no errors, because CI repeats the type check with the generated bundle present.
 6. For UI work, the browser checks above that cover the change: `npm run test:ui` for the local UI, `npm run test:chat` for chat, the header switcher and the Activity drawer, `npm run test:visualizers` or `npm run test:scale` for visualizers and large maps, `npm run test:backups` for backups, `node deployments-smoke.mjs` for deployments and `node desktop-smoke.mjs` for This PC and Remote.
 
 What must hold in the code:
@@ -57,7 +57,7 @@ What must hold in the code:
 
 ### Continuous integration
 
-`.github/workflows/ci.yml` runs on Windows for pull requests and for pushes to every branch except `orbit-deploy` and `orbit-preview`, with read-only repository access and no secrets. It runs `npm ci`, `npm run check`, `npm run lint`, `npm run format:check`, `npm test` after preparing the Windows sandbox, `npm run build` and `node studio-build.mjs --worker`. It does not repeat `npm run check:strict`, which is the same check. Browser smokes, integration tests and live agent tests stay out of CI. Section 8 of [FOUNDATIONS.md](FOUNDATIONS.md) describes the workflow step by step.
+`.github/workflows/ci.yml` runs on Windows for pull requests and for pushes to every branch except `orbit-deploy` and `orbit-preview`, with read-only repository access and no secrets. It runs `npm ci`, `npm run check`, `npm run lint`, `npm run format:check`, `npm test` after preparing the Windows sandbox, `npm run build`, `node studio-build.mjs --worker` and then `npm run check` again with the generated bundle present. It does not repeat `npm run check:strict`, which is the same check. Browser smokes, integration tests and live agent tests stay out of CI. Section 8 of [FOUNDATIONS.md](FOUNDATIONS.md) describes the workflow step by step.
 
 ### History: the staged strict subset (superseded)
 
