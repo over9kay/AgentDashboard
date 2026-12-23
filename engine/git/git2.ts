@@ -393,10 +393,214 @@ export async function integrate(root: string, r: any, opts: IntegrationOptions):
  return 'merged'
 }
 
+// Staged integration primitives. They stay unused until the Integrator wires them.
+
+export type TargetState = {
+ branch: string | null
+ head: string
+ clean: boolean
+}
+
+export type StagedCandidate = {
+ status: 'staged'
+ candidate: string
+ base: string
+ branch: string
+ files: string[]
+}
+
+export type AdvancePlan = {
+ branch: string
+ base: string
+ tip: string
+}
+
+export type RunObservation = TargetState & {
+ merged: string | null
+ worktree: 'present' | 'missing' | 'dirty'
+ branchExists: boolean
+}
+
+function isCommitId(value: unknown): value is string {
+ try {
+  return typeof value === 'string' && oid(value) === value
+ } catch {
+  return false
+ }
+}
+
+function expectedWorktree(root: string, r: any) {
+ try {
+  return sameDir(r.dir, worktree(r.id)) && !sameDir(root, r.dir)
+ } catch {
+  return false
+ }
+}
+
+async function succeeds(work: Promise<unknown>) {
+ return work.then(() => true, () => false)
+}
+
+// Status without optional index refreshes, so observing never writes to the repository.
+async function quietStatus(dir: string) {
+ return git(dir, '--no-optional-locks', 'status', '--porcelain', '--untracked-files=normal', '--ignore-submodules=none')
+}
+
+// Read-only. Unlike target(), a dirty tree or detached HEAD is reported rather than thrown.
+export async function targetState(root: string): Promise<TargetState> {
+ const [info, changes] = await Promise.all([inspect(root), quietStatus(root)])
+ return {branch: info.branch === 'HEAD' ? null : info.branch, head: info.head, clean: !changes}
+}
+
+// Builds a merge candidate on the target tip, or on a staged commit that descends
+// from it, without advancing anything.
+export async function stageCandidate(root: string, r: any, onto?: string): Promise<StagedCandidate | {status: 'unchanged'}> {
+ delete r.checkStatus
+ delete r.checkOutput
+ delete r.reviewStatus
+ delete r.conflicts
+ await snapshot(root, r)
+ if (!r.files) {
+  await cleanup(root, r)
+  return {status: 'unchanged'}
+ }
+ const {branch, head} = await target(root)
+ if (branch !== r.target) throw Error('Target branch changed. Return to ' + r.target + ' before retrying.')
+ let base = head
+ if (onto !== undefined) {
+  base = oid(onto)
+  if (!(await succeeds(git(root, 'merge-base', '--is-ancestor', head, base)))) {
+   throw Error('The stacking base does not descend from the target tip')
+  }
+ }
+ const changed = await candidate(root, r, base)
+ if (changed === null) {
+  delete r.pending
+  delete r.candidate
+  delete r.candidateBase
+  await cleanup(root, r)
+  return {status: 'unchanged'}
+ }
+ return {status: 'staged', candidate: oid(r.candidate), base, branch, files: String(r.files).split(/\r?\n/).filter(Boolean)}
+}
+
+// Runs use(cwd) in a new detached worktree at exactly the given commit. The worktree
+// is removed only when its HEAD is unchanged, never with force.
+export async function inCandidate<T>(
+ root: string,
+ commit: string,
+ signal: AbortSignal | undefined,
+ use: (cwd: string) => Promise<T>,
+ onWarning: (message: string) => void,
+ serialize?: (work: () => Promise<unknown>) => Promise<unknown>
+): Promise<T> {
+ const expected = oid(commit)
+ signal?.throwIfAborted()
+ const cwd = worktree(randomUUID())
+ const add = () => git(root, 'worktree', 'add', '--detach', cwd, expected)
+ await (serialize ? serialize(add) : add())
+ const verify = async () => {
+  const info = await inspect(cwd)
+  if (info.branch !== 'HEAD' || info.head !== expected || (await dirty(cwd))) {
+   throw Error('The candidate worktree changed during verification. Inspect ' + cwd)
+  }
+ }
+ // Cleanup failures are reported as a warning and never replace the result.
+ const release = async () => {
+  try {
+   const info = await inspect(cwd)
+   if (info.branch !== 'HEAD' || info.head !== expected) throw Error('Candidate HEAD changed')
+   const remove = () => git(root, 'worktree', 'remove', cwd)
+   await (serialize ? serialize(remove) : remove())
+  } catch (e: any) {
+   onWarning('Candidate retained at ' + cwd + '. ' + e.message)
+  }
+ }
+ let result: T
+ try {
+  signal?.throwIfAborted()
+  result = await use(cwd)
+ } catch (error) {
+  // The callback failure stays the reported error. A changed worktree is attached to it.
+  await verify().catch(failure => {
+   attachCleanupFailure(error, failure)
+  })
+  await release()
+  throw error
+ }
+ try {
+  await verify()
+ } catch (error) {
+  await release()
+  throw error
+ }
+ await release()
+ return result
+}
+
+export async function assertBuilderUnchanged(root: string, r: any) {
+ await builder(root, r)
+ if (await dirty(r.dir)) throw Error('Builder changed during verification. Review the new changes.')
+}
+
+// The only staged primitive that moves a branch: a fast-forward from the exact
+// verified base to the exact verified tip.
+export async function advanceTo(root: string, plan: AdvancePlan, beforeAdvance?: () => Promise<void>, signal?: AbortSignal): Promise<string> {
+ await beforeAdvance?.()
+ const current = await target(root)
+ if (current.branch !== plan.branch || current.head !== plan.base) {
+  throw Object.assign(Error('Target moved during verification. Retry with a fresh candidate.'), {code: 'BASE_MOVED'})
+ }
+ const tip = oid(plan.tip)
+ if (!(await succeeds(git(root, 'merge-base', '--is-ancestor', oid(plan.base), tip)))) {
+  throw Error('The candidate does not descend from the target base')
+ }
+ signal?.throwIfAborted()
+ // Advance only to the exact commit reviewed and tested. Protect ignored user files too.
+ await git(root, 'merge', '--ff-only', '--no-overwrite-ignore', tip)
+ const after = await git(root, 'rev-parse', '--verify', 'HEAD')
+ if (after !== tip) throw Error('The target did not advance to the verified commit. Inspect ' + plan.branch)
+ return tip
+}
+
+// Records a landed member of an advanced chain and removes its builder worktree.
+export async function settle(root: string, r: any, merge: string) {
+ const commit = oid(merge)
+ const {head} = await inspect(root)
+ if (!(await succeeds(git(root, 'merge-base', '--is-ancestor', commit, head)))) throw Error('This merge has not landed on the target')
+ const history = (await git(root, 'rev-list', '--parents', '-1', commit)).split(' ')
+ if (history.length !== 3 || history[2] !== r.commit) throw Error('This is not the expected Nexus merge')
+ r.merge = commit
+ delete r.pending
+ await cleanup(root, r)
+}
+
+// Read-only. Reports where a run stands after a restart without writing, staging,
+// fetching or removing anything.
+export async function observeRun(root: string, r: any): Promise<RunObservation> {
+ const state = await targetState(root)
+ let merged: string | null = null
+ for (const value of [r.merge, r.candidate]) {
+  if (merged || !isCommitId(value) || !isCommitId(r.commit)) continue
+  if (!(await succeeds(git(root, 'merge-base', '--is-ancestor', value, state.head)))) continue
+  const history = (await git(root, 'rev-list', '--parents', '-1', value).catch(() => '')).split(' ')
+  if (history.length === 3 && history[2] === r.commit) merged = value
+ }
+ let tree: RunObservation['worktree'] = 'missing'
+ if (typeof r.dir === 'string' && r.dir && existsSync(r.dir)) {
+  // Only the expected builder worktree is inspected. Anything else is reported as dirty.
+  const changes = expectedWorktree(root, r) ? await quietStatus(r.dir).catch(() => null) : null
+  tree = changes === '' ? 'present' : 'dirty'
+ }
+ const ref = typeof r.branch === 'string' && r.branch ? 'refs/heads/' + r.branch + '^{commit}' : ''
+ const branchExists = ref !== '' && (await succeeds(git(root, 'rev-parse', '--verify', '--quiet', ref)))
+ return {...state, merged, worktree: tree, branchExists}
+}
+
 const patchArgs = ['diff', '--patch', '--no-color', '--no-ext-diff', '--no-textconv']
 // A file-only reviewer must receive the full candidate patch before approving.
-export async function reviewPatch(cwd: string) {
- const patch = await git(cwd, ...patchArgs, 'HEAD^1', 'HEAD', '--')
+export async function reviewPatch(cwd: string, base?: string) {
+ const patch = await git(cwd, ...patchArgs, base === undefined ? 'HEAD^1' : oid(base), 'HEAD', '--')
  if (
   !patch.trim() ||
   patch.includes(shortened) ||
