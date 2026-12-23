@@ -1313,15 +1313,15 @@ test('board delivery settings, batch and publication records never reach Remote'
    effort: {
     enabled: true,
     table: {'routine-review': 'medium', implementation: 'high', qa: 'high', architecture: 'max', 'sensitive-review': 'max'},
-    sensitivePaths: ['private-keys/secrets']
+    sensitivePaths: ['kx9leak-keys/secrets']
    }
   },
-  batches: [{id: 'private-batch', base: 'a'.repeat(40), tip: 'b'.repeat(40), runs: ['r'], mode: 'tip', status: 'advanced', created: 1}],
-  publications: [{tip: 'c'.repeat(40), base: 'd'.repeat(40), branch: 'private-branch', at: 1, push: 'pushed', release: 'none'}]
+  batches: [{id: 'kx9leak-batch', base: 'a'.repeat(40), tip: 'b'.repeat(40), runs: ['r'], mode: 'tip', status: 'advanced', created: 1}],
+  publications: [{tip: 'c'.repeat(40), base: 'd'.repeat(40), branch: 'kx9leak-branch', at: 1, push: 'pushed', release: 'none'}]
  })
  const after = {dashboard: await send({op: 'dashboard'}), state: await send({op: 'state'})}
  assert.deepEqual(after, before)
- assert.doesNotMatch(JSON.stringify(after), /private-|"delivery"|sensitivePaths|"batches"|"publications"|routine-review/)
+ assert.doesNotMatch(JSON.stringify(after), /kx9leak|"delivery"|sensitivePaths|"batches"|"publications"|routine-review/)
 })
 
 test('the delivery phases reach Remote while a phase holding a path or commit falls back to the status', async () => {
