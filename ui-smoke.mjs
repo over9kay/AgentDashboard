@@ -12,6 +12,8 @@ import {PassThrough} from 'node:stream'
 import {pathToFileURL} from 'node:url'
 import {chromium} from 'playwright-core'
 import {remoteRequest} from './integrations/remote/remote-bridge.mjs'
+/** @typedef {import('playwright-core').Page} Page */
+/** @typedef {import('playwright-core').Locator} Locator */
 const liveGitHub = process.argv.includes('--github')
 
 const origin = 'http://127.0.0.1:15782'
@@ -42,6 +44,10 @@ Object.assign(env, {
  GIT_COMMITTER_EMAIL: 'ui@example.invalid'
 })
 if (!liveGitHub) Object.assign(env, {GIT_ALLOW_PROTOCOL: 'file', GIT_TERMINAL_PROMPT: '0'})
+/**
+ * @param {string} cwd
+ * @param {...string} args
+ */
 function git(cwd, ...args) {
  return execFileSync('git.exe', args, {cwd, env, windowsHide: true, encoding: 'utf8'}).trim()
 }
@@ -56,7 +62,14 @@ const linkedOrigin = 'git@github.com:orbit-smoke/existing.git'
 git(linked, 'remote', 'add', 'origin', linkedOrigin)
 fs.writeFileSync(path.join(linked, 'private.txt'), 'untracked\n')
 
-let server, browser, page
+/** @type {import('node:child_process').ChildProcessByStdio<null, import('node:stream').Readable, null> | undefined} */
+let server
+/** @type {import('playwright-core').Browser | undefined} */
+let browser
+// Opened once the browser is up. Every check runs after that.
+/** @type {Page} */
+let page
+/** @type {string[]} */
 const failures = []
 async function start() {
  server = spawn(process.execPath, ['server.mjs'], {cwd: app, env, windowsHide: true, stdio: ['ignore', 'pipe', 'inherit']})
@@ -77,8 +90,26 @@ async function stop() {
  server.kill()
  await ended
 }
+// Startup can fail before the page opens, so the failure screenshot is best effort.
+async function captureFailure() {
+ await page?.screenshot({path: path.join(tmp, 'failure.png')}).catch(() => {})
+}
+/**
+ * A value a check reads. A missing value fails here, as reading from it would.
+ * @template T
+ * @param {T | null | undefined} value
+ * @param {string} label
+ * @returns {T}
+ */
+function present(value, label) {
+ assert(value !== null && value !== undefined, label + ' is missing')
+ return value
+}
+/** @param {string} name */
 const button = name => page.getByRole('button', {name, exact: true})
+/** @param {string} name */
 const click = name => button(name).click()
+/** @type {Record<string, string[]>} */
 const groups = {
  mission: ['map', 'tasks', 'chat'],
  agents: ['agents', 'active'],
@@ -87,11 +118,14 @@ const groups = {
  project: ['files', 'resources', 'memory'],
  settings: ['settings', 'backups', 'appearance', 'help']
 }
+/** @param {string} section */
 const rail = section => page.locator('.rail [data-section="' + section + '"]')
+/** @param {string} view */
 const tab = view => page.locator('.section-tabs [data-view="' + view + '"]')
+/** @param {string} key */
 async function view(key) {
  const section = Object.keys(groups).find(name => groups[name].includes(key))
- if (!(await tab(key).count())) await rail(section).click()
+ if (!(await tab(key).count())) await rail(present(section, key + ' section')).click()
  if ((await tab(key).getAttribute('aria-selected')) !== 'true') await tab(key).click()
  await page.locator('#tab-' + key + '[aria-selected="true"]').waitFor()
 }
@@ -167,6 +201,7 @@ async function navigationChecks() {
 // Mission Control has no separate tab row. Map, Task Board and Chat each carry a compact
 // Map / Task Board / Chat switcher in their own header; other sections keep their tab row.
 // Task Board uses its existing page heading (client.tsx Heading); no separate switcher row.
+/** @type {Record<string, string>} */
 const headers = {map: '.map-bar', tasks: '#section-panel .views>.heading', chat: '.mc-top'}
 async function switcherChecks() {
  for (const key of ['tasks', 'chat', 'map']) {
@@ -191,6 +226,7 @@ async function switcherChecks() {
  await tab('tasks').click()
  const heading = page.locator(headers.tasks)
  const [outer, inner] = await Promise.all([heading.boundingBox(), heading.locator('.view-switcher').boundingBox()])
+ assert(outer && inner, 'Task Board heading and switcher are laid out')
  assert(inner.y >= outer.y - 1 && inner.y + inner.height <= outer.y + outer.height + 1, 'Task Board switcher within its heading')
  assert.equal(await heading.locator('h1').innerText(), 'Task board')
  await tab('tasks').press('ArrowLeft')
@@ -242,6 +278,7 @@ async function switcherChecks() {
   const fit = await bar.evaluate(el => {
    const box = el.getBoundingClientRect(),
     work = el.closest('.workspace')
+   if (!work) throw Error('Missing workspace')
    return {top: box.top, bottom: box.bottom, height: innerHeight, scroll: work.scrollTop}
   })
   assert(
@@ -252,17 +289,21 @@ async function switcherChecks() {
  }
  // Very short landscape screens keep a usable map height and scroll the workspace to the bar.
  await page.setViewportSize({width: 844, height: 390})
- const short = await page
-  .locator('.workspace')
-  .evaluate(el => ({column: el.querySelector('.map-column').getBoundingClientRect().height, scrolls: el.scrollHeight > el.clientHeight + 1}))
+ const short = await page.locator('.workspace').evaluate(el => {
+  const column = el.querySelector('.map-column')
+  if (!column) throw Error('Missing map column')
+  return {column: column.getBoundingClientRect().height, scrolls: el.scrollHeight > el.clientHeight + 1}
+ })
  assert(short.column >= 439 && short.scrolls, 'Short landscape keeps a minimum map height and scrolls: ' + JSON.stringify(short))
  await page.setViewportSize({width: 1440, height: 940})
 }
 // The collapsed Activity bar is a single line: every visible part sits inside its height, and
 // zero counts are left out rather than shown.
+/** @param {Locator} bar */
 async function oneLine(bar) {
  assert.equal(await bar.getAttribute('aria-expanded'), 'false')
  const state = await bar.evaluate(el => {
+  if (!(el instanceof HTMLElement)) throw Error('Activity bar is not an HTML element')
   const box = el.getBoundingClientRect()
   const parts = [...el.querySelectorAll(':scope>*')].map(child => child.getBoundingClientRect()).filter(r => r.width && r.height)
   return {
@@ -275,7 +316,7 @@ async function oneLine(bar) {
  assert(state.height <= 40, 'Activity bar height ' + state.height)
  assert(state.inside, 'Activity bar content stays on one line')
  assert.doesNotMatch(state.text, /(^|\s)0 (active|needs? attention|slots)/, 'No zero-count segments: ' + state.text)
- assert.doesNotMatch(state.label, /(^|\s)0 /, 'No zero counts in the bar label: ' + state.label)
+ assert.doesNotMatch(present(state.label, 'Activity bar label'), /(^|\s)0 /, 'No zero counts in the bar label: ' + state.label)
 }
 
 // Density scales spacing through html[data-density] and persists. Comfortable keeps the original spacing.
@@ -296,8 +337,15 @@ async function densityChecks() {
  await page.locator('html[data-density=comfortable]').waitFor()
  assert.equal(await padding(), '12px')
 }
+/** @param {string} title */
 const task = title => page.locator('.step-body').filter({hasText: title})
+/** @param {string} text */
 const status = text => page.locator('#stats').filter({hasText: text})
+/**
+ * @param {string} op
+ * @param {() => Promise<unknown>} action
+ * @param {RegExp} [error]
+ */
 async function act(op, action, error) {
  const [res] = await Promise.all([page.waitForResponse(r => r.url() === origin + '/api' && r.request().postDataJSON().op === op), action()])
  const result = await res.json()
@@ -312,8 +360,15 @@ async function act(op, action, error) {
 }
 // Answers a confirmation: the shared in-app ConfirmDialog (Map, task and chat actions) or a
 // native prompt from screens that still use one. Cancel is always the first action.
+/**
+ * @param {RegExp} pattern
+ * @param {() => Promise<unknown>} action
+ * @param {boolean} [accept]
+ */
 async function confirmAction(pattern, action, accept = true) {
+ /** @type {string | undefined} */
  let message
+ /** @param {import('playwright-core').Dialog} d */
  const answer = async d => {
   message = d.message()
   if (accept && pattern.test(message)) await d.accept()
@@ -332,6 +387,11 @@ async function confirmAction(pattern, action, accept = true) {
  }
  assert.match(message, pattern)
 }
+/**
+ * @param {string} title
+ * @param {string} [op]
+ * @returns {Promise<string>} The saved task id.
+ */
 async function saveTask(title, op = 'add') {
  const inChat = (await tab('chat').getAttribute('aria-selected')) === 'true'
  await page.fill('#title', title)
@@ -344,15 +404,20 @@ async function saveTask(title, op = 'add') {
  }
  return result.id
 }
+/** @param {string} title */
 async function details(title) {
  await page.locator('#tab-chat[aria-selected="true"]').waitFor()
  await page.locator('#inspector .task-info h2').filter({hasText: title}).waitFor()
 }
+/**
+ * @param {Locator} node
+ * @param {number} steps
+ */
 async function dragAndUndo(node, steps) {
  // Fast input can deliver the entire drag in one mousemove. Check the actual
  // displacement as well as the save so dropping the first delta fails the test.
  await node.hover()
- const p = await node.boundingBox()
+ const p = present(await node.boundingBox(), 'Node box before the drag')
  const x = p.x + p.width / 2,
   y = p.y + p.height / 2
  await act('graph', async () => {
@@ -361,7 +426,7 @@ async function dragAndUndo(node, steps) {
   await page.mouse.move(x + 42, y + 10, {steps})
   await page.mouse.up()
  })
- const end = await node.boundingBox()
+ const end = present(await node.boundingBox(), 'Node box after the drag')
  assert(Math.abs(end.x - p.x - 42) < 2 && Math.abs(end.y - p.y - 10) < 2, JSON.stringify({p, end, steps}))
  await act('graph', () => page.locator('button[title^="Undo layout"]').click())
 }
@@ -370,7 +435,7 @@ async function taskChecks() {
  assert.equal(await page.inputValue('#effort'), 'low')
  await act('settings', () => page.selectOption('#effort', 'medium'))
  assert.equal(await page.locator('#message,#inspector').count(), 0)
- assert(await page.locator('.map-column').evaluate(el => el.clientWidth >= el.parentElement.clientWidth - 1))
+ assert(await page.locator('.map-column').evaluate(el => el.parentElement !== null && el.clientWidth >= el.parentElement.clientWidth - 1))
  await page.locator('.hub').click()
  await page.locator('#tab-chat[aria-selected="true"]').waitFor()
  await page.locator('#message:focus').waitFor()
@@ -542,6 +607,7 @@ async function agentChecks() {
   await deployDialog.waitFor({state: 'detached'})
  }
  // A drop target must really be under the pointer: nothing (including the open drawer) covers it.
+ /** @param {Locator} target */
  const uncovered = target =>
   target.evaluate(el => {
    const box = el.getBoundingClientRect()
@@ -569,10 +635,16 @@ async function agentChecks() {
  )
  const inspectorRole = inspector.locator('button.nx-activity-drag')
  assert.equal(await inspectorRole.getAttribute('draggable'), 'true')
- assert.match(await inspectorRole.getAttribute('aria-label'), /^Assign Inspector to /)
+ assert.match(present(await inspectorRole.getAttribute('aria-label'), 'Inspector role label'), /^Assign Inspector to /)
  // The same model and effort the shelf showed, as tooltip and as accessible description.
- assert.match(await inspectorRole.getAttribute('title'), /^Reviewer · Claude Opus · Medium override · Assign Inspector to .+ · Drag onto a task to assign$/)
- const description = await inspectorRole.evaluate(el => document.getElementById(el.getAttribute('aria-describedby'))?.textContent || '')
+ assert.match(
+  present(await inspectorRole.getAttribute('title'), 'Inspector role title'),
+  /^Reviewer · Claude Opus · Medium override · Assign Inspector to .+ · Drag onto a task to assign$/
+ )
+ const description = await inspectorRole.evaluate(el => {
+  const id = el.getAttribute('aria-describedby')
+  return (id && document.getElementById(id)?.textContent) || ''
+ })
  assert.match(description, /^Reviewer · Claude Opus · Medium override\. /)
  await inspector.locator('select').selectOption({label: 'Design'})
  await inspector.getByRole('button', {name: 'Assign', exact: true}).click()
@@ -625,6 +697,7 @@ async function agentChecks() {
  assert.equal(await page.inputValue('.views textarea'), 'First note')
  console.log('PASS agent creation, editing and assignment, memory and restore preview')
 }
+/** @param {boolean} mobile */
 async function tutorialChecks(mobile) {
  await view('help')
  const help = page.locator('#tutorial-open')
@@ -669,7 +742,7 @@ async function tutorialChecks(mobile) {
   assert(await guide.locator('figure .lesson-scene').isVisible())
   assert((await guide.locator('ol li').count()) >= 2)
   assert(
-   await guide.evaluate(el => [el, el.querySelector('article'), el.querySelector('figure')].every(node => node.scrollWidth <= node.clientWidth + 1)),
+   await guide.evaluate(el => [el, el.querySelector('article'), el.querySelector('figure')].every(node => !!node && node.scrollWidth <= node.clientWidth + 1)),
    name
   )
   if (name === 'Map & dependencies') assert.match(await guide.innerText(), /Run after/)
@@ -699,13 +772,21 @@ async function tutorialChecks(mobile) {
 async function addProjectChecks() {
  const project = page.getByRole('combobox', {name: 'Project', exact: true})
  const modal = page.locator('dialog[open]')
+ /** @param {string} name */
  const choose = name => modal.getByRole('button', {name, exact: true}).click()
  const open = () => project.selectOption({value: ''})
  const root = modal.locator('input[name=root]')
  const displayName = modal.locator('input[name=name]')
+ /**
+  * @param {string} name
+  * @param {boolean} [settings]
+  */
  const active = async (name, settings = false) => {
   await modal.waitFor({state: 'hidden'})
-  await page.waitForFunction(n => document.querySelector('#project')?.value === n, name)
+  await page.waitForFunction(n => {
+   const select = document.querySelector('#project')
+   return select instanceof HTMLSelectElement && select.value === n
+  }, name)
   if (settings) await page.locator('#tab-settings[aria-selected="true"]').waitFor()
   else await status('0 / 0 completed').waitFor()
  }
@@ -809,9 +890,9 @@ async function projectChecks() {
  assert.deepEqual(await strip.locator('b').allTextContents(), ['CPU', 'GPU', 'RAM'])
  await strip.locator('svg[aria-label^="CPU"][aria-label*="%"] g').first().waitFor({state: 'attached'})
  const readings = await strip.locator('svg').evaluateAll(nodes => nodes.map(node => node.getAttribute('aria-label')))
- assert.match(readings[0], /^CPU, \d+%/)
- assert.match(readings[1], /^GPU, (\d+%|unavailable)/)
- assert.match(readings[2], /^RAM, \d+%, \d+\.\d GB/)
+ assert.match(present(readings[0], 'CPU reading'), /^CPU, \d+%/)
+ assert.match(present(readings[1], 'GPU reading'), /^GPU, (\d+%|unavailable)/)
+ assert.match(present(readings[2], 'RAM reading'), /^RAM, \d+%, \d+\.\d GB/)
  for (const width of [360, 390, 512, 768, 775, 930, 1024, 1135, 1440]) {
   await page.setViewportSize({width, height: 940})
   if (width === 360 || width === 1440) await tutorialChecks(width === 360)
@@ -821,8 +902,8 @@ async function projectChecks() {
      [el, ...el.children].every(box => box.scrollWidth <= box.clientWidth) &&
      el.closest('.topbar') &&
      el.getBoundingClientRect().right <= innerWidth &&
-     el.previousElementSibling.matches('.project') &&
-     el.nextElementSibling.matches('.online') &&
+     el.previousElementSibling?.matches('.project') &&
+     el.nextElementSibling?.matches('.online') &&
      el.clientHeight <= 44
    ),
    'Compact header at ' + width
@@ -832,7 +913,7 @@ async function projectChecks() {
  await act('resetBudget', () => confirmAction(/Reset the local/, () => click('Reset project counter')))
  await click('Configure limits')
  await page.selectOption('[name=mode]', 'verified')
- assert(await page.locator('[name=check]').evaluate(el => !el.checkValidity()))
+ assert(await page.locator('[name=check]').evaluate(/** @param {HTMLInputElement} el */ el => !el.checkValidity()))
  await page.fill('[name=check]', 'node --version')
  await page.fill('[name=budget]', '9700')
  await page.fill('[name=slots]', '2')
@@ -850,9 +931,14 @@ async function projectChecks() {
   await page.fill('#github-url', 'https://github.com/octocat/Hello-World.git')
   const result = await act('importGitHub', () => click('Import repository'))
   assert.match(result.id, /^[a-f0-9-]{36}$/)
-  await page.waitForFunction(() => document.querySelector('#project')?.value === 'Hello-World' || document.querySelector('#github-import [role=alert]'), null, {
-   timeout: 85000
-  })
+  await page.waitForFunction(
+   () => {
+    const select = document.querySelector('#project')
+    return (select instanceof HTMLSelectElement && select.value === 'Hello-World') || document.querySelector('#github-import [role=alert]')
+   },
+   null,
+   {timeout: 85000}
+  )
   const alerts = await page.locator('#github-import [role=alert]').allTextContents()
   assert.equal(await page.inputValue('#project'), 'Hello-World', alerts.join(' '))
   const root = path.join(tmp, 'GitHub', 'octocat', 'Hello-World')
@@ -872,6 +958,16 @@ async function projectChecks() {
   console.log('PASS mobile project choices, URL validation and offline GitHub import request')
  }
 }
+
+// Team settings and engine requests as the checks read and send them.
+/** @typedef {{model: string, effort: string}} Routing */
+/** @typedef {Routing & {mixed: boolean}} CoordinatorRouting */
+/** @typedef {Routing & {name: string, role: string, prompt: string, minutes: number}} Profile */
+/** @typedef {Routing & {coordinator: CoordinatorRouting, profiles: Profile[]}} TeamSettings */
+/** @typedef {TeamSettings & {id: string, name: string, builtin?: boolean}} Team */
+/** @typedef {{format: string, version: number, name: string, team: TeamSettings}} TeamExport */
+/** @typedef {{action: string, presetId?: string, name?: string, confirm?: unknown, team?: unknown}} PresetRequest */
+/** @typedef {{board: string, op: string} & Record<string, unknown>} EngineRequest */
 
 // ORBIT 3.5 team presets. Every scenario runs on the isolated Linked fixture project through
 // page-scoped controls and the fixture engine. No agent or provider is ever started.
@@ -910,10 +1006,12 @@ const fableOptions = [
 ]
 const defaultDeveloper = 'Implement a focused change using the existing conventions. Verify it.'
 const privateMarkers = ['LINKED_PRIVATE_PROMPT', 'src/linked-private', 'IMPORT_PRIVATE', 'Imported crew', 'Game development focus', 'presets']
+/** @type {string[]} */
 const presetActions = []
 let customPrompt = ''
 const library = () => page.locator('ul.tp-list[aria-label="Preset library"]')
 const presetNames = () => library().locator(':scope > li .tp-name').allTextContents()
+/** @param {string} name */
 const presetGroup = name => library().locator('[role=group][aria-label="Actions for ' + name + '"]')
 const working = () => page.locator('.tp-current')
 const workingName = () => working().locator('.tp-name').innerText()
@@ -921,8 +1019,17 @@ const badge = () => working().locator('.tp-badge').allTextContents()
 const presetDialog = () => page.locator('dialog.tp-dialog[open]')
 const chip = () => page.locator('.team-chip')
 const chipState = () => chip().locator('.team-chip-state').allTextContents()
-const optionsOf = selector => page.locator(selector + ' option').evaluateAll(list => list.map(o => [o.value, o.textContent, o.disabled]))
+/** @param {string} selector */
+const optionsOf = selector =>
+ page.locator(selector + ' option').evaluateAll(/** @param {HTMLOptionElement[]} list */ list => list.map(o => [o.value, o.textContent, o.disabled]))
+/** @param {Routing} value */
 const routing = value => ({model: value.model, effort: value.effort})
+/**
+ * @template T
+ * @param {() => Promise<T>} read
+ * @param {T} expected
+ * @param {string} [label]
+ */
 async function until(read, expected, label) {
  let value
  for (let i = 0; i < 100; i++) {
@@ -932,6 +1039,7 @@ async function until(read, expected, label) {
  }
  assert.deepEqual(value, expected, label)
 }
+/** @param {Locator} locator */
 async function inViewport(locator) {
  return locator.evaluate(el => {
   const box = el.getBoundingClientRect()
@@ -939,6 +1047,7 @@ async function inViewport(locator) {
  })
 }
 // Direct same-origin engine requests from the page, for inputs the UI never sends.
+/** @param {EngineRequest} body */
 async function api(body) {
  return page.evaluate(async data => {
   const res = await fetch('/api', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(data)})
@@ -949,6 +1058,10 @@ async function api(body) {
 // The map has no role shelf any more. In a project without executable tasks, a role's click, Enter
 // and Space start a new task for that role, as the shelf did. `routes` checks role tooltips.
 // The drawer is closed again afterwards so it never covers map controls in later steps.
+/**
+ * @param {string[]} expected
+ * @param {Record<string, RegExp>} [routes]
+ */
 async function drawerRoles(expected, routes = {}) {
  assert.equal(await page.locator('.profile-strip,.profile-list').count(), 0, 'No role shelf on the map')
  const drawer = page.locator('.map-column>.activity-drawer')
@@ -960,18 +1073,21 @@ async function drawerRoles(expected, routes = {}) {
  assert.equal(await drawer.locator('.nx-activity-agent .nx-activity-drag[draggable=true]').count(), expected.length)
  assert.equal(await drawer.locator('.nx-activity-agent button.nx-activity-drag').count(), expected.length)
  assert.equal(await drawer.locator('.nx-activity-agent button:text-is("Assign")').count(), expected.length)
+ /** @param {string} name */
  const role = name =>
   drawer
    .locator('.nx-activity-agent')
    .filter({has: page.locator('.nx-activity-drag b', {hasText: new RegExp('^' + name + '$')})})
    .locator('button.nx-activity-drag')
- for (const [name, pattern] of Object.entries(routes)) assert.match(await role(name).getAttribute('title'), pattern, name + ' routing')
+ for (const [name, pattern] of Object.entries(routes)) assert.match(present(await role(name).getAttribute('title'), 'Role title'), pattern, name + ' routing')
  const editor = page.locator('dialog#modal')
- for (const [index, how] of [
+ /** @type {[number, string][]} */
+ const activations = [
   [0, 'click'],
   [1, 'Enter'],
   [2, 'Space']
- ]) {
+ ]
+ for (const [index, how] of activations) {
   const name = expected[index],
    button = role(name)
   assert.equal(await button.getAttribute('aria-label'), 'New task for ' + name)
@@ -988,9 +1104,16 @@ async function drawerRoles(expected, routes = {}) {
  await bar.click()
  assert.equal(await bar.getAttribute('aria-expanded'), 'false')
 }
+/**
+ * @param {string} name
+ * @param {string} tasks
+ */
 async function switchProject(name, tasks) {
  await page.selectOption('#project', name)
- await page.waitForFunction(n => document.querySelector('#project')?.value === n, name)
+ await page.waitForFunction(n => {
+  const select = document.querySelector('#project')
+  return select instanceof HTMLSelectElement && select.value === n
+ }, name)
  await status(tasks).waitFor()
 }
 const crew = (extra = {}) => ({
@@ -1012,7 +1135,7 @@ async function teamChecks() {
  // The mission map names the active preset of this project only.
  await chip().filter({hasText: 'Default'}).waitFor()
  assert.deepEqual(await chipState(), [])
- assert.match(await chip().getAttribute('title'), /Active team for Linked/)
+ assert.match(present(await chip().getAttribute('title'), 'Team chip title'), /Active team for Linked/)
  assert(await inViewport(chip()))
  // The Activity drawer's Agents tab offers this project's worker roles and follows team switches below.
  await drawerRoles(defaultProfiles.slice(1), {Developer: /^Builder · .+ team default · New task for Developer · Drag onto a task to assign$/})
@@ -1028,6 +1151,7 @@ async function teamChecks() {
  assert.deepEqual(defaults.slice(0, 3), ['Coordinator gpt-6.3-astra · Lite', 'Workers gpt-6.3-astra · Lite', 'Mixed off'])
 
  // Built-ins are immutable and invalid input is rejected without changing anything.
+ /** @type {[PresetRequest, RegExp][]} */
  const rejected = [
   [{action: 'rename', presetId: 'default', name: 'Mine'}, /Built-in/],
   [{action: 'delete', presetId: 'default'}, /Built-in/],
@@ -1057,6 +1181,7 @@ async function teamChecks() {
  console.log('PASS ten built-ins, immutable Default, original configuration and rejected preset input')
 
  // Preview and consent. Cancelling changes nothing.
+ /** @param {string} name */
  const preview = name => presetGroup(name).getByRole('button', {name: 'Preview & apply', exact: true}).click()
  const applyButton = dialog.getByRole('button', {name: 'Apply preset', exact: true})
  const acks = dialog.locator('.tp-acks input[type=checkbox]')
@@ -1212,6 +1337,7 @@ async function teamChecks() {
  // Exports carry only team settings. Imports drop unknown fields and invalid files change nothing.
  const [download] = await Promise.all([page.waitForEvent('download'), library().locator('[aria-label="Export Linked team"]').click()])
  assert.equal(download.suggestedFilename(), 'linked-team.orbit-team.json')
+ /** @type {TeamExport} */
  const exported = JSON.parse(fs.readFileSync(await download.path(), 'utf8'))
  assert.equal(exported.format, 'orbit-team-preset')
  assert.equal(exported.version, 1)
@@ -1219,7 +1345,7 @@ async function teamChecks() {
  assert.deepEqual(Object.keys(exported.team).sort(), ['coordinator', 'effort', 'model', 'profiles'])
  assert.deepEqual(exported.team.coordinator, {model: 'claude-fable', effort: 'max', mixed: true})
  for (const p of exported.team.profiles) assert.deepEqual(Object.keys(p).sort(), ['effort', 'enforce', 'minutes', 'model', 'name', 'prompt', 'role', 'scope'])
- assert.equal(exported.team.profiles.find(p => p.name === 'Developer').minutes, 30)
+ assert.equal(present(exported.team.profiles.find(p => p.name === 'Developer'), 'Exported Developer').minutes, 30)
  assert.doesNotMatch(JSON.stringify(exported), /orbit-ui-test-|"id"|builtin/)
  const imported = {
   ...exported,
@@ -1233,11 +1359,13 @@ async function teamChecks() {
    profiles: exported.team.profiles.map(p => ({...p, token: 'IMPORT_PRIVATE_TOKEN'}))
   }
  }
+ /** @param {Partial<TeamSettings>} change */
  const variant = change => JSON.stringify({...imported, team: {...imported.team, ...change}})
  await page.locator('.team-presets summary').filter({hasText: 'Paste JSON instead'}).click()
  const paste = page.getByLabel('Preset JSON')
  const sentBefore = presetActions.length
- for (const [source, message] of [
+ /** @type {[string, RegExp][]} */
+ const invalidImports = [
   ['{not json', /The file is not valid JSON/],
   [JSON.stringify({...imported, format: 'other'}), /Unsupported file format/],
   [variant({profiles: imported.team.profiles.filter(p => p.name !== 'Developer')}), /exactly one profile named .Developer/],
@@ -1247,7 +1375,8 @@ async function teamChecks() {
    variant({profiles: imported.team.profiles.map(p => (p.name === 'Developer' ? {...p, prompt: 'Use api_key = abcd1234efgh5678 here'} : p))}),
    /appears to contain a credential/
   ]
- ]) {
+ ]
+ for (const [source, message] of invalidImports) {
   await paste.fill(source)
   await page.getByRole('button', {name: 'Check import', exact: true}).click()
   await page.locator('.tp-error').filter({hasText: message}).waitFor()
@@ -1262,7 +1391,7 @@ async function teamChecks() {
  assert.match(await dialog.innerText(), /Credentials, identifiers, provider settings and other data are discarded/)
  const sent = page.waitForRequest(r => r.url() === origin + '/api' && r.method() === 'POST' && r.postDataJSON()?.action === 'import')
  await act('preset', () => dialog.getByRole('button', {name: 'Add to library', exact: true}).click())
- assert.doesNotMatch((await sent).postData(), /IMPORT_PRIVATE|builtin|"id"/)
+ assert.doesNotMatch(present((await sent).postData(), 'Import request body'), /IMPORT_PRIVATE|builtin|"id"/)
  await dialog.waitFor({state: 'hidden'})
  await until(presetNames, [...builtinPresets, 'Linked team', 'Imported crew'])
  assert.equal(await workingName(), 'Linked team')
@@ -1289,7 +1418,10 @@ async function teamChecks() {
 
  // Reload keeps the project team, its label and the other project's team.
  await page.reload()
- await page.waitForFunction(() => document.querySelector('#project')?.value === 'Linked')
+ await page.waitForFunction(() => {
+  const select = document.querySelector('#project')
+  return select instanceof HTMLSelectElement && select.value === 'Linked'
+ })
  await chip().filter({hasText: 'Linked team'}).waitFor()
  await until(chipState, ['Mixed'])
  await switchProject('Kugelbrause', '0 / 2 completed')
@@ -1312,13 +1444,98 @@ async function teamPersistenceChecks() {
  console.log('PASS team presets and project teams persist after an engine restart')
 }
 
+// Engine records as the engine checks and the saved workspace read them.
+/** @typedef {Routing & {id: string, title: string, status: string, retryAt: number, depends: string[], parent: string}} Task */
+/** @typedef {Routing & {id: string, task: string, live: boolean, status: string, result: string, time: number, teamId: string}} Run */
+/** @typedef {{title: string, msg: string, type?: string, run?: string, time: number}} BoardEvent */
+/**
+ * @typedef {object} Board
+ * @property {string} name
+ * @property {string} root
+ * @property {Team} team
+ * @property {Task[]} tasks
+ * @property {Run[]} runs
+ * @property {string[]} auto
+ * @property {Record<string, TeamSettings>} snapshots
+ * @property {BoardEvent[]} events
+ * @property {{name: string, root: string}} [ownerProject]
+ */
+/**
+ * @typedef {object} Workspace
+ * @property {string} model
+ * @property {string} effort
+ * @property {CoordinatorRouting} coordinator
+ * @property {Board[]} boards
+ * @property {Team[]} presets
+ * @property {{status: string}[]} imports
+ */
+/** @typedef {{name: string, levels: string[]}} ModelChoice */
+/**
+ * @typedef {object} Controller
+ * @property {(request: EngineRequest, remote?: boolean) => Promise<Record<string, unknown>>} handle
+ * @property {() => void} monitor
+ * @property {() => void} shutdown
+ */
+/**
+ * @typedef {object} EngineStore
+ * @property {Workspace} db
+ * @property {ModelChoice[]} choices
+ * @property {() => void} flush
+ * @property {(board: Board, title: string, msg: string, run?: Run | null, type?: string) => void} log
+ */
+/** @typedef {import('./engine/providers/runtime.ts').AgentRun} AgentRun */
+/** @typedef {import('./engine/providers/runtime.ts').RuntimeOptions} RuntimeOptions */
+/** @typedef {import('./engine/providers/runtime.ts').RuntimeResult} RuntimeResult */
+/**
+ * A mocked Codex run that the checks complete or fail by hand.
+ * @typedef {AgentRun & {options: RuntimeOptions, emit: RuntimeOptions['onEvent'], complete: (text?: string) => void, fail: (reason: string) => void}} Job
+ */
+/**
+ * The mocked native Claude Code CLI process.
+ * @typedef {EventEmitter & {stdin: import('node:stream').Writable, stdout: import('node:stream').Readable, stderr: import('node:stream').Readable, kill: () => void}} CliProcess
+ */
+/**
+ * @typedef {object} CliInit
+ * @property {'system'} type
+ * @property {'init'} subtype
+ * @property {string} model
+ * @property {string} permissionMode
+ * @property {string[]} tools
+ * @property {string[]} skills
+ * @property {string[]} slash_commands
+ * @property {string[]} mcp_servers
+ * @property {{name: string, source: string}[]} plugins
+ */
+/**
+ * @typedef {object} CliResult
+ * @property {'result'} type
+ * @property {'success'} subtype
+ * @property {boolean} is_error
+ * @property {string} result
+ * @property {string} session_id
+ * @property {{input_tokens: number, output_tokens: number}} usage
+ */
+/** @typedef {{controller: (store: EngineStore, launch: (options: RuntimeOptions) => AgentRun) => Controller}} ControlModule */
+/** @typedef {{migrate: (raw: unknown, base: string) => unknown, migrateTeams: (raw: unknown) => Workspace, profiles: () => Profile[]}} CoreModule */
+/** @typedef {{teamFor: (db: Workspace, board: Board) => Team}} PresetModule */
+/**
+ * @typedef {object} ClaudeModule
+ * @property {() => ModelChoice[]} claudeModels
+ * @property {(options: RuntimeOptions, launch: (cwd: string, args: string[]) => CliProcess) => AgentRun} runClaude
+ */
+
 // Engine scenarios with mocked providers on in-memory fixtures. The sources are loaded from the
 // temporary copy, so a missing source in the copy list fails here too.
 async function engineChecks() {
+ /** @param {string} file */
  const load = file => import(pathToFileURL(path.join(app, file)).href)
- const [{controller}, core, {teamFor}, {claudeModels, runClaude}] = await Promise.all(
-  ['engine/coordinator/control.ts', 'engine/coordinator/core.ts', 'engine/coordinator/team-presets.ts', 'engine/providers/claude.ts'].map(load)
- )
+ /** @type {[ControlModule, CoreModule, PresetModule, ClaudeModule]} */
+ const [{controller}, core, {teamFor}, {claudeModels, runClaude}] = await Promise.all([
+  load('engine/coordinator/control.ts'),
+  load('engine/coordinator/core.ts'),
+  load('engine/coordinator/team-presets.ts'),
+  load('engine/providers/claude.ts')
+ ])
  const {migrate, migrateTeams} = core
  assert.deepEqual(claudeModels().find(m => m.name === 'claude-fable')?.levels, fableLevels)
 
@@ -1343,7 +1560,7 @@ async function engineChecks() {
  assert(db.presets.every(p => p.builtin === true && Object.isFrozen(p)))
  assert.deepEqual([base.name, base.model, base.effort], ['Default', 'gpt-6.3-astra', 'medium'])
  assert.deepEqual(base.coordinator, {model: 'claude-sonnet', effort: 'high', mixed: true})
- assert.deepEqual(routing(base.profiles.find(p => p.name === 'Reviewer')), {model: 'claude-opus', effort: 'high'})
+ assert.deepEqual(routing(present(base.profiles.find(p => p.name === 'Reviewer'), 'Default Reviewer')), {model: 'claude-opus', effort: 'high'})
  assert.deepEqual(
   base.profiles.map(p => p.name),
   defaultProfiles
@@ -1363,10 +1580,15 @@ async function engineChecks() {
  )
 
  // Mocked Codex runs and a mocked native Claude Code CLI that reports Fable as unavailable.
- const jobs = [],
-  cli = []
+ /** @type {Job[]} */
+ const jobs = []
+ /** @type {string[][]} */
+ const cli = []
+ /** @param {RuntimeOptions} options */
  function codex(options) {
+  /** @type {PromiseWithResolvers<RuntimeResult>} */
   const task = Promise.withResolvers()
+  /** @type {Job} */
   const job = {
    options,
    result: task.promise,
@@ -1392,7 +1614,11 @@ async function engineChecks() {
   name,
   source: name + '@builtin'
  }))
- function claudeCli(cwd, args) {
+ /**
+  * @param {string} _cwd
+  * @param {string[]} args
+  */
+ function claudeCli(_cwd, args) {
   cli.push(args)
   const stdin = new PassThrough(),
    stdout = new PassThrough(),
@@ -1413,6 +1639,7 @@ async function engineChecks() {
    stderr.end('private-detail')
    child.emit('close', code)
   }
+  /** @param {CliInit | CliResult} packet */
   const write = packet => stdout.write(JSON.stringify(packet) + '\n')
   if (args[0] === '--help')
    queueMicrotask(() => {
@@ -1444,6 +1671,7 @@ async function engineChecks() {
   return child
  }
  const choices = [{name: 'gpt-6.3-astra', levels: ['low', 'medium', 'high', 'xhigh', 'max', 'ultra']}, ...claudeModels()]
+ /** @type {EngineStore} */
  const store = {
   db,
   choices,
@@ -1453,14 +1681,25 @@ async function engineChecks() {
   }
  }
  const c = controller(store, options => (options.model.startsWith('claude-') ? runClaude(options, claudeCli) : codex(options)))
+ /**
+  * @param {string} op
+  * @param {Record<string, unknown>} [fields]
+  */
  const send = (op, fields = {}) => c.handle({board: main.name, op, ...fields})
+ /** @param {string} title */
  const add = async title => (await send('add', {title, profile: 'Researcher'})).id
- const member = name => teamFor(db, main).profiles.find(p => p.name === name)
+ /** @param {string} name */
+ const member = name => present(teamFor(db, main).profiles.find(p => p.name === name), name + ' profile')
+ /**
+  * @param {() => boolean} test
+  * @param {string} label
+  */
  const settle = async (test, label) => {
   for (let i = 0; i < 400 && !test(); i++) await new Promise(resolve => setTimeout(resolve, 5))
   assert(test(), label)
  }
  const remoteStore = {db, choices, payload: () => JSON.stringify({resources: {history: []}})}
+ /** @type {Pick<Controller, 'handle'>} */
  const remoteEngine = {
   handle(d, remote) {
    failures.push('Remote request reached the engine: ' + d.op)
@@ -1483,7 +1722,7 @@ async function engineChecks() {
   assert.equal(jobs.length, 1)
   assert.deepEqual(routing(jobs[0].options), {model: 'gpt-6.3-astra', effort: 'medium'})
   assert.match(jobs[0].options.prompt, /ENGINE_PRIVATE original focus/)
-  const run = main.runs.find(r => r.task === first)
+  const run = present(main.runs.find(r => r.task === first), 'First run')
 
   // Management stays on This PC. Remote requests are rejected before reaching the engine.
   await assert.rejects(c.handle({board: main.name, op: 'preset', action: 'reset'}, true), /This PC/)
@@ -1493,7 +1732,7 @@ async function engineChecks() {
     {error: 'invalid'}
    )
   }
-  assert.equal(teamFor(db, main).profiles.find(p => p.name === 'Researcher').prompt, 'ENGINE_PRIVATE original focus')
+  assert.equal(present(teamFor(db, main).profiles.find(p => p.name === 'Researcher'), 'Researcher profile').prompt, 'ENGINE_PRIVATE original focus')
 
   // Switching teams while the job runs keeps the job's configuration.
   await send('preset', {action: 'apply', presetId: 'maximum-quality'})
@@ -1505,11 +1744,11 @@ async function engineChecks() {
   assert.deepEqual(routing(member('QA Engineer')), {model: '', effort: ''})
   assert.equal(run.live, true)
   assert.deepEqual(routing(run), {model: 'gpt-6.3-astra', effort: 'medium'})
-  assert.equal(main.snapshots[run.teamId].profiles.find(p => p.name === 'Researcher').prompt, 'ENGINE_PRIVATE original focus')
+  assert.equal(present(main.snapshots[run.teamId].profiles.find(p => p.name === 'Researcher'), 'Retained profile').prompt, 'ENGINE_PRIVATE original focus')
   assert.deepEqual(other.team, db.presets[0])
   jobs[0].emit({type: 'thread', text: 'engine-session'})
   jobs[0].fail('temporary connection failure')
-  const firstTask = main.tasks.find(t => t.id === first)
+  const firstTask = present(main.tasks.find(t => t.id === first), 'First task')
   await settle(() => firstTask.status === 'Retrying', 'transient failure schedules a retry')
   firstTask.retryAt = Date.now() - 1
   c.monitor()
@@ -1546,7 +1785,7 @@ async function engineChecks() {
   // Mixed routing offers Fable with its five efforts and rejects invalid plans atomically.
   await send('coordinator', {model: 'gpt-6.3-astra', effort: 'high', mixed: true})
   await send('chat', {text: 'Plan Fable research'})
-  const planner = jobs.at(-1)
+  const planner = present(jobs.at(-1), 'Planner job')
   assert.equal(planner.options.coordinator, true)
   assert.deepEqual(routing(planner.options), {model: 'gpt-6.3-astra', effort: 'high'})
   assert.match(planner.options.prompt, /Mixed routing is enabled/)
@@ -1555,11 +1794,11 @@ async function engineChecks() {
    JSON.stringify({reply: 'Ready', steps: fableLevels.map(effort => ({title: 'Fable ' + effort, profile: 'Researcher', model: 'claude-fable', effort}))})
   )
   await settle(() => main.tasks.filter(t => t.model === 'claude-fable').length === 5, 'Mixed plan routes five Fable steps')
-  for (const effort of fableLevels) assert.equal(main.tasks.find(t => t.title === 'Fable ' + effort).effort, effort)
+  for (const effort of fableLevels) assert.equal(present(main.tasks.find(t => t.title === 'Fable ' + effort), 'Fable ' + effort).effort, effort)
   await settle(() => !main.runs.some(r => r.live), 'planner finishes')
   const count = main.tasks.length
   await send('chat', {text: 'Plan an unsupported Fable effort'})
-  jobs.at(-1).complete(
+  present(jobs.at(-1), 'Second planner job').complete(
    JSON.stringify({
     reply: 'Ready',
     steps: [
@@ -1574,7 +1813,7 @@ async function engineChecks() {
   assert.equal(main.tasks.length, count)
 
   // An unavailable model fails explicitly without falling back to another model.
-  const target = main.tasks.find(t => t.title === 'Fable xhigh')
+  const target = present(main.tasks.find(t => t.title === 'Fable xhigh'), 'Fable xhigh task')
   const launched = jobs.length
   await send('deploy', {id: target.id, profile: 'Researcher'})
   const attempt = main.runs[0]
@@ -1596,6 +1835,7 @@ async function engineChecks() {
   // Remote payloads carry only the label and routing, never prompts, scopes or the library.
   const {dashboard} = await remoteRequest(remoteStore, remoteEngine, {op: 'dashboard', board: main.name})
   const {state} = await remoteRequest(remoteStore, remoteEngine, {op: 'state', board: main.name})
+  assert(dashboard && state, 'Remote dashboard and state')
   assert.equal(dashboard.team, 'Maximum quality')
   assert.equal(state.team, 'Maximum quality')
   assert.equal('presets' in dashboard, false)
@@ -1607,7 +1847,10 @@ async function engineChecks() {
   const restored = migrateTeams(migrate(JSON.parse(JSON.stringify(db)), app))
   assert.deepEqual(restored.presets, JSON.parse(JSON.stringify(db.presets)))
   assert.deepEqual(restored.boards[0].team, JSON.parse(JSON.stringify(teamFor(db, main))))
-  assert.equal(restored.boards[0].snapshots[run.teamId].profiles.find(p => p.name === 'Researcher').prompt, 'ENGINE_PRIVATE original focus')
+  assert.equal(
+   present(restored.boards[0].snapshots[run.teamId].profiles.find(p => p.name === 'Researcher'), 'Restored profile').prompt,
+   'ENGINE_PRIVATE original focus'
+  )
   assert.deepEqual(restored.boards[1].team, JSON.parse(JSON.stringify(db.presets[0])))
   assert.equal(other.runs.length, 0)
   console.log('PASS protected remote payloads, rejected remote management and engine persistence')
@@ -1623,6 +1866,7 @@ async function workspaceChecks() {
  await page.locator('.road-details').waitFor()
  await view('map')
  await task('Build interface').click({button: 'right'})
+ /** @param {string} name */
  const menu = name => page.getByRole('menuitem', {name, exact: true}).click()
  await menu('Add linked note')
  assert.equal(await page.inputValue('#node-kind'), 'note')
@@ -1662,20 +1906,29 @@ async function workspaceChecks() {
  console.log('PASS roadmap, menus, connected note, pin, archive, restore, templates and Files')
 }
 
+// Checkpoint history as the execution view requests it. Each frame lists [id, title, status, depends] per task.
+/** @typedef {[string, string, string, string[]]} TaskFrame */
+/** @typedef {{time: number, title: string, type: string, frame?: TaskFrame[]}} HistoryEvent */
+/** @typedef {{events: HistoryEvent[]}} HistoryReply */
 async function historyChecks() {
+ /** @type {HistoryReply} */
  const history = await act('history', () => view('execution'))
  assert(history.events.some(e => e.frame?.some(t => t[2] === 'Succeeded')))
  const slider = page.getByLabel('Select checkpoint')
  const firstTask = history.events
   .filter(e => e.frame)
   .reverse()
-  .findIndex(e => e.frame.length)
+  .findIndex(e => e.frame?.length)
  await page.locator('input[type=range]:enabled').waitFor()
  await slider.press('Home')
  for (let i = 0; i < firstTask; i++) await slider.press('ArrowRight')
  await page.locator('.chip').filter({hasText: 'Design / Planned'}).waitFor()
  await click('Replay')
- await page.waitForFunction(i => Number(document.querySelector('input[type=range]').value) > i, firstTask)
+ await page.waitForFunction(i => {
+  const range = document.querySelector('input[type=range]')
+  if (!(range instanceof HTMLInputElement)) throw Error('Missing checkpoint slider')
+  return Number(range.value) > i
+ }, firstTask)
  await act('history', () => click('Live'))
  await page.locator('.chip').first().waitFor({state: 'hidden'})
  await page.fill('[placeholder="Filter events"]', 'Build interface')
@@ -1786,7 +2039,10 @@ try {
  await teamPersistenceChecks()
  const sql = new DatabaseSync(path.join(app, '.state-orbit.sqlite'), {readOnly: true})
  try {
-  const db = JSON.parse(sql.prepare('SELECT doc FROM workspace WHERE id=1').get().doc)
+  const row = sql.prepare('SELECT doc FROM workspace WHERE id=1').get()
+  assert(typeof row?.doc === 'string', 'Saved workspace')
+  /** @type {Workspace} */
+  const db = JSON.parse(row.doc)
   assert(db.boards.every(b => !b.runs.length && !b.auto.length))
   assert(db.boards.some(b => b.name === 'Scratch' && b.tasks.length === 0))
   // The saved library, Default and each project's own team after restart.
@@ -1804,12 +2060,13 @@ try {
   )
   assert.deepEqual([db.model, db.effort, db.coordinator], ['gpt-6.3-astra', 'low', astraLow], 'project changes never edit global settings')
   assert(!JSON.stringify(db).includes('IMPORT_PRIVATE'))
-  const saved = name => db.boards.find(b => b.name === name)
+  /** @param {string} name */
+  const saved = name => present(db.boards.find(b => b.name === name), 'Saved ' + name)
   const linkedTeam = saved('Linked').team
   assert.deepEqual([linkedTeam.id, linkedTeam.name], [db.presets[10].id, 'Linked team'])
   assert.deepEqual(linkedTeam.coordinator, {model: 'claude-fable', effort: 'max', mixed: true})
-  assert.deepEqual(routing(linkedTeam.profiles.find(p => p.name === 'Reviewer')), {model: 'claude-opus', effort: 'high'})
-  assert.equal(linkedTeam.profiles.find(p => p.name === 'Developer').prompt, customPrompt)
+  assert.deepEqual(routing(present(linkedTeam.profiles.find(p => p.name === 'Reviewer'), 'Linked Reviewer')), {model: 'claude-opus', effort: 'high'})
+  assert.equal(present(linkedTeam.profiles.find(p => p.name === 'Developer'), 'Linked Developer').prompt, customPrompt)
   assert.deepEqual([saved('Kugelbrause').team.id, saved('Kugelbrause').team.coordinator], ['default', {model: 'claude-sonnet', effort: 'high', mixed: true}])
   for (const name of ['AgentDashboard', 'Scratch', 'New project']) assert.deepEqual(saved(name).team, base, name)
   console.log('PASS saved library, immutable Default and isolated project teams after restart')
@@ -1818,8 +2075,11 @@ try {
   if (liveGitHub) added.push('Hello-World')
   for (const board of added) {
    const {dashboard} = await remoteRequest(store, {}, {op: 'dashboard', board})
+   assert(dashboard, 'Remote dashboard for ' + board)
    assert.equal(dashboard.board, board)
-   assert.equal(dashboard.boards.find(b => b.name === board).canRun, false)
+   const listed = dashboard.boards.find(/** @param {{name: string}} b */ b => b.name === board)
+   assert(listed, 'Remote board entry for ' + board)
+   assert.equal(listed.canRun, false)
    assert(!JSON.stringify(dashboard).includes('orbit-ui-test-'))
   }
   if (liveGitHub) assert.equal(db.imports[0].status, 'ready')
@@ -1827,6 +2087,7 @@ try {
   // Remote views of the Linked project expose only the active label and routing.
   const {dashboard: linkedView} = await remoteRequest(store, {}, {op: 'dashboard', board: 'Linked'})
   const {state: linkedState} = await remoteRequest(store, {}, {op: 'state', board: 'Linked'})
+  assert(linkedView && linkedState, 'Remote views of Linked')
   assert.equal(linkedView.team, 'Linked team')
   assert.equal(linkedState.team, 'Linked team')
   assert.deepEqual(linkedView.coordinator, {model: 'claude-fable', effort: 'max', mixed: true})
@@ -1855,7 +2116,7 @@ try {
  console.log('PASS restart persistence and zero agent runs')
 } catch (error) {
  console.error(failures)
- await page?.screenshot({path: path.join(tmp, 'failure.png')}).catch(() => {})
+ await captureFailure()
  throw error
 } finally {
  try {
