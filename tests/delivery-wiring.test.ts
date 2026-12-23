@@ -24,7 +24,8 @@ async function until(ready: () => unknown, what: string) {
  }
 }
 
-function fixture(t: TestContext) {
+// folder is where builders write their file. choices replaces the single model with one level.
+function fixture(t: TestContext, {folder = '', choices}: {folder?: string; choices?: {name: string; levels: string[]}[]} = {}) {
  const parent = fs.realpathSync(process.env.LOCALAPPDATA || os.tmpdir())
  const base = fs.mkdtempSync(path.join(parent, 'orbit-wiring-'))
  const previous = process.env.ORBIT_WORKTREES
@@ -36,8 +37,11 @@ function fixture(t: TestContext) {
  b.mode = 'direct'
  const jobs: Job[] = []
  // A builder writes one file named after its run, so no two builders conflict. Every agent answers when the test says so.
- const c = controller({db, log() {}, flush() {}, choices: [{name: db.model, levels: ['low']}]}, (options: RuntimeOptions) => {
-  if (options.write) fs.writeFileSync(path.join(options.cwd, path.basename(options.cwd) + '.txt'), 'change\n')
+ const c = controller({db, log() {}, flush() {}, choices: choices ?? [{name: db.model, levels: ['low']}]}, (options: RuntimeOptions) => {
+  if (options.write) {
+   fs.mkdirSync(path.join(options.cwd, folder), {recursive: true})
+   fs.writeFileSync(path.join(options.cwd, folder, path.basename(options.cwd) + '.txt'), 'change\n')
+  }
   const task = Promise.withResolvers<RuntimeResult>()
   jobs.push({options, finish: text => task.resolve({text, backend: 'app-server'})})
   return {result: task.promise, stop: () => task.reject(Error('Stopped'))}
@@ -68,8 +72,8 @@ function fixture(t: TestContext) {
  const send = async (op: string, fields: object = {}) => c.handle({board, op, ...fields}) as Promise<any>
  const find = (id: string) => b.runs.find((r: any) => r.id === id)
  // Starts a builder on a new step and returns once its agent is running.
- async function build(title: string) {
-  const {id: task} = await send('add', {title})
+ async function build(title: string, fields: object = {}) {
+  const {id: task} = await send('add', {title, ...fields})
   const run = find((await send('deploy', {id: task, profile: 'Developer'})).id)
   const launched = () => jobs.find(j => j.options.write && j.options.cwd === run.dir)
   await until(launched, title + ' to start')
@@ -253,7 +257,131 @@ test('backpressure holds a new builder until the waiting run has its turn, and n
  assert.deepEqual(merged(), names(first, second, run))
 })
 
-// Review runs only after a real configured check, so this case needs the Windows sandbox.
+const levels = ['low', 'medium', 'high', 'xhigh', 'max']
+const effort = {
+ enabled: true,
+ table: {'routine-review': 'medium', implementation: 'high', qa: 'high', architecture: 'max', 'sensitive-review': 'max'},
+ sensitivePaths: ['büro']
+}
+const astra = 'gpt-6.3-astra'
+const sol = 'gpt-6.3-sol'
+
+// Merges in verified mode and returns helpers for the reviews of a builder run.
+function reviewed(f: ReturnType<typeof fixture>) {
+ Object.assign(f.b, {mode: 'verified', check: 'echo OK', autoRepair: true, retries: 3})
+ const agents = () => f.jobs.filter(j => !j.options.write)
+ const children = (run: any) => f.b.runs.filter((r: any) => r.parentRun === run.id)
+ // Waits for the only review of the run and returns its agent and record.
+ async function review(run: any) {
+  await until(() => agents().length || !run.live, 'the review')
+  assert.equal(run.live, true, run.result)
+  assert.equal(agents().length, 1)
+  assert.equal(children(run).length, 1)
+  return {agent: agents()[0], child: children(run)[0]}
+ }
+ return {agents, children, review}
+}
+
+// Review runs only after a real configured check, so the cases below need the Windows sandbox.
+test('nested sandbox: a change under a configured sensitive path raises a lower pinned Reviewer', windows, async t => {
+ // Git lists this folder name with octal escapes.
+ const f = fixture(t, {folder: 'büro', choices: [{name: astra, levels}]})
+ const {send, build, merged, names} = f
+ const {review} = reviewed(f)
+ await send('delivery', {settings: {effort}})
+ await send('workerModel', {profile: 'Reviewer', model: astra, effort: 'low'})
+ const {run, job} = await build('change')
+ assert.equal(job.options.effort, 'high')
+ assert.deepEqual(run.route, {rule: 'implementation', source: 'adaptive', effort: 'high'})
+ job.finish('DONE')
+ const {agent, child} = await review(run)
+ assert.deepEqual([agent.options.model, agent.options.effort], [astra, 'max'])
+ assert.deepEqual(child.route, {rule: 'sensitive-review', source: 'pin', effort: 'max', floor: 'max', sensitive: ['configured']})
+ assert.equal(child.teamId, run.teamId)
+ agent.finish('Checked\nAPPROVE')
+ await until(() => !run.live, 'the merge to end')
+ assert.equal(run.status, 'Succeeded', run.result)
+ assert.equal(run.reviewStatus, 'passed')
+ assert.deepEqual(merged(), names(run))
+})
+
+test('nested sandbox: a task review level raises a routine change', windows, async t => {
+ const f = fixture(t, {choices: [{name: astra, levels}]})
+ const {send, build, merged, names} = f
+ const {review} = reviewed(f)
+ await send('delivery', {settings: {effort}})
+ const {run, job} = await build('change', {review: 'max'})
+ job.finish('DONE')
+ const {agent, child} = await review(run)
+ assert.equal(agent.options.effort, 'max')
+ assert.deepEqual(child.route, {rule: 'routine-review', source: 'adaptive', effort: 'max', floor: 'max'})
+ agent.finish('Checked\nAPPROVE')
+ await until(() => !run.live, 'the merge to end')
+ assert.equal(run.status, 'Succeeded', run.result)
+ assert.deepEqual(merged(), names(run))
+})
+
+test('nested sandbox: an unmet review level blocks without a reviewer until the current team offers one', windows, async t => {
+ const f = fixture(t, {
+  choices: [
+   {name: astra, levels: ['low', 'medium', 'high']},
+   {name: sol, levels}
+  ]
+ })
+ const {b, c, git, send, build, merged, names, step} = f
+ const {agents, children, review} = reviewed(f)
+ await send('delivery', {settings: {effort}})
+ const initial = git('rev-parse', 'HEAD')
+ const {run, job} = await build('change', {sensitive: true})
+ job.finish('DONE')
+ await until(() => !run.live, 'the merge to stop')
+ assert.equal(run.status, 'Needs review')
+ assert.equal(run.checkStatus, 'passed')
+ assert.equal(run.reviewStatus, 'blocked')
+ assert.match(run.result, /needs an independent review at max effort or higher, but no Reviewer .* offers it\. Sensitive areas: configured\./)
+ assert.equal(step(run).status, 'Needs review')
+ assert.ok(!step(run).retryAt && !b.auto.includes(run.task))
+ c.monitor()
+ assert.equal(run.live, false, 'the builder is not sent back')
+ assert.equal(agents().length, 0)
+ assert.equal(children(run).length, 0)
+ assert.equal(git('rev-parse', 'HEAD'), initial)
+ // Only the team the builder did not start with has a Reviewer that can take the change.
+ await send('workerModel', {profile: 'Reviewer', model: sol, effort: 'low'})
+ await send('retryMerge', {id: run.id})
+ const {agent, child} = await review(run)
+ assert.deepEqual([agent.options.model, agent.options.effort], [sol, 'max'])
+ assert.deepEqual(child.route, {rule: 'sensitive-review', source: 'pin', effort: 'max', floor: 'max', sensitive: ['configured']})
+ assert.notEqual(child.teamId, run.teamId)
+ agent.finish('Checked\nAPPROVE')
+ await until(() => !run.live, 'the retried merge to end')
+ assert.equal(run.status, 'Succeeded', run.result)
+ assert.deepEqual(merged(), names(run))
+})
+
+test('nested sandbox: without adaptive effort the Reviewer of the original team reviews at its own effort', windows, async t => {
+ const f = fixture(t, {
+  choices: [
+   {name: astra, levels},
+   {name: sol, levels}
+  ]
+ })
+ const {send, build, merged, names} = f
+ const {review} = reviewed(f)
+ await send('workerModel', {profile: 'Reviewer', model: astra, effort: 'medium'})
+ const {run, job} = await build('change', {review: 'max', sensitive: true})
+ await send('workerModel', {profile: 'Reviewer', model: sol, effort: 'high'})
+ job.finish('DONE')
+ const {agent, child} = await review(run)
+ assert.deepEqual([agent.options.model, agent.options.effort], [astra, 'medium'])
+ assert.equal(child.teamId, run.teamId)
+ for (const item of [run, child]) assert.equal('route' in item, false)
+ agent.finish('Checked\nAPPROVE')
+ await until(() => !run.live, 'the merge to end')
+ assert.equal(run.status, 'Succeeded', run.result)
+ assert.deepEqual(merged(), names(run))
+})
+
 test('nested sandbox: a timed-out review is not a rejection and Retry merge requests a new one', windows, async t => {
  const {b, c, git, jobs, send, build, merged, names, step} = fixture(t)
  Object.assign(b, {mode: 'verified', check: 'echo OK', autoRepair: true, retries: 3})

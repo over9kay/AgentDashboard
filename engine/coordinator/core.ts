@@ -4,6 +4,7 @@ import path from 'node:path'
 import {homedir} from 'node:os'
 import {claudeModels, claudeVersions} from '../providers/claude.ts'
 import {isClaudeVersion, readVersionList} from '../../src/shared/claude-models.ts'
+import {EFFORTS} from '../../src/shared/contract.ts'
 import {readDelivery} from '../../src/shared/delivery.ts'
 import type {GuidanceReceipt} from './guidance.ts'
 import {orderReady} from './start-policy.ts'
@@ -36,6 +37,8 @@ type Task = ReturnType<typeof makeTask> & {
  due?: string
  model?: string
  effort?: string
+ review?: string
+ sensitive?: boolean
  archivedAt?: number
  retryAt?: number
  sessionId?: string
@@ -271,10 +274,11 @@ export function pinTeam(b: any, team: any) {
  b.snapshots = saved
  return key
 }
-// Child runs such as reviewers belong to their parent's work and share its team.
+// A run belongs to the team recorded on it. A reviewer normally shares its parent's team, but adaptive routing can take
+// the project's current Reviewer instead. A child run without its own record uses its parent's team.
 export function pinnedTeam(db: any, b: any, r: any) {
  const owner = r?.parentRun ? b.runs.find((a: Run) => a.id === r.parentRun) : r
- for (const key of [owner?.teamId, r?.teamId]) {
+ for (const key of [r?.teamId, owner?.teamId]) {
   if (typeof key === 'string' && b.snapshots && Object.hasOwn(b.snapshots, key) && usableTeam(b.snapshots[key])) return b.snapshots[key]
  }
  return teamOf(db, b)
@@ -340,6 +344,17 @@ export function editTask(db: any, b: any, d: any, existing?: any) {
   requireThat(Array.isArray(d.depends))
   t.depends = [...new Set(d.depends)]
  }
+ // Optional review requirements. An empty review or a false flag removes the field.
+ if (d.review !== undefined) {
+  requireThat(d.review === '' || EFFORTS.includes(d.review), 'Choose a review effort from ' + EFFORTS.join(', ') + ', or leave it empty')
+  if (d.review) t.review = d.review
+  else delete t.review
+ }
+ if (d.sensitive !== undefined) {
+  requireThat(typeof d.sensitive === 'boolean', 'Set sensitive to true or false')
+  if (d.sensitive) t.sensitive = true
+  else delete t.sensitive
+ }
  requireThat(
   teamOf(db, b).profiles.some((p: Profile) => p.name === t.profile && p.role !== 'Coordinator'),
   'Choose a worker profile'
@@ -349,8 +364,11 @@ export function editTask(db: any, b: any, d: any, existing?: any) {
   t.model = ''
   t.effort = ''
  }
- if (existing) Object.assign(existing, t)
- else b.tasks.push(t)
+ if (existing) {
+  // Assigning the copy cannot take a removed field away.
+  for (const k of ['review', 'sensitive']) if (!Object.hasOwn(t, k)) delete existing[k]
+  Object.assign(existing, t)
+ } else b.tasks.push(t)
  return t
 }
 export const mixedModels = ['gpt-6.3-astra', 'claude-sonnet', 'claude-opus', 'claude-fable']
@@ -385,7 +403,8 @@ export function createPlan(db: any, b: any, text: string, choices: ModelChoice[]
    }
    return key
   }
-  // Non-array prerequisites reach editTask unchanged, which rejects them.
+  // Non-array prerequisites reach editTask unchanged, which rejects them. The step's review and sensitive keys do too, so
+  // an invalid value rejects the whole plan before the board changes.
   const task: Task = editTask(db, copy, {
    ...s,
    priority: Number.isInteger(s.priority) ? s.priority : 0,
@@ -501,6 +520,13 @@ export function promptFor(db: any, b: any, r: any, t: any, p: any, input: string
        'Choices: ' + JSON.stringify(routingChoices(team, choices))
       ].join(' ')
     : 'Use worker defaults and fixed profiles. Omit model and effort keys.',
+   ...(readDelivery(b).effort?.enabled
+    ? [
+       'A step may include "review" with one effort id (' +
+        EFFORTS.join(', ') +
+        ') to require a stricter independent review, and "sensitive": true when it changes permissions, sandboxes, credentials, data recovery, Git advancement or publication.'
+      ]
+    : []),
    'Existing board:',
    JSON.stringify(b.tasks.filter((t: Task) => !t.archivedAt)),
    'Recent conversation:',
