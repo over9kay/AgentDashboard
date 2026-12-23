@@ -166,7 +166,7 @@ export function summary(settings: DeliverySettings): string[] {
   lines.push(`Effort follows the type of work (${levels}).`)
   if (effort.sensitivePaths.length) lines.push(`Changes in ${count(effort.sensitivePaths.length, 'configured path')} also count as sensitive.`)
  }
- if (recovery?.resumeInterrupted) lines.push('Interrupted runs resume after a restart, once Nexus has compared them with Git.')
+ if (recovery?.resumeInterrupted) lines.push('After a crash or a forced exit, interrupted runs resume once Nexus has compared them with Git.')
  if (cache?.reuse) lines.push('Verified dependency installs are reused as separate copies.')
  return lines.length ? lines : ['All delivery options are off. Nexus integrates one candidate at a time, as in 3.7.']
 }
