@@ -568,6 +568,57 @@ test('unknown ids and path-like strings in delivery fields never reach a row', (
  for (const secret of ['someone', 'Users', 'home', 'app.ts']) assert.ok(!text.includes(secret), secret)
 })
 
+// The row of one live run that asked for model. Its provider reported another id, or nothing when reported is left out.
+function modelRow(model: string, reported?: string, modelSource = 'provider') {
+ const actual = reported === undefined ? {} : {actual: {model: reported, effort: 'high', modelSource, effortSource: 'requested'}}
+ return buildRunRows(deliveryBoard({model, effort: 'high', ...actual}, []), T)[0]
+}
+
+test('a run row keeps the requested model and adds what the provider reported about it', () => {
+ const exact = modelRow('claude-opus-5-6', 'claude-opus-5-6')
+ assert.equal(exact.model, 'claude-opus-5-6')
+ assert.deepEqual(exact.evidence, {kind: 'exact', text: 'Exact version confirmed'})
+ const snapshot = modelRow('claude-opus-5-6', 'claude-opus-5-6-20261101')
+ assert.equal(snapshot.model, 'claude-opus-5-6')
+ assert.deepEqual(snapshot.evidence, {kind: 'snapshot', text: 'Exact version confirmed · snapshot 20261101'})
+ const family = modelRow('claude-opus', 'claude-opus-5-6')
+ assert.equal(family.model, 'claude-opus')
+ assert.deepEqual(family.evidence, {kind: 'family', text: 'Followed Claude Code · ran as Claude Opus 5.6'})
+ const mismatch = modelRow('claude-opus-5-6', 'claude-opus-5-5')
+ assert.equal(mismatch.model, 'claude-opus-5-6')
+ assert.deepEqual(mismatch.evidence, {kind: 'mismatch', text: 'Requested Claude Opus 5.6 · provider reported Claude Opus 5.5'})
+ // The evidence is searchable like the rest of the row.
+ assert.equal(filterRows([exact, snapshot, family, mismatch], 'snapshot 20261101', ALL).rows[0], snapshot)
+ assert.equal(filterRows([exact, snapshot, family, mismatch], 'provider reported', ALL).rows.length, 1)
+})
+
+test('a run without a provider-reported model, or with nothing to add, yields no evidence', () => {
+ const plain = modelRow('claude-opus-5-6')
+ assert.equal(plain.model, 'claude-opus-5-6')
+ assert.equal(plain.evidence, null)
+ assert.equal(modelRow('claude-opus-5-6', 'claude-opus-5-6', 'requested').evidence, null)
+ assert.equal(modelRow('gpt-6.3-astra', 'gpt-6.3-astra').evidence, null)
+ assert.ok(buildRunRows(fixture(), T).every(row => row.evidence === null))
+})
+
+test('path-like strings in the requested or reported model never reach a row', () => {
+ const path = 'C:\\Users\\someone\\repo\\src\\app.ts'
+ const home = '/home/someone/repo/app.ts'
+ const rows = [
+  modelRow(path, 'claude-opus-5-6'),
+  modelRow(home, home),
+  modelRow('claude-opus-5-6', path),
+  modelRow('claude-opus', home),
+  modelRow('claude-opus', 'file:someone')
+ ]
+ assert.deepEqual(
+  rows.map(row => row.evidence),
+  [null, null, null, null, {kind: 'mismatch', text: 'Requested Claude Opus · provider reported …'}]
+ )
+ const text = JSON.stringify(rows)
+ for (const secret of ['someone', 'Users', 'home', 'app.ts']) assert.ok(!text.includes(secret), secret)
+})
+
 test('the bar gains the queue and estimate segments only when the board carries delivery data', () => {
  const wait = {reason: 'integration-queue', since: T - 3 * MIN, position: 1, of: 1}
  const busy = summarize(deliveryBoard({timings: queuedTimings(), wait}), T)

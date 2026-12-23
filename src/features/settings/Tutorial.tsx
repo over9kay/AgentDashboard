@@ -935,6 +935,61 @@ const fable: Lesson = {
  ]
 }
 
+const exactVersion: Lesson = {
+ name: 'Exact Claude version',
+ title: 'Choose an exact Claude version',
+ picture: (
+  <Example label="Model list · Claude">
+   <Line>
+    <small>Claude · follows Claude Code</small>
+   </Line>
+   <Line>
+    <Sparkles />
+    <b>Claude Opus</b>
+    <small>Version set by Claude Code</small>
+   </Line>
+   <Line>
+    <small>Claude · exact version</small>
+   </Line>
+   <Line>
+    <Pin />
+    <b>Claude Opus 5.6</b>
+    <Chip tone="active">Exact</Chip>
+   </Line>
+   <Line>
+    <Chip tone="warning">Other version reported</Chip>
+    <ArrowRight />
+    <b>Run fails</b>
+    <small>No fallback</small>
+   </Line>
+  </Example>
+ ),
+ caption: 'A family entry follows Claude Code. An exact version accepts only that version, and a confirmed run shows the Exact chip.',
+ steps: [
+  <>
+   Entries under <b>Claude · follows Claude Code</b> run on the version Claude Code currently maps that name to. The note for the selected model adds the
+   version it last ran as in this project, once a run has reported one. Built-in team presets stay on these family entries.
+  </>,
+  <>
+   Entries under <b>Claude · exact version</b> request one version. The eight built-in ids are <b>claude-sonnet-5-6</b>, <b>claude-sonnet-5-5</b>,{' '}
+   <b>claude-opus-5-6</b>, <b>claude-opus-5-5</b>, <b>claude-opus-5</b>, <b>claude-fable-5-2</b>, <b>claude-fable-5-1</b> and <b>claude-fable-5</b>.
+  </>,
+  <>
+   Nexus passes the chosen id to Claude Code. If any reported model is not that version, the run fails as a <b>Provider</b> failure and Nexus never retries it
+   on another model. A dated snapshot of the same version, the id plus an 8-digit date, counts as that version.
+  </>,
+  <>
+   To add a newer version, list its id in a JSON array in <b>%LOCALAPPDATA%\Orbit\claude-models.json</b> on the PC, or in the file named by{' '}
+   <b>ORBIT_CLAUDE_MODELS</b>. Use one of the same three family names followed by version numbers, such as <b>claude-opus-5-7</b>. Nexus accepts at most 16 ids
+   and reads the file when the engine starts, so restart Nexus after a change.
+  </>,
+  <>
+   <b>Mixed</b> offers an exact version only when the team already uses it. An older dashboard or Studio bundle lists versions under the family name until it is
+   refreshed.
+  </>
+ ]
+}
+
 // Activity illustrations. Explanatory shapes only, drawn with the same colors as the live charts.
 const ROLE = {mint: '#6ae9c8', blue: '#9dbbff', violet: '#c3a6ff', gold: '#ffcb83', grey: '#7d8a99', dim: '#7d8d9c'}
 const HATCH = 'repeating-linear-gradient(-45deg,#ffffff1c 0 2px,transparent 2px 6px)'
@@ -1856,13 +1911,14 @@ const modelUsed: Lesson = {
   <Example label="Active Runs · Developer">
    <Line>
     <Bot />
-    <b>Claude Opus</b>
+    <b>Claude Opus 5.6</b>
+    <Chip tone="active">Exact</Chip>
     <small>High effort</small>
    </Line>
    <Line>
     <Check />
-    <b>Reported by provider</b>
-    <small>Source</small>
+    <b>Exact version confirmed</b>
+    <small>Model reported · effort as requested</small>
    </Line>
    <Line>
     <Chip tone="warning">Different model reported</Chip>
@@ -1875,9 +1931,13 @@ const modelUsed: Lesson = {
  caption: 'Nexus records the model and effort each run used and where that information came from.',
  steps: [
   <>
-   <b>Agents → Active Runs</b> shows each run’s model and effort with its source: <b>Reported by provider</b>, <b>Model reported · effort as requested</b> or{' '}
-   <b>As requested</b>. The Activity drawer’s <b>Agent runs</b> tab shows the same model and effort. <b>Model unavailable</b> means nothing was recorded.
-   Verification runs show <b>Configured check</b>.
+   <b>Agents → Active Runs</b> shows each run’s requested model, what the provider reported about it and the effort, with their source:{' '}
+   <b>Reported by provider</b>, <b>Model reported · effort as requested</b> or <b>As requested</b>. The Activity drawer’s <b>Agent runs</b> tab shows the same
+   model and evidence with the requested effort. <b>Model unavailable</b> means nothing was recorded. Verification runs show <b>Configured check</b>.
+  </>,
+  <>
+   A confirmed exact version gets an <b>Exact</b> chip and <b>Exact version confirmed</b>, with the snapshot date when the provider reported one. A family entry
+   shows <b>Followed Claude Code · ran as</b> and the reported version. A different model shows <b>Requested … · provider reported …</b> in gold.
   </>,
   <>
    If the provider reports a model other than the one requested, the run fails as a <b>Provider</b> failure. Nexus never falls back to another model. If it
@@ -2165,7 +2225,7 @@ const lessons: Chapter[] = [
  {
   name: 'Team presets',
   label: 'Presets',
-  more: [builtIns, manageTeams, routing, fable],
+  more: [builtIns, manageTeams, routing, fable, exactVersion],
   title: 'Apply a team to one project',
   picture: (
    <Example label="Team presets · Preview">
@@ -2743,6 +2803,7 @@ function Guide({close, start}: {close: () => void; start: Page}) {
          threadFlow,
          builtIns,
          fable,
+         exactVersion,
          templates
         ].map(page => (
          <button key={page.name} onClick={() => jump(page)}>

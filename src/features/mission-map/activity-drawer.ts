@@ -7,6 +7,7 @@ import {STAGES, currentStage, readRoute, readTimings, readWait} from '../../shar
 import {describeRoute} from '../../shared/effort-route.ts'
 import {boardOutlook, formatOutlook, runOutlook} from '../../shared/estimate.ts'
 import type {OutlookStage} from '../../shared/estimate.ts'
+import {modelEvidence} from '../../shared/model-choice.ts'
 
 export const BAR_HEIGHT = 36
 export const MAX_FRACTION = 0.7
@@ -236,6 +237,8 @@ export type RunRow = Searchable & {
  profile: string
  role: string
  model: string
+ /** What the provider reported about the requested model, or null when it adds nothing to the model name. */
+ evidence: {kind: string; text: string} | null
  effort: string
  phase: string
  status: string
@@ -342,6 +345,8 @@ export function buildRunRows(board: any, now = Date.now()): RunRow[] {
   const role = scrub(r.role, 40)
   const model = scrub(r.model, 80),
    effort = scrub(r.effort, 24)
+  const reported = modelEvidence(r)
+  const evidence = reported.text ? {kind: reported.kind, text: scrub(reported.text)} : null
   const title = runTitle(board, r)
   const group = live ? 'Live' : flagged.has(r) || failure ? 'Needs attention' : 'Recent'
   const current = live || newest.get(r.task) === r
@@ -359,6 +364,7 @@ export function buildRunRows(board: any, now = Date.now()): RunRow[] {
    profile,
    role,
    model,
+   evidence,
    effort,
    phase: phase !== status ? phase : '',
    status,
@@ -369,7 +375,21 @@ export function buildRunRows(board: any, now = Date.now()): RunRow[] {
    outlook,
    route,
    group,
-   search: words(title, profile, role, model, effort, status, phase, failure?.kind, failure?.summary, outlook?.stage, outlook?.blocking, route?.label)
+   search: words(
+    title,
+    profile,
+    role,
+    model,
+    evidence?.text,
+    effort,
+    status,
+    phase,
+    failure?.kind,
+    failure?.summary,
+    outlook?.stage,
+    outlook?.blocking,
+    route?.label
+   )
   }
  })
  return rows
