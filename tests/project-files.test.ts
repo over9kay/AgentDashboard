@@ -6,6 +6,9 @@ import {tmpdir} from 'node:os'
 import {randomUUID} from 'node:crypto'
 import {projectFiles} from '../engine/workspace/project-files.ts'
 
+// File and folder entries reported by the Files view, limited to the fields these tests read.
+type Entry = {path: string; size: number}
+
 async function fixture(t: TestContext) {
  const base = await mkdtemp(path.join(tmpdir(), 'orbit-files-'))
  t.after(() => rm(base, {force: true, recursive: true}))
@@ -69,7 +72,7 @@ test('Files groups contents by size and type, drills down, and ranks by size or 
  assert.equal(selected.groups.dependencies, true)
  assert.equal(selected.folder, 'node_modules/example/dist')
  assert.deepEqual(
-  (await view({action: 'search', query: 'index'})).matches.map(f => f.path),
+  (await view({action: 'search', query: 'index'})).matches.map((f: Entry) => f.path),
   ['node_modules/example/dist/index.js']
  )
 })
@@ -104,7 +107,8 @@ test('Files declines traversal and never exposes links, private paths, file cont
 test('Storage snapshots are bounded and persist only totals, with separate ORBIT worktrees', async t => {
  const {view, base, add, b, flushes} = await fixture(t)
  const old = process.env.ORBIT_WORKTREES
- const slots = (process.env.ORBIT_WORKTREES = path.join(base, 'trees'))
+ const slots = path.join(base, 'trees')
+ process.env.ORBIT_WORKTREES = slots
  t.after(() => {
   if (old === undefined) delete process.env.ORBIT_WORKTREES
   else process.env.ORBIT_WORKTREES = old
@@ -148,7 +152,7 @@ test('Large folder pages preserve total area and handle empty files', async t =>
  assert.equal(res.total, 122)
  assert.equal(res.entries.length, 40)
  assert.equal(res.tiles.length, 80)
- assert.equal(res.tiles.reduce((n, x) => n + x.size, 0) + res.remainder, res.size)
+ assert.equal(res.tiles.reduce((n: number, x: Entry) => n + x.size, 0) + res.remainder, res.size)
  assert.equal((await view({path: folder, offset: 120})).entries.at(-1).size, 0)
  assert(Buffer.byteLength(JSON.stringify(res)) < 350000)
 })
