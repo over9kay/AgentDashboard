@@ -5,7 +5,24 @@ import fs from 'node:fs'
 import {tmpdir} from 'node:os'
 import path from 'node:path'
 import {after, test} from 'node:test'
-import {diff, reviewPatch, github, integrate, prepare, rollback, runCheck, testSnapshot, type IntegrationOptions} from '../engine/git/git2.ts'
+import {
+ advanceTo,
+ assertBuilderUnchanged,
+ diff,
+ inCandidate,
+ observeRun,
+ reviewPatch,
+ github,
+ integrate,
+ prepare,
+ rollback,
+ runCheck,
+ settle,
+ stageCandidate,
+ targetState,
+ testSnapshot,
+ type IntegrationOptions
+} from '../engine/git/git2.ts'
 
 // One disposable parent includes all worktrees, outside TEMP on Windows so that
 // the sandbox check can also exercise denial of writes to sibling directories.
@@ -334,6 +351,332 @@ test('snapshot tests report the original failure and never hide a retained workt
  )
  unlock()
  assert.equal(git(root, 'status', '--porcelain'), '')
+})
+
+const ignore = () => {}
+const commitOnTarget = (root: string, file: string, value: string) => {
+ write(root, file, value)
+ git(root, 'add', file)
+ git(root, 'commit', '-m', 'Target advanced independently')
+ return git(root, 'rev-parse', 'HEAD')
+}
+
+test('stacked candidates combine disjoint builders and the target moves only in advanceTo', async () => {
+ const {root, head, start} = fixture()
+ const initial = head()
+ const [a, b] = await Promise.all([start(), start('beta', 'second')])
+ const first = await stageCandidate(root, a)
+ assert.ok(first.status === 'staged')
+ assert.equal(first.base, initial)
+ assert.equal(first.branch, 'main')
+ assert.deepEqual(first.files, ['alpha'])
+ const second = await stageCandidate(root, b, first.candidate)
+ assert.ok(second.status === 'staged')
+ assert.equal(second.base, first.candidate)
+ assert.deepEqual(second.files, ['beta'])
+ assert.equal(git(root, 'rev-parse', first.candidate + '^1'), initial)
+ assert.equal(git(root, 'rev-parse', first.candidate + '^2'), a.commit)
+ assert.equal(git(root, 'rev-parse', second.candidate + '^1'), first.candidate)
+ assert.equal(git(root, 'rev-parse', second.candidate + '^2'), b.commit)
+ assert.equal(head(), initial)
+ const warnings: string[] = []
+ const seen = await inCandidate(
+  root,
+  second.candidate,
+  undefined,
+  async cwd => {
+   assert.notEqual(cwd, root)
+   const combined = await reviewPatch(cwd, initial)
+   const last = await reviewPatch(cwd)
+   await assert.rejects(reviewPatch(cwd, 'HEAD~2'), /Invalid Git commit/)
+   return {alpha: read(cwd, 'alpha'), beta: read(cwd, 'beta'), target: head(), combined, last}
+  },
+  message => warnings.push(message)
+ )
+ assert.equal(seen.alpha, 'changed')
+ assert.equal(seen.beta, 'second')
+ assert.equal(seen.target, initial)
+ assert.match(seen.combined, /\+changed[\s\S]+\+second/)
+ assert.match(seen.last, /\+second/)
+ assert.doesNotMatch(seen.last, /\+changed/)
+ assert.deepEqual(warnings, [])
+ assert.equal(head(), initial)
+ assert.equal(read(root, 'alpha'), 'initial')
+ assert.equal(await advanceTo(root, {branch: 'main', base: initial, tip: second.candidate}), second.candidate)
+ assert.equal(head(), second.candidate)
+ assert.equal(read(root, 'alpha'), 'changed')
+ assert.equal(read(root, 'beta'), 'second')
+ await settle(root, a, first.candidate)
+ await settle(root, b, second.candidate)
+ assert.equal(a.merge, first.candidate)
+ assert.equal(b.merge, second.candidate)
+ for (const r of [a, b]) {
+  assert.equal(r.cleaned, true)
+  assert.equal(r.warning, undefined)
+  assert.equal(fs.existsSync(r.dir), false)
+  assert.equal(git(root, 'branch', '--list', r.branch), '')
+ }
+ assert.equal(git(root, 'status', '--porcelain'), '')
+})
+
+test('advanceTo refuses a cancelled advance, an unrelated tip, a dirty target and a moved target', async () => {
+ const {root, head, start} = fixture()
+ const initial = head()
+ const r = await start()
+ const staged = await stageCandidate(root, r)
+ assert.ok(staged.status === 'staged')
+ const plan = {branch: 'main', base: initial, tip: staged.candidate}
+ const orphan = git(root, 'commit-tree', 'HEAD^{tree}', '-m', 'Unrelated history')
+ await assert.rejects(advanceTo(root, {...plan, tip: orphan}), /does not descend from the target base/)
+ await assert.rejects(advanceTo(root, {...plan, tip: 'HEAD'}), /Invalid Git commit/)
+ await assert.rejects(advanceTo(root, plan, undefined, AbortSignal.abort()), /abort/i)
+ assert.equal(head(), initial)
+ write(root, 'beta', 'dirty')
+ await assert.rejects(advanceTo(root, plan), /stash/)
+ write(root, 'beta', 'initial')
+ assert.equal(head(), initial)
+ await assertBuilderUnchanged(root, r)
+ // Restore the exact checked-out bytes. Git may have converted line endings on
+ // checkout, and status treats a changed file size as a change without comparing content.
+ const checkedOut = fs.readFileSync(path.join(r.dir, 'beta'))
+ write(r.dir, 'beta', 'late edit')
+ await assert.rejects(assertBuilderUnchanged(root, r), /Builder changed during verification/)
+ fs.writeFileSync(path.join(r.dir, 'beta'), checkedOut)
+ await assertBuilderUnchanged(root, r)
+ const moved = commitOnTarget(root, 'beta', 'moved')
+ let checked = false
+ await assert.rejects(
+  advanceTo(root, plan, async () => {
+   checked = true
+  }),
+  (e: any) => {
+   assert.equal(e.code, 'BASE_MOVED')
+   assert.equal(e.message, 'Target moved during verification. Retry with a fresh candidate.')
+   return true
+  }
+ )
+ assert.equal(checked, true)
+ assert.equal(head(), moved)
+ assert.equal(read(root, 'alpha'), 'initial')
+ assert.equal(read(root, 'beta'), 'moved')
+ assert.equal(fs.existsSync(r.dir), true)
+})
+
+test('a conflicting stacked builder records its paths and leaves the earlier candidate usable', async () => {
+ const {root, head, start} = fixture()
+ const initial = head()
+ const [a, c] = await Promise.all([start(), start('alpha', 'third')])
+ const first = await stageCandidate(root, a)
+ assert.ok(first.status === 'staged')
+ await assert.rejects(stageCandidate(root, c, first.candidate), /CONFLICT/)
+ assert.deepEqual(c.conflicts, ['alpha'])
+ assert.equal(c.candidate, undefined)
+ assert.equal(read(c.dir, 'alpha'), 'third')
+ assert.equal(head(), initial)
+ assert.equal(await inCandidate(root, first.candidate, undefined, async cwd => read(cwd, 'alpha'), ignore), 'changed')
+ assert.equal(await advanceTo(root, {branch: 'main', base: initial, tip: first.candidate}), first.candidate)
+ await settle(root, a, first.candidate)
+ assert.equal(read(root, 'alpha'), 'changed')
+ assert.equal(fs.existsSync(c.dir), true)
+})
+
+test('stageCandidate stacks only on a commit that descends from the current target tip', async () => {
+ const {root, start} = fixture()
+ const [a, b] = await Promise.all([start(), start('beta', 'second')])
+ const first = await stageCandidate(root, a)
+ assert.ok(first.status === 'staged')
+ const orphan = git(root, 'commit-tree', 'HEAD^{tree}', '-m', 'Unrelated history')
+ await assert.rejects(stageCandidate(root, b, orphan), /does not descend from the target tip/)
+ await assert.rejects(stageCandidate(root, b, 'HEAD'), /Invalid Git commit/)
+ commitOnTarget(root, 'extra', 'target')
+ await assert.rejects(stageCandidate(root, b, first.candidate), /does not descend from the target tip/)
+ assert.equal(b.candidate, undefined)
+ const restaged = await stageCandidate(root, b)
+ assert.ok(restaged.status === 'staged')
+ assert.equal(git(root, 'rev-parse', restaged.candidate + '^1'), git(root, 'rev-parse', 'HEAD'))
+ const empty = await start('alpha', 'initial')
+ assert.deepEqual(await stageCandidate(root, empty), {status: 'unchanged'})
+ assert.equal(empty.cleaned, true)
+})
+
+test('inCandidate retains a modified worktree, keeps callback errors and serializes add and remove', async () => {
+ const {root, head} = fixture()
+ const commit = head()
+ const warnings: string[] = []
+ const warn = (message: string) => {
+  warnings.push(message)
+ }
+ let cwd = ''
+ await assert.rejects(
+  inCandidate(
+   root,
+   commit,
+   undefined,
+   async dir => {
+    cwd = dir
+    write(dir, 'alpha', 'edited')
+   },
+   warn
+  ),
+  /The candidate worktree changed during verification/
+ )
+ assert.equal(fs.existsSync(cwd), true)
+ assert.equal(read(cwd, 'alpha'), 'edited')
+ assert.equal(warnings.length, 1)
+ assert.match(warnings[0], /^Candidate retained at /)
+ assert.ok(warnings[0].includes(cwd))
+ assert.equal(head(), commit)
+ await assert.rejects(
+  inCandidate(
+   root,
+   commit,
+   undefined,
+   async dir => {
+    cwd = dir
+    throw Error('callback failed')
+   },
+   warn
+  ),
+  /^Error: callback failed$/
+ )
+ assert.equal(fs.existsSync(cwd), false)
+ assert.equal(warnings.length, 1)
+ const count = () =>
+  git(root, 'worktree', 'list', '--porcelain')
+   .split(/\r?\n/)
+   .filter(line => line.startsWith('worktree ')).length
+ const changes: number[] = []
+ const serialize = async (work: () => Promise<unknown>) => {
+  const before = count()
+  const value = await work()
+  changes.push(count() - before)
+  return value
+ }
+ await assert.rejects(inCandidate(root, commit, AbortSignal.abort(), async () => 'never', warn, serialize), /abort/i)
+ assert.deepEqual(changes, [])
+ assert.equal(await inCandidate(root, commit, undefined, async dir => read(dir, 'beta'), warn, serialize), 'initial')
+ assert.deepEqual(changes, [1, -1])
+ assert.equal(warnings.length, 1)
+})
+
+test('settle refuses commits that are not the member merge and observeRun only reports state', async () => {
+ const {root, head, start} = fixture()
+ const initial = head()
+ const [a, b] = await Promise.all([start(), start('beta', 'second')])
+ const first = await stageCandidate(root, a)
+ assert.ok(first.status === 'staged')
+ const second = await stageCandidate(root, b, first.candidate)
+ assert.ok(second.status === 'staged')
+ const state = () => [git(root, 'for-each-ref'), git(root, 'worktree', 'list', '--porcelain'), git(root, 'status', '--porcelain'), head()].join('\n')
+ const pending = await observeRun(root, b)
+ assert.deepEqual(pending, {branch: 'main', head: initial, clean: true, merged: null, worktree: 'present', branchExists: true})
+ await assert.rejects(settle(root, a, first.candidate), /not landed/)
+ await advanceTo(root, {branch: 'main', base: initial, tip: second.candidate})
+ await assert.rejects(settle(root, a, second.candidate), /not the expected Nexus merge/)
+ await assert.rejects(settle(root, a, initial), /not the expected Nexus merge/)
+ await assert.rejects(settle(root, a, 'HEAD'), /Invalid Git commit/)
+ assert.equal(a.merge, undefined)
+ assert.equal(fs.existsSync(a.dir), true)
+ const landed = await observeRun(root, a)
+ assert.deepEqual(landed, {branch: 'main', head: second.candidate, clean: true, merged: first.candidate, worktree: 'present', branchExists: true})
+ write(b.dir, 'beta', 'edited after staging')
+ const before = state()
+ const dirtyRun = await observeRun(root, b)
+ assert.equal(dirtyRun.worktree, 'dirty')
+ assert.equal(dirtyRun.merged, second.candidate)
+ assert.equal(state(), before)
+ assert.equal(git(b.dir, 'diff', '--cached', '--name-only'), '')
+ assert.equal(read(b.dir, 'beta'), 'edited after staging')
+ await settle(root, a, first.candidate)
+ const after = state()
+ const settled = await observeRun(root, a)
+ assert.deepEqual(settled, {branch: 'main', head: second.candidate, clean: true, merged: first.candidate, worktree: 'missing', branchExists: false})
+ assert.equal(state(), after)
+ assert.equal(fs.existsSync(b.dir), true)
+})
+
+test('observeRun reports a redirected or missing builder .git link as dirty without running status there', async () => {
+ const {root, head, start} = fixture()
+ const r = await start()
+ const staged = await stageCandidate(root, r)
+ assert.ok(staged.status === 'staged')
+ assert.equal((await observeRun(root, r)).worktree, 'present')
+ // A separate repository on the same branch and commit whose index matches the files.
+ const decoy = path.join(base, 'decoy-' + randomUUID())
+ git(base, 'clone', '--quiet', '--no-checkout', root, decoy)
+ git(decoy, 'update-ref', 'refs/heads/' + r.branch, r.commit)
+ git(decoy, 'symbolic-ref', 'HEAD', 'refs/heads/' + r.branch)
+ git(decoy, 'read-tree', r.commit)
+ const link = path.join(r.dir, '.git')
+ const original = fs.readFileSync(link)
+ // Git for Windows marks the link file hidden, and Node cannot overwrite a hidden file in place.
+ fs.rmSync(link)
+ fs.writeFileSync(link, 'gitdir: ' + path.join(decoy, '.git') + '\n')
+ assert.equal(git(r.dir, 'rev-parse', 'HEAD'), r.commit)
+ assert.equal(git(r.dir, 'rev-parse', '--abbrev-ref', 'HEAD'), r.branch)
+ assert.equal(git(r.dir, 'status', '--porcelain'), '')
+ const state = () => [git(root, 'for-each-ref'), git(root, 'worktree', 'list', '--porcelain'), git(root, 'status', '--porcelain'), head()].join('\n')
+ const before = state()
+ const redirected = await observeRun(root, r)
+ assert.equal(redirected.worktree, 'dirty')
+ assert.equal(redirected.branchExists, true)
+ assert.equal(state(), before)
+ // Without its link Git would walk up to an enclosing repository. Removing the link
+ // also makes worktree list report the entry as prunable, so compare a fresh state.
+ fs.rmSync(link)
+ const unlinked = state()
+ assert.equal((await observeRun(root, r)).worktree, 'dirty')
+ assert.equal(state(), unlinked)
+ fs.writeFileSync(link, original)
+ assert.equal((await observeRun(root, r)).worktree, 'present')
+ assert.equal(read(r.dir, 'alpha'), 'changed')
+})
+
+test('inCandidate keeps a callback error, attaches a changed worktree to it and retains the worktree', async () => {
+ const {root, head} = fixture()
+ const commit = head()
+ const warnings: string[] = []
+ let cwd = ''
+ await assert.rejects(
+  inCandidate(
+   root,
+   commit,
+   undefined,
+   async dir => {
+    cwd = dir
+    write(dir, 'alpha', 'edited before failing')
+    throw Error('callback failed')
+   },
+   message => {
+    warnings.push(message)
+   }
+  ),
+  (e: any) => {
+   assert.equal(e.message, 'callback failed')
+   assert.ok(e.cause instanceof Error)
+   assert.match(e.cause.message, /The candidate worktree changed during verification/)
+   return true
+  }
+ )
+ assert.equal(fs.existsSync(cwd), true)
+ assert.equal(read(cwd, 'alpha'), 'edited before failing')
+ assert.equal(warnings.length, 1)
+ assert.match(warnings[0], /^Candidate retained at /)
+ assert.ok(warnings[0].includes(cwd))
+ assert.equal(head(), commit)
+ assert.equal(read(root, 'alpha'), 'initial')
+})
+
+test('targetState reports a dirty tree and a detached HEAD without throwing', async () => {
+ const {root, head} = fixture()
+ const initial = head()
+ assert.deepEqual(await targetState(root), {branch: 'main', head: initial, clean: true})
+ write(root, 'beta', 'dirty')
+ assert.deepEqual(await targetState(root), {branch: 'main', head: initial, clean: false})
+ git(root, 'checkout', '--detach')
+ assert.deepEqual(await targetState(root), {branch: null, head: initial, clean: false})
+ assert.equal(read(root, 'beta'), 'dirty')
+ assert.equal(head(), initial)
 })
 
 test('GitHub links come solely from recognized origins, without credentials or network requests', async () => {
