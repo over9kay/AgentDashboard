@@ -69,9 +69,16 @@ function fixture(settings: Partial<RuntimeOptions> = {}, supported = help) {
     end(1)
    }
   })
-  push = packet => stdout.write(JSON.stringify(packet) + '\n')
-  invalid = () => stdout.write('private-malformed\n')
-  warn = text => stderr.write(text)
+  // Like a real pipe, output written after the child has ended is discarded instead of throwing.
+  push = packet => {
+   if (!stdout.writableEnded) stdout.write(JSON.stringify(packet) + '\n')
+  }
+  invalid = () => {
+   if (!stdout.writableEnded) stdout.write('private-malformed\n')
+  }
+  warn = text => {
+   if (!stderr.writableEnded) stderr.write(text)
+  }
   end = (code = 0) => {
    stdout.end()
    stderr.end('private-error')
