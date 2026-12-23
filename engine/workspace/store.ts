@@ -2,7 +2,7 @@ import {installRoot} from '../root.ts'
 import {activeBoard, type Board, type Run} from './graph.ts'
 import {DatabaseSync} from 'node:sqlite'
 import fs from 'node:fs'
-import {migrate, migrateTeams, models, teamOf} from '../coordinator/core.ts'
+import {migrate, migrateTeams, offeredModels, teamOf} from '../coordinator/core.ts'
 import {performanceSampler} from '../system/performance.ts'
 import {describeEngine} from '../../src/shared/contract.ts'
 
@@ -62,7 +62,7 @@ export function openStore(base: string, backupStatus?: () => any) {
  const insert = sql.prepare('INSERT INTO events(board,doc) VALUES(?,?)')
  const save = sql.prepare('INSERT OR REPLACE INTO workspace VALUES(1,?)')
  const listeners = new Set<() => void>()
- const choices = models()
+ const choices = offeredModels()
  const performance = performanceSampler()
  let timer: NodeJS.Timeout | null = null
  function flush() {
