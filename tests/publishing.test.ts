@@ -49,11 +49,13 @@ test('verified Git pushes use exact revisions, skip tests and fail closed on unr
  git('push', '-q', 'origin', 'main')
  const releases: string[] = []
  const run = async (_root: string, ...args: string[]) => {
-  if (args[0] === 'push' && args.at(-1)?.endsWith(':refs/heads/orbit-deploy')) releases.push(args.at(-1))
+  const last = args.at(-1)
+  if (args[0] === 'push' && last?.endsWith(':refs/heads/orbit-deploy')) releases.push(last)
   return args[0] === 'remote' ? url : git(...args)
  }
  const b = {root, publishing: {...publishing}, mode: 'verified'}
- const send = async (file: string) => publish(b, {...r, merge: commit(file)}, run)
+ // No pattern below matches an empty message, so a missing result still fails.
+ const send = async (file: string) => (await publish(b, {...r, merge: commit(file)}, run)) ?? ''
  assert.match(await send('feature.test.ts'), /No deployment/)
  assert.equal(git('ls-remote', 'origin', 'refs/heads/orbit-deploy'), '')
  assert.match(await send('app.ts'), /updated orbit-deploy/)

@@ -8,9 +8,13 @@ import {setTimeout} from 'node:timers/promises'
 import {controller} from '../engine/coordinator/control.ts'
 import {migrate, project} from '../engine/coordinator/core.ts'
 import {remoteRequest} from '../integrations/remote/remote-bridge.mjs'
+import type {Recipe} from '../engine/verification/verification-detect.ts'
 
 const suite = "import test from 'node:test'\nimport assert from 'node:assert/strict'\ntest('fixture',()=>assert.equal(1,1))\n"
 const config = (b: any) => ({mode: b.mode, check: b.check, setup: b.setup})
+// Board and suite option projections, typed by the fields these assertions read.
+type DashboardBoard = {name: string}
+type SuiteOption = Pick<Recipe, 'id' | 'label' | 'reason'>
 
 function fixture(t: TestContext, withSuite = true) {
  const parent = fs.realpathSync(tmpdir())
@@ -76,8 +80,9 @@ function fixture(t: TestContext, withSuite = true) {
  const remote = async (fields: object) => remoteRequest(store, engine, request(fields))
  async function snapshot() {
   const {dashboard} = await remote({op: 'dashboard'})
+  assert(dashboard)
   assert.deepEqual(
-   dashboard.boards.map(item => item.name),
+   dashboard.boards.map((item: DashboardBoard) => item.name),
    [board]
   )
   assert.doesNotMatch(JSON.stringify(dashboard), /orbit-api-|private-|node --test|python -B -m unittest/)
@@ -98,7 +103,7 @@ test('manual project scan finds committed Node cases and enables verification wi
  const {verification} = await snapshot()
  assert.equal(verification.status, 'configured')
  assert.equal(verification.selected, 'node-test')
- const option = verification.options.find(item => item.id === 'node-test')
+ const option = verification.options.find((item: SuiteOption) => item.id === 'node-test')
  assert.deepEqual(Object.keys(option).sort(), ['id', 'label', 'reason'])
 })
 
@@ -115,7 +120,7 @@ test('verified custom checks, manual overrides and direct mode survive owner sca
   assert.deepEqual(await remote({action: 'scan'}), {ok: true})
   await idle()
   assert.deepEqual(config(b), settings)
-  assert((await snapshot()).verification.options.some(item => item.id === 'node-test'))
+  assert((await snapshot()).verification.options.some((item: SuiteOption) => item.id === 'node-test'))
  }
 })
 
@@ -142,7 +147,7 @@ test('old detection cannot activate a suite removed in a later commit', async t 
  b.check = 'private-new'
  assert.deepEqual(await remote({action: 'scan'}), {ok: true})
  await idle()
- assert(b.verification.options.some(item => item.id === 'node-test'))
+ assert(b.verification.options.some((item: SuiteOption) => item.id === 'node-test'))
  commit('// No cases remain')
  assert.deepEqual(await remote({action: 'select', id: 'node-test'}), {ok: true})
  await idle()
