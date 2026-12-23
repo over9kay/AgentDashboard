@@ -561,13 +561,14 @@ export function controller(
  }
  // Classifies how this attempt ended and stores it on the run. Additive: older records without
  // a failure stay valid, and a successful attempt clears the previous one.
- function attachFailure(b: ControlBoard, r: ControlRun, status: string, text: string, error?: string): Failure | null {
+ // rejected marks a review run whose Reviewer answered without approving. That is a verdict, so nothing else explains its end.
+ function attachFailure(b: ControlBoard, r: ControlRun, status: string, text: string, error?: string, rejected = false): Failure | null {
   if (status === 'Succeeded' || status === 'Awaiting approval' || ownerStops.has(r.stop)) {
    delete r.failure
    return null
   }
   const t = subject(b, r)
-  const checks = r.checkStatus === 'failed' || r.reviewStatus === 'failed'
+  const checks = rejected || r.checkStatus === 'failed' || r.reviewStatus === 'failed'
   const failure = classifyFailure({
    status,
    now: Date.now(),
@@ -577,7 +578,7 @@ export function controller(
    verification: checks
     ? {passed: false, reason: r.checkStatus === 'failed' ? 'The configured checks did not pass.' : 'The independent review requested changes.'}
     : null,
-   approvalDenied: r.approvalDenied === true,
+   approvalDenied: !rejected && r.approvalDenied === true,
    interrupted: r.stop === 'Server shutting down',
    attempts: r.main && t ? t.attempts : r.attempt
   })
@@ -604,7 +605,7 @@ export function controller(
   return next?.automatic && (next.id === 'retry' || next.id === 'resume') ? next : null
  }
  const retryDelay = (t: ControlTask) => Math.min(60000, 3000 * 2 ** (t.attempts - 1))
- function finish(b: ControlBoard, r: ControlRun, status: string, text: string, error?: string) {
+ function finish(b: ControlBoard, r: ControlRun, status: string, text: string, error?: string, rejected = false) {
   const t = subject(b, r)
   for (const item of active.get(r.id)?.inbox || []) updateReceipt(item, 'failed', 'The run ended before this was delivered.')
   r.finished = Date.now()
@@ -622,7 +623,7 @@ export function controller(
    t.status = status
    if (status === 'Succeeded') t.completedAt = r.finished
   }
-  const failure = attachFailure(b, r, status, text, error)
+  const failure = attachFailure(b, r, status, text, error, rejected)
   let scheduled = false
   if (r.main && t && (['Failed', 'Blocked', 'Needs review'].includes(status) || failure?.kind === 'stall')) {
    // The owner's auto-repair setting returns failed checks to the same builder. It still passes every merge gate.
@@ -975,6 +976,8 @@ export function controller(
       ]
     : ['Check the actual patch against this task:', JSON.stringify(t)]
   let result = ''
+  // Set only once an answer was received, so a review that could not be completed is never taken for a verdict.
+  let rejected = false
   try {
    // record has confirmed the model as an offered choice, so it is always set here.
    const reviewInput = r.model?.startsWith('claude-')
@@ -992,13 +995,16 @@ export function controller(
      'Return a short explanation, then a final line APPROVE only if acceptable. Otherwise end with CHANGES_REQUESTED.'
     ].join('\n')
    )
-   check(/(^|\n)APPROVE$/.test(result), 'Reviewer requested changes.\n' + result)
+   rejected = !/(^|\n)APPROVE$/.test(result)
+   check(!rejected, 'Reviewer requested changes.\n' + result)
    finish(b, r, 'Succeeded', result)
    return r
   } catch (e) {
    const failure = r.stop === REVIEW_LIMIT ? new ReviewTimeout(REVIEW_LIMIT) : e
+   const message = errorMessage(failure)
    if (r.stop === REVIEW_WITHDRAWN) finish(b, r, 'Stopped', REVIEW_WITHDRAWN)
-   else finish(b, r, 'Blocked', errorMessage(failure))
+   // The text of a verdict may discuss permissions or rate limits, so it is never passed on as an error.
+   else finish(b, r, 'Blocked', message, rejected ? undefined : message, rejected)
    throw failure
   } finally {
    signal?.removeEventListener('abort', withdraw)
