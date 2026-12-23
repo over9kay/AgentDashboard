@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import {existsSync} from 'node:fs'
+import {existsSync, readdirSync, writeFileSync} from 'node:fs'
 import {lstat, mkdir, mkdtemp, readdir, readFile, rm, stat, symlink, unlink, utimes, writeFile} from 'node:fs/promises'
 import {tmpdir} from 'node:os'
 import path from 'node:path'
@@ -87,6 +87,28 @@ const never = async () => {
  throw Error('install must not run')
 }
 const quiet = () => {}
+const tick = () => new Promise(resolve => setImmediate(resolve))
+
+// A tree large enough that a copy spans many turns of the event loop. 'zzz.txt' sorts last, so it is copied last.
+function many(count = 300) {
+ const files: Record<string, string | Buffer> = {'large.bin': Buffer.alloc(4 * 1024 * 1024, 7), 'zzz.txt': 'last\n'}
+ for (let i = 0; i < count; i++) files['package-' + i + '/index.js'] = 'module.exports = ' + i + '\n'
+ return files
+}
+
+// Tracks whether a promise has settled, so a polling loop can never outlive the call it watches.
+function settled(pending: Promise<unknown>) {
+ const state = {done: false}
+ pending.then(
+  () => {
+   state.done = true
+  },
+  () => {
+   state.done = true
+  }
+ )
+ return state
+}
 
 test('installKey is a SHA-256 hex digest that changes with every fact', () => {
  const key = installKey(base)
@@ -310,6 +332,130 @@ test('abort during an install removes the destination it created and its tempora
  assert.deepEqual(await names(root), [])
 })
 
+test('abort during the snapshot copy removes the new install and its temporary folder', async t => {
+ const {root, store, worktree} = await setup(t)
+ const key = keyOf('abort-snapshot')
+ const files = many()
+ const calls = {count: 0}
+ const dest = await worktree()
+ const controller = new AbortController()
+ const reason = Error('stop storing')
+ const storing = store.materialize(key, dest, controller.signal, installer(dest, calls, files), quiet)
+ const state = settled(storing)
+ // install() has resolved once the snapshot's temporary folder appears; the copy into it follows.
+ while (!state.done && !readdirSync(root).some(name => name.startsWith(key + '.tmp-'))) await tick()
+ assert.equal(state.done, false, 'the snapshot finished before it could be cancelled')
+ assert.equal(calls.count, 1)
+ controller.abort(reason)
+ await assert.rejects(storing, error => error === reason)
+ assert.equal(existsSync(dest), false)
+ assert.deepEqual(await names(root), [])
+ // Nothing was stored, so the next call installs again.
+ const again = await worktree()
+ assert.equal((await store.materialize(key, again, AbortSignal.timeout(20000), installer(again, calls, files), quiet)).source, 'store-miss')
+ assert.equal(calls.count, 2)
+ assert.deepEqual(await names(root), [key])
+})
+
+test('a destination problem during a copy keeps the stored entry and runs the normal install', async t => {
+ const {root, store, worktree} = await setup(t)
+ const key = keyOf('blocked')
+ const files = many()
+ const calls = {count: 0}
+ const first = await worktree()
+ await store.materialize(key, first, AbortSignal.timeout(20000), installer(first, calls, files), quiet)
+ const dest = await worktree()
+ const copying = store.materialize(key, dest, AbortSignal.timeout(20000), installer(dest, calls, files), quiet)
+ const state = settled(copying)
+ // Directories are created one by one before any file is copied, and zzz.txt is copied last.
+ while (!state.done && !existsSync(dest)) await tick()
+ assert.equal(state.done, false)
+ // The copy cannot create a file that already exists: a failure on the writing side, as with a full disk.
+ writeFileSync(path.join(dest, 'zzz.txt'), 'in the way')
+ assert.deepEqual(await copying, {source: 'bypass', output: 'installed'})
+ assert.equal(calls.count, 2)
+ assert.equal(await readFile(path.join(dest, 'zzz.txt'), 'utf8'), 'last\n')
+ // The good entry was neither set aside nor replaced.
+ assert.deepEqual(await names(root), [key])
+ const again = await worktree()
+ assert.equal((await store.materialize(key, again, AbortSignal.timeout(20000), never, quiet)).source, 'store-hit')
+ assert.deepEqual(await contents(again), await contents(first))
+})
+
+test('a store folder removed or replaced after opening never fails an install', async t => {
+ const {dir, root, store, worktree} = await setup(t)
+ const key = keyOf('gone')
+ const calls = {count: 0}
+ await rm(root, {recursive: true})
+ const first = await worktree()
+ assert.deepEqual(await store.materialize(key, first, AbortSignal.timeout(10000), installer(first, calls), quiet), {source: 'store-miss', output: 'installed'})
+ const second = await worktree()
+ assert.equal((await store.materialize(key, second, AbortSignal.timeout(10000), never, quiet)).source, 'store-hit')
+ // A junction in its place is never followed: the install runs as usual and nothing is written through it.
+ const elsewhere = path.join(dir, 'elsewhere')
+ await mkdir(elsewhere)
+ await rm(root, {recursive: true})
+ await symlink(elsewhere, root, 'junction')
+ t.after(() => unlink(root).catch(() => {}))
+ const third = await worktree()
+ assert.deepEqual(await store.materialize(key, third, AbortSignal.timeout(10000), installer(third, calls), quiet), {source: 'bypass', output: 'installed'})
+ assert.deepEqual(await contents(third), expected())
+ assert.deepEqual(await readdir(elsewhere), [])
+ assert.equal(calls.count, 2)
+ await assert.rejects(store.prune(), /Unsafe dependency store directory/)
+})
+
+test('three concurrent calls with one key never install at the same time', async t => {
+ const {dir, root, store, worktree} = await setup(t)
+ const key = keyOf('three')
+ const calls = {count: 0}
+ const [a, b, c] = [await worktree(), await worktree(), await worktree()]
+ const outside = path.join(dir, 'outside')
+ await mkdir(outside)
+ const linked = path.join(a, 'linked')
+ t.after(() => unlink(linked).catch(() => {}))
+ const gate = Promise.withResolvers<void>()
+ // The first install stores nothing. The two waiters are released together; one installs, the other copies its result.
+ const first = store.materialize(
+  key,
+  a,
+  AbortSignal.timeout(10000),
+  async () => {
+   await gate.promise
+   await installer(a, calls)()
+   await symlink(outside, linked, 'junction')
+   return 'linked'
+  },
+  quiet
+ )
+ const second = store.materialize(key, b, AbortSignal.timeout(10000), installer(b, calls), quiet)
+ const third = store.materialize(key, c, AbortSignal.timeout(10000), installer(c, calls), quiet)
+ gate.resolve()
+ assert.equal((await first).source, 'bypass')
+ assert.deepEqual([(await second).source, (await third).source].sort(), ['store-hit', 'store-miss'])
+ assert.equal(calls.count, 2)
+ assert.deepEqual(await contents(b), expected())
+ assert.deepEqual(await contents(c), expected())
+ assert.deepEqual(await names(root), [key])
+})
+
+test('copying a large tree emits no listener warning', async t => {
+ const warnings: string[] = []
+ const listen = (warning: Error) => warnings.push(warning.name)
+ process.on('warning', listen)
+ t.after(() => process.off('warning', listen))
+ const {store, worktree} = await setup(t)
+ const key = keyOf('warning')
+ const files = many(64)
+ const calls = {count: 0}
+ const first = await worktree()
+ assert.equal((await store.materialize(key, first, AbortSignal.timeout(20000), installer(first, calls, files), quiet)).source, 'store-miss')
+ const second = await worktree()
+ assert.equal((await store.materialize(key, second, AbortSignal.timeout(20000), never, quiet)).source, 'store-hit')
+ await tick()
+ assert.deepEqual(warnings.filter(name => name === 'MaxListenersExceededWarning'), [])
+})
+
 test('a destination that existed before the call is never removed', async t => {
  const {root, store, worktree} = await setup(t)
  const key = keyOf('existing')
@@ -344,7 +490,11 @@ test('a corrupted, truncated, missing or unexpected stored file is set aside and
   'missing manifest': entry => rm(path.join(entry, 'manifest.json')),
   'unreadable manifest': entry => writeFile(path.join(entry, 'manifest.json'), '{"key":'),
   'extra file': entry => writeFile(path.join(entry, 'tree', 'a', 'extra.js'), ''),
-  'extra directory': entry => mkdir(path.join(entry, 'tree', 'extra'))
+  'extra directory': entry => mkdir(path.join(entry, 'tree', 'extra')),
+  'unreadable entry': async entry => {
+   await rm(entry, {recursive: true})
+   await writeFile(entry, 'not a folder')
+  }
  }
  for (const [name, apply] of Object.entries(damage)) {
   const {root, store, worktree} = await setup(t)

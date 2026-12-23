@@ -30,21 +30,50 @@ function bundledNpm() {
  return npmVersion
 }
 
-// The worktree's own manifest, lockfile and .npmrc. Anything but a regular file disables the store.
+// A tree can only be reused when every locked package is a registry archive. A workspace, a link or a local `file:`
+// package (also when install-links=true packs it) depends on folder contents the key does not cover.
+function registryOnly(text: string) {
+ const lock: unknown = JSON.parse(text.replace(/^﻿/, ''))
+ if (typeof lock !== 'object' || lock === null || !('packages' in lock)) return false
+ const {packages} = lock
+ if (typeof packages !== 'object' || packages === null || Array.isArray(packages)) return false
+ return Object.entries(packages).every(([name, entry]: [string, unknown]) => {
+  if (!name) return true
+  if (!name.startsWith('node_modules/') || typeof entry !== 'object' || entry === null) return false
+  if ('link' in entry && entry.link) return false
+  return !('resolved' in entry) || (typeof entry.resolved === 'string' && entry.resolved.startsWith('https://'))
+ })
+}
+
+// The worktree's own manifest, lockfile and .npmrc. Anything but a regular file, or any problem reading them,
+// disables the store; the install then runs exactly as without one.
+// Not covered by the key: user and global npm configuration and npm_config_* or NODE_ENV variables inherited by the
+// sandboxed npm. They are fixed for an engine process; change them only together with clearing the store folder.
 async function storeKey(cwd: string) {
- const read = async (name: string) => {
-  const file = path.join(cwd, name)
-  const info = await fs.lstat(file).catch(e => {
-   if (e.code !== 'ENOENT') throw e
-  })
-  if (!info) return ''
-  return info.isFile() ? fs.readFile(file, 'utf8') : null
+ try {
+  const read = async (name: string) => {
+   const file = path.join(cwd, name)
+   const info = await fs.lstat(file).catch(e => {
+    if (e.code !== 'ENOENT') throw e
+   })
+   if (!info) return undefined
+   if (!info.isFile()) throw Error('Not a regular file.')
+   return fs.readFile(file, 'utf8')
+  }
+  const [manifest, shrinkwrap, packageLock, npmrc] = await Promise.all([
+   read('package.json'),
+   read('npm-shrinkwrap.json'),
+   read('package-lock.json'),
+   read('.npmrc')
+  ])
+  // npm ci prefers npm-shrinkwrap.json when both are present.
+  const lock = shrinkwrap ?? packageLock
+  if (manifest === undefined || lock === undefined || !registryOnly(lock)) return ''
+  const version = await bundledNpm()
+  return installKey({lock, manifest, npmrc: npmrc ?? '', node: process.version, npm: version, platform: process.platform, arch: process.arch, policy: ci})
+ } catch {
+  return ''
  }
- const [manifest, shrinkwrap, lock, npmrc] = await Promise.all([read('package.json'), read('npm-shrinkwrap.json'), read('package-lock.json'), read('.npmrc')])
- if (manifest === null || shrinkwrap === null || lock === null || npmrc === null) return ''
- // npm ci prefers npm-shrinkwrap.json when both are present.
- const version = await bundledNpm()
- return installKey({lock: shrinkwrap || lock, manifest, npmrc, node: process.version, npm: version, platform: process.platform, arch: process.arch, policy: ci})
 }
 
 async function readStamp(modules: string) {

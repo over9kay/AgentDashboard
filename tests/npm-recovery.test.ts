@@ -4,8 +4,9 @@ import {mkdtemp, rm, writeFile, mkdir, symlink, unlink, access, readFile, readdi
 import path from 'node:path'
 import {tmpdir} from 'node:os'
 import test, {type TestContext} from 'node:test'
+import {setTimeout as delay} from 'node:timers/promises'
 import {prepareDependencies} from '../engine/verification/dependencies.ts'
-import {openStore} from '../engine/verification/dependency-store.ts'
+import {type DependencyStore, openStore} from '../engine/verification/dependency-store.ts'
 import {ci} from '../engine/verification/verification-detect.ts'
 import {type InstallMetric, readInstall} from '../src/shared/delivery.ts'
 
@@ -38,7 +39,7 @@ async function fixture(t: TestContext) {
   Object.assign(Error('Configured check failed'), {
    output: ['npm error code ' + code, 'npm error syscall mkdir', 'npm error path ' + dest, 'npm error errno -4048'].join('\r\n')
   })
- return {run, dir, events, fail, modules, controller}
+ return {run, dir, events, fail, modules, controller, git}
 }
 
 test('Windows npm setup retries a transient worktree permission error without worker intervention', windows, async t => {
@@ -171,6 +172,30 @@ async function temporaryStore(t: TestContext) {
  const dir = await mkdtemp(path.join(tmpdir(), 'orbit-npm-store-'))
  t.after(() => rm(dir, {recursive: true, force: true, maxRetries: 3}))
  return openStore(path.join(dir, 'store'))
+}
+
+// Wraps a store and counts materialize calls. Without a real store every call fails the test.
+function spyStore(real?: DependencyStore) {
+ const count = {used: 0}
+ const store: DependencyStore = {
+  materialize: async (...args) => {
+   count.used++
+   if (!real) throw Error('the store must not be used')
+   return real.materialize(...args)
+  },
+  prune: async () => {}
+ }
+ return {count, store}
+}
+
+const stampOf = (modules: string) => readFile(path.join(modules, '.orbit-deps.json'), 'utf8').then(text => String(JSON.parse(text).key), () => '')
+
+// A fake install that writes one package into node_modules.
+const installInto = (modules: string, calls: {count: number}) => async () => {
+ calls.count++
+ await mkdir(path.join(modules, 'left-pad'), {recursive: true})
+ await writeFile(path.join(modules, 'left-pad', 'index.js'), 'module.exports = ' + calls.count + '\n')
+ return 'installed'
 }
 
 test('without options the runner receives exactly the same calls as before', windows, async t => {
@@ -317,4 +342,233 @@ test('a builder resume with a matching stamp reports kept', windows, async t => 
  await prepare()
  assert.equal(calls, 2)
  assert.deepEqual(metrics.map(metric => metric.source), ['store-miss', 'kept', 'npm', 'kept'])
+})
+
+test('with a store, custom setup commands, unlocked projects and Python never use the store', windows, async t => {
+ const {count, store} = spyStore()
+ const metrics: InstallMetric[] = []
+ const options = {store, onMetric: (metric: InstallMetric) => metrics.push(metric)}
+ {
+  const {dir, modules, controller} = await fixture(t)
+  const commands: string[] = []
+  const result = await prepareDependencies(
+   {setup: 'custom setup'},
+   dir,
+   controller.signal,
+   () => {},
+   async (_, command) => {
+    commands.push(command)
+    await mkdir(modules)
+    return 'custom'
+   },
+   true,
+   options
+  )
+  assert.equal(result.output, 'custom')
+  assert.deepEqual(commands, ['custom setup'])
+  assert.equal(await stampOf(modules), '')
+ }
+ {
+  const {dir, modules, controller, git} = await fixture(t)
+  git('rm', '-q', '--', 'package-lock.json')
+  git('commit', '-qm', 'Unlocked')
+  const commands: string[] = []
+  const result = await prepareDependencies(
+   {setup: ci},
+   dir,
+   controller.signal,
+   () => {},
+   async (_, command) => {
+    commands.push(command)
+    await mkdir(modules)
+    return 'installed'
+   },
+   true,
+   options
+  )
+  assert.equal(result.output, 'installed')
+  assert.deepEqual(commands, [ci])
+  assert.equal(await stampOf(modules), '')
+ }
+ {
+  const {dir, modules, controller} = await fixture(t)
+  let called = false
+  // Stop as soon as the Python path is chosen; it must not touch the store either way.
+  await assert.rejects(
+   prepareDependencies(
+    {verification: {selected: 'python-pytest'}},
+    dir,
+    controller.signal,
+    label => {
+     if (label === 'Preparing Python dependencies') controller.abort()
+    },
+    async () => {
+     called = true
+     return ''
+    },
+    false,
+    options
+   ),
+   /aborted/i
+  )
+  assert.equal(called, false)
+  assert.equal(await stampOf(modules), '')
+ }
+ assert.equal(count.used, 0)
+ // The custom command is not a built-in npm install. The unlocked built-in install is measured without the store.
+ assert.deepEqual(metrics.map(metric => metric.source), ['npm'])
+})
+
+test('a candidate or test worktree never keeps an existing install and never uses the store over it', windows, async t => {
+ const {dir, modules, controller} = await fixture(t)
+ const {count, store} = spyStore(await temporaryStore(t))
+ const metrics: InstallMetric[] = []
+ const calls = {count: 0}
+ const prepare = () =>
+  prepareDependencies({setup: ci}, dir, controller.signal, () => {}, installInto(modules, calls), false, {store, onMetric: metric => metrics.push(metric)})
+ await prepare()
+ const stamp = await stampOf(modules)
+ assert.match(stamp, /^[0-9a-f]{64}$/)
+ assert.equal(count.used, 1)
+ // Same worktree, existing node_modules and a matching stamp: still a full install in place, without the store.
+ await prepare()
+ assert.equal(calls.count, 2)
+ assert.equal(count.used, 1)
+ assert.equal(await readFile(path.join(modules, 'left-pad', 'index.js'), 'utf8'), 'module.exports = 2\n')
+ assert.deepEqual(metrics.map(metric => metric.source), ['store-miss', 'npm'])
+})
+
+test('a linked .npmrc or lockfile, or a lockfile with local packages, turns the store off', windows, async t => {
+ const target = await mkdtemp(path.join(tmpdir(), 'orbit-npm-link-target-'))
+ t.after(() => rm(target, {recursive: true, force: true, maxRetries: 3}))
+ const cases: Record<string, (dir: string) => Promise<void>> = {
+  'linked .npmrc': async dir => {
+   await symlink(target, path.join(dir, '.npmrc'), 'junction')
+   t.after(() => unlink(path.join(dir, '.npmrc')).catch(() => {}))
+  },
+  'linked lockfile': async dir => {
+   await rm(path.join(dir, 'package-lock.json'))
+   await symlink(target, path.join(dir, 'package-lock.json'), 'junction')
+   t.after(() => unlink(path.join(dir, 'package-lock.json')).catch(() => {}))
+  },
+  'local package': dir =>
+   writeFile(
+    path.join(dir, 'package-lock.json'),
+    JSON.stringify({lockfileVersion: 3, packages: {'': {}, 'node_modules/local': {resolved: '../local', link: true}, '../local': {}}})
+   ),
+  'packed file: package': dir =>
+   writeFile(path.join(dir, 'package-lock.json'), JSON.stringify({lockfileVersion: 3, packages: {'': {}, 'node_modules/local': {resolved: 'file:../local'}}}))
+ }
+ for (const [name, apply] of Object.entries(cases)) {
+  const {dir, modules, controller} = await fixture(t)
+  await apply(dir)
+  const {count, store} = spyStore()
+  const metrics: InstallMetric[] = []
+  const calls = {count: 0}
+  const result = await prepareDependencies({setup: ci}, dir, controller.signal, () => {}, installInto(modules, calls), false, {
+   store,
+   onMetric: metric => metrics.push(metric)
+  })
+  assert.equal(result.output, 'installed', name)
+  assert.equal(calls.count, 1, name)
+  assert.equal(count.used, 0, name)
+  assert.equal(await stampOf(modules), '', name)
+  assert.deepEqual(metrics.map(metric => metric.source), ['npm'], name)
+ }
+})
+
+test('npm-shrinkwrap.json takes precedence over package-lock.json in the install key', windows, async t => {
+ const [a, b, c] = await Promise.all([fixture(t), fixture(t), fixture(t)])
+ const shrinkwrap = JSON.stringify({lockfileVersion: 3, packages: {'': {name: 'shrinkwrap'}}})
+ await writeFile(path.join(b.dir, 'npm-shrinkwrap.json'), shrinkwrap)
+ await writeFile(path.join(c.dir, 'npm-shrinkwrap.json'), shrinkwrap)
+ // c's package-lock.json differs from b's, but npm ci ignores it next to a shrinkwrap.
+ await writeFile(path.join(c.dir, 'package-lock.json'), JSON.stringify({lockfileVersion: 3, packages: {'': {name: 'other'}}}))
+ const store = await temporaryStore(t)
+ const metrics: InstallMetric[] = []
+ const calls = {count: 0}
+ for (const {dir, modules, controller} of [a, b, c])
+  await prepareDependencies({setup: ci}, dir, controller.signal, () => {}, installInto(modules, calls), false, {store, onMetric: metric => metrics.push(metric)})
+ assert.equal(calls.count, 2)
+ assert.deepEqual(metrics.map(metric => metric.source), ['store-miss', 'store-miss', 'store-hit'])
+ const [keyA, keyB, keyC] = await Promise.all([stampOf(a.modules), stampOf(b.modules), stampOf(c.modules)])
+ assert.match(keyA, /^[0-9a-f]{64}$/)
+ assert.notEqual(keyA, keyB)
+ assert.equal(keyB, keyC)
+})
+
+test('install metrics report a warmed cache and time spent in the installer queue', windows, async t => {
+ {
+  const {dir, modules, controller, events} = await fixture(t)
+  const metrics: InstallMetric[] = []
+  let calls = 0
+  await prepareDependencies(
+   {setup: ci},
+   dir,
+   controller.signal,
+   label => events.push(label),
+   async () => {
+    if (++calls === 1) throw Object.assign(Error('Configured check failed'), {output: 'npm error code ENOTCACHED'})
+    await mkdir(modules)
+    return 'installed'
+   },
+   false,
+   {onMetric: metric => metrics.push(metric)}
+  )
+  assert.equal(calls, 2)
+  assert.ok(events.includes('Downloading missing npm packages'))
+  assert.equal(metrics.length, 1)
+  assert.equal(metrics[0].warmed, true)
+  assert.equal(metrics[0].retries, 0)
+ }
+ const [a, b] = await Promise.all([fixture(t), fixture(t)])
+ const early: InstallMetric[] = [],
+  late: InstallMetric[] = []
+ const started = Promise.withResolvers<void>(),
+  release = Promise.withResolvers<void>(),
+  waiting = Promise.withResolvers<void>()
+ const first = prepareDependencies(
+  {setup: ci},
+  a.dir,
+  a.controller.signal,
+  () => {},
+  async () => {
+   started.resolve()
+   await release.promise
+   await mkdir(a.modules)
+   return 'first'
+  },
+  false,
+  {onMetric: metric => early.push(metric)}
+ )
+ await started.promise
+ try {
+  const second = prepareDependencies(
+   {setup: ci},
+   b.dir,
+   b.controller.signal,
+   label => {
+    if (label === 'Waiting for npm installer') waiting.resolve()
+   },
+   async () => {
+    await mkdir(b.modules)
+    return 'second'
+   },
+   false,
+   {onMetric: metric => late.push(metric)}
+  )
+  await waiting.promise
+  await delay(40)
+  release.resolve()
+  await first
+  await second
+ } finally {
+  release.resolve()
+ }
+ assert.equal(early.length, 1)
+ assert.equal(late.length, 1)
+ assert.equal(early[0].warmed, false)
+ assert.ok(late[0].waitedMs >= 25, String(late[0].waitedMs))
+ assert.ok(early[0].waitedMs < late[0].waitedMs)
+ assert.ok(late[0].ms >= late[0].waitedMs)
 })

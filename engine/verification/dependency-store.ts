@@ -3,6 +3,7 @@
 // creates a hard link, junction or symbolic link, so no two worktrees ever share a writable file.
 
 import {createHash, randomUUID} from 'node:crypto'
+import {setMaxListeners} from 'node:events'
 import {createReadStream, createWriteStream} from 'node:fs'
 import {lstat, mkdir, readdir, readFile, rename, rm, unlink, utimes, writeFile} from 'node:fs/promises'
 import path from 'node:path'
@@ -108,22 +109,41 @@ async function walk(root: string): Promise<Tree> {
 
 const sameList = (a: readonly string[], b: readonly string[]) => a.length === b.length && a.every((item, i) => item === b[i])
 
+// The source of a copy could not be read, or its bytes did not match the manifest. Only this sets a stored entry aside;
+// a problem on the writing side (a full disk, a locked file) says nothing about the entry.
+class Damaged extends Error {}
+
 // Streams one regular file into a new file (never an existing one) and hashes the bytes on the way.
 async function copyHashed(from: string, to: string, signal: AbortSignal) {
  const hash = createHash('sha256')
  let size = 0
- await pipeline(
-  createReadStream(from),
-  new Transform({
-   transform(chunk, _, done) {
-    hash.update(chunk)
-    size += chunk.length
-    done(null, chunk)
-   }
-  }),
-  createWriteStream(to, {flags: 'wx'}),
-  {signal}
- )
+ const failed: {side?: 'read' | 'write'} = {}
+ const source = createReadStream(from)
+ const sink = createWriteStream(to, {flags: 'wx'})
+ // The side that fails first emits first; pipeline only then destroys the other side with the same error.
+ source.on('error', () => {
+  failed.side ??= 'read'
+ })
+ sink.on('error', () => {
+  failed.side ??= 'write'
+ })
+ try {
+  await pipeline(
+   source,
+   new Transform({
+    transform(chunk, _, done) {
+     hash.update(chunk)
+     size += chunk.length
+     done(null, chunk)
+    }
+   }),
+   sink,
+   {signal}
+  )
+ } catch (error) {
+  if (failed.side === 'read' && !signal.aborted) throw new Damaged(corrupt, {cause: error})
+  throw error
+ }
  return {size, sha256: hash.digest('hex')}
 }
 
@@ -132,6 +152,8 @@ async function copyHashed(from: string, to: string, signal: AbortSignal) {
 async function parallel<T>(items: readonly T[], signal: AbortSignal, work: (item: T, index: number, signal: AbortSignal) => Promise<void>) {
  const local = new AbortController()
  const inner = AbortSignal.any([signal, local.signal])
+ // Every running copy listens on inner. Avoid MaxListenersExceededWarning for a full node_modules.
+ setMaxListeners(WIDTH + 1, inner)
  const failures: unknown[] = []
  let next = 0
  const worker = async () => {
@@ -155,7 +177,7 @@ async function missing(file: string) {
   await lstat(file)
   return false
  } catch (error) {
-  if ((error as NodeJS.ErrnoException).code === 'ENOENT') return true
+  if (error instanceof Error && 'code' in error && error.code === 'ENOENT') return true
   throw error
  }
 }
@@ -197,13 +219,15 @@ export async function openStore(dir: string): Promise<DependencyStore> {
   await rename(entry, path.join(root, key + '.bad-' + Date.now())).catch(() => remove(entry))
  }
 
- // Copies a verified entry into dest. Returns false, after setting a broken entry aside, when nothing usable is stored.
- async function restore(key: string, dest: string, signal: AbortSignal): Promise<boolean> {
+ // Copies a verified entry into dest (which must not exist yet).
+ // 'miss': nothing usable is stored; a broken or unreadable entry has been set aside.
+ // 'blocked': the destination could not be written; the partial copy is removed and the entry is kept.
+ async function restore(key: string, dest: string, signal: AbortSignal): Promise<'hit' | 'miss' | 'blocked'> {
   const entry = path.join(root, key)
-  if (await missing(entry)) return false
   const tree = path.join(entry, 'tree')
   let manifest: Manifest
   try {
+   if (await missing(entry)) return 'miss'
    const info = await lstat(entry)
    const top = await lstat(tree)
    if (!info.isDirectory() || info.isSymbolicLink() || !top.isDirectory() || top.isSymbolicLink()) throw Error(corrupt)
@@ -211,9 +235,9 @@ export async function openStore(dir: string): Promise<DependencyStore> {
    const found = await walk(tree)
    if (found.special || !sameList(found.dirs, manifest.dirs) || !sameList(found.files, manifest.files.map(file => file.path))) throw Error(corrupt)
   } catch {
-   if (signal.aborted) throw signal.reason
+   signal.throwIfAborted()
    await setAside(entry, key)
-   return false
+   return 'miss'
   }
   signal.throwIfAborted()
   await mkdir(dest)
@@ -224,18 +248,19 @@ export async function openStore(dir: string): Promise<DependencyStore> {
    }
    await parallel(manifest.files, signal, async (file, _, inner) => {
     const copied = await copyHashed(path.join(tree, file.path), path.join(dest, file.path), inner)
-    if (copied.size !== file.size || copied.sha256 !== file.sha256) throw Error(corrupt)
+    if (copied.size !== file.size || copied.sha256 !== file.sha256) throw new Damaged(corrupt)
    })
    signal.throwIfAborted()
-  } catch {
+  } catch (error) {
    await remove(dest)
-   if (signal.aborted) throw signal.reason
+   signal.throwIfAborted()
+   if (!(error instanceof Damaged)) return 'blocked'
    await setAside(entry, key)
-   return false
+   return 'miss'
   }
   const now = new Date()
   await utimes(path.join(entry, 'manifest.json'), now, now).catch(() => {})
-  return true
+  return 'hit'
  }
 
  // Stores a hashed copy of a finished install. A problem only means nothing is stored; cancellation still rejects.
@@ -275,55 +300,71 @@ export async function openStore(dir: string): Promise<DependencyStore> {
   return 'store-miss'
  }
 
+ // The store only saves work. Any store-side problem other than a cancel runs the caller's install as usual.
  async function produce(key: string, dest: string, signal: AbortSignal, install: () => Promise<string>): Promise<Materialized> {
   signal.throwIfAborted()
-  await checkRoot(root)
-  // Never mix a stored tree into an existing destination, and never delete it.
-  if (!(await missing(dest))) return {source: 'bypass', output: await install()}
+  // Never mix a stored tree into an existing destination, and never delete it. An unknown state counts as existing.
+  if (!(await missing(dest).catch(() => false))) return {source: 'bypass', output: await install()}
+  // dest did not exist before this call, so a cancel removes whatever the install left there.
+  const fresh = async (store: boolean): Promise<Materialized> => {
+   try {
+    const output = await install()
+    signal.throwIfAborted()
+    return {source: store ? await snapshot(key, dest, signal) : 'bypass', output}
+   } catch (error) {
+    if (!signal.aborted) throw error
+    await remove(dest)
+    throw signal.reason
+   }
+  }
+  try {
+   // The folder may have been removed since openStore. It must still not be a link or junction.
+   await mkdir(root, {recursive: true})
+   await checkRoot(root)
+  } catch {
+   signal.throwIfAborted()
+   return fresh(false)
+  }
   signal.throwIfAborted()
   reading.set(id(key), (reading.get(id(key)) ?? 0) + 1)
+  let state: 'hit' | 'miss' | 'blocked'
   try {
-   if (await restore(key, dest, signal)) return {source: 'store-hit', output: restored}
+   state = await restore(key, dest, signal)
   } finally {
    const left = (reading.get(id(key)) ?? 1) - 1
    if (left) reading.set(id(key), left)
    else reading.delete(id(key))
   }
-  try {
-   const output = await install()
-   signal.throwIfAborted()
-   return {source: await snapshot(key, dest, signal), output}
-  } catch (error) {
-   if (!signal.aborted) throw error
-   await remove(dest)
-   throw signal.reason
-  }
+  if (state === 'hit') return {source: 'store-hit', output: restored}
+  // A blocked copy leaves a good entry in place, so there is nothing to store.
+  return fresh(state === 'miss')
  }
 
  async function materialize(key: string, dest: string, signal: AbortSignal, install: () => Promise<string>, progress: (label: string) => void) {
   signal.throwIfAborted()
   if (!KEY.test(key)) throw Error('Invalid dependency install key.')
   const target = path.resolve(dest)
-  const pending = building.get(id(key))
-  if (pending) {
-   progress('Waiting for a matching dependency install')
+  // Wait until no build for this key is running, then become its only builder. Nothing awaits between the last check
+  // and the claim, so two waiters released together never build at the same time.
+  let waited = false
+  for (let pending = building.get(id(key)); pending; pending = building.get(id(key))) {
+   if (!waited) progress('Waiting for a matching dependency install')
+   waited = true
    await until(pending, signal)
   }
-  const own = !building.has(id(key))
   const done = Promise.withResolvers<void>()
-  if (own) building.set(id(key), done.promise)
+  building.set(id(key), done.promise)
   try {
    return await produce(key, target, signal, install)
   } finally {
-   if (own) {
-    building.delete(id(key))
-    done.resolve()
-   }
+   building.delete(id(key))
+   done.resolve()
   }
  }
 
  async function prune(max = 8) {
   if (!Number.isSafeInteger(max) || max < 0) throw Error('Invalid dependency store size.')
+  await mkdir(root, {recursive: true})
   await checkRoot(root)
   const now = Date.now()
   const entries: {name: string; used: number}[] = []
