@@ -1,7 +1,55 @@
 import {latestPair, guardedRollback} from './guard.mjs'
 import {probe, classify, validateProbe} from './probes.mjs'
 
+/** @typedef {import('./guard.mjs').AccountRequest} AccountRequest */
+/** @typedef {import('./guard.mjs').Deployment} Deployment */
+/** @typedef {import('./guard.mjs').DeploymentPair} DeploymentPair */
+/** @typedef {import('./probes.mjs').ProbeInput} ProbeInput */
+/** @typedef {import('./probes.mjs').Sample} Sample */
+/** @typedef {'DASHBOARD' | 'GAME'} ServiceName */
+/** @typedef {{fetch(request: Request): Promise<Response>}} ServiceBinding */
+/**
+ * Worker bindings the monitor reads: API credentials and the service bindings of private targets.
+ * @typedef {{CF_TOKEN?: string, ACCOUNT: string} & Record<ServiceName, ServiceBinding>} MonitorEnv
+ */
+/** @typedef {'pending' | 'healthy' | 'degraded' | 'down' | 'disabled'} Health */
+/** @typedef {'recovery' | 'warning' | 'failure' | 'skipped' | 'rollback' | 'restored'} IncidentKind */
+/** @typedef {{at: number, kind: IncidentKind, message: string}} Incident */
+/**
+ * Fields a target is created from; private and autoRollback count only when exactly true.
+ * @typedef {{worker: string, tag: string, url: string, label?: string, private?: boolean, binding?: ServiceName, path?: string, expect?: string, autoRollback?: unknown}} TargetInput
+ */
+/**
+ * @typedef {{
+ *  worker: string, tag: string, label: string, private: boolean, binding?: ServiceName, url: string, path: string, expect: string, status: number,
+ *  enabled: boolean, autoRollback: boolean, revision: number, incidents: Incident[], state: Health, checkedAt: number, version: string
+ * }} Target
+ */
+/** @typedef {{id: string, version: string, at: number}} Baseline */
+/**
+ * A target as its Watch object stores it. armedAt is set on storing; the other added fields appear once checks run.
+ * @typedef {Target & {armedAt: number, good?: Baseline | null, failures?: number, successes?: number, outage?: boolean, deployment?: string, attempt?: string, error?: string}} State
+ */
+/**
+ * Unvalidated registration request from a device.
+ * @typedef {{worker?: unknown, tag?: unknown, domain?: unknown, repo?: unknown, private?: unknown, autoRollback?: unknown}} Registration
+ */
+/**
+ * Unvalidated settings change from the dashboard.
+ * @typedef {ProbeInput & {revision?: unknown, enabled?: unknown, autoRollback?: unknown}} SettingsChange
+ */
+/** @typedef {{request: AccountRequest, sample: () => Promise<Sample>, save: () => Promise<void>}} CheckDeps */
+/**
+ * Cloudflare API results read below. Values the monitor relies on are compared before use.
+ * @typedef {{default_environment?: {script?: {tag?: unknown} | null} | null}} CloudService
+ * @typedef {{hostname?: unknown, service?: unknown, enabled?: unknown, environment?: unknown}} CloudDomain
+ * @typedef {{subdomain?: unknown}} CloudSubdomain
+ * @typedef {{enabled?: unknown}} CloudScriptSubdomain
+ * @typedef {{created_on: string, running_on?: string | null, stopped_on: string, build_outcome?: unknown, build_trigger_metadata?: {branch?: unknown} | null}} Build
+ */
+
 const minute = 60000
+/** @type {TargetInput[]} */
 export const defaults = [
  {
   worker: 'orbit-studio-private',
@@ -24,6 +72,10 @@ export const defaults = [
   expect: '"rooms"'
  }
 ]
+/**
+ * @param {MonitorEnv} env
+ * @returns {AccountRequest}
+ */
 export function cloud(env) {
  return async (path, method = 'GET', body) => {
   if (!env.CF_TOKEN || !/^\/(workers|builds)\//.test(path) || path.includes('..')) throw Error('Missing monitoring configuration')
@@ -41,6 +93,10 @@ export function cloud(env) {
  }
 }
 
+/**
+ * @param {TargetInput} input
+ * @returns {Target}
+ */
 export function target(input) {
  return {
   worker: input.worker,
@@ -64,6 +120,11 @@ export function target(input) {
 
 // Device registration can select only an existing production build on this account.
 // New private services need a deliberately provisioned service binding.
+/**
+ * @param {Registration} input
+ * @param {AccountRequest} request
+ * @returns {Promise<Target>}
+ */
 export async function register(input, request) {
  const {worker, tag, domain, repo} = input
  if (
@@ -83,27 +144,36 @@ export async function register(input, request) {
   return target(fixed)
  }
  if (input.private) throw Error('Private binding required')
+ /** @type {CloudService} */
  const service = await request('/workers/services/' + worker)
  if (service.default_environment?.script?.tag !== tag) throw Error('Worker identity changed')
  let url
  if (domain) {
   if (typeof domain !== 'string' || !/^(?:[a-z0-9-]{1,63}\.)+[a-z]{2,63}$/.test(domain)) throw Error('Invalid hostname')
+  /** @type {CloudDomain[]} */
   const domains = await request('/workers/domains?hostname=' + domain)
   if (!domains.some(d => d.hostname === domain && d.service === worker && d.enabled && d.environment === 'production')) throw Error('Unverified domain')
   url = 'https://' + domain
  } else {
+  /** @type {CloudSubdomain} */
   const {subdomain} = await request('/workers/subdomain')
-  if (typeof subdomain !== 'string' || !/^[a-z0-9-]{1,63}$/.test(subdomain) || !(await request('/workers/scripts/' + worker + '/subdomain')).enabled)
-   throw Error('No public endpoint')
+  if (typeof subdomain !== 'string' || !/^[a-z0-9-]{1,63}$/.test(subdomain)) throw Error('No public endpoint')
+  /** @type {CloudScriptSubdomain} */
+  const script = await request('/workers/scripts/' + worker + '/subdomain')
+  if (!script.enabled) throw Error('No public endpoint')
   url = 'https://' + worker + '.' + subdomain + '.workers.dev'
  }
  return target({worker, tag, url, label: repo.split('/')[1], autoRollback: input.autoRollback})
 }
 
+/**
+ * @param {State} s
+ * @param {SettingsChange} d
+ */
 export function change(s, d) {
  if (s.revision !== d.revision || typeof d.autoRollback !== 'boolean' || typeof d.enabled !== 'boolean') throw Error('Refresh and try again')
  const fields = validateProbe(d)
- const reset = s.enabled !== d.enabled || Object.keys(fields).some(k => s[k] !== fields[k])
+ const reset = s.enabled !== d.enabled || s.path !== fields.path || s.expect !== fields.expect || s.status !== fields.status
  if (reset) {
   s.good = null
   s.failures = s.successes = 0
@@ -117,6 +187,10 @@ export function change(s, d) {
  return reset
 }
 
+/**
+ * @param {Build[]} builds
+ * @param {Deployment} current
+ */
 export function matches(builds, current) {
  const at = Date.parse(current.created_on)
  const latest = builds.slice().sort((a, b) => Date.parse(b.created_on) - Date.parse(a.created_on))[0]
@@ -130,18 +204,28 @@ export function matches(builds, current) {
  )
 }
 
+/**
+ * @param {Target} s
+ * @param {IncidentKind} kind
+ * @param {string} message
+ */
 function incident(s, kind, message) {
  if (s.incidents[0]?.message === message && s.incidents[0]?.kind === kind) return
  s.incidents.unshift({at: Date.now(), kind, message})
  s.incidents.length = Math.min(40, s.incidents.length)
 }
 
+/**
+ * @param {State} s
+ * @param {CheckDeps} deps
+ */
 export async function check(s, {request, sample, save}) {
  if (!s.enabled) return
  const path = '/workers/scripts/' + s.worker + '/deployments'
  const pair = await request(path)
   .then(latestPair)
   .catch(() => null)
+ /** @type {Partial<DeploymentPair>} */
  const {current, previous} = pair || {}
  if (s.deployment !== current?.id) {
   s.deployment = current?.id
@@ -155,7 +239,7 @@ export async function check(s, {request, sample, save}) {
   if (s.outage) incident(s, 'recovery', 'Probe recovered with HTTP ' + result.code + '.')
   s.outage = false
   s.failures = 0
-  s.successes++
+  s.successes = (s.successes ?? 0) + 1
   // Require independent healthy samples after edge propagation. Preserve the
   // prior baseline during a new release until this one has settled.
   if (current && s.successes >= 2 && result.at - Date.parse(current.created_on) >= 45000) {
@@ -170,7 +254,7 @@ export async function check(s, {request, sample, save}) {
  }
  s.successes = 0
  const mismatch = failure === 'assertion' && result.code === s.status && s.expect && result.reason.includes('was not found')
- s.failures = failure === 'server' || mismatch ? s.failures + 1 : 0
+ s.failures = failure === 'server' || mismatch ? (s.failures ?? 0) + 1 : 0
  s.state = 'down'
  s.error = result.reason || 'Health check failed.'
  if (!s.outage) incident(s, 'failure', s.error)
@@ -191,6 +275,7 @@ export async function check(s, {request, sample, save}) {
   incident(s, 'skipped', 'No recent, healthy predecessor for this release. Deployment unchanged.')
   return
  }
+ /** @type {Build[]} */
  const builds = await request('/builds/workers/' + s.tag + '/builds?per_page=5')
  if (!matches(builds, current)) {
   incident(s, 'skipped', 'Waiting for a matching successful orbit-deploy build. Deployment unchanged.')
@@ -199,6 +284,7 @@ export async function check(s, {request, sample, save}) {
  // Revalidate public custom domains in case a hostname moved since setup.
  if (!s.binding && !s.url.endsWith('.workers.dev')) {
   const hostname = new URL(s.url).hostname
+  /** @type {CloudDomain[]} */
   const list = await request('/workers/domains?hostname=' + hostname)
   if (!list.some(d => d.hostname === hostname && d.enabled && d.service === s.worker && d.environment === 'production')) {
    incident(s, 'skipped', 'The custom domain is no longer verified for this Worker.')
@@ -219,11 +305,15 @@ export async function check(s, {request, sample, save}) {
   s.error = 'Waiting for the restored version to pass its probe.'
   incident(s, 'restored', 'Restored ' + s.version.slice(0, 8) + '. Checking recovery.')
  } catch (error) {
-  s.error = error.message
+  s.error = error instanceof Error ? error.message : String(error)
   incident(s, 'warning', s.error)
  }
 }
 
+/**
+ * @param {Target} s
+ * @param {MonitorEnv} env
+ */
 export function measure(s, env) {
  return probe(s, req => (s.binding ? env[s.binding].fetch(req) : fetch(req)))
 }
