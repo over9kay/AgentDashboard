@@ -7,6 +7,9 @@ import fs from 'node:fs'
 import os from 'node:os'
 import {migrate, project} from '../engine/coordinator/core.ts'
 import {controller} from '../engine/coordinator/control.ts'
+import type {Recovery} from '../engine/coordinator/failure-class.ts'
+import type {RuntimeOptions} from '../engine/providers/runtime.ts'
+import type {Run} from '../engine/workspace/graph.ts'
 import {openStore} from '../engine/workspace/store.ts'
 import {tunnel} from '../remote.mjs'
 
@@ -99,7 +102,7 @@ test('failed sandboxed check returns to same worker, then new combined snapshot 
  b.check = 'findstr correct item.txt'
  b.slots = 1
  const jobs: any[] = []
- const c = controller({db, log() {}, flush() {}, choices: [{name: db.model, levels: ['low']}]}, opts => {
+ const c = controller({db, log() {}, flush() {}, choices: [{name: db.model, levels: ['low']}]}, (opts: RuntimeOptions) => {
   jobs.push(opts)
   const n = jobs.length
   if (n <= 2) fs.writeFileSync(path.join(opts.cwd, 'item.txt'), n === 1 ? 'wrong\r\n' : 'correct\r\n')
@@ -152,7 +155,7 @@ test('a failed check without auto-repair records a verification failure, keeps t
  b.autoRepair = false
  b.retries = 3
  const jobs: any[] = []
- const c = controller({db, log() {}, flush() {}, choices: [{name: db.model, levels: ['low']}]}, opts => {
+ const c = controller({db, log() {}, flush() {}, choices: [{name: db.model, levels: ['low']}]}, (opts: RuntimeOptions) => {
   jobs.push(opts)
   fs.writeFileSync(path.join(opts.cwd, 'item.txt'), 'wrong\r\n')
   return {result: Promise.resolve({text: 'DONE', backend: 'app-server'}), stop() {}}
@@ -160,17 +163,17 @@ test('a failed check without auto-repair records a verification failure, keeps t
  try {
   await c.handle({op: 'add', board: 'gate', title: 'change'})
   await c.handle({op: 'queue', board: 'gate', parallel: false})
-  const builder = () => b.runs.find(r => r.role === 'Builder')
+  const builder = () => b.runs.find((r: Run) => r.role === 'Builder')
   for (let n = 0; n < 600 && !['Needs review', 'Failed', 'Succeeded'].includes(builder()?.status); n++) await wait(100)
   const r = builder()
   assert.equal(r.status, 'Needs review', r.result)
   assert.equal(r.checkStatus, 'failed')
   assert.equal(r.failure.kind, 'verification')
   assert.deepEqual(
-   r.failure.recovery.map(x => x.id),
+   r.failure.recovery.map((x: Recovery) => x.id),
    ['rerun-checks', 'inspect']
   )
-  assert.ok(r.failure.recovery.every(x => x.automatic === false))
+  assert.ok(r.failure.recovery.every((x: Recovery) => x.automatic === false))
   assert.equal(b.tasks[0].status, 'Needs review')
   assert.ok(!b.tasks[0].retryAt && !b.auto.includes(b.tasks[0].id))
   c.monitor()
@@ -194,7 +197,7 @@ test('a restart-interrupted builder keeps its worktree and partial edit, resumes
  b.check = 'findstr correct item.txt'
  const choices = [{name: db.model, levels: ['low']}]
  const first: any[] = []
- const c1 = controller({db, log() {}, flush() {}, choices}, opts => {
+ const c1 = controller({db, log() {}, flush() {}, choices}, (opts: RuntimeOptions) => {
   first.push(opts)
   fs.writeFileSync(path.join(opts.cwd, 'item.txt'), 'partial\r\n')
   opts.onEvent({type: 'thread', text: 'turn-1'})
@@ -215,13 +218,13 @@ test('a restart-interrupted builder keeps its worktree and partial edit, resumes
  await wait(50)
  const restored = migrate(saved, root),
   rb = restored.boards[0]
- const r = rb.runs.find(x => x.role === 'Builder'),
+ const r = rb.runs.find((x: Run) => x.role === 'Builder'),
   dir = r.dir
  assert.equal(r.status, 'Interrupted')
  assert.ok(dir && fs.existsSync(dir))
  assert.equal(content(dir), 'partial\r\n')
  const jobs: any[] = []
- const c2 = controller({db: restored, log() {}, flush() {}, choices}, opts => {
+ const c2 = controller({db: restored, log() {}, flush() {}, choices}, (opts: RuntimeOptions) => {
   jobs.push({...opts, content: content(opts.cwd)})
   if (opts.write) fs.writeFileSync(path.join(opts.cwd, 'item.txt'), 'correct\r\n')
   return {result: Promise.resolve({text: opts.write ? 'DONE' : 'Checked\nAPPROVE', backend: 'app-server'}), stop() {}}
@@ -229,7 +232,7 @@ test('a restart-interrupted builder keeps its worktree and partial edit, resumes
  try {
   assert.equal(r.failure.kind, 'interrupted')
   assert.equal(r.failure.recovery[0].id, 'resume')
-  assert.ok(r.failure.recovery.every(x => x.automatic === false))
+  assert.ok(r.failure.recovery.every((x: Recovery) => x.automatic === false))
   c2.monitor()
   await wait(100)
   assert.equal(jobs.length, 0, 'interrupted work is never resumed automatically after a restart')
@@ -245,7 +248,7 @@ test('a restart-interrupted builder keeps its worktree and partial edit, resumes
   assert.deepEqual([jobs[0].model, jobs[0].effort], [r.model, r.effort])
   assert.equal(r.status, 'Succeeded')
   assert.equal('failure' in r, false, 'a later successful attempt clears the failure')
-  assert.equal(rb.runs.filter(x => x.role === 'Builder').length, 1)
+  assert.equal(rb.runs.filter((x: Run) => x.role === 'Builder').length, 1)
   assert.equal(git('show', 'HEAD:item.txt'), 'correct')
  } finally {
   c2.shutdown()

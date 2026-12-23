@@ -88,3 +88,29 @@ test('CLI failures are actionable without exposing diagnostics', async () => {
   })
  }
 })
+
+test('non-list check rollups with a length fail with the generic error, absent or empty ones have no checks', async () => {
+ for (const statusCheckRollup of ['x', {length: 1}]) {
+  const cli = async () => JSON.stringify([{number: 1, title: 'Malformed', statusCheckRollup}])
+  await assert.rejects(githubStatus('.', repo, {origin, cli}), /Could not read pull requests/)
+ }
+ const fixture = [undefined, [], '', {length: 0}].map((statusCheckRollup, i) => ({number: i + 1, title: `Pull ${i}`, statusCheckRollup}))
+ const {pulls} = await githubStatus('.', repo, {origin, cli: async () => JSON.stringify(fixture)})
+ assert.deepEqual(
+  pulls.map(p => p.ci),
+  ['No checks', 'No checks', 'No checks', 'No checks']
+ )
+})
+
+test('inherited property names are never review decisions', async () => {
+ const fixture = ['constructor', '__proto__'].map((reviewDecision, i) => ({number: i + 1, title: `Pull ${i}`, reviewDecision}))
+ const {pulls} = await githubStatus('.', repo, {origin, cli: async () => JSON.stringify(fixture)})
+ assert.deepEqual(
+  pulls.map(p => p.review),
+  ['No reviews', 'No reviews']
+ )
+})
+
+test('a CLI rejection with null gives the generic error', async () => {
+ await assert.rejects(githubStatus('.', repo, {origin, cli: () => Promise.reject(null)}), /Could not read pull requests/)
+})

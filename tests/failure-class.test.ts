@@ -132,7 +132,7 @@ test('classifies each failure kind from observed signals only', () => {
 test('provider failures use distinct wording and never echo raw diagnostics', () => {
  const errors = ['rate_limit_error from kay@example.com', 'overloaded_error 529', '401 Unauthorized', 'model claude-x does not exist']
  const summaries = errors.map(error => classifyFailure({...base, status: 'Failed', error}))
- assert.ok(summaries.every(f => f?.kind === 'provider'))
+ assert.ok(summaries.every((f): f is Failure => f?.kind === 'provider'))
  assert.equal(new Set(summaries.map(f => f.summary)).size, 4)
  assert.ok(summaries.every(f => !/kay|example|claude-x|529|401/.test(f.summary)))
 })

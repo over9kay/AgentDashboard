@@ -6,8 +6,13 @@ import test, {type TestContext} from 'node:test'
 import {setImmediate} from 'node:timers/promises'
 import {controller, RECOVERY_LIMIT} from './engine/coordinator/control.ts'
 import {blockedBy, createPlan, migrate, project, scopeOverlap} from './engine/coordinator/core.ts'
+import type {GuidanceReceipt} from './engine/coordinator/guidance.ts'
 import {teamFor} from './engine/coordinator/team-presets.ts'
 import type {RuntimeOptions, RuntimeResult} from './engine/providers/runtime.ts'
+import type {Task} from './engine/workspace/graph.ts'
+
+// Boards and teams stay untyped saved state in these tests. Callbacks type the saved records they receive.
+type Profile = {name: string; role: string; prompt: string; model: string; effort: string; scope: string; minutes: number}
 
 // Only reader and coordinator runs are launched in these tests. No project,
 // repository, persistent store or subprocess is needed.
@@ -116,7 +121,7 @@ test('queue honors priority, sequential mode, pause, dependencies and active edi
  assert.match(jobs[2].options.prompt, /source evidence/)
  jobs[2].complete()
  await setImmediate()
- assert(b.tasks.every(task => task.status === 'Succeeded'))
+ assert(b.tasks.every((task: Task) => task.status === 'Succeeded'))
 })
 
 test('parallel scheduling respects both limits and handles steer, approval and stop', async t => {
@@ -212,7 +217,7 @@ test('coordinator creates a supervised dependency graph and resumes its own thre
  await setImmediate()
  assert.deepEqual(
   b.supervised,
-  b.tasks.map(task => task.id)
+  b.tasks.map((task: Task) => task.id)
  )
  assert.deepEqual(b.tasks[1].depends, [b.tasks[0].id])
  assert.equal(jobs.length, 2)
@@ -230,9 +235,11 @@ test('coordinator creates a supervised dependency graph and resumes its own thre
  assert.match(b.chat.at(-1).text, /All 2 assigned steps completed/)
  assert.deepEqual(b.supervised, [])
  await send('chat', {text: 'status'})
- assert.equal(jobs.at(-1).options.threadId, 'planning')
- assert.equal(jobs.at(-1).options.previousTokens, 8)
- jobs.at(-1).complete(JSON.stringify({reply: 'complete', steps: []}))
+ const turn = jobs.at(-1)
+ assert.ok(turn)
+ assert.equal(turn.options.threadId, 'planning')
+ assert.equal(turn.options.previousTokens, 8)
+ turn.complete(JSON.stringify({reply: 'complete', steps: []}))
  await setImmediate()
  await send('fresh')
  assert.deepEqual(b.chat, [])
@@ -360,7 +367,7 @@ test('chat messages cannot approve work, even from a legacy tab or with auto-sta
    assert.deepEqual(b.auto, [])
    assert.equal(b.parallel, false)
    assert.deepEqual(
-    b.tasks.map(t => t.status),
+    b.tasks.map((t: Task) => t.status),
     ['Planned', 'Planned', 'Planned']
    )
   }
@@ -401,7 +408,7 @@ test('status and coordinator-routed guidance stay available when all worker slot
  jobs[2].complete(JSON.stringify({reply: 'Routing', steps: [], guidance: [{run}, {run}]}))
  await setImmediate()
  assert.deepEqual(jobs[0].guidance, [text])
- const receipts = b.chat.at(-1).receipts
+ const receipts: GuidanceReceipt[] = b.chat.at(-1).receipts
  assert.deepEqual(
   receipts.map(r => [r.run, r.task, r.status]),
   [[run, task, 'sent']]
@@ -425,7 +432,9 @@ test('a coordinator response cannot turn a status question into steering or mix 
   ['Tell the researcher to check X', [{title: 'Unexpected task', profile: 'Researcher'}]]
  ] as const) {
   await send('chat', {text, auto: true})
-  jobs.at(-1).complete(JSON.stringify({reply: 'Sent', steps, guidance: [{run}]}))
+  const turn = jobs.at(-1)
+  assert.ok(turn)
+  turn.complete(JSON.stringify({reply: 'Sent', steps, guidance: [{run}]}))
   await setImmediate()
   assert.equal(b.runs[0].status, 'Failed')
   assert.notEqual(b.chat.at(-1).text, 'Sent')
@@ -492,13 +501,13 @@ test('migration seeds the coordinator once from its pinned profile or legacy wor
  const root = process.cwd()
  const legacy = migrate({...astra, effort: 'medium'}, root)
  assert.deepEqual(legacy.coordinator, {...astra, effort: 'medium', mixed: false})
- const coordinator = legacy.profiles.find(p => p.role === 'Coordinator')!
+ const coordinator = legacy.profiles.find((p: Profile) => p.role === 'Coordinator')!
  Object.assign(coordinator, sonnet)
  const pinned = migrate({profiles: legacy.profiles, ...astra}, root)
  assert.deepEqual(pinned.coordinator, {...sonnet, mixed: false})
  const restored = migrate({...pinned, coordinator: {...opus, mixed: true}}, root)
  assert.deepEqual(restored.coordinator, {...opus, mixed: true})
- assert.deepEqual(route(restored.profiles.find(p => p.role === 'Coordinator')), opus)
+ assert.deepEqual(route(restored.profiles.find((p: Profile) => p.role === 'Coordinator')), opus)
  assert.deepEqual(route(restored), astra)
  assert.equal(migrate({...restored, coordinator: {...opus, mixed: 'true'}}, root).coordinator.mixed, false)
 })
@@ -526,12 +535,12 @@ test('worker defaults, coordinator and profile saves update only this project te
  await send('coordinator', {...sonnet, mixed: true})
  assert.deepEqual([b.coordinatorThread, other.coordinatorThread], [null, 'second'])
  await send('profile', {name: 'Coordinator', prompt: 'Updated prompt', scope: '', minutes: 0, ...astra})
- const profile = mine.profiles.find(p => p.role === 'Coordinator')!
+ const profile = mine.profiles.find((p: Profile) => p.role === 'Coordinator')!
  assert.equal(profile.prompt, 'Updated prompt')
  assert.deepEqual(route(profile), sonnet)
  assert.deepEqual(mine.coordinator, {...sonnet, mixed: true})
  await send('profile', {name: 'Docs', role: 'Researcher', prompt: 'Write docs', scope: '', minutes: 0})
- assert.ok(mine.profiles.some(p => p.name === 'Docs'))
+ assert.ok(mine.profiles.some((p: Profile) => p.name === 'Docs'))
  await send('settings', astra)
  assert.deepEqual(route(mine), astra)
  assert.deepEqual(theirs, untouched)
@@ -611,7 +620,7 @@ test('mixed plans route new steps independently and pinned workers win at planni
  await send('workerModel', {profile: 'Researcher', ...sonnet})
  await deploy(audit, sonnet)
  await send('workerModel', {profile: 'Researcher', model: '', effort: ''})
- assert.deepEqual(route(teamFor(db, b).profiles.find(p => p.name === 'Researcher')), {model: '', effort: ''})
+ assert.deepEqual(route(teamFor(db, b).profiles.find((p: Profile) => p.name === 'Researcher')), {model: '', effort: ''})
  await deploy(standard, astra)
 })
 
@@ -657,7 +666,7 @@ test('a running job, its retry and its runtime limit keep the original team afte
  db.backend = 'cli'
  b.retries = 1
  Object.assign(
-  teamFor(db, b).profiles.find(p => p.name === 'Researcher'),
+  teamFor(db, b).profiles.find((p: Profile) => p.name === 'Researcher'),
   {prompt: 'Original researcher focus', minutes: 5}
  )
  await add('inspect')
@@ -670,7 +679,7 @@ test('a running job, its retry and its runtime limit keep the original team afte
  const swapped = teamFor(db, b)
  assert.equal(swapped.name, 'UI & design')
  assert.deepEqual(route(swapped), opus)
- assert.equal(swapped.profiles.find(p => p.name === 'Researcher').minutes, 600)
+ assert.equal(swapped.profiles.find((p: Profile) => p.name === 'Researcher').minutes, 600)
  jobs[0].emit({type: 'thread', text: 'session'})
  jobs[0].fail('temporary connection failure')
  await setImmediate()
@@ -758,7 +767,7 @@ test('team presets are owner-only, flushed when they succeed and persist through
  await send('preset', {action: 'apply', presetId: 'maximum-quality'})
  const team = teamFor(db, b)
  assert.deepEqual(team.coordinator, {model: 'claude-fable', effort: 'max', mixed: true})
- assert.ok(team.profiles.filter(p => p.role === 'Builder').every(p => !p.model && !p.effort))
+ assert.ok(team.profiles.filter((p: Profile) => p.role === 'Builder').every((p: Profile) => !p.model && !p.effort))
  await send('preset', {action: 'delete', presetId: preset.id})
  assert.equal(counter.flushes, flushed + 4)
  const reloaded = migrate(JSON.parse(JSON.stringify(db)), process.cwd())

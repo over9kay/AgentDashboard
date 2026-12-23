@@ -2,12 +2,33 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import {guidanceSnapshot, guidancePrompt, deliverGuidance} from '../engine/coordinator/guidance.ts'
 
+// The live run, task and slot records the controller keeps in memory. A slot has no agent while its worktree is prepared.
+type Run = {
+ id: string
+ task: string
+ profile: string
+ role: string
+ live: boolean
+ phase: string
+ backend: string
+ attempt: number
+ threadId: string
+ model?: string
+ stop?: string
+ parentRun?: string
+ approvals?: {id: string}[]
+}
+type Task = {id: string; title: string; detail: string; archivedAt?: number}
+type Board = {sessionId: string; runs: Run[]; tasks: Task[]}
+type Agent = {steer: (text: string) => Promise<void>}
+type Slot = {r: Run; b: Board; agent?: Agent; control: AbortController}
+
 function fixture() {
- const b: any = {sessionId: 'chat', runs: [], tasks: []}
- const active = new Map<string, any>(),
+ const b: Board = {sessionId: 'chat', runs: [], tasks: []}
+ const active = new Map<string, Slot>(),
   sent: string[][] = []
- function worker(id: string, extra: any = {}) {
-  const r = {
+ function worker(id: string, extra: Partial<Run> = {}) {
+  const r: Run = {
    id,
    task: 'task-' + id,
    profile: 'Developer',
@@ -19,8 +40,8 @@ function fixture() {
    threadId: 'privateThread',
    ...extra
   }
-  const t = {id: r.task, title: 'Improve ' + id, detail: 'privateDetail'}
-  const agent = {
+  const t: Task = {id: r.task, title: 'Improve ' + id, detail: 'privateDetail'}
+  const agent: Agent = {
    async steer(text: string) {
     sent.push([id, text])
    }
@@ -104,7 +125,9 @@ test('the same run ID cannot redirect instructions to a new slot, agent, attempt
  active.set('replaced', {...replaced})
  next.agent = {...next.agent}
  resumed.r.attempt++
- b.tasks.find(t => t.id === archived.r.task).archivedAt = Date.now()
+ const archivedTask = b.tasks.find(t => t.id === archived.r.task)
+ assert.ok(archivedTask)
+ archivedTask.archivedAt = Date.now()
  stopped.control.abort()
  pending.r.approvals = [{id: 'secret'}]
  merging.r.phase = 'Independent review'
@@ -114,7 +137,9 @@ test('the same run ID cannot redirect instructions to a new slot, agent, attempt
  const receipts = await deliverGuidance(view, 'owner', targets)
  assert.equal(receipts.length, targets.length)
  assert.ok(receipts.every(r => r.status === 'failed'))
- assert.match(receipts.find(r => r.run === 'pending').reason, /permission/)
+ const waiting = receipts.find(r => r.run === 'pending')
+ assert.ok(waiting)
+ assert.match(waiting.reason, /permission/)
  const switched = snap()
  b.sessionId = 'another'
  assert.equal((await deliverGuidance(switched, 'owner', [{run: 'new'}]))[0].status, 'failed')
@@ -125,7 +150,7 @@ test('only known unsupported runtimes or preparing assignments can use a same-ru
  const {worker, sent, snap} = fixture()
  const claude = worker('claude', {backend: 'claude', model: 'claude-opus'})
  const cli = worker('cli', {backend: 'cli'})
- const setup = worker('setup', {phase: 'Preparing worktree'})
+ const setup: Slot = worker('setup', {phase: 'Preparing worktree'})
  setup.agent = undefined
  const bad = worker('bad')
  bad.agent.steer = async () => {

@@ -21,6 +21,11 @@ import {
 } from '../engine/coordinator/core.ts'
 import {presetAction} from '../engine/coordinator/team-presets.ts'
 
+// Migrated workspaces stay untyped saved state in these tests. Callbacks type the saved records they receive.
+type Profile = {name: string; role: string; prompt: string; model: string; effort: string; scope: string; minutes: number}
+type Team = {model: string; effort: string; coordinator: {model: string; effort: string; mixed: boolean}; profiles: Profile[]}
+type Board = {team: Team}
+
 const A = 'gpt-6.3-astra',
  F = 'claude-fable'
 const claude = ['low', 'medium', 'high', 'xhigh', 'max']
@@ -58,7 +63,7 @@ test('team migration captures Default once, gives every board an independent tea
  assert.deepEqual(beta.team, db.presets[0])
  assert.notEqual(alpha.team, beta.team)
  assert.notEqual(alpha.team.profiles, db.presets[0].profiles)
- assert.equal(alpha.team.profiles.find(p => p.name === 'Developer').prompt, 'House style')
+ assert.equal(alpha.team.profiles.find((p: Profile) => p.name === 'Developer').prompt, 'House style')
  assert.deepEqual(alpha.team.coordinator, {model: 'claude-opus', effort: 'high', mixed: false})
  alpha.team.model = 'claude-sonnet'
  // Later global edits never regenerate Default, and saved teams survive reloads unchanged.
@@ -73,8 +78,8 @@ test('team migration captures Default once, gives every board an independent tea
  const again: any = migrateTeams(migrate(JSON.parse(JSON.stringify(reloaded)), ''))
  assert.deepEqual(again.presets, reloaded.presets)
  assert.deepEqual(
-  again.boards.map(b => b.team),
-  reloaded.boards.map(b => b.team)
+  again.boards.map((b: Board) => b.team),
+  reloaded.boards.map((b: Board) => b.team)
  )
 })
 
@@ -109,12 +114,12 @@ test('run snapshots are deduplicated, immutable to later edits, shared by child 
   legacyRun = {id: 'old'}
  b.runs.push(parent, child, legacyRun)
  b.team.model = 'claude-opus'
- b.team.profiles.find(p => p.name === 'Reviewer').prompt = 'Changed later'
+ b.team.profiles.find((p: Profile) => p.name === 'Reviewer').prompt = 'Changed later'
  assert.notEqual(teamKey(b.team), key)
  for (const run of [parent, child]) {
   const team = pinnedTeam(db, b, run)
   assert.equal(team.model, A)
-  assert.notEqual(team.profiles.find(p => p.name === 'Reviewer').prompt, 'Changed later')
+  assert.notEqual(team.profiles.find((p: Profile) => p.name === 'Reviewer').prompt, 'Changed later')
  }
  assert.equal(pinnedTeam(db, b, legacyRun), b.team, 'runs without a snapshot use the current team')
  const second = pinTeam(b, b.team)
@@ -160,7 +165,7 @@ test('Mixed routing offers Fable at every Claude effort and plans with an explic
   offered.map(c => c.name),
   [A, 'claude-sonnet', 'claude-opus', F]
  )
- assert.deepEqual(offered.find(c => c.name === F).levels, claude)
+ assert.deepEqual(offered.find(c => c.name === F)?.levels, claude)
  presetAction(db, b, {action: 'apply', presetId: 'game-development'}, choices)
  assert.equal(b.team.coordinator.mixed, true)
  const snapshot = structuredClone(b.team)
