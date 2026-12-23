@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import {choiceNote, lastResolved, modelEvidence, modelGroups} from '../src/shared/model-choice.ts'
+import {choiceNote, lastResolved, modelEvidence, modelGroups, remoteRefusal} from '../src/shared/model-choice.ts'
 
 const efforts = ['low', 'medium', 'high', 'xhigh', 'max']
 const choice = (name: string) => ({name, levels: [...efforts]})
@@ -142,6 +142,21 @@ test('choiceNote explains families and exact versions and says nothing about oth
  assert.equal(choiceNote('claude-opus-5-6', runs), exact)
  assert.equal(choiceNote('claude-opus-5-6-20261201', []), exact)
  for (const id of ['gpt-6.3-astra', '', 'opus', 'claude-haiku-4-5', 'claude-opus-05']) assert.equal(choiceNote(id, runs), '')
+})
+
+test('remoteRefusal explains a refused exact Claude version for both model actions', () => {
+ const notice = "This site's Remote mode accepts Claude families only. Choose an exact version in This PC mode."
+ for (const op of ['coordinator', 'workerModel']) {
+  for (const id of ['claude-opus-5-6', 'claude-sonnet-5-6', 'claude-fable-5', 'claude-opus-5-6-20261201']) assert.equal(remoteRefusal(op, id, 400), notice)
+ }
+})
+
+test('remoteRefusal leaves every other answer to its own message', () => {
+ for (const op of ['coordinator', 'workerModel']) {
+  for (const id of ['claude-sonnet', 'claude-opus', 'claude-fable', 'gpt-6.3-astra', '', undefined, null, 5]) assert.equal(remoteRefusal(op, id, 400), '')
+  for (const status of [403, 409, 503, 200, 0, undefined, '400']) assert.equal(remoteRefusal(op, 'claude-opus-5-6', status), '')
+ }
+ for (const op of ['settings', 'chat', 'add', 'queue', '']) assert.equal(remoteRefusal(op, 'claude-opus-5-6', 400), '')
 })
 
 test('modelEvidence names every kind of match between the requested and the reported model', () => {

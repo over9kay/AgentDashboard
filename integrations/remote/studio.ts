@@ -99,7 +99,12 @@ export async function studioAction(request: any) {
   expired()
   return null
  }
- const answer = await response.json()
- if (!response.ok || !answer.ok) throw Error(answer.error || 'Nexus could not confirm this action.')
- return answer.data ?? answer
+ // A failed answer carries its HTTP status, also when its body is not JSON. The message stays as it is.
+ try {
+  const answer = await response.json()
+  if (!response.ok || !answer.ok) throw Error(answer.error || 'Nexus could not confirm this action.')
+  return answer.data ?? answer
+ } catch (e) {
+  throw Object.assign(e instanceof Error ? e : Error(String(e)), {status: response.status})
+ }
 }

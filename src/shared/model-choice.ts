@@ -73,6 +73,13 @@ export function choiceNote(model: string, runs: unknown): string {
  return 'Follows Claude Code: runs on the version Claude Code maps this name to.' + (last ? ' Last ran as ' + last + ' in this project.' : '')
 }
 
+// The notice for an exact Claude version the hosting site's Remote allow-list refused with HTTP 400.
+// Empty for every other answer, which keeps its own message.
+export function remoteRefusal(op: string, model: unknown, status: unknown): string {
+ if (status !== 400 || (op !== 'coordinator' && op !== 'workerModel') || parseClaude(model)?.kind !== 'version') return ''
+ return "This site's Remote mode accepts Claude families only. Choose an exact version in This PC mode."
+}
+
 // Compares the model a run asked for with the one its provider reported.
 export function modelEvidence(run: unknown): ModelEvidence {
  const requested = modelId(read(run, 'model'))
