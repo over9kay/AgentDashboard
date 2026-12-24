@@ -284,22 +284,23 @@ test('a task behind a failed one does not keep the job from its next run', async
  assert.deepEqual(history(), [['failed', 'Needs attention: Inspect (Blocked)'], ['started']])
 })
 
-test('a step that waits for a queued task of the owner is still at work', async t => {
- const {b, agents, clock, save, send, history} = fixture(t, '2027-01-04T08:00:00+01:00')
- await save()
- await send('add', {title: 'First', profile: 'Researcher'})
- await send('add', {title: 'Second', profile: 'Researcher'})
- await send('queue', {parallel: false})
- await clock('2027-01-04T09:00:30+01:00')
- const steps = [{title: 'Report', profile: 'Researcher', depends: [b.tasks[1].id]}]
- await agents[1].complete(JSON.stringify({reply: 'Planned.', steps}))
- await clock('2027-01-05T09:00:30+01:00')
- assert.deepEqual(
-  b.tasks.map(task => task.status),
-  ['Running', 'Planned', 'Planned']
- )
- assert.deepEqual(history(), [['started'], ['skipped', 'The previous run is still working.']])
-})
+for (const [first, state] of ['running', 'queued'].entries())
+ test(`a step that waits for a ${state} task of the owner is still at work`, async t => {
+  const {b, agents, clock, save, send, history} = fixture(t, '2027-01-04T08:00:00+01:00')
+  await save()
+  await send('add', {title: 'First', profile: 'Researcher'})
+  await send('add', {title: 'Second', profile: 'Researcher'})
+  await send('queue', {parallel: false})
+  await clock('2027-01-04T09:00:30+01:00')
+  const steps = [{title: 'Report', profile: 'Researcher', depends: [b.tasks[first].id]}]
+  await agents[1].complete(JSON.stringify({reply: 'Planned.', steps}))
+  await clock('2027-01-05T09:00:30+01:00')
+  assert.deepEqual(
+   b.tasks.map(task => task.status),
+   ['Running', 'Planned', 'Planned']
+  )
+  assert.deepEqual(history(), [['started'], ['skipped', 'The previous run is still working.']])
+ })
 
 test('a change that waits for approval keeps its run open and holds the next one', async t => {
  const {b, agents, clock, save, history} = fixture(t, '2027-01-04T08:00:00+01:00')

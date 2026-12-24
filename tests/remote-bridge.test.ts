@@ -7,6 +7,7 @@ import {claudeModels} from '../engine/providers/claude.ts'
 import {controller} from '../engine/coordinator/control.ts'
 import {project, makeTask} from '../engine/coordinator/core.ts'
 import {teamFor} from '../engine/coordinator/team-presets.ts'
+import type {Job} from '../engine/coordinator/schedule.ts'
 
 const board = 'Kugelbrause'
 const root = 'C:\\AIProjects\\Kugelbrause'
@@ -23,6 +24,7 @@ type FixtureBoard = Omit<ReturnType<typeof project>, 'tasks' | 'runs' | 'chat' |
  runs: FixtureRun[]
  chat: SavedMessage[]
  events: SavedEvent[]
+ jobs?: Job[]
 }
 // SavedRun requires an id. One test stores a live run without one on an unselected project, so it uses this view
 // of that project. Remote summarizes such a run as live only.
@@ -1351,4 +1353,117 @@ test('the delivery phases reach Remote while a phase holding a path or commit fa
   [...labels, 'Phase changed', 'Phase changed', 'Phase changed']
  )
  assert.doesNotMatch(JSON.stringify(dashboard.boards[0]), /private-|abcdef1234/)
+})
+
+const jobInput = {name: 'Morning check', prompt: 'Look for failing tests.', schedule: {kind: 'daily', time: '09:00'}, active: true, start: 'auto'} as const
+const savedJob = (fields: Partial<Job> = {}): Job => ({...jobInput, id: 'job-1', created: 5, history: [], ...fields})
+
+test('a job passes with a valid schedule and is refused with time 24:00', async () => {
+ const {b, send, calls} = fixture()
+ b.jobs = [savedJob()]
+ const save = {op: 'job', board, action: 'save', job: jobInput}
+ assert.deepEqual(await send({...save, check: 'unsafe', active: false}), {ok: true})
+ assert.deepEqual(await send({...save, id: 'job-1'}), {ok: true})
+ for (const action of ['remove', 'run']) assert.deepEqual(await send({op: 'job', board, action, id: 'job-1', job: jobInput}), {ok: true})
+ assert.deepEqual(await send({op: 'job', board, action: 'toggle', id: 'job-1', active: false}), {ok: true})
+ assert.deepEqual(calls, [
+  save,
+  {...save, id: 'job-1'},
+  {op: 'job', board, action: 'remove', id: 'job-1'},
+  {op: 'job', board, action: 'run', id: 'job-1'},
+  {op: 'job', board, action: 'toggle', id: 'job-1', active: false}
+ ])
+ for (const bad of [
+  {...save, job: {...jobInput, schedule: {kind: 'daily', time: '24:00'}}},
+  {...save, job: {...jobInput, prompt: 'p'.repeat(6001)}},
+  {...save, job: {...jobInput, history: []}},
+  {...save, job: undefined},
+  {...save, id: 'missing'},
+  {...save, id: null},
+  {op: 'job', board, action: 'run'},
+  {op: 'job', board, action: 'remove', id: 'missing'},
+  {op: 'job', board, action: 'toggle', id: 'job-1', active: 'yes'},
+  {op: 'job', board, action: 'start', id: 'job-1'}
+ ])
+  assert.deepEqual(await send(bad), {error: 'invalid'}, JSON.stringify(bad).slice(0, 120))
+ assert.equal(calls.length, 5)
+})
+
+test('without verified merging a job can only be switched off or removed from Remote', async () => {
+ const {b, send, calls} = fixture()
+ b.mode = 'manual'
+ b.jobs = [savedJob()]
+ for (const request of [
+  {action: 'save', job: jobInput},
+  {action: 'save', job: jobInput, active: false},
+  {action: 'run', id: 'job-1'},
+  {action: 'toggle', id: 'job-1', active: true}
+ ])
+  assert.deepEqual(await send({op: 'job', board, ...request}), {error: 'verification'})
+ assert.deepEqual(await send({op: 'job', board, action: 'toggle', id: 'job-1', active: false}), {ok: true})
+ assert.deepEqual(await send({op: 'job', board, action: 'remove', id: 'job-1'}), {ok: true})
+ assert.equal(calls.length, 2)
+})
+
+test('the Remote dashboard shows the jobs of the selected project without file names', async () => {
+ const {b, send} = fixture()
+ const before = (await send({op: 'dashboard'})).dashboard
+ assert.ok(before)
+ assert.equal('jobs' in before.boards[0], false)
+ const secret = 'C:\\Users\\owner\\private.txt'
+ b.jobs = [
+  savedJob({
+   prompt: 'Read ' + secret,
+   next: 90,
+   tasks: ['task-1', 'bad id!'],
+   history: [
+    {at: 7, status: 'failed', reason: 'Cannot open ' + secret},
+    {at: 8, status: 'done'}
+   ]
+  })
+ ]
+ b.chat = [{who: 'You', text: 'Look for failing tests.', job: 'Check ' + secret}]
+ const {dashboard} = await send({op: 'dashboard'})
+ assert.ok(dashboard)
+ assert.deepEqual(dashboard.boards[0].jobs, [
+  {
+   ...savedJob(),
+   prompt: 'Read [path]',
+   next: 90,
+   tasks: ['task-1'],
+   history: [
+    {at: 7, status: 'failed', reason: 'Cannot open [path]'},
+    {at: 8, status: 'done'}
+   ]
+  }
+ ])
+ assert.deepEqual(dashboard.boards[0].chat, [{who: 'You', text: 'Look for failing tests.', job: 'Check [path]'}])
+ assert.doesNotMatch(JSON.stringify(dashboard), /private\.txt/)
+})
+
+test('an edit from Remote keeps the file names that it was not shown', async () => {
+ const {b, send, calls} = fixture()
+ const prompt = 'Compare src/app/main.tsx with docs/LAYOUT.md.\nThen read C:\\notes\\today.txt'
+ b.jobs = [savedJob({name: 'CI/CD check', prompt})]
+ const shown = (await send({op: 'dashboard'})).dashboard?.boards[0].jobs?.[0]
+ assert.ok(shown)
+ assert.deepEqual([shown.name, shown.prompt], ['[path] check', 'Compare [path] with [path]\nThen read [path]'])
+ const save = async (job: object) => {
+  calls.length = 0
+  const answer = await send({op: 'job', board, action: 'save', id: 'job-1', job: {...jobInput, name: shown.name, prompt: shown.prompt, ...job}})
+  return answer.ok ? [calls[0].job.name, calls[0].job.prompt] : answer
+ }
+ assert.deepEqual(await save({start: 'propose'}), ['CI/CD check', prompt])
+ assert.deepEqual(await save({name: 'Nightly [path]', prompt: 'First compare [path] with [path]\nThen skim [path]'}), [
+  'Nightly CI/CD',
+  'First compare src/app/main.tsx with docs/LAYOUT.md.\nThen skim C:\\notes\\today.txt'
+ ])
+ assert.deepEqual(await save({prompt: 'Look for slow tests.'}), ['CI/CD check', 'Look for slow tests.'])
+ // With one mark missing, a name could end up in the wrong place.
+ assert.deepEqual(await save({prompt: 'Compare [path] with [path]'}), {error: 'invalid'})
+ // Marks that the owner typed cannot be told from hidden names once the text has changed.
+ b.jobs = [savedJob({prompt: 'Replace [path] in docs/README.md'})]
+ assert.deepEqual(await save({name: 'Marks', prompt: 'Replace [path] in [path]'}), ['Marks', 'Replace [path] in docs/README.md'])
+ assert.deepEqual(await save({name: 'Marks', prompt: 'Replace all [path] in [path]'}), {error: 'invalid'})
+ assert.deepEqual(await save({name: 'Marks', prompt: 'Replace [path] everywhere'}), {error: 'invalid'})
 })

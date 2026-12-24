@@ -385,6 +385,11 @@ test('a contract-2 peer stays compatible and reports every 3.9 key as unsupporte
  for (const f of keys) assert.equal(supports(status, f), false, f)
 })
 
+test('scheduled jobs are announced from contract 3 on', () => {
+ assert.equal(featuresAt(3).includes('jobs'), true)
+ assert.equal(featuresAt(2).includes('jobs'), false)
+})
+
 test('a contract 1 peer is two versions behind and supports nothing any more', () => {
  const status = peerStatus(contract1)
  assert.deepEqual([status.ok, status.level, status.legacy, status.peerContract], [false, 'incompatible', false, 1])

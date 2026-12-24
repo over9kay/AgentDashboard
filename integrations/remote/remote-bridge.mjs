@@ -11,10 +11,12 @@ import {teamFor} from '../../engine/coordinator/team-presets.ts'
 import {nexusRpc} from './nexus-mcp.ts'
 import {describeLocal, describeEngine, peerStatus, supports} from '../../src/shared/contract.ts'
 import {redactSummary} from '../../engine/coordinator/failure-class.ts'
+import {parseJob} from '../../engine/coordinator/schedule.ts'
 import {PHASES, readInstall, readRoute, readTimings, readWait} from '../../src/shared/delivery.ts'
 /** @import {Message, Pin, Point, Run, Task} from '../../engine/workspace/graph.ts' */
 /** @import {InstallMetric, RouteRecord, RunTimings, RunWait, StageSpan} from '../../src/shared/delivery.ts' */
 /** @import {GuidanceReceipt} from '../../engine/coordinator/guidance.ts' */
+/** @import {Job, JobInput} from '../../engine/coordinator/schedule.ts' */
 /** @import {Plan, Release} from '../cloudflare/cloud-types.ts' */
 /** @import {PeerStatus} from '../../src/shared/contract.ts' */
 
@@ -44,7 +46,7 @@ import {PHASES, readInstall, readRoute, readTimings, readWait} from '../../src/s
  * @property {unknown} [install]
  */
 /** @typedef {Run & SavedRunFields} SavedRun */
-/** @typedef {Message & {planIds?: string[], receipts?: GuidanceReceipt[]}} SavedMessage */
+/** @typedef {Message & {planIds?: string[], receipts?: GuidanceReceipt[], job?: string}} SavedMessage */
 /** @typedef {{type: string, msg: string, title?: string, run?: string, task?: string, seq?: number, time?: number}} SavedEvent */
 /**
  * @typedef {object} SavedBoard
@@ -65,6 +67,7 @@ import {PHASES, readInstall, readRoute, readTimings, readWait} from '../../src/s
  * @property {SavedMessage[]} chat
  * @property {string[]} auto
  * @property {SavedEvent[]} events
+ * @property {Job[]} [jobs]
  * @property {string} [cloudAlert]
  * @property {Release[]} [releases]
  * @property {{enabled?: boolean, url?: string, branch?: string, deploy?: boolean}} [publishing]
@@ -174,6 +177,7 @@ import {PHASES, readInstall, readRoute, readTimings, readWait} from '../../src/s
  * @property {string} text
  * @property {number} [time]
  * @property {string} [run]
+ * @property {string} [job]
  * @property {string[]} [planIds]
  * @property {{run: string, task: string, profile: string, reason: string, status: GuidanceReceipt['status']}[]} [receipts]
  */
@@ -197,6 +201,7 @@ import {PHASES, readInstall, readRoute, readTimings, readWait} from '../../src/s
  * @property {DashboardMessage[]} chat
  * @property {string[]} auto
  * @property {DashboardRun[]} runs
+ * @property {Job[]} [jobs]
  * @property {string} [cloudAlert]
  * @property {Pick<Release, 'id' | 'at' | 'sha' | 'status' | 'branch'>[]} [releases]
  * @property {{enabled: true, url: string, branch: string, deploy: boolean}} [publishing]
@@ -263,6 +268,8 @@ import {PHASES, readInstall, readRoute, readTimings, readWait} from '../../src/s
  * @property {number} [priority]
  * @property {string} [title]
  * @property {boolean} [parallel]
+ * @property {JobInput} [job]
+ * @property {boolean} [active]
  */
 const endpoint = 'wss://stats.liquidbrain.games/orbit/device'
 const projects = new Map([
@@ -312,17 +319,47 @@ const num = value => (typeof value === 'number' && Number.isFinite(value) ? valu
 const shortHash = value => (typeof value === 'string' && /^[a-f0-9]{7,64}$/i.test(value) ? value.slice(0, 12) : '')
 /** @param {unknown} value */
 const identifier = value => (typeof value === 'string' && /^[\w.-]{1,80}$/.test(value) ? value : '')
+const MARK = '[path]'
+const absolutePath = /(?:file:\/\/\/|\b[a-z]:[\\/]|\\\\|(?<![\w/:])(?:~|\.\.?)?\/)[^\r\n"<>]*/gi
+const relativePath = /(?<![\w./\\-])(?:\.\.?\\|[\w.-]+[\\/])[\w.\\/-]+/g
 /**
  * @param {unknown} value
  * @param {number} [n]
  */
-const clean = (value, n = 100) =>
- typeof value === 'string'
-  ? value
-     .slice(0, n)
-     .replace(/(?:file:\/\/\/|\b[a-z]:[\\/]|\\\\|(?<![\w/:])(?:~|\.\.?)?\/)[^\r\n"<>]*/gi, '[path]')
-     .replace(/(?<![\w./\\-])(?:\.\.?\\|[\w.-]+[\\/])[\w.\\/-]+/g, '[path]')
-  : ''
+const clean = (value, n = 100) => (typeof value === 'string' ? value.slice(0, n).replace(absolutePath, MARK).replace(relativePath, MARK) : '')
+/**
+ * Gives a text that was edited on Remote its hidden file names back: each mark takes the next name of the saved text.
+ * Returns nothing when a mark was added, removed or typed by the owner, because a name could end up in the wrong place.
+ * @param {unknown} text
+ * @param {string} saved
+ */
+function unmask(text, saved) {
+ const shown = clean(saved, saved.length)
+ if (text === shown) return saved
+ if (typeof text !== 'string') return
+ const parts = text.split(MARK)
+ if (parts.length === 1) return text
+ const paths = saved.match(absolutePath) ?? []
+ const names = saved.split(absolutePath).flatMap((part, i) => [...(part.match(relativePath) ?? []), ...paths.slice(i, i + 1)])
+ if (names.length !== parts.length - 1 || shown.split(MARK).length !== parts.length) return
+ return parts.map((part, i) => part + (names[i] ?? '')).join('')
+}
+/**
+ * @param {Job} job
+ * @returns {Job}
+ */
+const remoteJob = job => ({
+ id: identifier(job.id),
+ name: clean(job.name),
+ prompt: clean(job.prompt, 6000),
+ schedule: job.schedule,
+ active: job.active,
+ start: job.start,
+ created: num(job.created),
+ ...(job.next === undefined ? {} : {next: num(job.next)}),
+ ...(job.tasks ? {tasks: job.tasks.slice(0, 24).map(identifier).filter(Boolean)} : {}),
+ history: job.history.map(({at, status, reason}) => ({at: num(at), status, ...(reason ? {reason: clean(reason, 200)} : {})}))
+})
 // A run's failure reaches Remote as its kind and a redacted summary only: no recovery list, attempts or times.
 const failureKinds = new Set(['stall', 'provider', 'permission', 'verification', 'interrupted', 'unknown'])
 /** @param {unknown} f */
@@ -595,6 +632,7 @@ function dashboard(store, allowed, selected) {
    }))
    .reverse()
   board.auto = b.auto.slice(0, 250).map(identifier).filter(Boolean)
+  if (b.jobs) board.jobs = b.jobs.map(remoteJob)
   board.runs = b.runs
    .filter((r, i) => i < 100 || r.live)
    .slice(0, 164)
@@ -637,6 +675,7 @@ function dashboard(store, allowed, selected) {
    const entry = {who: m.who === 'You' ? 'You' : 'Coordinator', text: bounded(m.text, 12000)}
    if (m.time) entry.time = num(m.time)
    if (m.run) entry.run = identifier(m.run)
+   if (m.job) entry.job = clean(m.job)
    if (Array.isArray(m.planIds)) entry.planIds = m.planIds.slice(0, 24).map(identifier).filter(Boolean)
    if (Array.isArray(m.receipts))
     entry.receipts = m.receipts.slice(0, 16).map(r => ({
@@ -708,6 +747,7 @@ const opFeatures = new Map(
   resumeQueue: 'tasks',
   stop: 'tasks',
   chat: 'chat',
+  job: 'chat',
   coordinator: 'modelRouting',
   workerModel: 'modelRouting',
   verification: 'verification',
@@ -940,7 +980,9 @@ export async function remoteRequest(store, engine, msg, peer) {
   */
  const knownTask = value => typeof value === 'string' && b.tasks.some(t => !t.archivedAt && t.id === value)
  // Do not pass incoming objects to the controller. An operation must opt in here.
- if (!listed(['pause', 'stop', 'add', 'importGitHub', 'verification'], op) && !canRun(b)) return {error: 'verification'}
+ // Switching a job off or removing it starts nothing, so that works like a pause.
+ const calms = op === 'job' && (msg.action === 'remove' || (msg.action === 'toggle' && msg.active === false))
+ if (!calms && !listed(['pause', 'stop', 'add', 'importGitHub', 'verification'], op) && !canRun(b)) return {error: 'verification'}
  switch (op) {
   case 'verification':
    if (!validAction(msg)) return {error: 'invalid'}
@@ -978,6 +1020,24 @@ export async function remoteRequest(store, engine, msg, peer) {
    request.text = msg.text
    request.auto = msg.auto === true
    break
+  case 'job': {
+   const {action, active} = msg
+   const saved = b.jobs?.find(job => job.id === id)
+   if (!listed(['save', 'remove', 'toggle', 'run'], action) || !(saved || (action === 'save' && id === undefined))) return {error: 'invalid'}
+   request.action = action
+   if (saved) request.id = saved.id
+   if (action === 'toggle') {
+    if (typeof active !== 'boolean') return {error: 'invalid'}
+    request.active = active
+   }
+   if (action === 'save') {
+    const {job} = msg
+    const parsed = parseJob(saved && isRecord(job) ? {...job, name: unmask(job.name, saved.name), prompt: unmask(job.prompt, saved.prompt)} : job)
+    if (!parsed.ok) return {error: 'invalid'}
+    request.job = parsed.job
+   }
+   break
+  }
   case 'add':
    if (!field(msg.title, 240) || !listed(profiles, profile)) return {error: 'invalid'}
    for (const k of taskTexts) {
