@@ -2,6 +2,7 @@ import {editTask, requireThat as check} from '../coordinator/core.ts'
 import {prepareDependencies} from './dependencies.ts'
 import {detectVerification, projectFacts, assistedRecipe, assistedFile, assistedCases, bootstrapRecipe, type Recipe} from './verification-detect.ts'
 import {runCheck, testSnapshot} from '../git/git2.ts'
+import {readBrowser, runBrowserTests, type BrowserStatus} from './browser-tests.ts'
 
 const scanning = 'Checking the committed project for supported tests…'
 const none = 'No supported tests found. Ask the coordinator to plan tests or choose a starter suite. If the project is empty, commit the files first.'
@@ -69,11 +70,35 @@ export function assertTestResults(b: any, output: string) {
  if (id === 'cargo-test' && !/\b[1-9]\d* passed\b/.test(text)) throw Error(noTests)
 }
 
+type GateOptions = {prefix: string; signal?: AbortSignal; run: typeof runCheck; browser: (status: 'running' | BrowserStatus) => void}
+/** What a candidate has to pass before its review: the project check and then, once the owner switched them on, the browser tests. */
+export async function runGate(b: any, cwd: string, {prefix, signal, run, browser}: GateOptions): Promise<string> {
+ const output = await run(cwd, prefix + b.check, signal)
+ assertTestResults(b, output)
+ const suite = readBrowser(b.browser)
+ if (suite?.state !== 'on') {
+  browser('skipped')
+  return output
+ }
+ // Each part keeps its end, so together they stay as short as the output of one command.
+ const together = (printed: string) => output.slice(-8000) + '\n[browser tests]\n' + printed.slice(-8000)
+ try {
+  const printed = await runBrowserTests(cwd, suite, {prefix, signal, run, started: () => browser('running')})
+  browser('passed')
+  return together(printed)
+ } catch (error) {
+  browser('failed')
+  if (error instanceof Error && 'output' in error) error.output = together(String(error.output))
+  throw error
+ }
+}
+
 type BoardRun = {live?: boolean}
 type BoardTask = {status: string; verificationSetup?: string}
 type SuiteOption = ReturnType<typeof item>
 type Advisor = (b: any, signals: Record<string, number | boolean>, signal: AbortSignal) => Promise<{id: string; focus: string}>
-export function verificationManager(store: any, advise?: Advisor) {
+type Ports = {run?: typeof runCheck; settled?: (b: any) => void}
+export function verificationManager(store: any, advise?: Advisor, {run = runCheck, settled}: Ports = {}) {
  const {db, flush, log} = store
  const active = new Map<any, AbortController>()
  const busy = (b: any) => active.has(b) || b.auto.length || b.runs.some((r: BoardRun) => r.live)
@@ -178,12 +203,15 @@ export function verificationManager(store: any, advise?: Advisor) {
     stage = 'suite'
     await assertSuite(b, cwd)
     stage = 'setup'
-    const deps = await prepareDependencies(b, cwd, signal, label => publish(b, 'checking', label + '…'))
+    const deps = await prepareDependencies(b, cwd, signal, label => publish(b, 'checking', label + '…'), run)
     try {
      stage = 'tests'
      publish(b, 'checking', 'Running checks in an isolated worktree…')
-     const output = await runCheck(cwd, deps.prefix + b.check, signal)
-     assertTestResults(b, output)
+     const browser = (status: 'running' | BrowserStatus) => {
+      if (status === 'running' && !signal.aborted) publish(b, 'checking', 'Running the browser tests in an isolated worktree…')
+      if (status === 'failed') stage = 'browser'
+     }
+     await runGate(b, cwd, {prefix: deps.prefix, signal, run, browser})
     } finally {
      await deps.cleanup()
     }
@@ -204,7 +232,9 @@ export function verificationManager(store: any, advise?: Advisor) {
            ? 'Dependency setup failed. Check the manifest, registry connection and installed runtime. Private packages and source builds may need manual setup.'
            : stage === 'cleanup'
              ? 'The checkout changed during tests. Inspect the worktree on the PC.'
-             : 'Checks failed. Review the suite, installed tools and dependencies, or assign a repair task.'
+             : stage === 'browser'
+               ? 'The browser tests failed on the current version. No change can merge until they pass. Assign a repair task or switch them off.'
+               : 'Checks failed. Review the suite, installed tools and dependencies, or assign a repair task.'
    // Raw output can include credentials, full host paths and source excerpts.
    log(b, 'Verification', String(detail).slice(-2000), undefined, 'info')
    publish(b, message === stale ? 'stale' : 'failed', message)
@@ -237,7 +267,9 @@ export function verificationManager(store: any, advise?: Advisor) {
    })
    .finally(() => {
     active.delete(b)
-    if (!signal.aborted) flush()
+    if (signal.aborted) return
+    flush()
+    settled?.(b)
    })
   return {}
  }

@@ -9,9 +9,10 @@ const cli = path.join(installRoot, 'node_modules/@openai/codex-win32-x64/vendor/
 /**
  * @param {string} cwd
  * @param {readonly string[]} args
+ * @param {Record<string, string>} [extra] Variables on top of the environment of Nexus
  */
-export function launchCodex(cwd, args) {
- const env = {...process.env}
+export function launchCodex(cwd, args, extra) {
+ const env = {...process.env, ...extra}
  // Keep a parent node:test runner from suppressing independent child suites.
  delete env.NODE_TEST_CONTEXT
  delete env.CODEX_WINDOWS_REGISTERED_CORE

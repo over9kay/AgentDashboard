@@ -6,6 +6,7 @@ import '../styles/extras.css'
 import {Fold} from '../components/Fold'
 import {StateBlock} from '../components/ui-kit'
 import Appearance from '../features/settings/Appearance'
+import {BrowserQuestion} from '../features/settings/BrowserTests'
 import ActiveRuns from '../features/agents/ActiveRuns'
 import {Profiles, Settings, Verification, Publishing, TeamPresets, TeamSummary, VersionCompatibility} from '../features/settings/Settings'
 import {studio, hosted, watchStudio, studioAction, toggleStudio} from '../../integrations/remote/studio'
@@ -482,7 +483,8 @@ export function Provider({children}: {children: React.ReactNode}) {
   if (issues(b).some((item: Run) => item.id === r.id)) setView('attention')
   openRun(r.id)
  }
- const pending = b ? issues(b).length + Number(!!b.budget && b.used >= b.budget) + Number(!!b.paused) + Number(!!b.cloudAlert) : 0
+ const decisions = b ? [!!b.budget && b.used >= b.budget, b.paused, b.cloudAlert, b.browser?.state === 'suggested'].filter(Boolean).length : 0
+ const pending = b ? issues(b).length + decisions : 0
  const prev = useRef<number>(null)
  // Read by the effect below when it runs, so board updates alone do not re-run it.
  const boardShown = useRef(false)
@@ -986,6 +988,7 @@ function Attention() {
       Queue paused · Resume {b.auto.length} waiting tasks
      </button>
     )}
+    <BrowserQuestion />
     {list.map((r: Run) => (
      <div key={r.id} className="panel stack">
       <div className="row spread">

@@ -276,7 +276,11 @@ export function Review() {
      const Icon = merged ? GitMerge : r.live ? Activity : FileDiff
      const files = runFiles(r).length
      const commit = short(studio ? r.merge : r.merge || r.candidate || r.commit)
-     const checks = [r.checkStatus && 'Checks ' + r.checkStatus, r.reviewStatus && 'Review ' + r.reviewStatus].filter(Boolean)
+     const checks = [
+      r.checkStatus && 'Checks ' + r.checkStatus,
+      tested(r) && 'Browser tests ' + r.browserStatus,
+      r.reviewStatus && 'Review ' + r.reviewStatus
+     ].filter(Boolean)
      return (
       <button className="rv-record" key={r.id} onClick={() => openRun(r.id)}>
        <Icon style={{color: 'var(--' + tone(merged ? 'Merged' : r.status) + ')'}} />
@@ -590,6 +594,9 @@ function RunOverview({r, task, close}: {r: any; task: any; close: () => void}) {
  )
 }
 
+// They run only after a passed project check, so their result says that much as well.
+const tested = (r: {browserStatus?: string}) => r.browserStatus === 'passed' || r.browserStatus === 'failed'
+
 function Checks({r}: {r: any}) {
  const {b, openRun} = useOrbit()
  const reviews = b.runs.filter((a: any) => a.parentRun === r.id)
@@ -603,7 +610,9 @@ function Checks({r}: {r: any}) {
     {r.mode === 'direct'
      ? 'Automatic merges use Git checks only.'
      : r.checkStatus
-       ? 'Check ' + r.checkStatus + '.'
+       ? tested(r)
+        ? 'The project check passed. The browser tests ' + r.browserStatus + '.'
+        : 'Check ' + r.checkStatus + '.'
        : b.check
          ? 'No result yet.'
          : 'No test command configured.'}
