@@ -2,6 +2,7 @@ import {useState} from 'react'
 import {ArrowUpRight, Bot, Check, Copy, Link2, Monitor, ShieldCheck, Terminal} from 'lucide-react'
 import {Heading, useOrbit} from '../../app/client'
 import {studio} from '../../../integrations/remote/studio'
+import RemoteControl from './RemoteControl'
 import './connections.css'
 
 const endpoint = 'https://stats.liquidbrain.games/nexus/mcp'
@@ -50,6 +51,7 @@ export default function Connections() {
   <div className="nx-connections">
    <Heading caption="Connect your assistants to this project. The paired PC must be online.">Connections</Heading>
    <ProjectConnections key={b.name} />
+   {!studio && <RemoteControl />}
   </div>
  )
 }

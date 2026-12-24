@@ -89,10 +89,9 @@ function sentence(text: string) {
  return redactSummary(/[.!?…]$/.test(flat) ? flat : flat + '.')
 }
 
-// Removes absolute paths, home directories, tokens, keys and e-mail addresses, flattens the text to one
-// line and caps it at SUMMARY_LIMIT characters.
-export function redactSummary(text: string): string {
- let s = String(text ?? '')
+// E-mail addresses, tokens and keys that a known prefix or name gives away.
+function hideSecrets(text: string): string {
+ let s = text
  s = s.replace(/[A-Z0-9._%+-]+@[A-Z0-9-]+(?:\.[A-Z0-9-]+)*\.[A-Z]{2,}/gi, '[email]')
  s = s.replace(/\b(Bearer|Basic|Token)\s+[A-Za-z0-9._~+\/=-]{6,}/g, '$1 [token]')
  s = s.replace(/\bbearer\s+[A-Za-z0-9._~+\/=-]{6,}/gi, 'Bearer [token]')
@@ -106,6 +105,10 @@ export function redactSummary(text: string): string {
   '[key]'
  )
  s = s.replace(/\beyJ[A-Za-z0-9_-]{5,}\.[A-Za-z0-9_-]{5,}(?:\.[A-Za-z0-9_-]+)?/g, '[token]')
+ return s
+}
+function hidePaths(text: string): string {
+ let s = text
  // file:// URLs, Windows drive and UNC paths, home-directory variables, tilde paths, then POSIX absolute paths.
  // Windows directory segments may contain spaces (C:\Users\Kay Smith\...) when another separator follows;
  // they never contain the characters Windows forbids in names, which keeps a match from running into prose.
@@ -117,9 +120,28 @@ export function redactSummary(text: string): string {
  // JSON quotes cannot shield it, while relative paths, ratios such as 5/10 and http(s) URLs stay intact.
  s = s.replace(/(?<![\w.~\/-])~[\w.-]*[\\\/][^\s"'<>|`]*/g, '[path]')
  s = s.replace(/(?<![\w.~\/-])\\?\/(?:(?:Users|home)\/[^\/"'<>|\r\n`]{1,64}?(?=\/)|[^\s"'<>|`\/]+)(?:\/[^\s"'<>|`]*)?/g, '[path]')
- // Long opaque strings that mix letters and digits are treated as keys.
- s = s.replace(/(?<![A-Za-z0-9_-])(?=[A-Za-z0-9_-]*\d)(?=[A-Za-z0-9_-]*[A-Za-z])[A-Za-z0-9_-]{32,}(?![A-Za-z0-9_-])/g, '[key]')
- s = s.replace(/\s+/g, ' ').trim()
+ return s
+}
+// Long opaque strings that mix letters and digits are treated as keys. keep names those that are none.
+function hideOpaque(text: string, keep?: RegExp): string {
+ return text.replace(/(?<![A-Za-z0-9_-])(?=[A-Za-z0-9_-]*\d)(?=[A-Za-z0-9_-]*[A-Za-z])[A-Za-z0-9_-]{32,}(?![A-Za-z0-9_-])/g, match =>
+  keep?.test(match) ? match : '[key]'
+ )
+}
+// Run ids name the folder of a run, so they stay readable where the folder does.
+const RUN_ID = /^[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}$/i
+
+// Hides e-mail addresses, tokens and keys only. Paths, line breaks and the length of the text stay as they are.
+export function redactSecrets(text: string): string {
+ return hideOpaque(hideSecrets(String(text ?? '')), RUN_ID)
+}
+// Removes absolute paths, home directories, tokens, keys and e-mail addresses. The lines and their number stay.
+export function redactText(text: string): string {
+ return hideOpaque(hidePaths(hideSecrets(String(text ?? ''))))
+}
+// The same for one line of at most SUMMARY_LIMIT characters.
+export function redactSummary(text: string): string {
+ const s = redactText(text).replace(/\s+/g, ' ').trim()
  return s.length > SUMMARY_LIMIT ? s.slice(0, SUMMARY_LIMIT - 1).trimEnd() + '…' : s
 }
 

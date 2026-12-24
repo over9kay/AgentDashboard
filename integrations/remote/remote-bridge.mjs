@@ -9,6 +9,8 @@ import {validWorkspaceAction} from '../../src/shared/orbit-actions.js'
 import {validAction} from '../../engine/verification/verification.ts'
 import {teamFor} from '../../engine/coordinator/team-presets.ts'
 import {nexusRpc} from './nexus-mcp.ts'
+import {remoteApprovals, remoteControlOf} from './remote-control.ts'
+import {commitId} from './remote-evidence.ts'
 import {describeLocal, describeEngine, peerStatus, supports} from '../../src/shared/contract.ts'
 import {redactSummary} from '../../engine/coordinator/failure-class.ts'
 import {parseJob} from '../../engine/coordinator/schedule.ts'
@@ -19,6 +21,7 @@ import {PHASES, readInstall, readRoute, readTimings, readWait} from '../../src/s
 /** @import {Job, JobInput} from '../../engine/coordinator/schedule.ts' */
 /** @import {Plan, Release} from '../cloudflare/cloud-types.ts' */
 /** @import {PeerStatus} from '../../src/shared/contract.ts' */
+/** @import {RemoteApproval, RemoteControl} from './remote-control.ts' */
 
 // Saved records, typed by the fields Remote reads. Remote clients receive only the projections below.
 /** @typedef {Task & {model?: string, effort?: string, attempts?: number, retryAt?: number}} SavedTask */
@@ -97,7 +100,7 @@ import {PHASES, readInstall, readRoute, readTimings, readWait} from '../../src/s
 /** @typedef {{issue(binding?: string): string, consume(token: unknown, binding?: string): boolean}} Tickets */
 /**
  * @typedef {object} RemoteStore
- * @property {{boards: SavedBoard[], imports?: {id: string, name: string, status: string, error: string}[], slots?: number}} db
+ * @property {{boards: SavedBoard[], imports?: {id: string, name: string, status: string, error: string}[], slots?: number, remoteControl?: unknown}} db
  * @property {() => string} payload
  * @property {boolean} [maintenance]
  * @property {{challenges: Tickets, grants: Tickets}} [desktop]
@@ -161,7 +164,8 @@ import {PHASES, readInstall, readRoute, readTimings, readWait} from '../../src/s
  * @property {string} [reviewStatus]
  * @property {boolean} [dismissed]
  * @property {number} [approvalCount]
- * @property {never[]} [approvals]
+ * @property {RemoteApproval[]} [approvals]
+ * @property {string} [candidate]
  * @property {ReturnType<typeof remoteFailure>} [failure]
  * @property {ReturnType<typeof remoteActual>} [actual]
  * @property {RunTimings} [timings]
@@ -545,6 +549,8 @@ function dashboard(store, allowed, selected) {
  const team = teamFor(db, selected)
  const model = clean(team.model),
   effort = clean(team.effort)
+ // What the owner opened to the website on this PC. While both switches are off, nothing below mentions it.
+ const {review, approvals, confirm, devices} = remoteControlOf(db)
  const profiles = team.profiles.slice(0, 64).map(p => ({name: clean(p.name), role: identifier(p.role), model: clean(p.model), effort: clean(p.effort)}))
  const boards = allowed.map(saved => {
   /** @type {DashboardBoard} */
@@ -660,7 +666,8 @@ function dashboard(store, allowed, selected) {
     reviewStatus: identifier(r.reviewStatus),
     dismissed: !!r.dismissed,
     approvalCount: Array.isArray(r.approvals) ? r.approvals.length : 0,
-    approvals: [],
+    approvals: approvals ? remoteApprovals(r.approvals) : [],
+    ...(review ? {candidate: commitId(r.candidate)} : {}),
     ...(r.failure ? {failure: remoteFailure(r.failure)} : {}),
     ...(r.actual ? {actual: remoteActual(r.actual)} : {}),
     ...remoteDelivery(r)
@@ -728,6 +735,7 @@ function dashboard(store, allowed, selected) {
   slots: num(db.slots),
   backups: store.backups?.remote(),
   resources: {...sample(s), total: num(s.total), history: s.history.slice(-31).map(sample)},
+  ...(review || approvals ? {remoteControl: {review, approvals, confirm, paired: devices.filter(d => d.allowed).map(d => d.id)}} : {}),
   // The engine's descriptor, built only from the redacted model list above, so the Remote bundle can
   // check compatibility without the relay hello. Versions, model ids, efforts and feature names only.
   engineContract: describeEngine(models)
@@ -755,6 +763,7 @@ const opFeatures = new Map(
   cloud: 'workspace',
   graph: 'workspace',
   files: 'workspace',
+  evidence: 'workspace',
   roadmap: 'workspace',
   archive: 'workspace',
   importGitHub: 'importGitHub',
@@ -852,7 +861,8 @@ const taskTexts = ['detail', 'scope', 'criteria']
  * @returns {engine is RemoteEngine<unknown>}
  */
 const isEngine = engine => (typeof engine === 'function' || isRecord(engine)) && 'handle' in engine && typeof engine.handle === 'function'
-// Exclude settings, logs, project memory and patches. Task/chat text remains private owner data.
+// Exclude settings, logs, project memory and patches. Task/chat text remains private owner data. The exceptions are the
+// text of a change and of a permission request, each only while the owner's own switch on This PC is on.
 // peer is the handshake status of the connection, when there is one.
 /**
  * @template R
@@ -979,6 +989,17 @@ export async function remoteRequest(store, engine, msg, peer) {
   * @returns {value is string}
   */
  const knownTask = value => typeof value === 'string' && b.tasks.some(t => !t.archivedAt && t.id === value)
+ const {review} = remoteControlOf(db)
+ // The owner opened reviews on This PC. Waiting for approval is what a manual project does, so these need no verified mode.
+ if (review && op === 'evidence') {
+  if (!b.runs.some(r => r.id === id) || typeof msg.diff !== 'boolean') return {error: 'invalid'}
+  try {
+   if (!isEngine(engine)) return {error: 'declined'}
+   return {ok: true, data: await engine.handle({op, board: b.name, id, diff: msg.diff}, true)}
+  } catch {
+   return {error: 'declined'}
+  }
+ }
  // Do not pass incoming objects to the controller. An operation must opt in here.
  // Switching a job off or removing it starts nothing, so that works like a pause.
  const calms = op === 'job' && (msg.action === 'remove' || (msg.action === 'toggle' && msg.active === false))

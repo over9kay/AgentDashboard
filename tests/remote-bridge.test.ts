@@ -8,6 +8,7 @@ import {controller} from '../engine/coordinator/control.ts'
 import {project, makeTask} from '../engine/coordinator/core.ts'
 import {teamFor} from '../engine/coordinator/team-presets.ts'
 import type {Job} from '../engine/coordinator/schedule.ts'
+import {remoteDefaults, type RemoteControl} from '../integrations/remote/remote-control.ts'
 
 const board = 'Kugelbrause'
 const root = 'C:\\AIProjects\\Kugelbrause'
@@ -354,6 +355,89 @@ test('dashboard summarizes trace and sync without exposing local data or approva
  assert.doesNotMatch(JSON.stringify(db), /private-|AIProjects|threadId|checkOutput|diffText/)
 })
 
+// A project with a change waiting for approval and a worker waiting for a permission.
+const candidate = 'c0ffee'.repeat(6) + 'abcd'
+function controlled(settings?: Partial<RemoteControl>) {
+ const {b, store, send} = fixture()
+ b.mode = 'manual'
+ b.runs.push(
+  {id: 'waiting', live: true, status: 'Running', role: 'Builder', mode: 'manual', approvals: [{id: '7', expiresAt: 5000, text: 'npm install\nC:\\Sample'}]},
+  {id: 'ready', live: false, status: 'Awaiting approval', role: 'Builder', mode: 'manual', candidate}
+ )
+ if (settings) Object.assign(store.db, {remoteControl: {...remoteDefaults, ...settings}})
+ return {
+  async dashboard() {
+   const answer = (await send({op: 'dashboard'})).dashboard
+   assert.ok(answer)
+   return answer
+  },
+  b
+ }
+}
+const phone = {id: 'phone', label: 'Phone', publicKey: 'MFkw', added: 1, allowed: true, signCount: 3, code: '123456'}
+
+test('with both switches off the Remote payload is the one of a PC that never had them', async () => {
+ const before = await controlled().dashboard()
+ assert.equal('remoteControl' in before, false)
+ for (const off of [{}, {confirm: 'signin' as const, waitMinutes: 90, devices: [phone]}]) {
+  assert.equal(JSON.stringify(await controlled(off).dashboard()), JSON.stringify(before))
+ }
+ assert.doesNotMatch(JSON.stringify(before), /npm install|c0ffee|123456/)
+})
+
+test('once a switch is on the Remote payload names the switches and the devices the owner allowed', async () => {
+ const devices = [phone, {...phone, id: 'stranger', allowed: false}]
+ assert.deepEqual((await controlled({review: true, devices}).dashboard()).remoteControl, {
+  review: true,
+  approvals: false,
+  confirm: 'passkey',
+  paired: ['phone']
+ })
+ const both = await controlled({approvals: true, confirm: 'signin', devices}).dashboard()
+ assert.deepEqual(both.remoteControl, {review: false, approvals: true, confirm: 'signin', paired: ['phone']})
+ // Keys, codes, names and waiting devices stay on the PC.
+ assert.doesNotMatch(JSON.stringify(both), /MFkw|123456|stranger/)
+})
+
+test('a candidate reaches Remote only with review on, permission text only with permission answers on', async () => {
+ const review = (await controlled({review: true}).dashboard()).boards[0].runs
+ assert.deepEqual(
+  review.map(r => [r.id, r.mode, r.candidate, r.approvals]),
+  [
+   ['waiting', 'manual', '', []],
+   ['ready', 'manual', candidate, []]
+  ]
+ )
+ const approvals = (await controlled({approvals: true}).dashboard()).boards[0].runs
+ assert.deepEqual(
+  approvals.map(r => [r.id, r.approvalCount, r.approvals]),
+  [
+   ['waiting', 1, [{id: '7', expiresAt: 5000, text: 'npm install\nC:\\Sample', complete: true}]],
+   ['ready', 0, []]
+  ]
+ )
+ assert.equal(
+  approvals.some(r => 'candidate' in r),
+  false
+ )
+})
+
+test('a permission request that Remote could not name or show is only counted', async () => {
+ const {b, dashboard} = controlled({approvals: true})
+ b.runs[0].approvals = [
+  {id: 'bad id', expiresAt: 1, text: 'one'},
+  {id: '8', expiresAt: 1},
+  'x',
+  ...Array.from({length: 9}, (_, i) => ({id: 'n' + i, expiresAt: 1, text: 'many'}))
+ ]
+ const [run] = (await dashboard()).boards[0].runs
+ assert.equal(run.approvalCount, 12)
+ assert.deepEqual(
+  run.approvals?.map(a => a.id),
+  ['n0', 'n1', 'n2', 'n3']
+ )
+})
+
 for (const phase of ['Waiting for npm installer', 'Retrying npm after a Windows file lock']) {
  test('Studio dashboard safely projects ' + phase, async () => {
   const {b, send} = fixture()
@@ -514,6 +598,7 @@ test('invalid input, privileged actions and unknown targets never reach the cont
  b.tasks.push(task)
  const requests = [
   ...['config', 'syncNow', 'permit', 'steer', 'merge', 'history', 'settings', 'profile', 'switch', 'fresh'].map(op => ({op})),
+  {op: 'remoteControl', review: true, approvals: true, confirm: 'signin', waitMinutes: 30},
   {op: 'chat', text: '  '},
   {op: 'chat', text: []},
   {op: 'chat', text: 'x'.repeat(6001)},

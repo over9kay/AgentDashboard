@@ -153,3 +153,23 @@ test('with timeouts missing or unreadable timings fall back to the elapsed rule'
   assert.equal(limitDecision(input({timings, timeouts: TIMEOUTS, lastEventAt: NOW - 11 * MIN, hasAgent: false})), null, label)
  }
 })
+
+test('waiting for the owner to answer a permission request is neither a stall nor run time', () => {
+ // A request came up after 5 minutes of work and has waited for 90 minutes. Both limits are shorter than that.
+ const waiting = {startedAt: NOW - 95 * MIN, lastEventAt: NOW - 90 * MIN, waiting: true, waitedMs: 90 * MIN}
+ assert.equal(limitDecision(input({...waiting, waiting: false, waitedMs: 0})), RUNTIME_LIMIT)
+ assert.equal(limitDecision(input(waiting)), null)
+ assert.equal(limitDecision(input({...waiting, timings: timeline([['active', 95]]), timeouts: TIMEOUTS})), null)
+ // Once it is answered, the work before and after it counts as before.
+ const answered = {startedAt: NOW - 150 * MIN, waitedMs: 90 * MIN}
+ assert.equal(limitDecision(input(answered)), null)
+ assert.equal(limitDecision(input({...answered, startedAt: NOW - 150 * MIN - 1})), RUNTIME_LIMIT)
+ assert.equal(limitDecision(input({...answered, startedAt: NOW - 150 * MIN - 1, timings: timeline([['active', 151]]), timeouts: TIMEOUTS})), RUNTIME_LIMIT)
+ assert.equal(limitDecision(input({...answered, lastEventAt: NOW - 11 * MIN})), STALL_LIMIT)
+})
+
+test('one attempt never waits without an end', () => {
+ const day = {startedAt: NOW - 24 * 60 * MIN, lastEventAt: NOW - 24 * 60 * MIN, waiting: true}
+ assert.equal(limitDecision(input({...day, waitedMs: 24 * 60 * MIN})), RUNTIME_LIMIT)
+ assert.equal(limitDecision(input({...day, startedAt: NOW - 8 * 60 * MIN, waitedMs: 8 * 60 * MIN})), null)
+})

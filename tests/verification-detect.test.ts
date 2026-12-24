@@ -4,7 +4,7 @@ import {execFileSync} from 'node:child_process'
 import {mkdtempSync, realpathSync, rmSync, writeFileSync} from 'node:fs'
 import {tmpdir} from 'node:os'
 import path from 'node:path'
-import {assistedCases, bootstrapRecipe, detectVerification} from '../engine/verification/verification-detect.ts'
+import {assistedCases, bootstrapRecipe, committedFiles, detectVerification} from '../engine/verification/verification-detect.ts'
 
 // Commit synthetic blobs through the index. No checkout or fixture scripts run.
 function fixture(t: TestContext) {
@@ -149,4 +149,16 @@ test('Python, Go and Cargo require test cases and use fixed commands', async t =
  assert.match(recipes[2].check, /GOPROXY=off.*go test/)
  assert.equal(recipes[3].check, 'cargo test --offline')
  assert.ok(recipes.every(r => !r.setup))
+})
+
+test('committed files are read by name from HEAD, never from the checkout or through a link', async t => {
+ const {root, commit} = fixture(t)
+ const manifestOnly = (name: string) => name === 'package.json'
+ assert.deepEqual(await committedFiles(root, manifestOnly), [])
+ commit({'package.json': manifest({lint: 'a'}), 'src/package.json': '{}', 'README.md': 'x'})
+ writeFileSync(path.join(root, 'package.json'), manifest({lint: 'b'}))
+ assert.deepEqual(await committedFiles(root, manifestOnly), [{name: 'package.json', text: '{"scripts":{"lint":"a"}}'}])
+ commit({'package.json': '../outside.json'}, ['package.json'])
+ assert.deepEqual(await committedFiles(root, manifestOnly), [])
+ assert.deepEqual(await committedFiles(path.join(root, 'missing'), manifestOnly), [])
 })

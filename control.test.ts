@@ -150,6 +150,64 @@ test('parallel scheduling respects both limits and handles steer, approval and s
  assert.equal(jobs.length, 4)
 })
 
+const website = {review: true, approvals: true, confirm: 'signin', waitMinutes: 45}
+
+test('only This PC decides what the website may do', async t => {
+ const {c, b, db, send, counter} = fixture(t)
+ await assert.rejects(c.handle({board: b.name, op: 'remoteControl', ...website}, true), /This PC/)
+ assert.equal(db.remoteControl, undefined)
+ await send('remoteControl', website)
+ assert.deepEqual(db.remoteControl, {...website, devices: []})
+ assert.ok(counter.flushes > 0)
+ for (const bad of [{waitMinutes: 4}, {confirm: 'none'}, {devices: []}]) await assert.rejects(send('remoteControl', {...website, ...bad}))
+ assert.deepEqual(db.remoteControl, {...website, devices: []})
+})
+
+test('a permission request waits for the website only while the owner allows answers from there', async t => {
+ const {jobs, send, add} = fixture(t)
+ const start = async (title: string) => {
+  await send('deploy', {id: await add(title), profile: 'Researcher'})
+  return jobs[jobs.length - 1].options
+ }
+ assert.equal('approvalWaitMs' in (await start('before')), false)
+ await send('remoteControl', website)
+ assert.equal((await start('on')).approvalWaitMs, 45 * 60_000)
+ await send('remoteControl', {...website, approvals: false})
+ assert.equal('approvalWaitMs' in (await start('off')), false)
+})
+
+for (const approvals of [true, false]) {
+ test(
+  'an open permission request ' +
+   (approvals ? 'pauses the time limits' : 'counts as before') +
+   ' while answers from the website are ' +
+   (approvals ? 'on' : 'off'),
+  async t => {
+   t.mock.timers.enable({apis: ['Date'], now: 1_000_000})
+   const {c, b, jobs, send, add} = fixture(t)
+   await send('remoteControl', {...website, approvals})
+   const {id} = await send('deploy', {id: await add('ask'), profile: 'Researcher'})
+   const run = b.runs.find((r: any) => r.id === id)
+   const minutes = (n: number) => {
+    t.mock.timers.tick(n * 60_000)
+    c.monitor()
+   }
+   minutes(5)
+   jobs[0].emit({type: 'approval', text: 'action', data: {id: 'ticket', expiresAt: Date.now() + 45 * 60_000}})
+   // The project stops a silent worker after 12 minutes and any run after 45.
+   minutes(44)
+   assert.equal(run.stop, approvals ? '' : 'Runtime limit reached')
+   if (!approvals) return
+   await send('permit', {id, key: 'ticket', allow: true})
+   minutes(11)
+   assert.equal(run.stop, '')
+   // Without a request in the way, silence counts again.
+   minutes(2)
+   assert.equal(run.stop, 'No agent activity within stall limit')
+  }
+ )
+}
+
 test('a transient failure retries on the existing CLI thread with a bounded delay and attempt limit', async t => {
  const {b, db, c, jobs, send, add} = fixture(t)
  db.backend = 'cli'
@@ -1227,6 +1285,60 @@ test('the delivery request stores a normalized copy and an empty object removes 
  assert.deepEqual(b.delivery, {review: {parallel: 2}})
  await send('delivery', {settings: {}})
  assert.equal('delivery' in b, false)
+})
+
+test('the commands request stores the approved checks of a project and an empty list removes them', async t => {
+ const {b, send} = fixture(t)
+ const list = [
+  {name: 'lint', command: ' npm.cmd run lint ', minutes: 5},
+  {name: 'types', command: 'npm.cmd run check'}
+ ]
+ assert.deepEqual(await send('commands', {list}), {})
+ const stored = [
+  {name: 'lint', command: 'npm.cmd run lint', minutes: 5},
+  {name: 'types', command: 'npm.cmd run check', minutes: 10}
+ ]
+ assert.deepEqual(b.commands, stored)
+ // Later changes to the request object never reach the board.
+ list[0].command = 'del *'
+ assert.deepEqual(b.commands, stored)
+ assert.ok(b.events.some((e: any) => e.text.startsWith('commands · ')))
+ for (const bad of [undefined, {}, [{name: 'check', command: 'npm.cmd test'}], [{name: 'lint', command: 'a\nb'}]])
+  await assert.rejects(send('commands', {list: bad}))
+ await assert.rejects(send('commands', {action: 'remove', list: []}), {message: 'Invalid request'})
+ assert.deepEqual(b.commands, stored)
+ await send('commands', {list: []})
+ assert.equal('commands' in b, false)
+})
+
+test('approved checks change only on This PC and while the project is idle', async t => {
+ const {c, b, jobs, send, add} = fixture(t)
+ const list = [{name: 'lint', command: 'npm.cmd run lint', minutes: 5}]
+ await assert.rejects(c.handle({board: b.name, op: 'commands', list}, true), {message: 'Approved checks require This PC mode.'})
+ await assert.rejects(c.handle({board: b.name, op: 'commands', action: 'suggest'}, true), {message: 'Approved checks require This PC mode.'})
+ const id = await add('inspect')
+ await send('deploy', {id, profile: 'Researcher'})
+ await assert.rejects(send('commands', {list}), {message: 'Finish active work before updating approved checks'})
+ jobs[0].complete()
+ await setImmediate()
+ b.runs.unshift({id: 'checks', role: 'Verification', live: true})
+ await assert.rejects(send('commands', {list}), {message: 'Finish active work before updating approved checks'})
+ b.runs.shift()
+ assert.equal('commands' in b, false)
+ await send('commands', {list})
+ assert.deepEqual(b.commands, list)
+})
+
+test('suggested checks are read from the committed package.json, also while work is running, and approve nothing', async t => {
+ const {b, send, add} = fixture(t)
+ const id = await add('inspect')
+ await send('deploy', {id, profile: 'Researcher'})
+ // The board of this fixture is this repository.
+ const {suggestions} = await send('commands', {action: 'suggest'})
+ assert.ok(suggestions.some((s: any) => s.name === 'test' && s.command === 'npm.cmd run test'))
+ assert.equal('commands' in b, false)
+ b.root = path.join(tmpdir(), randomUUID())
+ assert.deepEqual(await send('commands', {action: 'suggest'}), {suggestions: []})
 })
 
 test('a delivery change is flushed with its request', async t => {

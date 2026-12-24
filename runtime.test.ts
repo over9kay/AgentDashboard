@@ -157,6 +157,28 @@ test('only explicit one-time approvals pass, unanswered requests expire, stop in
  assert.equal(requests.at(-1).method, 'turn/interrupt')
 })
 
+test('an unanswered request waits as long as the owner allows', async t => {
+ t.mock.timers.enable({apis: ['setTimeout', 'Date'], now: 1000})
+ const wait = 30 * 60_000
+ const {agent, requests, events, notify, done} = fixture({approvalWaitMs: wait})
+ await setImmediate()
+ notify('item/commandExecution/requestApproval', {itemId: 'command', command: 'npm install', cwd: process.cwd()}, 'late')
+ await setImmediate()
+ assert.deepEqual(events.find(e => e.type === 'approval')?.data, {id: 'late', expiresAt: 1000 + wait})
+ t.mock.timers.tick(wait - 1)
+ await setImmediate()
+ assert.equal(
+  requests.some(r => r.id === 'late'),
+  false
+ )
+ t.mock.timers.tick(1)
+ await setImmediate()
+ assert.deepEqual(requests.find(r => r.id === 'late')?.result, {decision: 'decline'})
+ notify('item/completed', {item: {type: 'agentMessage', phase: 'final_answer', text: 'done'}})
+ done()
+ await agent.result
+})
+
 test('startup failure can fall back to sandboxed CLI, preserving thread and result', async () => {
  const {agent, launches, push, end} = fixture({threadId: 'thread', previousTokens: 10}, true)
  await setImmediate()

@@ -6,6 +6,7 @@ import {
  classifyFailure,
  nextRecovery,
  OWNER_STOPS,
+ redactSecrets,
  redactSummary,
  resumePlan,
  SUMMARY_LIMIT,
@@ -422,6 +423,29 @@ test('redacts paths, home directories, tokens, keys and e-mail addresses', () =>
  assert.doesNotMatch(leaked.summary, /kay|home|Users|repo/, leaked.summary)
  const f = classifyFailure({...base, verification: {passed: false, reason: 'Check failed in C:\\Users\\Kay\\repo for kay@example.com'}})!
  assert.ok(!/Kay|kay@|Users/.test(f.summary), f.summary)
+})
+
+test('redactSecrets hides the same secrets but keeps paths, line breaks and length', () => {
+ const secrets = [
+  ['Authorization: Bearer abc.DEF-123_xyz rejected', 'abc.DEF-123_xyz'],
+  ['header bearer eyJhbGciOiJI.eyJzdWIiOiIx.sig', 'eyJhbGciOiJI'],
+  ['key sk-ant-api03-AbCdEfGh12345678 rejected', 'AbCdEfGh'],
+  ['token ghp_' + 'a1'.repeat(18) + ' rejected', 'ghp_'],
+  ['config api_key=SuperSecret123 and more', 'SuperSecret123'],
+  ['login password: hunter2', 'hunter2'],
+  ['aws AKIAABCDEFGHIJKLMNOP leaked', 'AKIAABCDEFGHIJKLMNOP'],
+  ['opaque 0123456789abcdef0123456789abcdef01 value', '0123456789abcdef'],
+  ['mail kay.h@example.com now', 'kay.h']
+ ]
+ for (const [text, secret] of secrets) {
+  const out = redactSecrets(text)
+  assert.ok(!out.includes(secret), out)
+  assert.match(out, /\[(?:token|key|redacted|email)\]/, text)
+ }
+ // The folder of a run ends in its id, which looks like a key but is none.
+ const plain = 'npm test\n  in C:\\Orbit\\worktrees\\0b0f3c52-8c1d-4f0e-9a51-2f6c1d7e9b10\n  and /home/kay/repo ' + 'word '.repeat(500)
+ assert.equal(redactSecrets(plain), plain)
+ assert.match(redactSummary('0b0f3c52-8c1d-4f0e-9a51-2f6c1d7e9b10'), /^\[key\]$/)
 })
 
 test('summaries are single lines capped at the limit', () => {

@@ -4,6 +4,7 @@ import {Heading, useOrbit, modelName, effortName, confirmWorker, claude, AddProj
 import {choiceNote} from '../../shared/model-choice'
 import {GitHub} from '../projects/GitHub.tsx'
 import TeamPresets from '../agents/TeamPresets'
+import Commands from './Commands'
 import DeliverySettings from './DeliverySettings'
 import {Fold} from '../../components/Fold'
 export {TeamPresets}
@@ -622,60 +623,63 @@ export function Settings() {
    <Publishing key={b.name} />
    {b.localSync && <LocalSync key={b.name} />}
    <div className="settings-grid flip">
-    <form className="panel stack" id="execution" key={version} onSubmit={save}>
-     <h2>
-      <ShieldCheck /> Integration policy
-     </h2>
-     <label>
-      Merge mode
-      <select name="mode" value={mode} onChange={e => choose(e.target.value)}>
-       <option value="manual">Manual approval</option>
-       <option value="verified">Verified automatic</option>
-       <option value="direct">Direct automatic</option>
-      </select>
-     </label>
-     <p>
-      {mode === 'manual'
-       ? 'Review the proposed diff before merging. Configured tests run on approval.'
-       : mode === 'verified'
-         ? 'A combined build must pass the test command and a separate read-only review.'
-         : 'Merge after Git checks only. Tests and independent review are skipped.'}
-     </p>
-     <label>
-      Setup command
-      <input name="setup" key={'setup:' + b.setup} defaultValue={b.setup} placeholder="Optional · local dependency setup" />
-     </label>
-     <label>
-      Combined test command
-      <input name="check" key={'check:' + b.check} defaultValue={b.check} required={mode === 'verified'} placeholder="Example · npm test" />
-     </label>
-     <small>Use trusted, noninteractive, sandbox-compatible commands. Never start a desktop game. Setup runs per worktree.</small>
-     <h2>Scheduling</h2>
-     <div className="pair">
-      {field('Project slots', 'slots', b.slots, 1, 16)}
-      {field('Global slots', 'globalSlots', db.slots, 1, 16)}
-      {field('Runtime · min', 'minutes', b.minutes, 1)}
-      {field('Stall timeout · min', 'stall', b.stall, 1)}
-      {field('Maximum retries', 'retries', b.retries, 0, 5)}
-      {field('Token limit · 0 unlimited', 'budget', b.budget, 0, 1e10)}
-     </div>
-     <label className="row">
-      <input type="checkbox" name="autoRepair" defaultChecked={b.autoRepair} />
-      Return failed checks to the builder for repair
-     </label>
-     <label>
-      Runtime across projects
-      <select name="backend" defaultValue={db.backend}>
-       <option value="auto">Automatic · App Server with CLI fallback</option>
-       <option value="app-server">Persistent App Server</option>
-       <option value="cli">Codex CLI</option>
-      </select>
-     </label>
-     <button className="primary">
-      <Save />
-      Save execution settings
-     </button>
-    </form>
+    <div className="stack">
+     <form className="panel stack" id="execution" key={version} onSubmit={save}>
+      <h2>
+       <ShieldCheck /> Integration policy
+      </h2>
+      <label>
+       Merge mode
+       <select name="mode" value={mode} onChange={e => choose(e.target.value)}>
+        <option value="manual">Manual approval</option>
+        <option value="verified">Verified automatic</option>
+        <option value="direct">Direct automatic</option>
+       </select>
+      </label>
+      <p>
+       {mode === 'manual'
+        ? 'Review the proposed diff before merging. Configured tests run on approval.'
+        : mode === 'verified'
+          ? 'A combined build must pass the test command and a separate read-only review.'
+          : 'Merge after Git checks only. Tests and independent review are skipped.'}
+      </p>
+      <label>
+       Setup command
+       <input name="setup" key={'setup:' + b.setup} defaultValue={b.setup} placeholder="Optional · local dependency setup" />
+      </label>
+      <label>
+       Combined test command
+       <input name="check" key={'check:' + b.check} defaultValue={b.check} required={mode === 'verified'} placeholder="Example · npm test" />
+      </label>
+      <small>Use trusted, noninteractive, sandbox-compatible commands. Never start a desktop game. Setup runs per worktree.</small>
+      <h2>Scheduling</h2>
+      <div className="pair">
+       {field('Project slots', 'slots', b.slots, 1, 16)}
+       {field('Global slots', 'globalSlots', db.slots, 1, 16)}
+       {field('Runtime · min', 'minutes', b.minutes, 1)}
+       {field('Stall timeout · min', 'stall', b.stall, 1)}
+       {field('Maximum retries', 'retries', b.retries, 0, 5)}
+       {field('Token limit · 0 unlimited', 'budget', b.budget, 0, 1e10)}
+      </div>
+      <label className="row">
+       <input type="checkbox" name="autoRepair" defaultChecked={b.autoRepair} />
+       Return failed checks to the builder for repair
+      </label>
+      <label>
+       Runtime across projects
+       <select name="backend" defaultValue={db.backend}>
+        <option value="auto">Automatic · App Server with CLI fallback</option>
+        <option value="app-server">Persistent App Server</option>
+        <option value="cli">Codex CLI</option>
+       </select>
+      </label>
+      <button className="primary">
+       <Save />
+       Save execution settings
+      </button>
+     </form>
+     <Commands key={b.name} />
+    </div>
     <div className="stack">
      <DeliverySettings key={b.name} />
      <div className="panel stack">

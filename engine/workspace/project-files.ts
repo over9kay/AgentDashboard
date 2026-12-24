@@ -45,7 +45,8 @@ const builds = new Set([
 ])
 const groupOf = (name: string): Group => (name === '.git' ? 'git' : dependencies.has(name) ? 'dependencies' : builds.has(name) ? 'build' : 'project')
 const unsafe = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}\\/:]/u
-const privateName =
+/** Tests one part of a path. The names of files and folders that usually hold secrets match. */
+export const privateName =
  /(?:^|[_. -])(?:secrets?|credentials?|passwords?|passwd|tokens?|api[-_]?keys?|private(?:[-_]?keys?)?|auth\.json|keyfiles?|kubeconfig|id_(?:rsa|dsa|ecdsa|ed25519)|service[-_]?account)(?:[_. -]|$)|\.(?:env|pem|pfx|p12|key|keystore|jks|kdbx)(?:\.|$)|(?:github_pat_|gh[pousr]_|sk-[a-zA-Z0-9_-]{16,}|AKIA[A-Z0-9]{16})/i
 function safeSegment(name: string) {
  if (!name || name === '.' || name === '..' || unsafe.test(name) || privateName.test(name)) return false
