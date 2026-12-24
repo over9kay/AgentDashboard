@@ -41,6 +41,7 @@ import {
  type LucideIcon
 } from 'lucide-react'
 import {descriptive, hub, sizes, type Layout} from '../mission-map/mapGraph'
+import {MIN_ZOOM} from '../mission-map/zoom'
 import {taskInk} from '../../shared/task-ink'
 import {STATUS_FILTERS, isStatusFilter, resolveScope, reveal as revealNode, type StatusFilter} from './visualizer-scope'
 import './visualizer-dock.css'
@@ -593,12 +594,12 @@ export function useVisualizers({board, panel, tasks, positions, moving, reduced,
    // Include the coordinator on compact maps. On sprawling graphs keep
    // the viewer readable, with its closest sources visible to the left.
    const left = w < 600 ? 56 : w < 940 ? 358 : 702
-   const zoom = clamp(Math.min((w - 32) / (rect.w + left), (h - 82) / rect.h), 0.12, 1.08)
+   const zoom = clamp(Math.min((w - 32) / (rect.w + left), (h - 82) / rect.h), MIN_ZOOM, 1.08)
    const graph = [...occupied, rect]
    const width = Math.max(...graph.map(r => r.x + r.w)) - Math.min(...graph.map(r => r.x))
    const height = Math.max(...graph.map(r => r.y + r.h)) - Math.min(...graph.map(r => r.y))
    if (latest.current.length === 1 && w >= 600 && Math.min((w - 40) / width, (h - 108) / height) >= zoom * 0.82) {
-    void fitView({padding: {x: '3%', y: 55}, maxZoom: 1.08, minZoom: 0.12})
+    void fitView({padding: {x: '3%', y: 55}, maxZoom: 1.08, minZoom: MIN_ZOOM})
     return
    }
    const right = Math.min(w - 16, (w + (rect.w + 665) * zoom) / 2)
@@ -716,7 +717,7 @@ export function useVisualizers({board, panel, tasks, positions, moving, reduced,
   setChanging(false)
   apply(next)
   panel.current?.focus({preventScroll: true})
-  if (!next.length) requestAnimationFrame(() => fitView({padding: {x: '4%', y: 55}, maxZoom: 1.15, minZoom: 0.12}))
+  if (!next.length) requestAnimationFrame(() => fitView({padding: {x: '4%', y: 55}, maxZoom: 1.15, minZoom: MIN_ZOOM}))
  }
  const edges: Edge[] = []
  const nodes: VisualNode[] = wins.map(win => {

@@ -114,7 +114,8 @@ dialog::backdrop {background:#03060aaa;backdrop-filter:blur(4px)}
 .flow-area .react-flow__attribution {background:transparent;font-size:10px;opacity:.7;padding:6px}
 .flow-area .react-flow__attribution a {color:var(--dim)}
 .hub,.hub:not(:disabled):hover,.step-body,.step-body:not(:disabled):hover {background:transparent;border:none;position:relative;display:flex;flex-direction:column}
-.hub {width:248px;height:300px;padding:0;gap:6px}
+/* The globe grows from its own centre as the map zooms out (Map.tsx sets --map-hub-scale). */
+.hub {width:248px;height:300px;padding:0;gap:6px;transform-origin:124px 124px;scale:var(--map-hub-scale,1)}
 .hub b {font-size:17px;font-weight:600;letter-spacing:-.02em}
 .hub:hover b {color:var(--mint)}
 .hub .label {color:var(--dim);display:flex;align-items:center;gap:8px;line-height:18px}
