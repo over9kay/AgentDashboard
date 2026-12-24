@@ -329,7 +329,9 @@ export function makeTask(title: string) {
   created: Date.now()
  }
 }
-export function validateGraph(tasks: any[]) {
+export function validateGraph(all: any[]) {
+ // Nothing refers to an attempt, and it follows its step, so it never stands in the way of an edit.
+ const tasks = all.filter(t => t.kind !== 'attempt')
  const index = new Map(tasks.map(t => [t.id, t]))
  for (const parent of [false, true]) {
   const seen = new Set(),

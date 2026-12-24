@@ -1,5 +1,6 @@
 import {randomUUID} from 'node:crypto'
 import {editTask, makeTask, requireThat, validateGraph, blockedBy, teamOf} from '../coordinator/core.ts'
+import {foldAttempts} from '../coordinator/contest.ts'
 import {validWorkspaceAction} from '../../src/shared/orbit-actions.js'
 
 // Saved workspace records, typed by the fields the workspace modules read. A board also
@@ -99,7 +100,7 @@ const mapControls = new Set(['coordinator', 'chat', 'create', 'agents'])
 // local records, including completed prerequisites and coordinator sessions.
 export function activeBoard(board: Board) {
  // Run snapshots and coordinator thread bindings are internal execution records.
- const {sessions, templates, fileHistory, snapshots, threadTeams, ...b} = board
+ const {sessions, templates, fileHistory, snapshots, threadTeams, ...b} = foldAttempts(board)
  const hidden = new Set<string | undefined>(b.tasks.filter(t => t.archivedAt).map(t => t.id))
  const live = new Set(b.tasks.filter(t => !t.archivedAt).map(t => t.id))
  b.tasks = b.tasks
@@ -137,7 +138,7 @@ const library: Template[] = builtins.map(([id, name, titles]) => ({
 export function checkRelations(tasks: Task[]) {
  validateGraph(tasks)
  const index = new Map(tasks.map(t => [t.id, t]))
- for (const t of tasks.filter(t => !t.archivedAt)) {
+ for (const t of tasks.filter(t => !t.archivedAt && t.kind !== 'attempt')) {
   check(!passive(t) || !t.depends.length, 'Groups and notes cannot run after tasks')
   for (const id of t.depends) {
    const dep = index.get(id)
@@ -182,7 +183,7 @@ export function graphAction(db: any, b: Board, d: any, store: GraphStore, remote
  // Graph generation validates profiles against this project's effective team.
  const team: Team = teamOf(db, b)
  const graph = {tasks, team},
-  map = new Map<string, Task>(tasks.filter(t => !t.archivedAt).map(t => [t.id, t]))
+  map = new Map<string, Task>(tasks.filter(t => !t.archivedAt && t.kind !== 'attempt').map(t => [t.id, t]))
  const get = (id: string) => {
   const t = map.get(id)
   check(t, 'Node unavailable')

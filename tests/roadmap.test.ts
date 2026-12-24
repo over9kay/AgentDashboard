@@ -67,3 +67,16 @@ test('roadmap follows both merge parents, tags and linked task history, hiding p
  await assert.rejects(req('commit', {id: '--all'}), /Invalid roadmap/)
  await assert.rejects(req('commit', {id: '0'.repeat(40)}))
 })
+
+test('the roadmap lists a step once, with the runs of all its attempts', async () => {
+ const b = {
+  root: '',
+  tasks: [
+   {id: 'step', status: 'Running', title: 'Fix', parent: '', depends: [], contest: {models: [], attempts: ['step-a1']}},
+   {id: 'step-a1', status: 'Running', title: 'Fix', kind: 'attempt', parent: 'step', depends: []}
+  ],
+  runs: [{id: 'run', task: 'step-a1', profile: 'Developer', status: 'Running'}]
+ }
+ const {total, items}: any = await roadmap(b, {op: 'roadmap', board: 'Project', action: 'tasks'})
+ assert.deepEqual([total, items.length, items[0].id, items[0].runs.map((r: {id: string}) => r.id)], [1, 1, 'step', ['run']])
+})

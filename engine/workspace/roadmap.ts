@@ -2,6 +2,7 @@ import {execFile} from 'node:child_process'
 import {promisify} from 'node:util'
 import path from 'node:path'
 import {requireThat as check} from '../coordinator/core.ts'
+import {foldAttempts} from '../coordinator/contest.ts'
 import {cleanHistoryText as clean} from './archive.ts'
 import {validWorkspaceAction} from '../../src/shared/orbit-actions.js'
 
@@ -55,8 +56,9 @@ export async function roadmap(b: any, d: any) {
  check(validWorkspaceAction(d), 'Invalid roadmap request')
  const offset = d.offset || 0
  if (d.action === 'tasks') {
+  const {tasks: steps, runs: work} = foldAttempts(b)
   const byTask = new Map<string, any[]>()
-  for (const r of b.runs) {
+  for (const r of work) {
    if (!r.task) continue
    const list = byTask.get(r.task) || []
    if (list.length < 12)
@@ -71,7 +73,7 @@ export async function roadmap(b: any, d: any) {
     })
    byTask.set(r.task, list)
   }
-  const tasks = b.tasks.filter((t: Task) => !['group', 'note'].includes(t.kind ?? '')).reverse()
+  const tasks = steps.filter((t: Task) => !['group', 'note'].includes(t.kind ?? '')).reverse()
   return {
    total: tasks.length,
    items: tasks.slice(offset, offset + 80).map((t: Task) => {

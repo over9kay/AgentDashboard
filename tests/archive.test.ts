@@ -526,3 +526,27 @@ test('restoring a nested task brings back archived ancestors and keeps unrelated
  assert.ok(other.archivedAt)
  validateGraph(b.tasks)
 })
+
+test('attempts of several models are listed as runs of their step and never archived on their own', () => {
+ const {b, send, add} = fixture()
+ const step = add('Failed', {id: 'step', title: 'Fix the login', contest: {models: [], attempts: ['step-a1', 'step-a2']}})
+ add('Succeeded', {id: 'step-a1', title: 'Fix the login', kind: 'attempt', parent: 'step'})
+ add('Failed', {id: 'step-a2', title: 'Fix the login', kind: 'attempt', parent: 'step'})
+ b.runs.push({id: 'r1', task: 'step-a1', role: 'Builder', main: true, status: 'Succeeded', files: 'M a.ts', finished: 1})
+ assert.deepEqual(
+  send('list', {tab: 'tasks'}).items.map((row: any) => row.id),
+  ['step']
+ )
+ assert.deepEqual([send('list', {tab: 'changes'}).items[0].title, send('detail', {tab: 'changes', id: 'r1'}).detail.taskId], ['Fix the login', 'step'])
+ assert.deepEqual(
+  send('detail', {tab: 'tasks', id: 'step'}).items.map((row: any) => row.id),
+  ['r1']
+ )
+ assert.throws(() => send('detail', {tab: 'tasks', id: 'step-a1'}), /unavailable/)
+ assert.throws(() => send('archiveTask', {id: 'step-a2'}), /Unknown task/)
+ assert.equal(send('completed').count, 0)
+ b.autoArchiveDays = 1
+ assert.equal(autoArchive(b, Date.now() + 9e9), 0)
+ send('archiveTask', {id: 'step'})
+ assert.ok(step.archivedAt)
+})

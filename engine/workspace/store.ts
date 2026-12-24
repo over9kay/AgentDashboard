@@ -44,6 +44,16 @@ export function ownerPayload(db: Workspace, choices: unknown[], resources: unkno
  })
 }
 
+// One entry of the activity log. Entries that change the board carry a frame of it, for the replay. An attempt is named by its step.
+export function eventRecord(b: Board, title: string, msg: string, r: Pick<Run, 'id' | 'task'> | null | undefined, type: string, task?: string) {
+ const id = task || r?.task
+ const step = b.tasks.find(t => t.id === id)
+ const frame = ['state', 'task', 'queue', 'merge'].includes(type)
+  ? {frame: b.tasks.filter(t => t.kind !== 'attempt').map(t => [t.id, t.title, t.status, t.depends])}
+  : {}
+ return {time: Date.now(), title, msg: String(msg).slice(-6000), task: step?.kind === 'attempt' ? step.parent : id, run: r?.id, type, ...frame}
+}
+
 export function openStore(base: string, backupStatus?: () => any) {
  // Hold the lock on a separate DB so the WAL remains readable for local diagnostics.
  const owner = new DatabaseSync('.state-orbit-owner.sqlite')
@@ -78,8 +88,7 @@ export function openStore(base: string, backupStatus?: () => any) {
    .map((row: any) => ({...JSON.parse(row.doc), seq: row.seq}))
  }
  function log(b: Board, title: string, msg: string, r?: Run | null, type = 'info', task?: string) {
-  const ev: any = {time: Date.now(), title, msg: String(msg).slice(-6000), task: task || r?.task, run: r?.id, type}
-  if (['state', 'task', 'queue', 'merge'].includes(type)) ev.frame = b.tasks.map(t => [t.id, t.title, t.status, t.depends])
+  const ev: any = eventRecord(b, title, msg, r, type, task)
   ev.seq = Number(insert.run(b.name, JSON.stringify(ev)).lastInsertRowid)
   const {frame, ...compact} = ev
   b.events.unshift(compact)

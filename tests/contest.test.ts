@@ -1,6 +1,16 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import {attemptNumber, attemptTasks, beginContest, closeContest, comparePrompt, contestStatus, parsePick, parseRoutes} from '../engine/coordinator/contest.ts'
+import {
+ attemptNumber,
+ attemptTasks,
+ beginContest,
+ closeContest,
+ comparePrompt,
+ contestStatus,
+ foldAttempts,
+ parsePick,
+ parseRoutes
+} from '../engine/coordinator/contest.ts'
 import {makeTask} from '../engine/coordinator/core.ts'
 
 const fable = {model: 'claude-fable-5-2', effort: 'high'}
@@ -177,4 +187,32 @@ test('parsePick refuses an unknown attempt and everything that is no answer', ()
  const bad = ['', 'Attempt 1', 'null', '[]', '"1"', '{', '{"pick": 2, "reasons": "x"}', '{"pick": "login-a1", "reasons": "x"}', '{"pick": 1}']
  for (const reply of [...bad, '{"pick": 1, "reasons": "  "}', '{"pick": 1, "reasons": 5}', '{"pick": [1], "reasons": "x"}', '{"reasons": "x"}'])
   assert.equal(parsePick(reply, ids), null, reply)
+})
+
+test('outside the engine an attempt is a run of its step', () => {
+ const t = parent()
+ const other = makeTask('Other')
+ const b: any = {name: 'x', tasks: [t, other], runs: [{id: 'r0', task: other.id, main: true}, {id: 'chat'}], auto: ['login', other.id]}
+ assert.deepEqual(foldAttempts(b), b)
+ const [one, two] = beginContest(b, t)
+ one.status = 'Running'
+ b.runs.unshift({id: 'r1', task: one.id, main: true, live: true})
+ const before = structuredClone(b)
+ const shown = foldAttempts(b)
+ assert.deepEqual(shown.tasks, [
+  {
+   ...t,
+   contest: {
+    models: [fable, astra],
+    attempts: [
+     {id: one.id, status: 'Running'},
+     {id: two.id, status: 'Planned'}
+    ]
+   }
+  },
+  other
+ ])
+ assert.deepEqual(shown.runs, [{id: 'r1', task: 'login', main: false, live: true, contest: one.id}, b.runs[1], b.runs[2]])
+ assert.deepEqual([shown.auto, shown.name], [[other.id], 'x'])
+ assert.deepEqual(b, before)
 })

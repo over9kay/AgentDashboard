@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import {migrate, migrateTeams, pinTeam, profiles, project} from '../engine/coordinator/core.ts'
 import {presetAction, teamFor} from '../engine/coordinator/team-presets.ts'
-import {ownerPayload, restore, serialize} from '../engine/workspace/store.ts'
+import {eventRecord, ownerPayload, restore, serialize} from '../engine/workspace/store.ts'
 import {CONTRACT_VERSION, compatibilityStatus, describeLocal, validateDescriptor} from '../src/shared/contract.ts'
 
 // These checks exercise the exact document and payload formats used by the store without
@@ -118,4 +118,21 @@ test('the owner payload carries one path-free engine descriptor built from the m
  // The descriptor is the only addition; every other field is what it was.
  const {engineContract, ...rest} = payload
  assert.deepEqual(Object.keys(rest), Object.keys(JSON.parse(JSON.stringify({...db, boards: [], models: choices, resources: {total: 1}, nexusPath: ''}))))
+})
+
+test('events and their frames name the step of an attempt, never the attempt itself', () => {
+ const b: any = {
+  tasks: [
+   {id: 'step', title: 'Fix', status: 'Running', depends: []},
+   {id: 'step-a1', title: 'Fix', status: 'Running', kind: 'attempt', parent: 'step', depends: []}
+  ]
+ }
+ const run = {id: 'r', task: 'step-a1'}
+ const {time, ...event} = eventRecord(b, 'Developer', 'Started', run, 'state')
+ assert.deepEqual(event, {title: 'Developer', msg: 'Started', task: 'step', run: 'r', type: 'state', frame: [['step', 'Fix', 'Running', []]]})
+ assert.ok(time)
+ assert.equal(eventRecord(b, 'Coordinator', 'Ready', undefined, 'info', 'step').task, 'step')
+ assert.equal(eventRecord(b, 'Coordinator', 'Ready', null, 'info').task, undefined)
+ assert.equal('frame' in eventRecord(b, 'Coordinator', 'Ready', null, 'info'), false)
+ assert.equal(eventRecord(b, 'x', 'y'.repeat(7000), null, 'info').msg.length, 6000)
 })

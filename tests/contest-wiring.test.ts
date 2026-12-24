@@ -391,7 +391,17 @@ test('a removed step takes its failed attempts with it', windows, async t => {
  const runs = [f.runOf(1), f.runOf(2)]
  assert.equal(f.step().status, 'Failed')
  await f.send('remove', {id: f.id})
- assert.deepEqual([f.b.tasks, f.b.auto, runs.map(r => [r.task, r.main])], [[], [], [[f.id, false], [f.id, false]]])
+ assert.deepEqual(
+  [f.b.tasks, f.b.auto, runs.map(r => [r.task, r.main])],
+  [
+   [],
+   [],
+   [
+    [f.id, false],
+    [f.id, false]
+   ]
+  ]
+ )
  // The rest of the board can still be edited.
  await f.send('add', {title: 'Next'})
 })

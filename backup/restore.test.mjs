@@ -266,6 +266,26 @@ test('restored jobs cannot resume automatically or reuse pending and revoked per
  }
 })
 
+test('a restore starts no waiting attempt of several models', async t => {
+ const {base, stage, header} = await fixture(t, ({saved}) => {
+  saved.boards[0].tasks = [
+   {id: 'step', status: 'Running', contest: {models: [], attempts: ['step-a1', 'step-a2']}},
+   {id: 'step-a1', kind: 'attempt', parent: 'step', status: 'Awaiting approval'},
+   {id: 'step-a2', kind: 'attempt', parent: 'step', status: 'Planned'},
+   {id: 'later', status: 'Planned'}
+  ].map(task => ({title: 'Fix', depends: [], ...task}))
+  saved.boards[0].auto = ['step-a2']
+ })
+ applyRestore(base, stage, header)
+ const conn = db(base)
+ try {
+  const [b] = workspace(conn).boards
+  assert.deepEqual([b.tasks.map(task => task.status), b.auto], [['Interrupted', 'Interrupted', 'Interrupted', 'Planned'], []])
+ } finally {
+  conn.close()
+ }
+})
+
 test('restored jobs lose their next time, so none starts before its next regular one', async t => {
  const {base, stage, header} = await fixture(t, ({saved, folder}) => {
   Object.assign(saved.boards[0], {

@@ -4,7 +4,7 @@
 
 import {guard, makeTask} from './core.ts'
 import type {Route} from '../../src/shared/effort-route.ts'
-import type {Task} from '../workspace/graph.ts'
+import type {Board, Run, Task} from '../workspace/graph.ts'
 
 export type Recommendation = {attempt: string; reasons: string}
 // attempts holds the ids of the attempts while the contest is open. compared is set once a reviewer was asked or is not wanted.
@@ -89,6 +89,26 @@ export function closeContest<R extends AttemptRun>(b: {tasks: Step[]; runs: R[];
  const t = b.tasks.find(a => a.id === owner)
  if (t?.contest) t.contest = {models: t.contest.models}
  return left
+}
+
+/** The project as everyone outside the engine sees it: an attempt is no step of its own but a run at the step it was made for. */
+export function foldAttempts<B extends Pick<Board, 'tasks' | 'runs' | 'auto'>>(b: B): B {
+ const attempts = new Map(b.tasks.filter(t => t.kind === 'attempt').map(t => [t.id, t]))
+ if (!attempts.size) return b
+ const shown = (t: Step) => {
+  if (!t.contest?.attempts) return t
+  const steps = t.contest.attempts.map(id => ({id, status: attempts.get(id)?.status ?? 'Failed'}))
+  return {...t, contest: {...t.contest, attempts: steps}}
+ }
+ return {
+  ...b,
+  tasks: b.tasks.filter(t => !attempts.has(t.id)).map(t => shown(t as Step)),
+  runs: b.runs.map((r: Run) => {
+   const attempt = attempts.get(r.task ?? '')
+   return attempt ? {...r, task: attempt.parent, main: false, contest: attempt.id} : r
+  }),
+  auto: b.auto?.filter(id => !attempts.has(id))
+ }
 }
 
 /** Asks for the best of several changes. The models are not named, so the reviewer judges the change and not its maker. */

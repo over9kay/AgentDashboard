@@ -423,3 +423,30 @@ test('queued verification uses its own runner and a failed checkout keeps downst
  assert.equal(node(next).status, 'Planned')
  assert.deepEqual(b.auto, [next])
 })
+
+test('attempts of several models are no steps of the map and never stand in the way of an edit', () => {
+ const {b, act, add, node, reject} = fixture()
+ const first = add('First')
+ const step = add('Step', 'task', {depends: [first]})
+ act('complete', {id: first})
+ node(step).contest = {models: [], attempts: [step + '-a1']}
+ node(step).status = 'Failed'
+ b.tasks.push({...node(step), id: step + '-a1', kind: 'attempt', parent: step, contest: undefined})
+ b.runs.push({id: 'r', task: step + '-a1', main: true, status: 'Failed'})
+ const view = activeBoard(b)
+ assert.deepEqual(
+  view.tasks.map(t => t.id),
+  [first, step]
+ )
+ assert.deepEqual([view.runs[0].task, view.runs[0].main], [step, false])
+ for (const action of ['complete', 'reopen', 'duplicate', 'group', 'pin'])
+  reject(
+   action,
+   action === 'duplicate' || action === 'group' ? {ids: [step + '-a1']} : {id: step + '-a1', ...(action === 'pin' ? {kind: 'task'} : {})},
+   /unavailable/
+  )
+ act('disconnect', {source: first, target: step, relation: 'depends'})
+ b.tasks = b.tasks.filter((t: Task) => t.id !== first)
+ add('Next', 'task', {depends: [step]})
+ assert.equal(b.tasks.length, 3)
+})

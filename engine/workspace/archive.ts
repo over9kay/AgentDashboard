@@ -1,5 +1,6 @@
 import {randomUUID} from 'node:crypto'
 import {editTask, requireThat} from '../coordinator/core.ts'
+import {foldAttempts} from '../coordinator/contest.ts'
 import type {Board, Message, Run, Session, Task} from './graph.ts'
 
 // Global settings, read only as the coordinator fallback for projects without a working team.
@@ -103,13 +104,15 @@ function switchConversation(db: Settings, b: Board, id?: string) {
  b.coordinatorThread = model && incoming?.model === model ? incoming.coordinatorThread || null : null
 }
 
+// The attempts of several models are left out. They come and go with their step.
 function taskIndex(b: Board) {
- const taskById = new Map<string, Task>(b.tasks.map(t => [t.id, t]))
+ const tasks = b.tasks.filter(t => t.kind !== 'attempt')
+ const taskById = new Map<string, Task>(tasks.map(t => [t.id, t]))
  const needed = new Set<string>()
  const pinned = new Set((b.pins || []).filter(p => p.kind === 'task').map(p => p.id))
  const busy = new Set<string | undefined>(b.auto)
  const finished = new Map<string | undefined, number>()
- for (const t of b.tasks) {
+ for (const t of tasks) {
   for (const id of t.depends) needed.add(id)
   if (t.parent) needed.add(t.parent)
   if (['Running', 'Retrying', 'Awaiting approval', 'Queued'].includes(t.status)) busy.add(t.id)
@@ -139,9 +142,9 @@ function archivedParents(task: Task, taskById: Map<string, Task>) {
 }
 
 function completed(b: Board, now: number, age: number) {
- const {reason, completion, pinned} = taskIndex(b)
+ const {taskById, reason, completion, pinned} = taskIndex(b)
  let count = 0
- for (const t of b.tasks) {
+ for (const t of taskById.values()) {
   if (t.archivedAt || pinned.has(t.id) || t.status !== 'Succeeded' || reason(t)) continue
   if (age && (!completion(t) || completion(t) > now - age * 86400000)) continue
   t.archivedAt = now
@@ -166,7 +169,8 @@ function page<T>(rows: T[], offset = 0, size = 20) {
  }
 }
 
-function readHistory(b: any, d: any, remote: boolean) {
+function readHistory(board: any, d: any, remote: boolean) {
+ const b = foldAttempts(board)
  const {tab, id} = d
  const q = (d.q || '').trim().toLowerCase()
  const {taskById, reason, needed, pinned} = taskIndex(b)
