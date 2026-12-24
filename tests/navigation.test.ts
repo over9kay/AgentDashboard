@@ -12,11 +12,18 @@ test('each direct view maps to one section and survives a round trip', () => {
    assert.equal(railTarget(section, view, 0), view)
   }
  }
- assert.equal(keys.size, 20)
+ assert.equal(keys.size, 21)
  assert.equal(sectionFor('chat').key, 'mission')
  assert.equal(sectionFor('connections').key, 'settings')
  assert.equal(sectionFor('deployments').key, 'settings')
  assert.equal(sectionFor('backups').key, 'settings')
+})
+
+test('Scheduled sits beside the roadmap in Timeline', () => {
+ assert.deepEqual(
+  sectionFor('scheduled').tabs.map(tab => tab.label),
+  ['Roadmap', 'Scheduled', 'Execution', 'History']
+ )
 })
 
 test('only Review redirects to Attention with pending items', () => {

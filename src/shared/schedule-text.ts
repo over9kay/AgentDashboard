@@ -7,9 +7,14 @@ export type Schedule =
  | {kind: 'once'; at: number} // epoch milliseconds
  | {kind: 'manual'}
 
+// How many jobs one project can hold.
+export const MAX_JOBS = 20
 export const WEEK_DAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'] as const
 const months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']
 const two = (value: number) => String(value).padStart(2, '0')
+
+/** Who a chat message is from. A job's message is sent in the owner's name, so it says which job it was. */
+export const sender = (message: {who: string; job?: string}) => (message.job ? 'Scheduled: ' + message.job : message.who)
 
 export function describe(s: Schedule): string {
  switch (s.kind) {

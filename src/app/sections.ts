@@ -30,6 +30,7 @@ export const sections = [
   label: 'Timeline',
   tabs: [
    {view: 'timeline', label: 'Roadmap'},
+   {view: 'scheduled', label: 'Scheduled'},
    {view: 'execution', label: 'Execution'},
    {view: 'history', label: 'History'}
   ]

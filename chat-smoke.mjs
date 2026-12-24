@@ -20,13 +20,15 @@ import {assets, html} from './.state-cloud/orbit-bundle.js'
  * Where one guidance message went.
  * @typedef {{run: string, task: string, profile: string, status: string, reason: string}} Receipt
  */
-/** @typedef {{who: string, text: string, time: number, run?: string, planIds?: string[], receipts?: Receipt[]}} ChatEntry */
+/** @import {Job} from './engine/coordinator/schedule.ts' */
+/** @typedef {{who: string, text: string, time: number, run?: string, job?: string, planIds?: string[], receipts?: Receipt[]}} ChatEntry */
 /**
  * The project fields the stub engine edits.
- * @typedef {{tasks: Task[], runs: FixtureRun[], chat: ChatEntry[], auto: string[]}} FixtureBoard
+ * @typedef {{tasks: Task[], runs: FixtureRun[], chat: ChatEntry[], auto: string[], jobs?: Job[]}} FixtureBoard
  */
 /** @typedef {{op: 'chat', board: string, text: string, auto?: boolean}} ChatRequest */
 /** @typedef {{op: 'queue', board: string, parallel: boolean}} QueueRequest */
+/** @typedef {{op: 'job', board: string, action: string, id?: string, active?: boolean, job?: Partial<Job>}} JobRequest */
 /**
  * The page globals the local fixture replaces. fixtureUpdate exists once the client subscribes.
  * @typedef {{EventSource: new (url: string) => {close(): void}, fixtureUpdate?: () => Promise<void>}} FixtureWindow
@@ -63,15 +65,40 @@ function fixture() {
  const sent = []
  /** @type {QueueRequest[]} */
  const launches = []
+ /** @type {JobRequest[]} */
+ const jobCalls = []
+ b.jobs = [
+  {
+   id: 'job-1',
+   name: 'Morning check',
+   prompt: 'Look for failing tests in src/catalog.ts.',
+   schedule: {kind: 'daily', time: '09:00'},
+   active: true,
+   start: 'propose',
+   created: 1,
+   next: Date.now() + 3600000,
+   history: [
+    {at: Date.now() - 90000000, status: 'done', reason: '2 tasks wait for you.'},
+    {at: Date.now() - 3600000, status: 'skipped', reason: 'The project is paused.'}
+   ]
+  }
+ ]
  /**
   * @param {string} who
   * @param {string} text
-  * @param {Pick<ChatEntry, 'run' | 'planIds' | 'receipts'>} [extra]
+  * @param {Pick<ChatEntry, 'run' | 'job' | 'planIds' | 'receipts'>} [extra]
   */
  const push = (who, text, extra = {}) => b.chat.push({who, text, time: Date.now(), ...extra})
  const engine = {
-  /** @param {ChatRequest | QueueRequest} msg */
+  /** @param {ChatRequest | QueueRequest | JobRequest} msg */
   handle: async msg => {
+   if (msg.op === 'job') {
+    jobCalls.push(msg)
+    const [job] = b.jobs ?? []
+    if (msg.action === 'run') push('You', job.prompt, {job: job.name})
+    if (msg.action === 'save') Object.assign(job, msg.job)
+    return {}
+   }
    if (msg.op === 'queue') {
     launches.push(msg)
     b.auto = ['checks']
@@ -124,7 +151,7 @@ function fixture() {
    return {}
   }
  }
- return {store, engine, sent, name, launches}
+ return {store, engine, sent, name, launches, jobCalls}
 }
 
 /**
@@ -132,7 +159,7 @@ function fixture() {
  * @param {boolean} studio
  */
 async function check(browser, studio) {
- const {store, engine, sent, name, launches} = fixture()
+ const {store, engine, sent, name, launches, jobCalls} = fixture()
  let confirmed = false
  // Chat 'Send and start' requests (chat with auto:true). Recorded here, never passed to the engine.
  /** @type {ChatRequest[]} */
@@ -225,7 +252,7 @@ async function check(browser, studio) {
     starts.push(msg)
     return route.fulfill({json: studio ? {ok: true} : {}})
    }
-   if (msg.board === name && (msg.op === 'chat' || (msg.op === 'queue' && confirmed && msg.parallel === true))) {
+   if (msg.board === name && (msg.op === 'chat' || msg.op === 'job' || (msg.op === 'queue' && confirmed && msg.parallel === true))) {
     if (msg.op === 'queue') confirmed = false
     const json = studio ? await remoteRequest(store, engine, msg) : await engine.handle(msg)
     if (!studio)
@@ -255,15 +282,46 @@ async function check(browser, studio) {
   assert.equal(last.text, actions[sent.length - 1])
   assert.equal(last.auto ?? false, false)
  }
+ // Scheduled jobs on a phone: the reason of a skipped run, a change of the time that keeps the hidden file name,
+ // and Run now, whose message names the job in the chat.
+ const jobs = async () => {
+  await page.setViewportSize({width: 360, height: 800})
+  await page.locator('[data-section="timeline"]').click()
+  await page.locator('#tab-scheduled').click()
+  const job = page.locator('.sj-job')
+  await job.getByText('Every day at 09:00', {exact: true}).waitFor()
+  await job.locator('.sj-last').filter({hasText: 'The project is paused.'}).waitFor()
+  await job.getByText('History (2)').click()
+  assert.match(await job.locator('.sj-history li').last().innerText(), /2 tasks wait for you\./)
+  await job.getByRole('button', {name: 'Edit', exact: true}).click()
+  const text = page.getByLabel('Text for the coordinator')
+  assert.equal(await text.inputValue(), 'Look for failing tests in ' + (studio ? '[path]' : 'src/catalog.ts.'))
+  assert.equal(await page.getByText('File names are hidden here').count(), studio ? 1 : 0)
+  await page.getByLabel('Time', {exact: true}).fill('07:30')
+  await layout('.scheduled,.scheduled *')
+  await snap('scheduled')
+  await page.getByRole('button', {name: 'Save job'}).click()
+  await job.getByText('Every day at 07:30', {exact: true}).waitFor()
+  assert.equal(jobCalls[0].job?.prompt, 'Look for failing tests in src/catalog.ts.')
+  await job.getByRole('button', {name: 'Run now'}).click()
+  await page.getByText('“Morning check” started').waitFor()
+  assert.deepEqual(
+   jobCalls.map(call => call.action),
+   ['save', 'run']
+  )
+  await page.locator('[data-section="mission"]').click()
+  await page.locator('#tab-chat').click()
+  await page.locator('.cf-meta').filter({hasText: 'Scheduled: Morning check'}).waitFor()
+ }
  /** @param {string} label */
  const snap = async label => {
   if (!studio) await page.screenshot({path: '.state-chat-' + label + '.png', animations: 'disabled'})
  }
- const layout = async () => {
-  const overflow = await page.evaluate(() =>
-   [document.documentElement, ...document.querySelectorAll('.mc-shell,.mc-main,.cf-stream,#chat,.mc-composer,.mc-actions,.mc-top')]
-    .filter(el => el.scrollWidth > el.clientWidth + 1)
-    .map(el => el.className || el.tagName)
+ const layout = async (parts = '.mc-shell,.mc-main,.cf-stream,#chat,.mc-composer,.mc-actions,.mc-top') => {
+  const overflow = await page.evaluate(
+   selector =>
+    [document.documentElement, ...document.querySelectorAll(selector)].filter(el => el.scrollWidth > el.clientWidth + 1).map(el => el.className || el.tagName),
+   parts
   )
   assert.deepEqual(overflow, [])
  }
@@ -400,6 +458,7 @@ async function check(browser, studio) {
   await page.locator('.mc-shell[data-panel="false"]').waitFor()
   assert.ok(await input.isVisible())
   await layout()
+  await jobs()
   if (studio) {
    // Planning-only Studio project: every role entry point of the Activity drawer's Agents tab (the
    // role button by click, Enter and Space, the task picker's Assign and a real pointer drag of the

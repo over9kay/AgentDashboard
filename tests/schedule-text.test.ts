@@ -3,7 +3,7 @@ process.env.TZ = 'Europe/Vienna'
 
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import {describe} from '../src/shared/schedule-text.ts'
+import {describe, sender} from '../src/shared/schedule-text.ts'
 
 test('a repeating schedule names its days and its time', () => {
  assert.equal(describe({kind: 'hourly', minute: 15}), 'Every hour at :15')
@@ -21,4 +21,10 @@ test('a single time is shown as a local date', () => {
 
 test('a job without a time says how it starts', () => {
  assert.equal(describe({kind: 'manual'}), 'Only when you press Run now')
+})
+
+test('a message that a job sent names the job instead of the owner', () => {
+ assert.equal(sender({who: 'You', job: 'Morning check'}), 'Scheduled: Morning check')
+ assert.equal(sender({who: 'You'}), 'You')
+ assert.equal(sender({who: 'Coordinator'}), 'Coordinator')
 })

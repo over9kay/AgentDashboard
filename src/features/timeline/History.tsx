@@ -18,6 +18,7 @@ import {
 } from 'lucide-react'
 import {Heading, useOrbit} from '../../app/client'
 import {studio} from '../../../integrations/remote/studio'
+import {sender} from '../../shared/schedule-text'
 import './history.css'
 
 const tabs = {
@@ -31,7 +32,7 @@ type Entry = {tab: Tab; id: string; offset: number}
 // Archive payloads, limited to the fields this view reads.
 type Summary = {id: string; title: string; status: string; meta: string; at: number; archived?: boolean; bookmarked?: boolean}
 type Row = Summary & {offset?: number; snippet?: string}
-type Message = {who: string; text: string; time: number; run: string}
+type Message = {who: string; text: string; time: number; run: string; job?: string}
 type Detail = Summary & {
  detail?: string
  criteria?: string
@@ -264,7 +265,7 @@ function RecordView({data, tab, open, onPage, back, mutate, disabled}: RecordPro
        {keyed(data.items, m => [m.who, m.time, m.run].join(' ')).map(({key, item: m}) => (
         <section key={key} className="history-message stack">
          <div className="row spread">
-          <b className={m.who === 'You' ? 'blue' : 'green'}>{m.who}</b>
+          <b className={m.who === 'You' ? 'blue' : 'green'}>{sender(m)}</b>
           <time>{stamp(m.time)}</time>
           {m.run && (
            <button className="ghost" onClick={() => open('runs', m.run)}>

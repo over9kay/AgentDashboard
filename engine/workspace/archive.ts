@@ -174,7 +174,13 @@ function readHistory(b: any, d: any, remote: boolean) {
  const matches = (s: string) => s.toLowerCase().includes(q)
  const sessions = [...(b.sessions || [])]
  if (b.chat.length) sessions.unshift({id: b.sessionId || 'current', chat: b.chat})
- const message = (m: Message) => ({who: m.who === 'You' ? 'You' : 'Coordinator', text: text(m.text), time: num(m.time), run: identifier(m.run)})
+ const message = (m: Message) => ({
+  who: m.who === 'You' ? 'You' : 'Coordinator',
+  text: text(m.text),
+  time: num(m.time),
+  run: identifier(m.run),
+  ...(m.job ? {job: text(m.job)} : {})
+ })
  function summary(kind: string, item: any) {
   const id = identifier(item.id)
   const archived = !!item.archivedAt

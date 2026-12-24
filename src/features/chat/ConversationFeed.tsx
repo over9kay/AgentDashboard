@@ -16,9 +16,10 @@ import {
  Send
 } from 'lucide-react'
 import type {GuidanceReceipt} from '../../../engine/coordinator/guidance'
+import {sender} from '../../shared/schedule-text'
 import './conversation-feed.css'
 
-type Message = {who: string; text: string; time?: number; planIds?: string[]; receipts?: GuidanceReceipt[]}
+type Message = {who: string; text: string; time?: number; job?: string; planIds?: string[]; receipts?: GuidanceReceipt[]}
 type Step = {id: string; title: string; status: string; profile: string; kind?: string; depends?: string[]}
 type Board = {
  name: string
@@ -367,7 +368,7 @@ export function ConversationFeed({b, onTask, onRun, query}: Props) {
            <Orbit />
           </span>
          )}
-         <strong>{m.who}</strong>
+         <strong>{sender(m)}</strong>
          {day && <time dateTime={new Date(at).toISOString()}>{clock.format(at)}</time>}
          <CopyMessage text={m.text} />
         </div>

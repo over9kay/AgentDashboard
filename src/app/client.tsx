@@ -247,6 +247,7 @@ class ViewBoundary extends React.Component<{children: any}, {failed: boolean; er
 const HistoryView = lazyView(() => import('../features/timeline/History'))
 const FilesView = lazyView(() => import('../features/projects/Files'))
 const Roadmap = lazyView(() => import('../features/timeline/ProjectRoadmap'))
+const Scheduled = lazyView(() => import('../features/schedule/Scheduled'))
 const Resources = lazyView(() => import('../features/projects/Resources'))
 const Deployments = lazyView(() => import('../features/deployment/Deployments'))
 const Tutorial = lazyView(() => import('../features/settings/Tutorial'))
@@ -801,6 +802,7 @@ export function Extras() {
    review: Review,
    merged: Review,
    timeline: RoadmapView,
+   scheduled: Scheduled,
    execution: Execution,
    history: HistoryView,
    files: FilesView,

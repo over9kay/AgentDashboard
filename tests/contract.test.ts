@@ -390,6 +390,18 @@ test('scheduled jobs are announced from contract 3 on', () => {
  assert.equal(featuresAt(2).includes('jobs'), false)
 })
 
+test('an engine without a version report is offered only what every engine has', () => {
+ const local = describeLocal()
+ for (const report of [undefined, 'unreadable']) {
+  const status = compatibilityStatus(local, report)
+  assert.equal(status.level, 'legacy')
+  assert.equal(supports(status, 'chat'), true)
+  for (const f of ['jobs', 'deliverySettings']) assert.equal(supports(status, f), false, f)
+ }
+ const current = compatibilityStatus(local, local)
+ assert.equal(supports(current, 'jobs'), true)
+})
+
 test('a contract 1 peer is two versions behind and supports nothing any more', () => {
  const status = peerStatus(contract1)
  assert.deepEqual([status.ok, status.level, status.legacy, status.peerContract], [false, 'incompatible', false, 1])

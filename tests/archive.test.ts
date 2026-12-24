@@ -460,6 +460,20 @@ test('owner pages omit paths, local reports, provider IDs and logs even when sea
  }
 })
 
+test('a saved conversation keeps the name of the job that sent a message', () => {
+ const {b, send} = fixture()
+ b.chat = [
+  {who: 'You', text: 'Look for failing tests.', job: 'Check C:\\work\\private-marker'},
+  {who: 'Coordinator', text: 'All tests pass.'}
+ ]
+ const detail = (remote: boolean) => send('detail', {tab: 'conversations', id: send('list', {tab: 'conversations'}).items[0].id}, remote).items
+ assert.deepEqual(
+  detail(false).map((m: {job?: string}) => m.job),
+  ['Check C:\\work\\private-marker', undefined]
+ )
+ assert.doesNotMatch(detail(true)[0].job, /private-marker/)
+})
+
 test('history requests reject bad identifiers, invalid pages, excessive queries and unsupported actions', () => {
  for (const data of [
   null,

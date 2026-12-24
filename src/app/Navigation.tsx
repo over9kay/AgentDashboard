@@ -1,7 +1,8 @@
 import {Fragment, useEffect, useRef, useState, type KeyboardEvent} from 'react'
 import {createPortal} from 'react-dom'
 import {Activity, FolderGit2, GitPullRequest, Network, Pin, PinOff, Search, Settings2, Users} from 'lucide-react'
-import {useOrbit} from './client'
+import {useCompatibility, useOrbit} from './client'
+import {supports} from '../shared/contract.ts'
 import {headerSwitcher, railTarget, rovingIndex, sectionFor, sections, tabStorageKey, type Section, type View} from './sections'
 import '../styles/navigation.css'
 
@@ -143,17 +144,20 @@ function TabList({section, className, label, controls}: {section: Section; class
  const {view, pending, b} = useOrbit()
  const proposals = b.nexus?.proposals?.filter((p: Proposal) => p.status === 'pending').length || 0
  const navigate = useNavigate()
+ // Remote can run ahead of the engine on the PC. A tab that this engine cannot fill stays away.
+ const compat = useCompatibility()
+ const tabs = section.tabs.filter(tab => tab.view !== 'scheduled' || supports(compat, 'jobs'))
 
  function move(event: KeyboardEvent<HTMLButtonElement>, index: number) {
-  const next = rovingIndex(event.key, index, section.tabs.length)
+  const next = rovingIndex(event.key, index, tabs.length)
   if (next === null) return
   event.preventDefault()
-  if (next !== index) navigate(section.tabs[next].view, true)
+  if (next !== index) navigate(tabs[next].view, true)
  }
 
  return (
   <div className={className} role="tablist" aria-label={label}>
-   {section.tabs.map((tab, index) => {
+   {tabs.map((tab, index) => {
     const selected = tab.view === view
     const badge = tab.view === 'attention' ? pending : tab.view === 'connections' ? proposals : 0
     return (

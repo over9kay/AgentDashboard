@@ -6,9 +6,9 @@ import {requireThat as check} from './core.ts'
 import {redactSummary} from './failure-class.ts'
 import {missedRun, nextRun, parseJob, type Job, type JobRun, type Schedule} from './schedule.ts'
 import {runnable} from '../workspace/graph.ts'
+import {MAX_JOBS} from '../../src/shared/schedule-text.ts'
 
-export const MAX_JOBS = 20
-export const MAX_HISTORY = 30
+const MAX_HISTORY = 30
 
 type JobBoard = {
  paused: boolean

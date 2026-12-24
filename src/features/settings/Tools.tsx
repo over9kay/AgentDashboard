@@ -23,6 +23,7 @@ const aliases: Record<string, string> = {
  timeline: 'Project roadmap',
  execution: 'Trace Log Replay',
  history: 'Archive Conversations',
+ scheduled: 'Jobs Automatic Recurring',
  files: 'Storage',
  resources: 'CPU GPU RAM Tokens Budget',
  memory: 'Shared notes',

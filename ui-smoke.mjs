@@ -113,7 +113,7 @@ const groups = {
  mission: ['map', 'tasks', 'chat'],
  agents: ['agents', 'active'],
  review: ['attention', 'review', 'merged'],
- timeline: ['timeline', 'execution', 'history'],
+ timeline: ['timeline', 'scheduled', 'execution', 'history'],
  project: ['files', 'resources', 'memory'],
  settings: ['settings', 'backups', 'appearance', 'help']
 }
@@ -1928,6 +1928,90 @@ async function engineChecks() {
  }
 }
 
+// Jobs stay switched off or manual here, so none can start an agent.
+async function scheduleChecks() {
+ await view('scheduled')
+ const job = page.locator('.sj-job')
+ const form = page.locator('.sj-form')
+ const next = job.locator('.sj-next')
+ const power = page.getByRole('switch', {name: 'Morning check', exact: true})
+ /** @param {string} label */
+ const field = label => form.getByLabel(label, {exact: true})
+ /** @param {string} name */
+ const pick = name => form.getByRole('combobox', {name, exact: true})
+ await page.getByText('No scheduled jobs yet').waitFor()
+ await click('New job')
+ await field('Name').fill('Morning check')
+ await field('Text for the coordinator').fill('Look for failing tests and propose fixes.')
+ assert.equal(await pick('When').inputValue(), 'daily')
+ assert(await field('Propose the tasks and wait for me').isChecked())
+ await field('Time').fill('09:00')
+ await act('job', () => click('Save job'))
+ await form.waitFor({state: 'detached'})
+ await job.getByText('Every day at 09:00', {exact: true}).waitFor()
+ assert.match(await next.innerText(), /09:00$/)
+ assert.equal(await power.getAttribute('aria-checked'), 'true')
+ await act('job', () => power.click())
+ await next.filter({hasText: 'Switched off'}).waitFor()
+ assert.equal(await power.getAttribute('aria-checked'), 'false')
+ // An edit shows the saved values. Leaving it changes nothing.
+ await click('Edit')
+ assert.equal(await field('Name').inputValue(), 'Morning check')
+ assert.equal(await field('Time').inputValue(), '09:00')
+ await field('Name').fill('Discarded')
+ await click('Cancel')
+ await job.getByText('Morning check', {exact: true}).waitFor()
+ await click('Edit')
+ await pick('When').selectOption('weekly')
+ await pick('Day').selectOption('Friday')
+ await field('Time').fill('18:30')
+ await field('Start the tasks automatically').check()
+ await act('job', () => click('Save job'))
+ await job.getByText('Every Friday at 18:30', {exact: true}).waitFor()
+ await next.filter({hasText: 'Switched off'}).waitFor()
+ // A one-time job in the past is refused by its own field.
+ await click('New job')
+ await field('Name').fill('Once')
+ await field('Text for the coordinator').fill('Summarize the week.')
+ await pick('When').selectOption('once')
+ await field('Date and time').fill('2020-01-01T09:00')
+ await click('Save job')
+ assert(await field('Date and time').evaluate(el => el.matches(':invalid')))
+ await pick('When').selectOption('manual')
+ await act('job', () => click('Save job'))
+ const once = job.filter({hasText: 'Only when you press Run now'})
+ await once.waitFor()
+ assert.equal(await once.getByRole('switch').count(), 0)
+ await page.setViewportSize({width: 360, height: 800})
+ for (const open of [false, true]) {
+  if (open) await job.first().getByRole('button', {name: 'Edit', exact: true}).click()
+  assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), 'Scheduled fits 360 px')
+  assert.deepEqual(
+   await page
+    .locator('.scheduled')
+    .evaluate(root => [...root.querySelectorAll('*')].filter(el => el.getBoundingClientRect().right > innerWidth).map(el => el.className)),
+   []
+  )
+ }
+ await click('Cancel')
+ await page.setViewportSize({width: 1440, height: 940})
+ // Its first own time switches a job on, although nobody could see that it was off.
+ await job.first().getByRole('button', {name: 'Edit', exact: true}).click()
+ await pick('When').selectOption('manual')
+ await act('job', () => click('Save job'))
+ await job.first().getByRole('button', {name: 'Edit', exact: true}).click()
+ await pick('When').selectOption('hourly')
+ await field('Minutes past the hour').fill('15')
+ await act('job', () => click('Save job'))
+ await job.getByText('Every hour at :15', {exact: true}).waitFor()
+ assert.match(await next.innerText(), /:15$/)
+ await act('job', () => power.click())
+ await confirmAction(/Remove the job “Once”/, () => once.getByRole('button', {name: 'Remove', exact: true}).click(), false)
+ await act('job', () => confirmAction(/Remove the job “Once”/, () => once.getByRole('button', {name: 'Remove', exact: true}).click()))
+ await once.waitFor({state: 'detached'})
+ console.log('PASS scheduled jobs: create, switch, edit, refuse a past time, remove and phone width')
+}
+
 async function workspaceChecks() {
  await view('timeline')
  await page.locator('.road-graph').waitFor()
@@ -2052,6 +2136,7 @@ try {
     'edit',
     'github',
     'history',
+    'job',
     'memory',
     'move',
     'profile',
@@ -2078,6 +2163,7 @@ try {
  await projectChecks()
  await teamChecks()
  await historyChecks()
+ await scheduleChecks()
  await page.goto('about:blank')
  await stop()
  await start()
@@ -2105,6 +2191,8 @@ try {
  assert.equal(await page.inputValue('[name=effort]'), 'medium')
  assert.equal(await page.inputValue('[name=prompt]'), 'Check for accessibility regressions')
  await historyChecks()
+ await view('scheduled')
+ await page.locator('.sj-job').getByText('Every hour at :15', {exact: true}).waitFor()
  await workspaceChecks()
  await teamPersistenceChecks()
  const sql = new DatabaseSync(path.join(app, '.state-orbit.sqlite'), {readOnly: true})

@@ -53,6 +53,7 @@ export type Message = {
  text?: string
  time?: number
  run?: string
+ job?: string // The name of the scheduled job that sent it.
 }
 export type Session = {
  id: string
