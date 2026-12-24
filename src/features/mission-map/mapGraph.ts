@@ -203,10 +203,12 @@ export function layoutInput<E extends Arc>(ids: string[], edges: E[]): {ids: str
 // Fit-to-view padding. The Activity drawer overlays the bottom of the map
 // when expanded, so its covered height joins the bottom padding. Collapsed,
 // the drawer sits below the map and the padding equals the previous default.
-export function fitPadding(covered = 0, height = 0) {
+// A narrow map leaves more than 4% at the sides: far out, the globe is drawn up to 16 px beyond its place (hubScale).
+export function fitPadding(covered = 0, height = 0, width = 0) {
  const limit = Math.max(0, height * 0.6)
  const extra = Number.isFinite(covered) && covered > 0 ? Math.round(Math.min(covered, limit)) : 0
- return {top: 55, bottom: 55 + extra, left: '4%', right: '4%'} as const
+ const side = width > 0 && width * 0.04 < 26 ? '26px' : '4%'
+ return {top: 55, bottom: 55 + extra, left: side, right: side} as const
 }
 
 // A plain record or array. As a guard it keeps `any` as `any` and narrows anything else to an object.
