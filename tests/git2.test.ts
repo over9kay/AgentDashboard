@@ -284,6 +284,13 @@ test('sandbox permits workspace files, denies sibling changes and stops a runnin
  }
 })
 
+// Codex keeps one register of sandbox folders. Starts at the same moment used to cost some of them their write access.
+test('sandboxed commands that begin together in new folders can all write there', windowsOnly, async () => {
+ const folders = [1, 2, 3].map(() => fs.mkdtempSync(path.join(base, 'together-')))
+ await Promise.all(folders.map(cwd => runCheck(cwd, 'echo allowed>inside.txt')))
+ for (const cwd of folders) assert.equal(read(cwd, 'inside.txt'), 'allowed')
+})
+
 test('guardrails reject dirty roots, wrong branches, whitespace errors and cancelled approvals', async () => {
  const {root, head, start} = fixture()
  const r = await start('alpha', 'bad   ')

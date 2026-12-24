@@ -5,6 +5,7 @@ import {existsSync, realpathSync} from 'node:fs'
 import {homedir} from 'node:os'
 import path from 'node:path'
 import {promisify} from 'node:util'
+import {startGate} from './start-gate.ts'
 
 export type IntegrationOptions = {
  mode: 'direct' | 'verified' | 'manual'
@@ -184,12 +185,17 @@ async function candidate(root: string, r: any, head: string) {
  return true
 }
 
+// Codex keeps one register of its sandbox folders. Commands that start at the same moment in new folders overwrite
+// each other's entry there, and some of them lose the right to write into their own folder.
+const nextStart = startGate(5000)
+
 // Use only operator-approved commands or fixed verification presets. Never
 // interpolate repository content, task text, model output or file names.
-export async function runCheck(cwd: string, command: string, signal?: AbortSignal): Promise<string> {
+export async function runCheck(cwd: string, command: string, signal?: AbortSignal, minutes = 10): Promise<string> {
  signal?.throwIfAborted()
  if (!command.trim()) throw Error('A command is required')
  if (!windows) throw Error('Configured checks require the Windows Codex sandbox')
+ const started = await nextStart(signal)
  return new Promise<string>((resolve, reject) => {
   // Match the worker's write boundaries. Granting access to a shared TEMP
   // can make Windows walk unrelated files for every new checkout.
@@ -212,22 +218,26 @@ export async function runCheck(cwd: string, command: string, signal?: AbortSigna
   let stopped = ''
   let output = ''
   const collect = (data: Buffer) => {
+   started()
    output = (output + data.toString()).slice(-16000)
   }
   child.stdout.on('data', collect)
   child.stderr.on('data', collect)
   const stop = () => {
    if (stopped) return
-   stopped = signal?.aborted ? 'Check cancelled' : 'Check timed out after 10 minutes'
+   stopped = signal?.aborted ? 'Check cancelled' : 'Check timed out after ' + minutes + (minutes === 1 ? ' minute' : ' minutes')
    if (!child.pid || child.exitCode !== null) return
    execFile('taskkill.exe', ['/pid', String(child.pid), '/t', '/f'], {windowsHide: true}, err => {
     if (err) child.kill()
    })
   }
-  const timer = setTimeout(stop, 600000)
+  const timer = setTimeout(stop, minutes * 60000)
   signal?.addEventListener('abort', stop, {once: true})
+  // A stop between its turn at the gate and this line has no event left to report it.
+  if (signal?.aborted) stop()
   child.once('error', reject)
   child.once('close', (code, reason) => {
+   started()
    clearTimeout(timer)
    signal?.removeEventListener('abort', stop)
    const failure = stopped || (code !== 0 && 'Configured check failed (' + (code ?? reason) + ')')
