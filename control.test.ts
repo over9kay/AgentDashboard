@@ -1283,6 +1283,23 @@ test('suggested checks are read from the committed package.json, also while work
  assert.deepEqual(await send('commands', {action: 'suggest'}), {suggestions: []})
 })
 
+test('op browser is refused from Remote', async t => {
+ const {c, b, send} = fixture(t)
+ const browser = {id: 'npm-script', label: 'Script test:ui', command: 'npm.cmd run test:ui', state: 'suggested'}
+ // Nexus looks for browser tests at its start and finds that this project has no check yet.
+ while (c.busy) await setImmediate()
+ Object.assign(b, {mode: 'verified', check: 'npm.cmd test', browser: {...browser}})
+ for (const state of ['on', 'off'])
+  await assert.rejects(c.handle({board: b.name, op: 'browser', state}, true), {message: 'Browser tests require This PC mode.'})
+ for (const state of [undefined, 'suggested', true, ['on']]) await assert.rejects(send('browser', {state}), {message: 'Invalid request'})
+ assert.deepEqual(b.browser, browser)
+ await send('browser', {state: 'off'})
+ assert.deepEqual(b.browser, {...browser, state: 'off'})
+ // They run after the project check, so a project without one cannot switch them on.
+ b.mode = 'direct'
+ await assert.rejects(send('browser', {state: 'on'}), {message: 'Nexus found no browser tests it can run in this project.'})
+})
+
 test('a delivery change is flushed with its request', async t => {
  const b: any = project('saved', process.cwd())
  const db = migrate({boards: [b]}, process.cwd())

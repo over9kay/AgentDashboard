@@ -97,8 +97,8 @@ export async function committedFiles(root: string, wanted: (name: string) => boo
 
 // Only structural facts leave the detector. No paths, source, manifest text or
 // project instructions enter the coordinator's selection prompt.
-export async function projectFacts(root: string) {
- const {files, sources} = await snapshot(root, 'HEAD')
+export async function projectFacts(root: string, wanted = testSource) {
+ const {files, sources} = await snapshot(root, 'HEAD', wanted)
  const names = [...files]
  const count = (pattern: RegExp) => names.filter(file => pattern.test(file)).length
  const pkg = JSON.parse(sources.get('package.json') || '{}')
@@ -116,7 +116,7 @@ export async function projectFacts(root: string) {
  }
  const locked = files.has('package-lock.json') || files.has('npm-shrinkwrap.json')
  const dependencies = ['dependencies', 'devDependencies', 'optionalDependencies', 'peerDependencies'].some(k => Object.keys(pkg?.[k] || {}).length > 0)
- return {signals, locked, dependencies, files}
+ return {signals, locked, dependencies, files, sources}
 }
 
 export function assistedRecipe(id: string): Recipe | undefined {
@@ -255,4 +255,39 @@ export async function detectVerification(root: string, revision = 'HEAD'): Promi
  } catch {
   return []
  }
+}
+
+// Browser tests are found apart from the recipes above, which never offer an interactive suite as the main check.
+// The owner decides once whether they run. The commands are fixed here, so no text of the project becomes part of one.
+export type BrowserSuite = {id: 'playwright-test' | 'npm-script'; label: string; command: string}
+const playwright: BrowserSuite = {id: 'playwright-test', label: 'Playwright tests', command: 'npx.cmd playwright test --reporter=line'}
+const browserScripts = ['test:e2e', 'test:browser', 'test:ui', 'e2e', 'smoke']
+const scriptSuite = (name: string): BrowserSuite => ({id: 'npm-script', label: 'Script ' + name, command: 'npm.cmd run ' + name})
+/** Every suite Nexus can run. */
+export const browserSuites: readonly BrowserSuite[] = [playwright, ...browserScripts.map(scriptSuite)]
+const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null && !Array.isArray(value)
+const playwrightConfig = /^playwright\.config\.[cm]?[jt]s$/
+
+/** The committed files that browserSuite reads. */
+export const browserSource = (name: string) => name === 'package.json' || playwrightConfig.test(name)
+
+/** The browser tests of a project, from its package.json and the name of a Playwright configuration beside it. */
+export function browserSuite(files: {name: string; text: string}[]): BrowserSuite | null {
+ let pkg: unknown
+ try {
+  pkg = JSON.parse(files.find(file => file.name === 'package.json')?.text ?? '')
+ } catch {
+  return null
+ }
+ const entries = (key: string) => {
+  const value = isRecord(pkg) ? pkg[key] : undefined
+  return isRecord(value) ? value : {}
+ }
+ if (entries('devDependencies')['@playwright/test'] && files.some(file => playwrightConfig.test(file.name))) return playwright
+ const scripts = entries('scripts')
+ const script = browserScripts.find(name => {
+  const command = scripts[name]
+  return typeof command === 'string' && command.trim()
+ })
+ return script ? scriptSuite(script) : null
 }

@@ -4,6 +4,7 @@ import {Heading, useOrbit, modelName, effortName, confirmWorker, claude, AddProj
 import {choiceNote} from '../../shared/model-choice'
 import {GitHub} from '../projects/GitHub.tsx'
 import TeamPresets from '../agents/TeamPresets'
+import {BrowserSwitch} from './BrowserTests'
 import Commands from './Commands'
 import DeliverySettings from './DeliverySettings'
 export {TeamPresets}
@@ -676,6 +677,7 @@ export function Settings() {
       </button>
      </form>
      <Commands key={b.name} />
+     <BrowserSwitch key={'browser ' + b.name} />
     </div>
     <div className="stack">
      <DeliverySettings key={b.name} />

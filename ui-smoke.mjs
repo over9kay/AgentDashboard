@@ -925,9 +925,38 @@ async function approvedChecks() {
  assert.equal(await rows.count(), 1)
  console.log('PASS approved checks: suggestions, trust question, saving, refusal and removal')
 }
+// The question about a project's own browser tests: asked once in Attention, then a switch in Settings.
+async function browserTests() {
+ const question = page.getByText('This project has browser tests. Run them on every change?', {exact: true})
+ const toggle = page.locator('#browser-tests').getByRole('checkbox', {name: 'Run them on every change', exact: true})
+ await view('attention')
+ await question.waitFor()
+ await page.getByText('npm.cmd run test:e2e', {exact: true}).waitFor()
+ for (const width of [360, 900, 1440]) {
+  await page.setViewportSize({width, height: 940})
+  assert(await question.evaluate(el => el.getBoundingClientRect().right <= innerWidth), 'The question about browser tests fits at ' + width)
+ }
+ await act('browser', () => click('Leave them off'))
+ await question.waitFor({state: 'detached'})
+ await view('settings')
+ assert.equal(await toggle.isChecked(), false)
+ await act('browser', () => toggle.click())
+ await page.getByText('Browser tests run on every change', {exact: true}).waitFor()
+ assert.equal(await toggle.isChecked(), true)
+ await act('browser', () => toggle.click())
+ await page.getByText('Browser tests are off', {exact: true}).waitFor()
+ assert.equal(await toggle.isChecked(), false)
+ await view('attention')
+ assert.equal(await question.count(), 0)
+ await view('settings')
+ console.log('PASS browser tests: asked once, answered and switched in Settings')
+}
 async function projectChecks() {
  // Suggestions come from what is committed, so the scripts below reach Settings only through this commit.
- fs.writeFileSync(path.join(repo, 'package.json'), JSON.stringify({scripts: {lint: 'node --version', check: 'node --version', pretend: 'node --version'}}))
+ fs.writeFileSync(
+  path.join(repo, 'package.json'),
+  JSON.stringify({scripts: {lint: 'node --version', check: 'node --version', pretend: 'node --version', 'test:e2e': 'node --version'}})
+ )
  git(repo, 'add', 'package.json')
  git(repo, 'commit', '-m', 'Add scripts')
  await view('review')
@@ -975,6 +1004,7 @@ async function projectChecks() {
  await page.uncheck('[name=autoRepair]')
  await act('config', () => confirmAction(/Trust these/, () => click('Save execution settings')))
  await approvedChecks()
+ await browserTests()
  await act('github', () => click('Detect GitHub origin'))
  await page.locator('a[href="https://github.com/orbit-smoke/example"]').waitFor()
  console.log('PASS resources, review and attention, settings and origin detection')
@@ -2103,6 +2133,7 @@ try {
     'add',
     'assign',
     'commands',
+    'browser',
     'config',
     'coordinator',
     'done',

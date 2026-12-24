@@ -4,7 +4,7 @@ import {execFileSync} from 'node:child_process'
 import {mkdtempSync, realpathSync, rmSync, writeFileSync} from 'node:fs'
 import {tmpdir} from 'node:os'
 import path from 'node:path'
-import {assistedCases, bootstrapRecipe, committedFiles, detectVerification} from '../engine/verification/verification-detect.ts'
+import {assistedCases, bootstrapRecipe, browserSource, browserSuite, committedFiles, detectVerification} from '../engine/verification/verification-detect.ts'
 
 // Commit synthetic blobs through the index. No checkout or fixture scripts run.
 function fixture(t: TestContext) {
@@ -161,4 +161,57 @@ test('committed files are read by name from HEAD, never from the checkout or thr
  commit({'package.json': '../outside.json'}, ['package.json'])
  assert.deepEqual(await committedFiles(root, manifestOnly), [])
  assert.deepEqual(await committedFiles(path.join(root, 'missing'), manifestOnly), [])
+})
+
+const packageFile = (fields: object) => ({name: 'package.json', text: JSON.stringify(fields)})
+const config = {name: 'playwright.config.ts', text: 'export default {}'}
+test('a Playwright project is found', () => {
+ const found = {id: 'playwright-test', label: 'Playwright tests', command: 'npx.cmd playwright test --reporter=line'}
+ const uses = packageFile({scripts: {'test:e2e': 'playwright test'}, devDependencies: {'@playwright/test': '^1.66.1'}})
+ for (const name of ['playwright.config.ts', 'playwright.config.js', 'playwright.config.mjs', 'playwright.config.cts'])
+  assert.deepEqual(browserSuite([uses, {...config, name}]), found, name)
+ // Without its configuration, or with one of another folder or tool, the script is what the project itself runs.
+ for (const files of [[uses], [uses, {...config, name: 'e2e/playwright.config.ts'}], [uses, {...config, name: 'playwright.config.json'}]])
+  assert.equal(browserSuite(files)?.id, 'npm-script')
+})
+
+test('script fallback follows the listed order', () => {
+ const names = ['test:e2e', 'test:browser', 'test:ui', 'e2e', 'smoke']
+ for (const [index, name] of names.entries()) {
+  const scripts = Object.fromEntries(
+   names
+    .slice(index)
+    .map(script => [script, 'node ' + script.replace(':', '-') + '.mjs'])
+    .toReversed()
+  )
+  assert.deepEqual(browserSuite([packageFile({scripts})]), {id: 'npm-script', label: 'Script ' + name, command: 'npm.cmd run ' + name})
+ }
+ // A configuration file alone does not install the runner.
+ assert.equal(browserSuite([packageFile({scripts: {smoke: 'node smoke.mjs'}}), config])?.command, 'npm.cmd run smoke')
+})
+
+test('no suite gives null', () => {
+ for (const files of [
+  [],
+  [config],
+  [packageFile({})],
+  [packageFile({scripts: {test: 'node --test', 'test:e2e': ' ', smoke: 4, dev: 'vite'}})],
+  [packageFile({scripts: 'test:e2e', devDependencies: ['@playwright/test']}), config],
+  [{name: 'package.json', text: '{'}],
+  [{name: 'package.json', text: 'null'}],
+  [{name: 'app/package.json', text: JSON.stringify({scripts: {e2e: 'node e2e.mjs'}})}]
+ ])
+  assert.equal(browserSuite(files), null, JSON.stringify(files))
+})
+
+test('the main recipe still offers no check for an interactive suite', async t => {
+ const {root, commit, ids} = fixture(t)
+ const scripts = {test: 'playwright test', 'test:e2e': 'playwright test'}
+ commit({
+  'package.json': JSON.stringify({scripts, devDependencies: {'@playwright/test': '^1.66.1'}}),
+  'playwright.config.ts': 'export default {}',
+  'tests/page.spec.ts': "import {test} from '@playwright/test'\ntest('opens', async () => {})\n"
+ })
+ assert.deepEqual(await ids(), [])
+ assert.equal(browserSuite(await committedFiles(root, browserSource))?.id, 'playwright-test')
 })

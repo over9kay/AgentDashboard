@@ -31,7 +31,8 @@ import {presetAction} from './team-presets.ts'
 import * as git from '../git/git2.ts'
 import {projectImports} from '../workspace/projects.ts'
 import {localProjects} from '../workspace/local-project.ts'
-import {verificationManager, assertSuite, assertTestResults} from '../verification/verification.ts'
+import {verificationManager, assertSuite, assertTestResults, runGate} from '../verification/verification.ts'
+import {findBrowserTests, readBrowser, type BrowserStatus, type BrowserTests} from '../verification/browser-tests.ts'
 import {committedFiles} from '../verification/verification-detect.ts'
 import {approvedFor, parseCommands, suggestCommands, type ApprovedCommand} from '../verification/commands.ts'
 import {CHECK_LIMIT, checkDesk, requestedChecks, type CheckResult, type SelfCheck} from './worker-checks.ts'
@@ -229,6 +230,8 @@ interface ControlRun extends Run {
  approvalDenied?: boolean
  failure?: Failure
  checkStatus?: string
+ // The browser tests of the project, which count as a part of the check.
+ browserStatus?: BrowserStatus
  reviewStatus?: string
  // The approved checks a Claude worker had run between its turns, the newest 50. Their output is never kept.
  selfChecks?: SelfCheck[]
@@ -287,6 +290,7 @@ interface ControlBoard extends Board {
  delivery?: DeliverySettings
  // The checks workers may run by name, besides the project's own test command. Read them only through approvedFor.
  commands?: ApprovedCommand[]
+ browser?: BrowserTests
  hold?: RunWait
  batches?: BatchRecord[]
  publications?: PublicationRecord[]
@@ -405,7 +409,7 @@ export function controller(
    return {onMetric}
   }
  }
- const verification = verificationManager(store, consult)
+ const verification = verificationManager(store, consult, {run: runCheck, settled: b => void offerBrowserTests(b)})
  const imports = projectImports(store, clone, verification.register)
  const local = localProjects(store, imports.busy, verification.register)
  const cloud = manager(store, async (b, info) => {
@@ -1150,6 +1154,34 @@ export function controller(
  const keepWarning = (runs: ControlRun[]) => (message: string) => {
   for (const r of runs) r.warning = [r.warning, message].filter(Boolean).join('\n').slice(-4000)
  }
+ // Asks the owner once whether the browser tests of a project run on every change. Until then the question follows what the project
+ // offers. The answer stays.
+ async function offerBrowserTests(b: ControlBoard) {
+  const open = () => !b.browser || b.browser.state === 'suggested'
+  if (!open()) return
+  passes++
+  try {
+   const suite = await findBrowserTests(b)
+   if (closing || !open() || suite?.command === b.browser?.command) return
+   if (suite) b.browser = {...suite, state: 'suggested'}
+   else delete b.browser
+   flush()
+  } finally {
+   passes--
+  }
+ }
+ // The checks of one candidate, for every run it contains. Both ways to merge come through here.
+ function gate(b: ControlBoard, runs: ControlRun[], cwd: string, prefix: string, signal: AbortSignal | undefined) {
+  const browser = (status: 'running' | BrowserStatus) => {
+   // The members of a candidate that was given up may already be in another round.
+   if (signal?.aborted) return
+   for (const r of runs) {
+    if (status === 'running') phase(b, r, PHASES.browserTests)
+    else r.browserStatus = status
+   }
+  }
+  return runGate(b, cwd, {prefix, signal, run: runCheck, browser})
+ }
  // The configured check of one candidate, run for every member the candidate contains.
  async function checkCandidate(b: ControlBoard, tip: string, runs: ControlRun[], signal: AbortSignal) {
   // The members of a candidate that was given up may already be in another round, so its results no longer touch them.
@@ -1169,11 +1201,10 @@ export function controller(
      deps = await prepareDependencies(b, cwd, signal, tell, runCheck, false, await installOptions(b, ...runs))
      tell(runs.length > 1 ? PHASES.batchTest : 'Testing combined revision')
      tell('Running configured check on ' + tip.slice(0, 10))
-     const output = await runCheck(cwd, deps.prefix + b.check, signal)
+     const output = await gate(b, runs, cwd, deps.prefix, signal)
      each(r => {
       r.checkOutput = output
      })
-     assertTestResults(b, output)
     },
     keepWarning(runs),
     work => locked(b.root, work)
@@ -1248,7 +1279,7 @@ export function controller(
  // Removes what an earlier attempt or round found, so it can never be taken for the result of this one.
  function forgetResults(r: ControlRun) {
   problems.delete(r)
-  for (const key of ['checkStatus', 'checkOutput', 'reviewStatus', 'conflicts'] as const) delete r[key]
+  for (const key of ['checkStatus', 'checkOutput', 'browserStatus', 'reviewStatus', 'conflicts'] as const) delete r[key]
  }
  // The tasks a task depends on, directly or through others.
  function prerequisites(b: ControlBoard, id: string | undefined): string[] {
@@ -1286,7 +1317,7 @@ export function controller(
   function leave(r: ControlRun, status: BatchRecord['status']) {
    const record = b.batches?.find(a => a.id === r.batch)
    if (record?.status === 'validating') endRound(record, status)
-   for (const key of ['batch', 'checkStatus', 'reviewStatus'] as const) delete r[key]
+   for (const key of ['batch', 'checkStatus', 'browserStatus', 'reviewStatus'] as const) delete r[key]
   }
   const train: Train<ControlRun> = integrationTrain<ControlRun>(
    {
@@ -1437,6 +1468,7 @@ export function controller(
     markVerified(b, r)
     // The train still holds the repository while it publishes, so the run ends after its publication.
     await locked(b.root, () => syncMerged(b, r))
+    void offerBrowserTests(b)
    }
    const note = outcome.status === 'merged' ? 'Merged ' + r.merge?.slice(0, 10) : 'No changes'
    log(b, 'Git', note + ' · ' + (r.files || r.branch), r, 'merge')
@@ -1481,8 +1513,7 @@ export function controller(
     check: b.check,
     signal,
     log: text => phase(b, r, text),
-    executeCheck: (cwd, command, signal) => runCheck(cwd, (deps?.prefix || '') + command, signal),
-    validateOutput: output => assertTestResults(b, output),
+    executeCheck: (cwd, _command, signal) => gate(b, [r], cwd, deps?.prefix ?? '', signal),
     onCandidate: async cwd => {
      try {
       await assertSuite(b, cwd)
@@ -1501,6 +1532,7 @@ export function controller(
    if (status === 'merged') {
     markVerified(b, r)
     await syncMerged(b, r)
+    void offerBrowserTests(b)
     if (b.publishing?.enabled && r.mode === 'verified') phase(b, r, 'Publishing verified merge')
     const message = await publish(b, r)
     if (message) {
@@ -1959,7 +1991,7 @@ export function controller(
    })
    if (!plan.automatic) return false
    // Only scheduled work loses its evidence. Anything else keeps what its owner needs to decide.
-   for (const key of ['candidate', 'candidateBase', 'pending', 'checkStatus', 'checkOutput', 'reviewStatus'] as const) delete r[key]
+   for (const key of ['candidate', 'candidateBase', 'pending', 'checkStatus', 'checkOutput', 'browserStatus', 'reviewStatus'] as const) delete r[key]
    Object.assign(t, {status: 'Retrying', retryAt: Date.now() + retryDelay(t), retryRun: r.id, retryMessage: RESUME_NOTE})
    if (plan.action === 'retry-merge' && reachedIntegration(r)) t.retryMerge = true
    if (!b.auto.includes(t.id)) b.auto.push(t.id)
@@ -2167,6 +2199,7 @@ export function controller(
     db.backend = d.backend
     if (b.mode !== settings.mode || b.check !== settings.check || b.setup !== settings.setup) delete b.verification
     Object.assign(b, settings)
+    void offerBrowserTests(b)
     break
    }
    case 'delivery': {
@@ -2192,6 +2225,15 @@ export function controller(
     if (!parsed.ok) throw Error(parsed.reason)
     if (parsed.list.length) b.commands = parsed.list
     else delete b.commands
+    break
+   }
+   case 'browser': {
+    // The owner decides only on This PC, because these tests run code of the project after every change.
+    check(!remote, 'Browser tests require This PC mode.')
+    check(d.state === 'on' || d.state === 'off')
+    const suite = d.state === 'on' ? await findBrowserTests(b) : readBrowser(b.browser)
+    check(suite, 'Nexus found no browser tests it can run in this project.')
+    b.browser = {...suite, state: d.state}
     break
    }
    case 'github': {
@@ -2449,7 +2491,10 @@ export function controller(
   return {}
  }
  let pendingRequests = 0
- for (const b of db.boards || []) if (readDelivery(b).recovery?.resumeInterrupted === true) void reconcileBoard(b)
+ for (const b of db.boards || []) {
+  if (readDelivery(b).recovery?.resumeInterrupted === true) void reconcileBoard(b)
+  void offerBrowserTests(b)
+ }
  return {
   async handle(...args: Parameters<typeof handle>) {
    check(!store.maintenance, 'Waiting for the backup restore to complete.')

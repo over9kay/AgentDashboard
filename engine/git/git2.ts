@@ -13,7 +13,6 @@ export type IntegrationOptions = {
  approve?: boolean
  review?: (cwd: string) => Promise<void>
  executeCheck?: typeof runCheck
- validateOutput?: (output: string) => void
  onCandidate?: (cwd: string) => void | Promise<void>
  beforeAdvance?: () => Promise<void>
  log: (text: string) => void
@@ -103,7 +102,8 @@ async function inspect(dir: string) {
  return {branch: ref, common, head: oid(head)}
 }
 
-async function dirty(dir: string) {
+/** The files of a checkout that are changed, or new and not ignored, as Git lists them. Empty when there are none. */
+export async function dirty(dir: string) {
  return git(dir, 'status', '--porcelain', '--untracked-files=normal', '--ignore-submodules=none')
 }
 async function target(root: string) {
@@ -211,7 +211,7 @@ const nextStart = startGate(5000)
 
 // Use only operator-approved commands or fixed verification presets. Never
 // interpolate repository content, task text, model output or file names.
-export async function runCheck(cwd: string, command: string, signal?: AbortSignal, minutes = 10): Promise<string> {
+export async function runCheck(cwd: string, command: string, signal?: AbortSignal, minutes = 10, env?: Record<string, string>): Promise<string> {
  signal?.throwIfAborted()
  if (!command.trim()) throw Error('A command is required')
  if (!windows) throw Error('Configured checks require the Windows Codex sandbox')
@@ -219,7 +219,7 @@ export async function runCheck(cwd: string, command: string, signal?: AbortSigna
  return new Promise<string>((resolve, reject) => {
   // Match the worker's write boundaries. Granting access to a shared TEMP
   // can make Windows walk unrelated files for every new checkout.
-  const child = launchCodex(cwd, [
+  const args = [
    'sandbox',
    '-c',
    'sandbox_mode="workspace-write"',
@@ -233,7 +233,8 @@ export async function runCheck(cwd: string, command: string, signal?: AbortSigna
    '/s',
    '/c',
    command
-  ])
+  ]
+  const child = launchCodex(cwd, args, env)
   child.stdin.end()
   let stopped = ''
   let output = ''
@@ -272,7 +273,6 @@ async function checkCandidate(cwd: string, r: any, opts: IntegrationOptions) {
  opts.log('Running configured check on ' + r.candidate.slice(0, 10))
  try {
   r.checkOutput = await (opts.executeCheck ?? runCheck)(cwd, opts.check, opts.signal)
-  opts.validateOutput?.(r.checkOutput)
   r.checkStatus = 'passed'
   opts.log('Configured check passed')
  } catch (e: any) {
@@ -377,6 +377,7 @@ export async function integrate(root: string, r: any, opts: IntegrationOptions):
  opts.signal?.throwIfAborted()
  delete r.checkStatus
  delete r.checkOutput
+ delete r.browserStatus
  delete r.reviewStatus
  delete r.conflicts
  await snapshot(root, r)
@@ -504,6 +505,7 @@ async function contained(root: string, r: any, head: string) {
 export async function stageCandidate(root: string, r: any, onto?: string): Promise<StagedCandidate | {status: 'unchanged'} | {status: 'covered'}> {
  delete r.checkStatus
  delete r.checkOutput
+ delete r.browserStatus
  delete r.reviewStatus
  delete r.conflicts
  await snapshot(root, r)

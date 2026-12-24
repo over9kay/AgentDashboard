@@ -193,8 +193,19 @@ async function install(
  }
 }
 
+// The recipes whose npm packages Nexus installs itself, and the lockfiles of tools it does not run.
+const npmRecipe = /^(?:npm-|node-|bootstrap-node|coordinator-node)/
+const otherLocks = ['yarn.lock', 'pnpm-lock.yaml', 'bun.lock', 'bun.lockb']
+type Facts = Pick<Awaited<ReturnType<typeof projectFacts>>, 'dependencies' | 'locked' | 'files'>
+type Configured = {setup?: string; verification?: {selected?: string}}
+/** Whether the scripts of a project find their npm packages in a candidate that prepareDependencies has prepared. */
+export function providesPackages(b: Configured, {dependencies, locked, files}: Facts) {
+ if (b.setup || !dependencies) return true
+ return npmRecipe.test(b.verification?.selected || '') && (locked || !otherLocks.some(name => files.has(name)))
+}
+
 /** Whether the packages live outside the worktree, so that a builder's own copy cannot run the project's checks yet. */
-export const needsEnvironment = (b: {setup?: string; verification?: {selected?: string}}) => !b.setup && !!b.verification?.selected?.includes('python')
+export const needsEnvironment = (b: Configured) => !b.setup && !!b.verification?.selected?.includes('python')
 
 // Called only for isolated builder, detached test and combined candidate trees.
 // A custom command keeps its original behavior. The built-in offline npm
@@ -216,7 +227,7 @@ export async function prepareDependencies(
   progress('Preparing Python dependencies')
   return {...empty, ...(await preparePython(cwd, runner, signal, id === 'python-pytest'))}
  }
- if (!b.setup && !/^(?:npm-|node-|bootstrap-node|coordinator-node)/.test(id)) return empty
+ if (!b.setup && !npmRecipe.test(id)) return empty
  const {signals, dependencies, locked, files} = await projectFacts(cwd)
  if (!b.setup && (!signals.npm || (!dependencies && !locked))) return empty
  if ([...files].some(k => /^node_modules(?:\/|$)/i.test(k))) throw Error('Remove tracked node_modules before automatic setup.')
@@ -235,8 +246,7 @@ export async function prepareDependencies(
  try {
   if (!locked && !b.setup) {
    if ([...files].some(file => /^\.npmrc$/i.test(file))) throw Error('Commit a public npm lockfile for projects with custom registry settings.')
-   if (files.has('yarn.lock') || files.has('pnpm-lock.yaml') || files.has('bun.lock') || files.has('bun.lockb'))
-    throw Error('This project requires another package manager.')
+   if (otherLocks.some(name => files.has(name))) throw Error('This project requires another package manager.')
    progress('Resolving public npm dependencies')
    removeLock = await npm.prepareUnlocked(cwd, signal)
   }
