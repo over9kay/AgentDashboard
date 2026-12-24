@@ -45,6 +45,7 @@ import {runAgent, type AgentRun, type RuntimeEvent, type RuntimeOptions} from '.
 import {archiveAction, autoArchive, historySummary} from '../workspace/archive.ts'
 import {graphAction, runnable, type Board, type Message, type Run, type Task} from '../workspace/graph.ts'
 import {validWorkspaceAction} from '../../src/shared/orbit-actions.js'
+import {parseRoutes, type Contest} from '../../src/shared/contest.ts'
 import {roadmap} from '../workspace/roadmap.ts'
 import {projectFiles} from '../workspace/project-files.ts'
 import {fileStatsTracker} from '../workspace/file-stats.ts'
@@ -54,7 +55,7 @@ import {isChatStyle, type ChatStyle} from '../../src/shared/chat-style.ts'
 import {classifyFailure, nextRecovery, redactSummary, resumePlan, type Failure} from './failure-class.ts'
 import {jobRunner} from './jobs.ts'
 import {attemptRunner} from './attempts.ts'
-import {parseRoutes, type Contest} from './contest.ts'
+import {foldAttempts} from './contest.ts'
 import {reconcileRun} from './reconcile.ts'
 import {limitDecision, QUEUE_LIMIT, REVIEW_LIMIT} from './run-limits.ts'
 import type {Job} from './schedule.ts'
@@ -1944,7 +1945,7 @@ export function controller(
    r.remoteSeen = candidate
    flush()
   }
-  return {run: remoteRun(r), ...shown}
+  return {run: remoteRun(foldAttempts({...b, runs: [r]}).runs[0]), ...shown}
  }
  // Integrates retained work without a new agent turn. The merge runs through the same gate as the first one.
  function integrateAgain(b: ControlBoard, r: ControlRun, approve = false) {
@@ -2287,7 +2288,7 @@ export function controller(
   }
   const slot = r && active.get(r.id)
   const text = () => line(d.text)
-  if (remote && oneOf(['evidence', 'approve', 'decline', 'retryMerge', 'resume'], d.op)) {
+  if (remote && oneOf(['evidence', 'approve', 'decline', 'retryMerge', 'resume', 'choose'], d.op)) {
    check(remoteControlOf(db).review, 'Reviews from the website are switched off on this PC.')
   }
   // The history tells what the owner decided on the website from what was decided on this PC.
@@ -2583,7 +2584,8 @@ export function controller(
     break
    }
    case 'choose':
-    await attempts.choose(b, t, d.attempt, d.candidate)
+    await attempts.choose(b, t, d.attempt, d.candidate, remote)
+    decided('Attempt chosen')
     break
    case 'stop':
     if (t?.contest?.attempts) {
@@ -2648,6 +2650,7 @@ export function controller(
    case 'decline': {
     if (d.op === 'decline' && t?.contest?.attempts) {
      attempts.decline(b, t)
+     decided('Attempts declined')
      break
     }
     retainedBuilder(b, r)
@@ -2723,7 +2726,7 @@ export function controller(
       patch = r.diffText || errorMessage(e)
      }
     }
-    return {run: r, patch}
+    return {run: foldAttempts({...b, runs: [r]}).runs[0], patch}
    }
    case 'history':
     return {events: store.history(b, Number.isSafeInteger(d.before) ? d.before : undefined)}

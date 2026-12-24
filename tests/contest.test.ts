@@ -1,17 +1,8 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import {
- attemptNumber,
- attemptTasks,
- beginContest,
- closeContest,
- comparePrompt,
- contestStatus,
- foldAttempts,
- parsePick,
- parseRoutes
-} from '../engine/coordinator/contest.ts'
+import {attemptTasks, beginContest, changeSize, closeContest, comparePrompt, contestStatus, foldAttempts, parsePick} from '../engine/coordinator/contest.ts'
 import {makeTask} from '../engine/coordinator/core.ts'
+import {attemptNumber, parseRoutes, readContest} from '../src/shared/contest.ts'
 
 const fable = {model: 'claude-fable-5-2', effort: 'high'}
 const astra = {model: 'gpt-6.3-astra', effort: 'medium'}
@@ -212,7 +203,33 @@ test('outside the engine an attempt is a run of its step', () => {
   },
   other
  ])
- assert.deepEqual(shown.runs, [{id: 'r1', task: 'login', main: false, live: true, contest: one.id}, b.runs[1], b.runs[2]])
+ assert.deepEqual(shown.runs, [{id: 'r1', task: 'login', main: false, live: true, contest: one.id, size: {files: 0}}, b.runs[1], b.runs[2]])
  assert.deepEqual([shown.auto, shown.name], [[other.id], 'x'])
  assert.deepEqual(b, before)
+})
+
+test('the size of a change counts its files, and its lines when Git could count them', () => {
+ const lines = (path: string, added: number | null, removed: number | null) => ({path, added, removed})
+ assert.deepEqual(changeSize({}), {files: 0})
+ assert.deepEqual(changeSize({files: 'a.ts'}), {files: 1})
+ assert.deepEqual(changeSize({files: 'a.ts\nb.png\n', fileStats: [lines('a.ts', 3, 1), lines('b.png', null, null)]}), {files: 2, added: 3, removed: 1})
+ // Work in progress has no final list yet.
+ assert.deepEqual(changeSize({fileStats: [lines('a.ts', 2, 0)]}), {files: 1, added: 2, removed: 0})
+})
+
+test('a saved contest is read as it was written, without what is damaged', () => {
+ const models = [fable, astra]
+ const open = {models, attempts: ['login-a1', 'login-a2'], compared: true, recommendation: {attempt: 'login-a2', reasons: 'It is complete.'}}
+ for (const saved of [{models}, {models, attempts: ['login-a1', 'login-a2']}, open]) assert.deepEqual(readContest(saved), saved)
+ const damaged = [null, 'models', [], {}, {models: [fable]}, {models: []}]
+ for (const saved of damaged) assert.equal(readContest(saved), undefined, JSON.stringify(saved))
+ const parts = [
+  {attempts: 'login-a1'},
+  {attempts: ['login-a1', 2]},
+  {recommendation: 'login-a1'},
+  {recommendation: {attempt: 'login-a1'}},
+  {recommendation: {reasons: 'It is complete.'}},
+  {compared: 'yes'}
+ ]
+ for (const part of parts) assert.deepEqual(readContest({models, ...part}), {models}, JSON.stringify(part))
 })

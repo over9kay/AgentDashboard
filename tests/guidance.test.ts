@@ -18,7 +18,7 @@ type Run = {
  parentRun?: string
  approvals?: {id: string}[]
 }
-type Task = {id: string; title: string; detail: string; archivedAt?: number}
+type Task = {id: string; title: string; detail: string; archivedAt?: number; kind?: string; parent?: string}
 type Board = {sessionId: string; runs: Run[]; tasks: Task[]}
 type Agent = {steer: (text: string) => Promise<void>}
 type Slot = {r: Run; b: Board; agent?: Agent; control: AbortController}
@@ -235,4 +235,16 @@ test('a late acknowledgement never triggers a second delivery', async t => {
  assert.equal((await delivery)[0].status, 'failed')
  pending.resolve()
  assert.equal(queue.mock.callCount(), 0)
+})
+
+test('a message to one of several attempts is confirmed at the step they work on', async () => {
+ const {b, worker, sent, snap} = fixture()
+ worker('login-a1')
+ Object.assign(b.tasks[0], {kind: 'attempt', parent: 'login'})
+ const receipts = await deliverGuidance(snap(), 'Use blue', [{run: 'login-a1'}])
+ assert.deepEqual(
+  receipts.map(r => [r.run, r.task, r.status]),
+  [['login-a1', 'login', 'sent']]
+ )
+ assert.equal(sent.length, 1)
 })

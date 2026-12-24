@@ -2,7 +2,8 @@
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import test, {type TestContext} from 'node:test'
-import {fixture, until, windows, type Runner} from './wiring.ts'
+import {remoteRequest} from '../integrations/remote/remote-bridge.mjs'
+import {board as name, fixture, until, windows, type Runner} from './wiring.ts'
 
 const routes = [
  {model: 'gpt-6.3-astra', effort: 'low'},
@@ -406,6 +407,20 @@ test('a removed step takes its failed attempts with it', windows, async t => {
  await f.send('add', {title: 'Next'})
 })
 
+test('attempts that their step no longer knows are thrown away', windows, async t => {
+ const f = await contest(t)
+ await f.run()
+ await f.finish(1)
+ await f.finish(2, 'BLOCKED')
+ await f.judge().catch(() => {})
+ const run = f.runOf(1)
+ // A damaged record is read without its attempts at the next start.
+ delete f.step().contest.attempts
+ await f.send('queue', {parallel: true})
+ assert.deepEqual([f.attempts(), run.task, run.main, run.status], [[], f.id, false, 'Declined'])
+ await until(() => run.cleaned, 'the folder to be removed')
+})
+
 test('an older run of the step cannot get ahead of its attempts', windows, async t => {
  const f = await contest(t, {board: {mode: 'direct', delivery: {recovery: {resumeInterrupted: true}}}})
  await f.send('contest', {id: f.id, models: []})
@@ -512,4 +527,30 @@ test('a model that is no longer offered stops the queue instead of being replace
  f.step().contest.models[1].model = 'retired'
  await f.send('queue', {parallel: true})
  assert.deepEqual([f.step().status, f.b.tasks.length, f.b.paused, f.b.pausedBy, f.b.runs.length], ['Planned', 1, true, 'scheduler', 0])
+})
+
+test('from the website only an attempt that was shown completely can be picked', windows, async t => {
+ const f = await contest(t, {board: {mode: 'manual'}})
+ f.b.ownerProject = {name, root: f.b.root}
+ const store = {db: f.db, payload: () => '{}', log() {}, flush() {}}
+ const web = (op: string, fields: object = {}): Promise<any> => remoteRequest(store, f.c, {op, board: name, ...fields})
+ const pick = (n: number, fields: object = {}) => web('choose', {id: f.id, attempt: f.id + '-a' + n, candidate: f.runOf(n).candidate, ...fields})
+ await f.ready()
+ const run = f.runOf(2)
+ await assert.rejects(f.c.handle({op: 'choose', board: name, id: f.id, attempt: f.id + '-a2', candidate: run.candidate}, true), /switched off/)
+ await f.send('remoteControl', {review: true, approvals: false, confirm: 'signin', waitMinutes: 30})
+ assert.deepEqual(await pick(2), {error: 'approveAtPc'})
+ // Reading the other attempt opens only that one.
+ await web('evidence', {id: f.runOf(1).id, diff: true})
+ assert.deepEqual(await pick(2), {error: 'approveAtPc'})
+ const {data} = await web('evidence', {id: run.id, diff: true})
+ assert.deepEqual([data.run.task, data.run.candidate, data.truncated, data.hidden], [f.id, run.candidate, false, []])
+ assert.deepEqual(await pick(2, {candidate: 'f'.repeat(40)}), {error: 'candidateChanged'})
+ // The two attempts are approved only by a pick at their step.
+ assert.deepEqual(await web('approve', {id: run.id, candidate: run.candidate}), {error: 'declined'})
+ assert.equal(f.step().status, 'Awaiting approval')
+ assert.deepEqual(await pick(2), {ok: true})
+ await until(() => f.step().status === 'Succeeded', 'the merge')
+ assert.deepEqual([run.task, run.main, f.commits() > 1], [f.id, true, true])
+ assert(f.logs.includes('Operator · Attempt chosen from the website'))
 })

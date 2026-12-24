@@ -5,6 +5,7 @@ import {
  blockedBy,
  createPlan,
  editTask,
+ makeTask,
  migrate,
  migrateTeams,
  mixedModels,
@@ -326,6 +327,19 @@ function queue() {
  b.auto = [leaf.id, shared.id, dependent.id, other.id]
  return {db, b, leaf, shared, dependent}
 }
+
+test('a damaged contest of a saved step is dropped at the start, and a sound one stays', () => {
+ const models = [
+  {model: 'fable', effort: 'high'},
+  {model: 'gpt-6.3-astra', effort: 'low'}
+ ]
+ const steps = [{contest: {models}}, {contest: {models: 'fable'}}, {}].map((fields, i) => ({...makeTask('Step ' + i), ...fields}))
+ const [board]: any[] = migrate({boards: [{name: 'Board', root: 'C:/board', chat: [], runs: [], auto: [], tasks: steps}]}, '').boards
+ assert.deepEqual(
+  board.tasks.map((t: any) => t.contest),
+  [{models}, undefined, undefined]
+ )
+})
 
 test('readyTask keeps the 3.7 order without a schedule section or with unlockFirst off', () => {
  const {db, b, leaf, shared} = queue()

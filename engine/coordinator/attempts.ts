@@ -4,8 +4,8 @@
 
 import {setTimeout as delay} from 'node:timers/promises'
 import * as git from '../git/git2.ts'
-import {changedFiles} from '../git/names.ts'
-import {beginContest, closeContest, comparePrompt, contestStatus, parsePick, type Candidate} from './contest.ts'
+import {REFUSALS} from '../../integrations/remote/remote-control.ts'
+import {beginContest, changeSize, closeContest, comparePrompt, contestStatus, parsePick, type Candidate} from './contest.ts'
 import type {ControlBoard, ControlRun, ControlTask} from './control.ts'
 
 type Ports = {
@@ -49,15 +49,7 @@ export function attemptRunner(ports: Ports) {
   })
 
  async function describe(b: ControlBoard, r: ControlRun): Promise<Candidate> {
-  const lines = (key: 'added' | 'removed') => (r.fileStats ?? []).reduce((sum, file) => sum + (file[key] ?? 0), 0)
-  return {
-   attempt: r.task ?? '',
-   check: r.checkStatus ?? 'none is set up for this project',
-   files: changedFiles(r.files).length,
-   added: lines('added'),
-   removed: lines('removed'),
-   patch: await git.diff(b.root, r)
-  }
+  return {...changeSize(r), attempt: r.task ?? '', check: r.checkStatus ?? 'none is set up for this project', patch: await git.diff(b.root, r)}
  }
  // The recommendation only helps the owner, so anything that goes wrong here leaves the choice open without one.
  async function compare(b: ControlBoard, t: ControlTask, runs: ControlRun[]) {
@@ -121,9 +113,9 @@ export function attemptRunner(ports: Ports) {
  /** Brings every step that several models work on in line with its attempts. */
  function settle(b: ControlBoard) {
   for (const t of b.tasks.filter(t => t.contest?.attempts)) follow(b, t)
-  // The step of these attempts was removed.
-  const known = new Set(b.tasks.map(t => t.id))
-  const left = b.tasks.filter(a => a.kind === 'attempt' && !known.has(a.parent))
+  // The step of these attempts was removed, or no longer knows them.
+  const known = new Set(b.tasks.flatMap(t => t.contest?.attempts ?? []))
+  const left = b.tasks.filter(a => a.kind === 'attempt' && !known.has(a.id))
   for (const a of left) ports.discard(b, closeContest(b, a.parent, [a.id]))
  }
 
@@ -157,14 +149,16 @@ export function attemptRunner(ports: Ports) {
   t.status = 'Stopped'
  }
  /** Hands one attempt to the step and lets it go through the normal merge of the project. Nothing changes when it is refused. */
- async function choose(b: ControlBoard, t: ControlTask | undefined, attempt: unknown, candidate: unknown) {
+ async function choose(b: ControlBoard, t: ControlTask | undefined, attempt: unknown, candidate: unknown, remote = false) {
   const picked = () => {
    check(t && !t.archivedAt && t.contest?.attempts, 'No models work on this step')
    const a = attemptsOf(b, t).find(a => a.id === attempt)
    check(a, 'Unknown attempt')
    check(!attemptsOf(b, t).some(a => a.status === 'Running' || waits(a)), 'An attempt is still working. Choose when all of them are done.')
    const r = candidates(b, t).find(r => r.task === a.id)
-   check(r && r.candidate === candidate, 'This attempt has changed. Look at it again before you choose it.')
+   check(r && r.candidate === candidate, REFUSALS.candidateChanged)
+   // From the website the owner picks only an attempt that was shown there completely.
+   check(!remote || r.remoteSeen === candidate, REFUSALS.approveAtPc)
    check(b.mode !== 'verified' || b.check, 'Restore a verification command first')
    check(!b.runs.some(o => o.live && o.task === t.id && !o.comparison), 'Another worker still reads this step. Choose when it is done.')
    return {t, r}

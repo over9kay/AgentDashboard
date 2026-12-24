@@ -5,6 +5,7 @@ import {homedir} from 'node:os'
 import {claudeModels, claudeVersions} from '../providers/claude.ts'
 import {chatStyleOf, isChatStyle} from '../../src/shared/chat-style.ts'
 import {isClaudeVersion, readVersionList} from '../../src/shared/claude-models.ts'
+import {readContest, type Contest} from '../../src/shared/contest.ts'
 import {EFFORTS} from '../../src/shared/contract.ts'
 import {readDelivery} from '../../src/shared/delivery.ts'
 import {approvedFor} from '../verification/commands.ts'
@@ -48,6 +49,7 @@ type Task = ReturnType<typeof makeTask> & {
  archivedAt?: number
  retryAt?: number
  sessionId?: string
+ contest?: Contest
 }
 type Proposal = {id: string; client?: string; status: string; updated?: number; approval?: unknown}
 type Nexus = {proposals?: Proposal[]; audit: {at: number; client?: string; action: string; id: string}[]}
@@ -193,6 +195,7 @@ export function migrate(raw: any, base: string) {
   delete b.pendingPlan
   if (!old.mode) b.mode = 'direct'
   b.tasks = b.tasks.map(t => ({...makeTask(t.title), ...t}))
+  for (const t of b.tasks) if (t.contest) t.contest = readContest(t.contest)
   if (b.jobs) b.jobs = readJobs(b.jobs)
   // The guidance inbox belongs to one live process and is never replayed on startup.
   for (const chat of [b.chat, ...(b.sessions || []).map(s => s.chat)]) {

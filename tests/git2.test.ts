@@ -10,6 +10,7 @@ import {
  advanceTo,
  assertBuilderUnchanged,
  diff,
+ discard,
  inCandidate,
  observeRun,
  reviewPatch,
@@ -252,6 +253,41 @@ test('manual checks run only after approval and a failing check leaves the targe
  assert.equal(r.checkStatus, 'failed')
  assert.equal(await integrate(root, r, {...approve, check: 'echo passed'}), 'merged')
  assert.equal(r.checkStatus, 'passed')
+})
+
+test('with checkFirst a manual change is checked before it waits for the owner', async () => {
+ const {root, head, start} = fixture()
+ const target = head(),
+  r = await start()
+ const checked = {...manual, check: 'npm test', checkFirst: true}
+ const failing = async () => {
+  throw Error('2 tests failed')
+ }
+ await assert.rejects(integrate(root, r, {...checked, executeCheck: failing}), /2 tests failed/)
+ assert.equal(r.pending, undefined)
+ const seen: string[] = []
+ const passing = async (cwd: string) => String(seen.push(read(cwd, 'alpha')))
+ assert.equal(await integrate(root, r, {...checked, executeCheck: passing}), 'pending')
+ assert.deepEqual([seen, r.pending, head()], [['changed'], r.candidate, target])
+ // Without a configured check there is nothing to wait for.
+ const free = await start('beta')
+ assert.equal(await integrate(root, free, {...manual, checkFirst: true, executeCheck: failing}), 'pending')
+})
+
+test('work that nobody needs loses its folder and keeps its branch, and changes that were never saved keep both', async () => {
+ const {root, start} = fixture()
+ const saved = await start()
+ await integrate(root, saved, manual)
+ await discard(root, saved)
+ assert.deepEqual([saved.cleaned, fs.existsSync(saved.dir), saved.warning], [true, false, undefined])
+ assert.equal(git(root, 'show', saved.branch + ':alpha'), 'changed')
+ // Asking again changes nothing.
+ await discard(root, saved)
+ assert.equal(saved.warning, undefined)
+ const unsaved = await start('beta')
+ await discard(root, unsaved)
+ assert.deepEqual([unsaved.cleaned, read(unsaved.dir, 'beta')], [undefined, 'changed'])
+ assert.match(unsaved.warning, /^Worktree retained at /)
 })
 
 test('verified mode blocks missing checks, failed checks and rejected reviews, then merges the exact combined commit', windowsOnly, async () => {

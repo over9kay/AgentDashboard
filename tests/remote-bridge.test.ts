@@ -1597,3 +1597,126 @@ test('an edit from Remote keeps the file names that it was not shown', async () 
  assert.deepEqual(await save({name: 'Marks', prompt: 'Replace [path] everywhere'}), {error: 'invalid'})
  assert.deepEqual(await save({name: 'Marks', prompt: 7}), {error: 'invalid'})
 })
+
+// A step that two models try. Both are ready, and the reviewer has recommended the first.
+const routes = [
+ {model: 'gpt-6.3-astra', effort: 'low'},
+ {model: 'claude-opus', effort: 'high'}
+]
+function contested(mode: string, settings: Partial<RemoteControl> = {review: true}) {
+ const made = fixture()
+ const {b, store} = made
+ b.mode = mode
+ Object.assign(store.db, {remoteControl: {...remoteDefaults, ...settings}})
+ const ids = ['login-a1', 'login-a2']
+ const recommendation = {attempt: 'login-a1', reasons: 'It keeps src/private/login.ts short. Signed by owner@example.com.'}
+ const step = {...makeTask('Fix the login'), id: 'login', status: 'Awaiting approval'}
+ b.tasks.push(
+  {...step, contest: {models: routes, attempts: ids, recommendation, compared: true}},
+  ...ids.map((id, i) => ({...step, ...routes[i], id, kind: 'attempt', parent: 'login'})),
+  {...makeTask('Other'), id: 'other'}
+ )
+ Object.assign(b, {auto: ['login-a2', 'other']})
+ const done = {role: 'Builder', main: true, live: false, status: 'Awaiting approval', mode: 'manual', candidate, browserStatus: 'passed'}
+ const files = {files: 'src/private/login.ts', fileStats: [{path: 'src/private/login.ts', added: 4, removed: 1}]}
+ b.runs.push(
+  {...done, ...files, id: 'r1', task: ids[0]},
+  {...done, id: 'r2', task: ids[1]},
+  {id: 'judge', task: 'login', role: 'Reviewer', live: true, comparison: true}
+ )
+ return made
+}
+
+test('the Remote dashboard shows several models at their step, without file names', async () => {
+ const {send} = contested('manual')
+ const {dashboard} = await send({op: 'dashboard'})
+ assert.ok(dashboard)
+ const [shown] = dashboard.boards
+ assert.deepEqual(
+  shown.tasks.map(t => [t.id, t.contest]),
+  [
+   [
+    'login',
+    {
+     models: routes,
+     attempts: [
+      {id: 'login-a1', status: 'Awaiting approval'},
+      {id: 'login-a2', status: 'Awaiting approval'}
+     ],
+     recommendation: {attempt: 'login-a1', reasons: 'It keeps [path] short. Signed by [email].'}
+    }
+   ],
+   ['other', undefined]
+  ]
+ )
+ assert.deepEqual(shown.auto, ['other'])
+ assert.deepEqual(
+  shown.runs.map(r => [r.id, r.task, r.main, r.contest, r.browserStatus, r.size, r.comparison]),
+  [
+   ['r1', 'login', false, 'login-a1', 'passed', {files: 1, added: 4, removed: 1}, undefined],
+   ['r2', 'login', false, 'login-a2', 'passed', {files: 0}, undefined],
+   ['judge', 'login', false, undefined, undefined, undefined, true]
+  ]
+ )
+ const {state} = await send({op: 'state'})
+ assert.deepEqual(
+  [state?.tasks.map(t => t.id), state?.runs.map(r => r.task)],
+  [
+   ['login', 'other'],
+   ['login', 'login', 'login']
+  ]
+ )
+ assert.doesNotMatch(JSON.stringify([dashboard, state]), /private|owner@/)
+})
+
+test('an attempt is picked from Remote by its step and the exact change', async () => {
+ const pick = {op: 'choose', board, id: 'login', attempt: 'login-a1', candidate}
+ for (const mode of ['manual', 'verified']) {
+  const {send, calls} = contested(mode)
+  assert.deepEqual(await send({...pick, text: 'more'}), {ok: true})
+  assert.deepEqual(calls, [pick])
+ }
+ const {send, calls} = contested('manual')
+ const wrong = [
+  ...[undefined, 'missing', 'other', 'r1', 'login-a1', ['login']].map(id => ({id})),
+  ...[undefined, 'login', 'login-a3', 'r1', ['login-a1']].map(attempt => ({attempt})),
+  ...[undefined, '', 'HEAD', candidate + '\n', [candidate]].map(value => ({candidate: value}))
+ ]
+ for (const fields of wrong) assert.deepEqual(await send({...pick, ...fields}), {error: 'invalid'}, JSON.stringify(fields))
+ assert.deepEqual(calls, [])
+})
+
+test('a pick from Remote needs the review switch, and a project where the website may start work', async () => {
+ const pick = {op: 'choose', board, id: 'login', attempt: 'login-a1', candidate}
+ const off = {review: false, approvals: true}
+ // A direct project would merge without a check, so it is picked at the PC.
+ for (const [made, error] of [
+  [contested('manual', off), 'verification'],
+  [contested('verified', off), 'invalid'],
+  [contested('direct'), 'verification']
+ ] as const) {
+  assert.deepEqual(await made.send(pick), {error})
+  assert.deepEqual(made.calls, [])
+ }
+})
+
+test('Remote stops and declines all attempts at their step, and never names one as a step', async () => {
+ const {send, calls} = contested('verified')
+ for (const op of ['stop', 'decline']) assert.deepEqual(await send({op, board, id: 'login'}), {ok: true}, op)
+ assert.deepEqual(calls.splice(0), [
+  {op: 'stop', board, id: 'login'},
+  {op: 'decline', board, id: 'login'}
+ ])
+ for (const request of [
+  {op: 'stop', id: 'other'},
+  {op: 'stop', id: 'login-a1'},
+  {op: 'decline', id: 'other'},
+  {op: 'decline', id: 'login-a1'},
+  {op: 'approve', id: 'login', candidate},
+  {op: 'deploy', id: 'login-a1', profile: 'Developer'},
+  {op: 'add', title: 'Next', profile: 'Developer', parent: 'login-a1'},
+  {op: 'add', title: 'Next', profile: 'Developer', depends: ['login-a1']}
+ ])
+  assert.deepEqual(await send({board, ...request}), {error: 'invalid'}, JSON.stringify(request))
+ assert.deepEqual(calls, [])
+})

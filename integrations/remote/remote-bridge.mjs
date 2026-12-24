@@ -13,19 +13,21 @@ import {refusalCode, remoteApprovals, remoteControlOf} from './remote-control.ts
 import {commitId} from './remote-evidence.ts'
 import {chatStyleOf, isChatStyle} from '../../src/shared/chat-style.ts'
 import {describeLocal, describeEngine, peerStatus, supports} from '../../src/shared/contract.ts'
-import {redactSummary} from '../../engine/coordinator/failure-class.ts'
+import {foldAttempts} from '../../engine/coordinator/contest.ts'
+import {redactSummary, redactText} from '../../engine/coordinator/failure-class.ts'
 import {parseJob} from '../../engine/coordinator/schedule.ts'
 import {PHASES, readInstall, readRoute, readTimings, readWait} from '../../src/shared/delivery.ts'
 /** @import {Message, Pin, Point, Run, Task} from '../../engine/workspace/graph.ts' */
 /** @import {InstallMetric, RouteRecord, RunTimings, RunWait, StageSpan} from '../../src/shared/delivery.ts' */
 /** @import {GuidanceReceipt} from '../../engine/coordinator/guidance.ts' */
 /** @import {Job, JobInput} from '../../engine/coordinator/schedule.ts' */
+/** @import {ChangeSize, Contest, ShownContest} from '../../src/shared/contest.ts' */
 /** @import {Plan, Release} from '../cloudflare/cloud-types.ts' */
 /** @import {PeerStatus} from '../../src/shared/contract.ts' */
 /** @import {RemoteApproval, RemoteControl} from './remote-control.ts' */
 
 // Saved records, typed by the fields Remote reads. Remote clients receive only the projections below.
-/** @typedef {Task & {model?: string, effort?: string, attempts?: number, retryAt?: number}} SavedTask */
+/** @typedef {Task & {model?: string, effort?: string, attempts?: number, retryAt?: number, contest?: Contest}} SavedTask */
 /**
  * @typedef {object} SavedRunFields
  * @property {string} [parentRun]
@@ -48,6 +50,10 @@ import {PHASES, readInstall, readRoute, readTimings, readWait} from '../../src/s
  * @property {unknown} [wait]
  * @property {unknown} [route]
  * @property {unknown} [install]
+ * @property {string} [browserStatus]
+ * @property {string} [contest]
+ * @property {boolean} [comparison]
+ * @property {ChangeSize} [size]
  */
 /** @typedef {Run & SavedRunFields} SavedRun */
 /** @typedef {Message & {planIds?: string[], receipts?: GuidanceReceipt[], job?: string}} SavedMessage */
@@ -139,6 +145,7 @@ import {PHASES, readInstall, readRoute, readTimings, readWait} from '../../src/s
  * @property {string} parent
  * @property {string[]} depends
  * @property {number} retryAt
+ * @property {ShownContest} [contest]
  */
 /**
  * @typedef {object} DashboardRun
@@ -173,8 +180,13 @@ import {PHASES, readInstall, readRoute, readTimings, readWait} from '../../src/s
  * @property {RunWait} [wait]
  * @property {RouteRecord} [route]
  * @property {InstallMetric} [install]
+ * @property {string} [contest]
+ * @property {string} [browserStatus]
+ * @property {ChangeSize} [size]
+ * @property {true} [comparison]
  */
 /** @typedef {Pick<DashboardRun, 'timings' | 'wait' | 'route' | 'install'>} DashboardDelivery */
+/** @typedef {Pick<DashboardRun, 'contest' | 'browserStatus' | 'size' | 'comparison'>} DashboardAttempt */
 /** @typedef {{seq: number, time: number, run: string | undefined, task: string | undefined, type: string, title: string, msg: string | undefined}} DashboardEvent */
 /**
  * @typedef {object} DashboardMessage
@@ -275,6 +287,7 @@ import {PHASES, readInstall, readRoute, readTimings, readWait} from '../../src/s
  * @property {boolean} [parallel]
  * @property {boolean} [diff]
  * @property {unknown} [candidate]
+ * @property {string} [attempt]
  * @property {object} [registration]
  * @property {string} [key]
  * @property {boolean} [allow]
@@ -370,6 +383,33 @@ const remoteJob = job => ({
  ...(job.next === undefined ? {} : {next: num(job.next)}),
  ...(job.tasks ? {tasks: job.tasks.slice(0, 24).map(identifier).filter(Boolean)} : {}),
  history: job.history.map(({at, status, reason}) => ({at: num(at), status, ...(reason ? {reason: clean(reason, 200)} : {})}))
+})
+// The models that work on one step. activeBoard has put the state of each attempt next to its id.
+/**
+ * @param {unknown} contest
+ * @returns {{contest?: ShownContest}}
+ */
+function remoteContest(contest) {
+ if (!isRecord(contest) || !Array.isArray(contest.models)) return {}
+ const {models, attempts, recommendation} = contest
+ return {
+  contest: {
+   models: models.slice(0, 3).map(({model, effort}) => ({model: clean(model), effort: clean(effort)})),
+   ...(Array.isArray(attempts) ? {attempts: attempts.slice(0, 3).map(({id, status}) => ({id: identifier(id), status: clean(status, 40)}))} : {}),
+   ...(isRecord(recommendation) && typeof recommendation.reasons === 'string'
+    ? {recommendation: {attempt: identifier(recommendation.attempt), reasons: clean(redactText(recommendation.reasons), 1200)}}
+    : {})
+  }
+ }
+}
+/**
+ * What the owner compares when several models tried a step.
+ * @param {SavedRun} r
+ * @returns {DashboardAttempt}
+ */
+const remoteAttempt = ({contest, browserStatus, size, comparison}) => ({
+ ...(contest ? {contest: identifier(contest), ...(browserStatus ? {browserStatus: identifier(browserStatus)} : {}), ...(size ? {size} : {})} : {}),
+ ...(comparison ? {comparison: true} : {})
 })
 // A run's failure reaches Remote as its kind and a redacted summary only: no recovery list, attempts or times.
 const failureKinds = new Set(['stall', 'provider', 'permission', 'verification', 'interrupted', 'unknown'])
@@ -643,7 +683,8 @@ function dashboard(store, allowed, selected) {
     attempts: num(t.attempts),
     parent: identifier(t.parent),
     depends: t.depends.slice(0, 64).map(identifier).filter(Boolean),
-    retryAt: num(t.retryAt)
+    retryAt: num(t.retryAt),
+    ...remoteContest(t.contest)
    }))
    .reverse()
   board.auto = b.auto.slice(0, 250).map(identifier).filter(Boolean)
@@ -679,7 +720,8 @@ function dashboard(store, allowed, selected) {
     ...(review ? {candidate: commitId(r.candidate)} : {}),
     ...(r.failure ? {failure: remoteFailure(r.failure)} : {}),
     ...(r.actual ? {actual: remoteActual(r.actual)} : {}),
-    ...remoteDelivery(r)
+    ...remoteDelivery(r),
+    ...remoteAttempt(r)
    }))
   const waiting = b.runs.filter(r => r.live && remoteWait(r.wait)?.reason === 'integration-queue').length
   if (waiting > 0) board.waitingToIntegrate = waiting
@@ -776,6 +818,7 @@ const opFeatures = new Map(
   graph: 'workspace',
   files: 'workspace',
   evidence: 'workspace',
+  choose: 'workspace',
   approve: 'workspace',
   decline: 'workspace',
   retryMerge: 'workspace',
@@ -919,23 +962,30 @@ async function answerRequest(engine, b, {op, id, key, expiresAt, allow, assertio
  * @param {Record<string, unknown>} msg
  * @returns {Promise<RemoteReply<unknown>>}
  */
-async function reviewRequest(engine, b, {op, id, diff, candidate, text}) {
+async function reviewRequest(engine, b, {op, id, diff, candidate, text, attempt}) {
  const run = b.runs.find(r => r.id === id)
- if (!run) return {error: 'invalid'}
+ // The attempts of several models are picked, or all declined, at the step they work on.
+ const attempts = b.tasks.find(t => t.id === id)?.contest?.attempts
+ if (!(op === 'choose' ? attempts : run || (op === 'decline' && attempts))) return {error: 'invalid'}
  /** @type {EngineRequest} */
  const request = {op, board: b.name, id}
  if (op === 'evidence') {
   if (typeof diff !== 'boolean') return {error: 'invalid'}
   request.diff = diff
- } else if (op === 'approve') {
+ } else if (op === 'approve' || op === 'choose') {
   if (!commitId(candidate)) return {error: 'invalid'}
   request.candidate = candidate
  } else if (op === 'resume') {
   if (!field(text, 6000)) return {error: 'invalid'}
   request.text = text
  }
+ if (op === 'choose') {
+  if (typeof attempt !== 'string' || !attempts?.includes(attempt)) return {error: 'invalid'}
+  request.attempt = attempt
+ }
  // Work in manual mode always waits for the owner again. Any other starts only where the website may start work.
- if (listed(['retryMerge', 'resume'], op) && run.mode !== 'manual' && !canRun(b)) return {error: 'verification'}
+ const mode = op === 'choose' ? b.mode : run?.mode
+ if (listed(['retryMerge', 'resume', 'choose'], op) && mode !== 'manual' && !canRun(b)) return {error: 'verification'}
  const answer = await opened(engine, request)
  return op === 'evidence' || answer.error ? answer : {ok: true}
 }
@@ -1024,6 +1074,7 @@ export async function remoteRequest(store, engine, msg, peer) {
  if (op === 'state') {
   /** @type {PayloadResources} */
   const {total, history} = JSON.parse(store.payload()).resources
+  const steps = foldAttempts(b)
   return {
    state: {
     boards: allowed.map(a => a.name),
@@ -1035,10 +1086,10 @@ export async function remoteRequest(store, engine, msg, peer) {
     model: clean(team.model),
     effort: clean(team.effort),
     resources: {total, history: history.map(({at, cpu, gpu, ram}) => ({at, cpu, gpu, ram}))},
-    tasks: b.tasks
+    tasks: steps.tasks
      .filter(t => !t.archivedAt)
      .map(t => ({id: t.id, title: clip(t.title, 240), detail: clip(t.detail, 320), status: t.status, profile: t.profile, depends: t.depends})),
-    runs: b.runs
+    runs: steps.runs
      .filter((r, i) => r.live || i < 24)
      .map(r => ({id: r.id, task: r.task, profile: r.profile, status: r.status, live: !!r.live, phase: clip(r.phase, 140)})),
     chat: b.chat.slice(-12).map(m => ({who: m.who, text: clip(m.text, 2400)}))
@@ -1088,9 +1139,9 @@ export async function remoteRequest(store, engine, msg, peer) {
   * @param {unknown} value
   * @returns {value is string}
   */
- const knownTask = value => typeof value === 'string' && b.tasks.some(t => !t.archivedAt && t.id === value)
+ const knownTask = value => typeof value === 'string' && b.tasks.some(t => !t.archivedAt && t.kind !== 'attempt' && t.id === value)
  const {review, approvals} = remoteControlOf(db)
- if (review && listed(['evidence', 'approve', 'decline', 'retryMerge', 'resume'], op)) return reviewRequest(engine, b, msg)
+ if (review && listed(['evidence', 'approve', 'decline', 'retryMerge', 'resume', 'choose'], op)) return reviewRequest(engine, b, msg)
  if (approvals && listed(['pairStart', 'pairFinish', 'permitStart', 'permit'], op)) return answerRequest(engine, b, msg)
  // Do not pass incoming objects to the controller. An operation must opt in here.
  // Switching a job off or removing it starts nothing, so that works like a pause.
@@ -1191,7 +1242,8 @@ export async function remoteRequest(store, engine, msg, peer) {
   case 'resumeQueue':
    break
   case 'stop':
-   if (!b.runs.some(r => r.id === id && r.live)) return {error: 'invalid'}
+   // A step that several models try is stopped with all its attempts.
+   if (!b.runs.some(r => r.id === id && r.live) && !b.tasks.some(t => t.id === id && t.contest?.attempts)) return {error: 'invalid'}
    request.id = id
    break
   default:

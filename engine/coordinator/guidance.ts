@@ -13,7 +13,7 @@ type Run = {
  backend?: string
  model?: string
 }
-type Task = {id: string; title: string; archivedAt?: number}
+type Task = {id: string; title: string; archivedAt?: number; kind?: string; parent?: string}
 type Board = {sessionId?: string; runs: Run[]; tasks: Task[]}
 type Agent = {steer?: (text: string) => Promise<unknown>}
 type Slot = {b: Board; r: Run; agent?: Agent | null; control?: AbortController}
@@ -22,6 +22,8 @@ type Slot = {b: Board; r: Run; agent?: Agent | null; control?: AbortController}
 type Worker = {
  run: string
  task: string
+ // The step the owner knows. Several models can work on it as separate attempts.
+ step: string
  profile: string
  role: string
  title: string
@@ -55,6 +57,7 @@ export function guidanceSnapshot(b: Board, active: ReadonlyMap<string, Slot>) {
   workers.set(r.id, {
    run: r.id,
    task: t.id,
+   step: (t.kind === 'attempt' && t.parent) || t.id,
    profile: r.profile,
    role: r.role,
    title: t.title,
@@ -122,8 +125,8 @@ export async function deliverGuidance(
    const w = workers.get(run)
    const stale = 'The selected run has changed or finished. Check Active Runs.'
    if (!w) return failure(stale, run)
-   const {task, profile, record: r, slot} = w
-   const receipt = (status: GuidanceReceipt['status'], reason: string): GuidanceReceipt => ({run, task, profile, status, reason})
+   const {task, step, profile, record: r, slot} = w
+   const receipt = (status: GuidanceReceipt['status'], reason: string): GuidanceReceipt => ({run, task: step, profile, status, reason})
    if (
     b.sessionId !== snapshot.session ||
     active.get(run) !== slot ||

@@ -395,6 +395,11 @@ test('scheduled jobs are announced from contract 3 on', () => {
  assert.equal(featuresAt(2).includes('jobs'), false)
 })
 
+test('trying several models is announced from contract 3 on', () => {
+ assert.equal(featuresAt(3).includes('contest'), true)
+ assert.equal(featuresAt(2).includes('contest'), false)
+})
+
 test('an engine without a version report is offered only what every engine has', () => {
  const local = describeLocal()
  for (const report of [undefined, 'unreadable']) {
