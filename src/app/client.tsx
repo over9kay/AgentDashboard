@@ -1,6 +1,8 @@
 import React, {createContext, useContext, useState, useRef, useEffect, lazy, Suspense} from 'react'
 import {createPortal} from 'react-dom'
 import {AlertCircle, ArrowRight, CheckCircle2, Play, Pause, Plus, ChevronRight, Save, Bell} from 'lucide-react'
+import {Requests} from '../features/review/Requests'
+import {RemoteReview} from '../features/review/RemoteReview'
 import {Review, RunDetail} from '../features/review/Review'
 import '../styles/extras.css'
 import {Fold} from '../components/Fold'
@@ -11,10 +13,13 @@ import ActiveRuns from '../features/agents/ActiveRuns'
 import {Profiles, Settings, Verification, Publishing, TeamPresets, TeamSummary, VersionCompatibility} from '../features/settings/Settings'
 import {studio, hosted, watchStudio, studioAction, toggleStudio} from '../../integrations/remote/studio'
 import {monitorRequest, tellStudio} from '../../integrations/remote/desktop'
+import type {RemoteApproval} from '../../integrations/remote/remote-control.ts'
 import {claudeLabel} from '../shared/claude-models.ts'
-import {compatibilityStatus, describeLocal, type CompatibilityStatus} from '../shared/contract.ts'
+import {compatibilityStatus, describeLocal, supports, type CompatibilityStatus} from '../shared/contract.ts'
 import {choiceNote, modelGroups, remoteRefusal} from '../shared/model-choice.ts'
 import {startProject} from '../shared/start-project.ts'
+// These only read, so the project shown is still right afterwards.
+const READS = ['files', 'roadmap', 'evidence', 'pairStart', 'permitStart']
 // Third-party storage can be disabled when the local app runs in Studio.
 function saved(key: string, value?: string) {
  try {
@@ -44,7 +49,6 @@ export const useOrbit = () => useContext(Orbit)
 // This PC or from the paired relay on Remote.
 type Board = {name: string}
 type Task = {id: string; title: string; status: string; profile: string; priority: number; scope: string; depends: string[]; retryAt?: number | null}
-type Approval = {id: string; text: string}
 type Run = {
  id: string
  task?: string
@@ -52,7 +56,7 @@ type Run = {
  profile?: string
  status: string
  live?: boolean
- approvals?: Approval[]
+ approvals?: RemoteApproval[]
  approvalCount?: number
  dismissed?: boolean
  parentRun?: string
@@ -289,8 +293,8 @@ function RunModal({id, close}: {id: string; close: () => void}) {
   return () => dialog.close()
  }, [])
  return (
-  <dialog ref={ref} id="run-detail" className="review-dialog" onCancel={close}>
-   <RunDetail id={id} close={close} />
+  <dialog ref={ref} id="run-detail" className={studio ? 'review-dialog rr-dialog' : 'review-dialog'} onCancel={close}>
+   {studio ? <RemoteReview id={id} close={close} /> : <RunDetail id={id} close={close} />}
   </dialog>
  )
 }
@@ -442,7 +446,7 @@ export function Provider({children}: {children: React.ReactNode}) {
     if (op === 'history') return {events: data.before ? [] : b.events}
     if (!online) throw Error('Waiting for Nexus to reconnect.')
     const result = await studioAction(request)
-    if (!['files', 'roadmap'].includes(op) && !['list', 'detail', 'templates'].includes(data.action)) void relay.current?.refresh()
+    if (!READS.includes(op) && !['list', 'detail', 'templates'].includes(data.action)) void relay.current?.refresh()
     return result
    }
    const ws = socket.current
@@ -532,6 +536,9 @@ export function Provider({children}: {children: React.ReactNode}) {
    </div>
   )
  if (!b || !team) return <div style={{margin: 60, color: '#9fe9d9'}}>Connecting to Nexus…</div>
+ // The website may read and decide only after the owner opened reviews on This PC.
+ const reviewing = supports(compat, 'remoteReview') && db.remoteControl?.review === true && b.runs.some((r: Run) => r.id === run)
+ const RunDialog = studio && !reviewing ? StudioRun : RunModal
  return (
   <Orbit.Provider
    value={{
@@ -560,7 +567,7 @@ export function Provider({children}: {children: React.ReactNode}) {
    }}>
    {children}
    {compat.level === 'incompatible' && <CompatibilityNotice key={compat.title + '·' + compat.engineVersion} status={compat} />}
-   {run && (studio ? <StudioRun key={run} id={run} close={() => openRun('')} /> : <RunModal key={run} id={run} close={() => openRun('')} />)}
+   {run && <RunDialog key={run} id={run} close={() => openRun('')} />}
    {toast &&
     createPortal(
      <button role="alert" className="toast2" onClick={() => setToast('')}>
@@ -572,9 +579,10 @@ export function Provider({children}: {children: React.ReactNode}) {
  )
 }
 function StudioRun({id, close}: {id: string; close: () => void}) {
- const {b, send} = useOrbit()
+ const {db, b, send} = useOrbit()
  const ref = useRef<HTMLDialogElement>(null)
  const r = b.runs.find((a: Run) => a.id === id)
+ const opensReviews = supports(useCompatibility(), 'remoteReview') && !db.remoteControl?.review
  useEffect(() => {
   const dialog = ref.current
   if (!dialog) return
@@ -621,7 +629,10 @@ function StudioRun({id, close}: {id: string; close: () => void}) {
        {stamp(e.time)} · {e.title} · {e.msg}
       </p>
      ))}
-    <small>Full logs, changes and approval controls are available on the PC.</small>
+    <small>
+     Full logs, changes and approval controls are available on the PC.
+     {opensReviews && ' To read and decide here, switch on “Review and approve changes from the website” there, in Settings, Connections.'}
+    </small>
    </div>
   </dialog>
  )
@@ -961,16 +972,18 @@ function Attention() {
  return (
   <>
    <Heading caption="Review blocked work, permissions and changes ready for approval.">Attention center</Heading>
-   <button
-    onClick={async () => {
-     if (!alerts && (!window.Notification || (await Notification.requestPermission()) !== 'granted'))
-      return notify('Desktop notifications unavailable. Check browser permissions.')
-     saved('alerts', alerts ? 'no' : 'yes')
-     toggle(!alerts)
-    }}>
-    <Bell />
-    {alerts ? 'Disable' : 'Enable'} background alerts
-   </button>
+   {!studio && (
+    <button
+     onClick={async () => {
+      if (!alerts && (!window.Notification || (await Notification.requestPermission()) !== 'granted'))
+       return notify('Desktop notifications unavailable. Check browser permissions.')
+      saved('alerts', alerts ? 'no' : 'yes')
+      toggle(!alerts)
+     }}>
+     <Bell />
+     {alerts ? 'Disable' : 'Enable'} background alerts
+    </button>
+   )}
    <div className="stack alert-list">
     {b.cloudAlert && (
      <button className="gold" style={{whiteSpace: 'normal'}} onClick={() => setView('deployments')}>
@@ -997,9 +1010,9 @@ function Attention() {
       <p>
        {friendly(r)} · {stamp(r.finished || r.time)}
       </p>
-      {studio && (r.approvalCount ?? 0) > 0 && <p>Open Nexus on the paired PC to review the requested permission.</p>}
+      {studio && (r.approvalCount ?? 0) > 0 && <Requests run={r} />}
       {!studio &&
-       r.approvals?.map((req: Approval) => (
+       r.approvals?.map(req => (
         <div key={req.id} className="stack">
          <pre>{req.text}</pre>
          <div className="row">
@@ -1016,7 +1029,7 @@ function Attention() {
        ))}
       <p>{r.warning || r.lastError || r.result?.slice(-250)}</p>
       <div className="row">
-       <button className="primary" onClick={() => openRun(r.id)}>
+       <button className={studio && r.approvalCount ? undefined : 'primary'} onClick={() => openRun(r.id)}>
         Inspect run <ArrowRight />
        </button>
        {!studio && !r.live && r.status !== 'Awaiting approval' && <button onClick={() => send('dismiss', {id: r.id})}>Dismiss</button>}

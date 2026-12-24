@@ -27,6 +27,7 @@ import {
 } from 'lucide-react'
 import {Heading, useOrbit} from '../../app/client'
 import {studio} from '../../../integrations/remote/studio'
+import {readable} from './remote-review.ts'
 import './review.css'
 
 const needsReview = (r: any) => ['Awaiting approval', 'Needs review'].includes(r.status)
@@ -42,7 +43,7 @@ const tone = (s: string) =>
       : s === 'Running'
         ? 'blue'
         : 'dim'
-const time = (at: number) => new Date(at).toLocaleString(undefined, {month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit'})
+export const time = (at: number) => new Date(at).toLocaleString(undefined, {month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit'})
 
 export function runFiles(r: any): string[] {
  if (studio) return []
@@ -55,7 +56,7 @@ const reserved = (name: string) => [...name].some(c => c === ':' || c === '"' ||
 
 // List keys for values without IDs: each value's own text, numbered when it repeats, so equal
 // values never share a key.
-function keyed<T>(items: T[], text: (item: T) => string): [string, T][] {
+export function keyed<T>(items: T[], text: (item: T) => string): [string, T][] {
  const seen = new Map<string, number>()
  return items.map((item): [string, T] => {
   const id = text(item)
@@ -104,7 +105,7 @@ export function ChangedFiles({files, close}: {files: string[]; close?: () => voi
  )
 }
 
-function State({run: r}: {run: any}) {
+export function State({run: r}: {run: any}) {
  const status = r.merge ? 'Merged' : r.status
  return (
   <span className="rv-state" style={{color: 'var(--' + tone(status) + ')'}}>
@@ -180,7 +181,7 @@ function useMergeIndex(enabled: boolean, query: string) {
 }
 
 export function Review() {
- const {b, view, openRun, setView, showHistory} = useOrbit()
+ const {db, b, view, openRun, setView, showHistory} = useOrbit()
  const merged = view === 'merged'
  const [filter, setFilter] = useState('All')
  const [query, setQuery] = useState('')
@@ -213,7 +214,9 @@ export function Review() {
  const caption = studio
   ? merged
    ? 'Completed merges, including archived tasks. Select a record to see details.'
-   : 'Recent builder runs and check results. Inspect patches and manage merges on the PC.'
+   : db.remoteControl?.review
+     ? 'Recent builder runs and check results. Open one to read its change and decide.'
+     : 'Recent builder runs and check results. Inspect patches and manage merges on the PC.'
   : merged
     ? 'Inspect merged commits, check results or prepare a rollback.'
     : 'Inspect builder changes, check results and approve local merges.'
@@ -376,13 +379,16 @@ function parsePatch(patch: string): FilePatch[] {
  return files
 }
 
-function Patch({
+// first names the file to open with.
+export function Patch({
+ first = '',
  patch,
  loading,
  refresh,
  comment,
  close
 }: {
+ first?: string
  patch: string
  loading: boolean
  refresh: () => void
@@ -390,25 +396,24 @@ function Patch({
  close: () => void
 }) {
  const files = useMemo(() => (patch ? parsePatch(patch) : []), [patch])
- const [selection, setSelection] = useState('')
+ const [selection, setSelection] = useState(first)
  const [limit, setLimit] = useState(600)
  const index = Math.max(
   0,
   files.findIndex(f => f.path === selection)
  )
  const file = files[index]
+ const shown = useMemo(() => readable(file?.rows ?? []), [file])
+ function choose(next: number) {
+  setSelection(files[next].path)
+  setLimit(600)
+ }
  return (
   <div className="rv-patch stack">
    <div className="row rv-wrap">
     {file && (
      <>
-      <select
-       aria-label="File to review"
-       value={index}
-       onChange={e => {
-        setSelection(files[Number(e.target.value)].path)
-        setLimit(600)
-       }}>
+      <select aria-label="File to review" value={index} onChange={e => choose(Number(e.target.value))}>
        {keyed(files, f => f.path).map(([key, f], i) => (
         <option key={key} value={i}>
          {i + 1} / {files.length} · {f.path}
@@ -452,22 +457,29 @@ function Patch({
          ) : (
           <span className="rv-gutter">{gutter}</span>
          )}
-         <code>{row.text}</code>
+         <code>{shown(row.text)}</code>
         </div>
        )
       })}
      </div>
      {file.rows.length > limit && <button onClick={() => setLimit(limit + 600)}>Show more lines</button>}
+     {studio && files[index + 1] && (
+      <button className="rv-next" onClick={() => choose(index + 1)}>
+       Next file
+       <ArrowRight />
+      </button>
+     )}
     </>
    )}
   </div>
  )
 }
 
-function Trace({id}: {id: string}) {
+export function Trace({id}: {id: string}) {
  const {b, send} = useOrbit()
  const [older, setOlder] = useState<any[]>([])
- const [done, setDone] = useState(false)
+ // The website holds only the newest activity.
+ const [done, setDone] = useState(studio)
  const [busy, setBusy] = useState(false)
  const all = [...b.events, ...older]
  async function more() {

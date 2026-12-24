@@ -1,0 +1,12 @@
+.dv-panel>button {justify-self:start;align-self:start}
+.dv-state {display:grid;grid-template-columns:auto minmax(0,1fr);gap:var(--ds-space-2);align-items:start;white-space:normal}
+.dv-state svg {margin-top:3px}
+.dv-code {font:var(--ds-weight-strong) 17px/1.4 var(--mono);white-space:nowrap;color:var(--text)}
+.dv-panel>.dv-code {font-size:30px;padding:var(--ds-space-2) var(--ds-space-4);border:var(--ds-border);border-radius:var(--ds-radius-md);background:var(--bg);justify-self:start;align-self:start}
+.dv-list {list-style:none;margin:0;padding:0}
+.dv-list li {display:grid;grid-template-columns:minmax(0,1fr) auto auto;gap:var(--ds-space-2) var(--ds-space-6);align-items:center;padding:var(--ds-space-3) 0}
+.dv-list li+li {border-top:var(--ds-border)}
+.dv-list small {display:block}
+@container(max-width:620px){.dv-list li {grid-template-columns:minmax(0,1fr) auto}.dv-list li>.row {grid-column:1/-1}}
+@media(max-width:700px),(pointer:coarse){.dv-panel button {min-height:48px}}
+@media(max-width:700px){.dv-panel>button {align-self:stretch}.dv-list li>.row>button {flex:1}}

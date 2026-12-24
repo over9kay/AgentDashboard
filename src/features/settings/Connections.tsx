@@ -2,6 +2,7 @@ import {useState} from 'react'
 import {ArrowUpRight, Bot, Check, Copy, Link2, Monitor, ShieldCheck, Terminal} from 'lucide-react'
 import {Heading, useOrbit} from '../../app/client'
 import {studio} from '../../../integrations/remote/studio'
+import {KnownDevices, ThisDevice} from './Devices'
 import RemoteControl from './RemoteControl'
 import './connections.css'
 
@@ -51,7 +52,14 @@ export default function Connections() {
   <div className="nx-connections">
    <Heading caption="Connect your assistants to this project. The paired PC must be online.">Connections</Heading>
    <ProjectConnections key={b.name} />
-   {!studio && <RemoteControl />}
+   {studio ? (
+    <ThisDevice />
+   ) : (
+    <>
+     <RemoteControl />
+     <KnownDevices />
+    </>
+   )}
   </div>
  )
 }
