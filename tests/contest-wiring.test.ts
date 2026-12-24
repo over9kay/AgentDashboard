@@ -289,3 +289,217 @@ test('the owner can turn down every attempt', windows, async t => {
  assert.equal(f.commits(), 1)
  await assert.rejects(f.send('decline', {id: f.id}))
 })
+
+test('attempts never wait for each other, but other work on the same files waits for all of them', windows, async t => {
+ const f = await contest(t, {step: {scope: 'src/login'}})
+ const {id: other} = await f.send('add', {title: 'Other', scope: 'src'})
+ await f.run()
+ await f.finish(1)
+ await f.finish(2)
+ await f.judge()
+ f.c.monitor()
+ assert.deepEqual([f.b.auto, f.b.tasks.find((s: any) => s.id === other).status], [[other], 'Planned'])
+ await f.choose(1)
+ await until(() => f.b.runs.some((r: any) => r.task === other), 'the other step')
+ assert.equal(f.step().status, 'Succeeded')
+})
+
+test('an attempt learns nothing of the others, and the work nobody picked is not handed on', windows, async t => {
+ const f = await contest(t, {count: 3, board: {slots: 1, parallel: false}})
+ await f.send('graph', {action: 'save', kind: 'note', title: 'Style', detail: 'Use the blue button', parent: f.id, profile: 'Developer'})
+ const {id: later} = await f.send('add', {title: 'Later', depends: [f.id]})
+ await f.send('queue', {parallel: false})
+ for (const n of [1, 2, 3]) {
+  await until(() => f.jobOf(n), 'attempt ' + n)
+  await f.finish(n, 'Report of attempt ' + n + '\nDONE')
+ }
+ for (const n of [1, 2, 3]) assert.match(f.jobOf(n)?.options.prompt ?? '', /Use the blue button/)
+ assert.doesNotMatch(f.jobOf(3)?.options.prompt ?? '', /Report of attempt/)
+ await f.judge()
+ await f.choose(2)
+ await until(() => f.b.runs.some((r: any) => r.task === later && r.dir) && f.jobs.filter(j => j.options.write).length === 4, 'the next step')
+ const prompt = f.jobs.findLast(j => j.options.write)?.options.prompt ?? ''
+ assert.match(prompt, /Report of attempt 2/)
+ assert.doesNotMatch(prompt, /Report of attempt [13]/)
+})
+
+test('a start by hand gives the text to every attempt and uses the free slots', windows, async t => {
+ const f = await contest(t, {count: 3, board: {slots: 2, paused: true}})
+ const {id: first} = await f.send('deploy', {id: f.id, profile: 'Developer', text: 'Keep the old colours'})
+ await until(() => f.jobOf(1) && f.jobOf(2), 'two attempts')
+ assert.deepEqual([first, statuses(f.attempts()), f.b.auto], [f.runOf(1).id, ['Running', 'Running', 'Planned'], [f.id + '-a3']])
+ await f.finish(1)
+ await assert.rejects(f.send('deploy', {id: f.id, profile: 'Developer'}), /already running/)
+ await f.finish(2)
+ // The queue is paused, so the last one and the comparison wait for the owner.
+ f.c.monitor()
+ assert.deepEqual([f.step().status, f.jobs.length], ['Running', 2])
+ await f.send('resumeQueue')
+ await until(() => f.jobOf(3), 'the last attempt')
+ for (const n of [1, 2, 3]) assert.match(f.jobOf(n)?.options.prompt ?? '', /Keep the old colours/)
+})
+
+test('the comparison waits while the project is paused, and the owner can pick without it', windows, async t => {
+ const f = await contest(t)
+ await f.run()
+ await f.finish(1)
+ await f.send('pause')
+ await f.finish(2)
+ f.c.monitor()
+ await f.settled()
+ assert.deepEqual([f.step().status, f.judges().length], ['Awaiting approval', 0])
+ await assert.rejects(f.send('deploy', {id: f.id, profile: 'Developer'}), /Resolve/)
+ await f.send('resumeQueue')
+ await until(() => f.judges().length, 'the comparison')
+ assert.equal(f.step().status, 'Running')
+ await f.judge()
+ assert.equal(f.step().contest.recommendation.attempt, f.id + '-a1')
+})
+
+test('an attempt the owner continues makes the comparison worthless', windows, async t => {
+ const f = await contest(t)
+ await f.ready()
+ await f.send('resume', {id: f.runOf(2).id, text: 'Also fix the logout'})
+ assert.deepEqual([f.step().status, f.step().contest.recommendation], ['Running', undefined])
+ await until(() => f.jobs.filter(j => j.options.write).length === 3, 'the attempt to continue')
+ await assert.rejects(f.choose(1), /still working/)
+ await f.finish(2)
+ await until(() => f.judges().length === 2, 'a new comparison')
+})
+
+test('while attempts are open the step itself cannot be changed or started again', windows, async t => {
+ const f = await contest(t)
+ await f.ready()
+ for (const [op, fields] of Object.entries({
+  edit: {title: 'x'},
+  assign: {profile: 'Tester'},
+  done: {},
+  reset: {},
+  remove: {},
+  contest: {models: []},
+  graph: {action: 'reopen'}
+ }))
+  await assert.rejects(f.send(op, {id: f.id, ...fields}), /attempts|finish/, op)
+ assert.deepEqual([f.step().status, f.attempts().length], ['Awaiting approval', 2])
+})
+
+test('a removed step takes its failed attempts with it', windows, async t => {
+ const f = await contest(t)
+ await f.run()
+ await f.finish(1, 'BLOCKED')
+ await f.finish(2, 'BLOCKED')
+ const runs = [f.runOf(1), f.runOf(2)]
+ assert.equal(f.step().status, 'Failed')
+ await f.send('remove', {id: f.id})
+ assert.deepEqual([f.b.tasks, f.b.auto, runs.map(r => [r.task, r.main])], [[], [], [[f.id, false], [f.id, false]]])
+ // The rest of the board can still be edited.
+ await f.send('add', {title: 'Next'})
+})
+
+test('an older run of the step cannot get ahead of its attempts', windows, async t => {
+ const f = await contest(t, {board: {mode: 'direct', delivery: {recovery: {resumeInterrupted: true}}}})
+ await f.send('contest', {id: f.id, models: []})
+ const {id: old} = await f.send('deploy', {id: f.id, profile: 'Developer'})
+ const run = f.b.runs.find((r: any) => r.id === old)
+ await until(() => f.jobs.length === 1, 'the first run')
+ f.jobs[0].finish('BLOCKED')
+ await until(() => !run.live, 'the first run to end')
+ await f.send('reset', {id: f.id})
+ await f.send('contest', {id: f.id, models: routes.slice(0, 2)})
+ await f.run()
+ for (const n of [1, 2]) await f.finish(n, 'BLOCKED')
+ assert.equal(f.step().status, 'Failed')
+ run.status = 'Needs review'
+ await assert.rejects(f.send('retryMerge', {id: old}), /attempts/)
+ await assert.rejects(f.send('decline', {id: old}), /attempts/)
+ await assert.rejects(f.send('resume', {id: old, text: 'Go on'}), /attempts/)
+ // After a restart both the old run and the attempts count as interrupted. Only the attempts go on by themselves.
+ const next = await f.crash(saved => {
+  for (const r of saved.runs) Object.assign(r, {status: 'Interrupted', failure: undefined})
+  for (const s of saved.tasks) s.status = 'Interrupted'
+ })
+ const again = next.b.tasks.filter((s: any) => s.status === 'Retrying' || s.kind === 'attempt').map((s: any) => [s.id, s.retryRun])
+ assert.equal(
+  again.some(([, retry]: string[]) => retry === old),
+  false
+ )
+})
+
+test('after a restart the finished attempt can be picked and the interrupted one continued', windows, async t => {
+ const f = await contest(t)
+ await f.run()
+ await f.finish(1)
+ const {b, c} = await f.crash()
+ c.monitor()
+ const step = b.tasks.find((s: any) => s.id === f.id)
+ const runs = [1, 2].map(n => b.runs.find((r: any) => r.task === f.id + '-a' + n))
+ assert.deepEqual([step.status, ...runs.map(r => r.status), b.paused], ['Awaiting approval', 'Awaiting approval', 'Interrupted', true])
+ const send = (op: string, fields: object = {}) => c.handle({board: b.name, op, ...fields})
+ await send('resume', {id: runs[1].id, text: 'Go on'})
+ assert.equal(step.status, 'Running')
+ await until(() => f.jobs.filter(j => j.options.write).length === 3, 'the attempt to continue')
+ f.jobs.at(-1)?.finish('DONE')
+ await until(() => !runs[1].live, 'the attempt to end')
+ await send('choose', {id: f.id, attempt: f.id + '-a1', candidate: runs[0].candidate})
+ await until(() => step.status === 'Succeeded', 'the merge')
+})
+
+test('a comparison that a restart cut off is asked again', windows, async t => {
+ const f = await contest(t)
+ await f.run()
+ await f.finish(1)
+ await f.finish(2)
+ await until(() => f.judges().length, 'the comparison')
+ const {b, c} = await f.crash()
+ const step = b.tasks.find((s: any) => s.id === f.id)
+ c.monitor()
+ assert.equal(step.status, 'Awaiting approval')
+ await c.handle({board: b.name, op: 'resumeQueue'})
+ await until(() => f.judges().length === 2, 'the second comparison')
+ f.judges()[1].finish(JSON.stringify({pick: 2, reasons: 'It is complete.'}))
+ await until(() => step.contest.recommendation, 'the recommendation')
+ assert.equal(step.contest.recommendation.attempt, f.id + '-a2')
+})
+
+test('a shutdown during the comparison leaves it open for the next start', windows, async t => {
+ const f = await contest(t)
+ await f.run()
+ await f.finish(1)
+ await f.finish(2)
+ await until(() => f.judges().length, 'the comparison')
+ f.c.shutdown()
+ await f.settled()
+ assert.equal(f.step().contest.compared, false)
+})
+
+test('models can be chosen only on this PC, for a step that has not started and changes files', windows, async t => {
+ const f = await contest(t)
+ const set = (fields: object, remote = false) => f.c.handle({board: f.b.name, op: 'contest', id: f.id, models: routes, ...fields}, remote)
+ await set({})
+ assert.deepEqual(f.step().contest, {models: routes})
+ await assert.rejects(set({}, true), /This PC/)
+ await assert.rejects(set({models: [routes[0]]}), /two or three/)
+ await assert.rejects(set({models: [routes[0], {model: 'unknown', effort: 'low'}]}), /Unsupported/)
+ await assert.rejects(set({models: [routes[0], {...routes[1], effort: 'ultra'}]}), /Unsupported/)
+ await assert.rejects(set({id: 'other'}), /Unknown step/)
+ const {id: research} = await f.send('add', {title: 'Read', profile: 'Researcher'})
+ await assert.rejects(set({id: research}), /changes files/)
+ const {id: group} = await f.send('graph', {action: 'save', kind: 'group', title: 'Group', profile: 'Developer'})
+ await assert.rejects(set({id: group}), /not started/)
+ assert.deepEqual(f.step().contest, {models: routes})
+ await f.send('pause')
+ f.b.auto = [f.id]
+ await assert.rejects(set({}), /not started/)
+ f.b.auto = []
+ await set({models: []})
+ assert.equal('contest' in f.step(), false)
+ await f.send('done', {id: f.id})
+ await assert.rejects(set({}), /not started/)
+})
+
+test('a model that is no longer offered stops the queue instead of being replaced', windows, async t => {
+ const f = await contest(t)
+ f.step().contest.models[1].model = 'retired'
+ await f.send('queue', {parallel: true})
+ assert.deepEqual([f.step().status, f.b.tasks.length, f.b.paused, f.b.pausedBy, f.b.runs.length], ['Planned', 1, true, 'scheduler', 0])
+})

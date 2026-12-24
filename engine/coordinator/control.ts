@@ -616,10 +616,11 @@ export function controller(
    t.attempts++
    b.auto = b.auto.filter(id => id !== t.id)
    // An attempt that works again makes an earlier comparison worthless.
-   const contest = t.kind === 'attempt' ? b.tasks.find(a => a.id === t.parent)?.contest : undefined
-   if (contest) {
-    delete contest.recommendation
-    delete contest.compared
+   const step = t.kind === 'attempt' ? b.tasks.find(a => a.id === t.parent) : undefined
+   if (step?.contest) {
+    step.status = 'Running'
+    delete step.contest.recommendation
+    delete step.contest.compared
    }
   }
   log(b, r.profile, 'Started · ' + (t?.title || 'Project plan'), r, 'state')
