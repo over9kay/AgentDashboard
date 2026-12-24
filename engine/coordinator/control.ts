@@ -43,8 +43,10 @@ import {fileStatsTracker} from '../workspace/file-stats.ts'
 import {guidanceSnapshot, guidancePrompt, deliverGuidance, type GuidanceReceipt} from './guidance.ts'
 import {parseChat, requestsGuidance, requestsStart} from '../../src/shared/chat-request.ts'
 import {classifyFailure, nextRecovery, redactSummary, resumePlan, type Failure} from './failure-class.ts'
+import {jobRunner} from './jobs.ts'
 import {reconcileRun} from './reconcile.ts'
 import {limitDecision, QUEUE_LIMIT, REVIEW_LIMIT} from './run-limits.ts'
+import type {Job} from './schedule.ts'
 import {startGate} from './start-policy.ts'
 import {
  integrationTrain,
@@ -212,6 +214,8 @@ interface ControlRun extends Run {
  tokens?: number
  parentRun?: string
  conversationTurn?: boolean
+ // The scheduled job whose text this coordinator run answers.
+ job?: string
  reading?: string
  threadId?: string
  deploymentAdvice?: boolean
@@ -251,6 +255,8 @@ const timingsOf = (r: ControlRun): RunTimings => readTimings(r.timings) ?? {span
 interface ChatMessage extends Message {
  receipts?: GuidanceReceipt[]
  planIds?: string[]
+ // The name of the scheduled job that sent this message.
+ job?: string
 }
 interface ControlBoard extends Board {
  tasks: ControlTask[]
@@ -283,7 +289,9 @@ interface ControlBoard extends Board {
  hold?: RunWait
  batches?: BatchRecord[]
  publications?: PublicationRecord[]
- // Why the queue is paused: 'restart', 'operator', 'budget' or 'scheduler'. Only the pass after a restart reads it.
+ // Scheduled jobs. A missing list means none.
+ jobs?: Job[]
+ // Why the queue is paused: 'restart', 'operator', 'budget' or 'scheduler'. The pass after a restart and scheduled jobs read it.
  pausedBy?: string
 }
 // The part of the branch that landed together with an interrupted run, as one publication would cover it.
@@ -1553,12 +1561,14 @@ export function controller(
   b.auto = [...new Set([...b.auto, ...ids])]
   b.supervised = [...new Set([...(b.supervised || []), ...ids])]
  }
- async function chat(b: ControlBoard, d: Action) {
+ // job is set only by the job runner, never from a request, so a typed message cannot pass itself off as a job.
+ async function chat(b: ControlBoard, d: Action, job?: Job): Promise<{ok?: boolean; id?: string}> {
   const {text: input, targets} = parseChat(line(d.text, 13500))
   line(input)
+  const label = job ? {job: job.name} : {}
   if (targets.length) {
    const messages = b.chat
-   messages.push({who: 'You', text: input, time: Date.now()})
+   messages.push({who: 'You', text: input, time: Date.now(), ...label})
    const receipts = await relayInstructions(b, guidanceSnapshot(b, active), input, targets)
    messages.push({who: 'Coordinator', text: guidanceReply(receipts), time: Date.now(), receipts})
    flush()
@@ -1568,11 +1578,11 @@ export function controller(
   // and avoid launching even a coordinator for a simple start request.
   if (requestsStart(input)) {
    const reply = 'Use Run parallel or Run in order on the Map to start planned tasks.'
-   b.chat.push({who: 'You', text: input, time: Date.now()}, {who: 'Coordinator', text: reply, time: Date.now()})
+   b.chat.push({who: 'You', text: input, time: Date.now(), ...label}, {who: 'Coordinator', text: reply, time: Date.now()})
    flush()
    return {ok: true}
   }
-  return start(b, null, profile(b, 'Coordinator'), input, false, d.auto === true)
+  return start(b, null, profile(b, 'Coordinator'), input, false, d.auto === true, job)
  }
  async function execute(b: ControlBoard, r: ControlRun, p: Profile, input: string, autoplan = false) {
   const t = subject(b, r)
@@ -1675,6 +1685,8 @@ export function controller(
     }
     const {reply, added} = createPlan(db, b, answer, choices, tm)
     for (const step of added) step.sessionId = b.sessionId
+    const job = b.jobs?.find(j => j.id === r.job)
+    if (job) job.tasks = added.map(t => t.id)
     b.chat.push({who: 'Coordinator', text: reply, time: Date.now(), run: r.id, ...(added.length ? {planIds: added.map(t => t.id)} : {})})
     b.coordinatorThread = r.backend === 'claude' ? null : r.threadId
     // record pins every new coordinator run to a team, and coordinator runs are never resumed, so teamId is set.
@@ -1694,7 +1706,7 @@ export function controller(
    finish(b, r, r.stop ? 'Stopped' : 'Failed', r.stop || errorMessage(e))
   }
  }
- function start(b: ControlBoard, t: ControlTask | null | undefined, p: Profile | undefined, input: string, main: boolean, autoplan = false) {
+ function start(b: ControlBoard, t: ControlTask | null | undefined, p: Profile | undefined, input: string, main: boolean, autoplan = false, job?: Job) {
   if (p?.role !== 'Coordinator') check(!limit(b), 'All agent slots are busy')
   check(!exhausted(b), 'Project token limit reached')
   check(p, 'Unknown agent profile')
@@ -1731,7 +1743,8 @@ export function controller(
   if (plan) b.sessionId ??= uid()
   r.sessionId = b.sessionId
   r.prompt = input
-  if (plan) b.chat.push({who: 'You', text: input, time: Date.now(), run: r.id})
+  if (job) r.job = job.id
+  if (plan) b.chat.push({who: 'You', text: input, time: Date.now(), run: r.id, ...(job ? {job: job.name} : {})})
   occupy(b, r, main)
   void execute(b, r, p, input, autoplan)
   return {id: r.id}
@@ -1939,6 +1952,14 @@ export function controller(
    passes--
   }
  }
+ const jobs = jobRunner<ControlBoard>({
+  send: (b, job) => chat(b, {text: job.prompt, auto: job.start === 'auto'}, job),
+  busy: b => verification.active.has(b) || b.runs.some(r => r.live && oneOf(['Coordinator', 'Verification'], r.role)),
+  exhausted,
+  flush
+ })
+ // When jobs were last looked at. They are due by the minute, so half a minute between two looks is enough.
+ let jobsAt = 0
  function monitor() {
   const now = Date.now()
   for (const slot of active.values()) {
@@ -2009,6 +2030,12 @@ export function controller(
      flush()
     }
    }
+  }
+  // The comparison with Git after a restart can resume a queue, so jobs wait for it. A clock that was set back counts as a new look.
+  if (!passes && !store.maintenance) {
+   const due = Math.abs(now - jobsAt) >= 30000
+   if (due) jobsAt = now
+   for (const b of db.boards) jobs.pass(b, now, due)
   }
   dispatch()
  }
@@ -2213,6 +2240,8 @@ export function controller(
    }
    case 'chat':
     return chat(b, d)
+   case 'job':
+    return jobs.action(b, d)
    case 'fresh':
     return archiveAction(db, b, {action: 'fresh'}, store)
    case 'add':

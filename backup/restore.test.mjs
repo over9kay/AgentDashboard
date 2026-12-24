@@ -37,6 +37,7 @@ import {applyRestore, checkRestore} from './restore.mjs'
  * @property {{status: string}} verification
  * @property {{enabled: boolean, deploy: boolean}} [publishing]
  * @property {{access: Record<string, boolean>, proposals: {status: string, approval?: string}[]}} nexus
+ * @property {unknown} [jobs]
  */
 
 const file = '.state-orbit.sqlite',
@@ -260,6 +261,30 @@ test('restored jobs cannot resume automatically or reuse pending and revoked per
   )
   assert.equal(b.verification.status, 'failed')
   assert.equal(b.publishing, undefined)
+ } finally {
+  conn.close()
+ }
+})
+
+test('restored jobs lose their next time, so none starts before its next regular one', async t => {
+ const {base, stage, header} = await fixture(t, ({saved, folder}) => {
+  Object.assign(saved.boards[0], {
+   jobs: [
+    {id: 'daily', active: true, next: 1000, history: [{at: 1, status: 'done'}]},
+    {id: 'off', active: false, history: []}
+   ]
+  })
+  saved.boards.push(Object.assign({name: 'Damaged', root: folder('Damaged'), chat: [], tasks: [], runs: [], auto: []}, {jobs: 'none'}))
+ })
+ applyRestore(base, stage, header)
+ const conn = db(base)
+ try {
+  const [b, damaged] = workspace(conn).boards
+  assert.deepEqual(b.jobs, [
+   {id: 'daily', active: true, history: [{at: 1, status: 'done'}]},
+   {id: 'off', active: false, history: []}
+  ])
+  assert.equal(damaged.jobs, 'none')
  } finally {
   conn.close()
  }

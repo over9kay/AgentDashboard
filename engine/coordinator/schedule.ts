@@ -71,6 +71,28 @@ export function parseJob(input: unknown): {ok: true; job: JobInput} | {ok: false
  return {ok: true, job: {name, prompt, schedule, active, start}}
 }
 
+function readRun(value: unknown): JobRun[] {
+ if (!isRecord(value) || !whole(value.at, 0, MAX_TIME)) return []
+ const {at, status, reason} = value
+ if (status !== 'started' && status !== 'skipped' && status !== 'done' && status !== 'failed') return []
+ return [{at, status, ...(typeof reason === 'string' ? {reason} : {})}]
+}
+
+/** The jobs of a saved project, as copies. A damaged one is left out, so it can never stop the pass that looks at jobs. */
+export function readJobs(saved: unknown): Job[] {
+ if (!Array.isArray(saved)) return []
+ return saved.flatMap((item: unknown) => {
+  if (!isRecord(item)) return []
+  const {id, created, next, tasks, history, name, prompt, schedule, active, start} = item
+  const parsed = parseJob({name, prompt, schedule, active, start})
+  if (!parsed.ok || typeof id !== 'string' || !whole(created, 0, MAX_TIME)) return []
+  const job: Job = {id, ...parsed.job, created, history: Array.isArray(history) ? history.flatMap(readRun) : []}
+  if (whole(next, 0, MAX_TIME)) job.next = next
+  if (Array.isArray(tasks)) job.tasks = tasks.filter((task: unknown) => typeof task === 'string')
+  return [job]
+ })
+}
+
 /** The first run time strictly after `after`. A manual job and a single time in the past have none. */
 export function nextRun(s: Schedule, after: number): number | undefined {
  if (s.kind === 'manual') return undefined

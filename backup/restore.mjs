@@ -37,6 +37,7 @@ import {restore as migrateWorkspace} from '../engine/workspace/store.ts'
  * @property {RestoreMessage[]} [chat]
  * @property {{chat?: RestoreMessage[]}[]} [sessions]
  * @property {unknown[]} [supervised]
+ * @property {unknown} [jobs]
  * @property {{status?: unknown, retryAt?: unknown, retryRun?: unknown}[]} tasks
  * @property {RestoreRun[]} runs
  * @property {{status?: unknown, message?: unknown}} [verification]
@@ -225,6 +226,8 @@ function prepareWorkspace(saved, current) {
      }
   }
   if (b.supervised?.length) b.supervised = []
+  // Without a next time the engine plans each job's next regular one, so an old backup starts nothing by itself.
+  if (Array.isArray(b.jobs)) for (const job of b.jobs) if (job) delete job.next
   for (const t of b.tasks) {
    if (typeof t.status === 'string' && ['Running', 'Retrying', 'Awaiting approval'].includes(t.status)) {
     b.paused = true

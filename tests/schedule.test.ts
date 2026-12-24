@@ -4,7 +4,7 @@ process.env.TZ = 'Europe/Vienna'
 
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import {missedRun, nextRun, parseJob} from '../engine/coordinator/schedule.ts'
+import {missedRun, nextRun, parseJob, readJobs} from '../engine/coordinator/schedule.ts'
 import type {Schedule} from '../engine/coordinator/schedule.ts'
 
 const at = (iso: string) => Date.parse(iso)
@@ -153,4 +153,29 @@ test("parseJob refuses an empty name, a 6001-character prompt, time '24:00' and 
   assert.equal(parsed.ok, false, name)
   assert.match(parsed.ok ? '' : parsed.reason, reason, name)
  }
+})
+
+test('readJobs keeps what is valid in a saved job and leaves out the rest', () => {
+ const saved = {...job, id: 'a', created: 5}
+ const history = [
+  {at: 1, status: 'done', reason: 'Fine.', extra: true},
+  {at: 2, status: 'lost'},
+  {at: 'now', status: 'done'},
+  null,
+  {at: 3, status: 'started', reason: 7}
+ ]
+ assert.deepEqual(readJobs([{...saved, next: 9, tasks: ['t', 4], history, extra: true}]), [
+  {
+   ...saved,
+   next: 9,
+   tasks: ['t'],
+   history: [
+    {at: 1, status: 'done', reason: 'Fine.'},
+    {at: 3, status: 'started'}
+   ]
+  }
+ ])
+ assert.deepEqual(readJobs([{...saved, next: 'soon', tasks: 'none'}]), [{...saved, history: []}])
+ for (const damaged of [null, 'job', {...saved, id: 7}, {...saved, created: undefined}, {...saved, name: ''}]) assert.deepEqual(readJobs([damaged]), [])
+ for (const list of [undefined, null, 'jobs', {}]) assert.deepEqual(readJobs(list), [])
 })

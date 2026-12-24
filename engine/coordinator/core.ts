@@ -7,6 +7,7 @@ import {isClaudeVersion, readVersionList} from '../../src/shared/claude-models.t
 import {EFFORTS} from '../../src/shared/contract.ts'
 import {readDelivery} from '../../src/shared/delivery.ts'
 import type {GuidanceReceipt} from './guidance.ts'
+import {readJobs, type Job} from './schedule.ts'
 import {orderReady} from './start-policy.ts'
 import {ensureTeams, teamFor} from './team-presets.ts'
 
@@ -59,6 +60,7 @@ type Board = {
  sessions?: Session[]
  sessionId?: string
  nexus?: Nexus
+ jobs?: Job[]
  pendingPlan?: unknown
 }
 // A saved board. Fields it lacks take the defaults of project().
@@ -186,6 +188,7 @@ export function migrate(raw: any, base: string) {
   delete b.pendingPlan
   if (!old.mode) b.mode = 'direct'
   b.tasks = b.tasks.map(t => ({...makeTask(t.title), ...t}))
+  if (b.jobs) b.jobs = readJobs(b.jobs)
   // The guidance inbox belongs to one live process and is never replayed on startup.
   for (const chat of [b.chat, ...(b.sessions || []).map(s => s.chat)]) {
    for (const m of chat || [])
