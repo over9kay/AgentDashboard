@@ -88,6 +88,11 @@ export function rovingIndex(key: string, index: number, count: number): number |
  }
 }
 
+// Attention opens by itself while something waits and is empty afterwards, so a visit there keeps the tab to go back to.
+export function remembersTab(view: string) {
+ return view !== 'attention'
+}
+
 // Only the rail restores a previous tab. Direct links and tab clicks always open their exact target.
 export function railTarget(section: Section, remembered: string | null, pending: number): View {
  if (section.key === 'project' && pending > 0) return 'attention'

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import {headerSwitcher, railTarget, rovingIndex, sectionFor, sections, tabStorageKey} from '../src/app/sections.ts'
+import {headerSwitcher, railTarget, remembersTab, rovingIndex, sectionFor, sections, tabStorageKey, type View} from '../src/app/sections.ts'
 
 test('each direct view maps to one section and survives a round trip', () => {
  const keys = new Set<string>()
@@ -54,6 +54,19 @@ test('only Project opens on Attention while something is pending', () => {
  assert.equal(railTarget(project, null, 0), 'files')
  assert.equal(railTarget(project, 'merged', 0), 'merged')
  assert.equal(railTarget(sectionFor('tasks'), 'tasks', 1), 'tasks')
+})
+
+test('a visit to Attention keeps the tab to go back to', () => {
+ const project = sectionFor('files')
+ let remembered: string | null = null
+ const open = (view: View) => {
+  if (remembersTab(view)) remembered = view
+ }
+ open('memory')
+ // Something waits, so the icon opens Attention. Once nothing waits, it opens Memory again and not an empty list.
+ open(railTarget(project, remembered, 1))
+ assert.equal(railTarget(project, remembered, 0), 'memory')
+ for (const {view} of sections.flatMap(section => [...section.tabs])) assert.equal(remembersTab(view), view !== 'attention', view)
 })
 
 test('Map, Task Board and Chat use the header switcher; every other section keeps its tab row', () => {

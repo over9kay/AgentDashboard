@@ -489,16 +489,23 @@ async function check(browser, studio) {
   const styles = page.getByRole('radiogroup', {name: 'Answer style', exact: true})
   const simple = styles.getByRole('radio', {name: 'Simple', exact: true})
   const technical = styles.getByRole('radio', {name: 'Technical', exact: true})
+  /** @param {() => Promise<void>} choose */
+  const pick = async choose => {
+   const answer = page.waitForResponse(response => response.request().method() === 'POST')
+   await choose()
+   // A reload before the answer would cut off the fixture while it updates the page.
+   await answer
+  }
   const reopen = async () => {
    await page.reload()
    await page.locator('#tab-chat').click()
    await page.locator('.mc-starters').waitFor()
   }
   assert.ok(await simple.isChecked())
-  await technical.check()
+  await pick(() => technical.check())
   await reopen()
   assert.ok(await technical.isChecked())
-  await technical.press('ArrowLeft')
+  await pick(() => technical.press('ArrowLeft'))
   assert.ok(await simple.isChecked())
   await reopen()
   assert.ok(await simple.isChecked())
@@ -734,6 +741,9 @@ async function check(browser, studio) {
   await project.click()
   await page.locator('#tab-attention[aria-selected="true"]').waitFor()
   await page.locator('#tab-memory').click()
+  // Another look at what waits does not replace Memory as the tab to go back to.
+  await project.click()
+  await page.locator('#tab-attention[aria-selected="true"]').waitFor()
   board.paused = false
   await page.reload()
   await page.locator('#tab-map').waitFor()
