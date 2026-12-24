@@ -99,7 +99,7 @@ try {
  /** @param {string} name */
  const click = name => page.getByRole('button', {name, exact: true}).click()
  await page.goto('http://localhost/')
- await page.locator('.rail [data-section="review"]').click()
+ await page.locator('.rail [data-section="project"]').click()
  await page.getByText('Deployment · Check the last release').click()
  await page.getByLabel('Project template').selectOption('website')
  await click('Choose Worker')
