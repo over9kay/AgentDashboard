@@ -1,0 +1,180 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import {attemptNumber, attemptTasks, beginContest, closeContest, comparePrompt, contestStatus, parsePick, parseRoutes} from '../engine/coordinator/contest.ts'
+import {makeTask} from '../engine/coordinator/core.ts'
+
+const fable = {model: 'claude-fable-5-2', effort: 'high'}
+const astra = {model: 'gpt-6.3-astra', effort: 'medium'}
+const parent = (fields: object = {}) => ({
+ ...makeTask('Fix the login'),
+ id: 'login',
+ detail: 'The button does nothing',
+ criteria: 'It signs in',
+ scope: 'src/login',
+ depends: ['setup'],
+ profile: 'Frontend',
+ priority: 3,
+ parent: 'group',
+ sessionId: 'talk',
+ contest: {models: [fable, astra]},
+ ...fields
+})
+
+test('two or three different routes are read and copied', () => {
+ const input = [{...fable}, {...astra}]
+ const parsed = parseRoutes(input)
+ assert.deepEqual(parsed, {ok: true, models: [fable, astra]})
+ assert(parsed.ok && parsed.models[0] !== input[0])
+ assert.equal(parseRoutes([fable, astra, {...fable, effort: 'low'}]).ok, true)
+ assert.deepEqual(parseRoutes([]), {ok: true, models: []})
+})
+test('any other list of routes is refused with a reason', () => {
+ const four = ['low', 'medium', 'high', 'max'].map(effort => ({...fable, effort}))
+ const cases: [unknown, RegExp][] = [
+  [undefined, /two or three/],
+  [{0: fable, 1: astra, length: 2}, /two or three/],
+  [[fable], /two or three/],
+  [four, /two or three/],
+  [[fable, null], /model and effort/],
+  [[fable, {model: 'gpt-6.3-astra'}], /model and effort/],
+  [[fable, {...astra, effort: 3}], /model and effort/],
+  [[fable, {...astra, note: 'x'}], /model and effort/],
+  [[fable, {...fable}], /different/]
+ ]
+ for (const [input, reason] of cases) {
+  const parsed = parseRoutes(input)
+  assert(!parsed.ok, JSON.stringify(input))
+  assert.match(parsed.reason, reason)
+ }
+})
+
+test('attemptTasks yields one task per route with its model and no retries', () => {
+ const t = parent({attempts: 4, retryAt: 99, verificationSetup: 'test_x.py', status: 'Running'})
+ const steps = attemptTasks(t, t.contest.models)
+ assert.deepEqual(
+  steps.map(s => [s.id, s.kind, s.parent, s.model, s.effort, s.status, s.attempts]),
+  [
+   ['login-a1', 'attempt', 'login', fable.model, 'high', 'Planned', 0],
+   ['login-a2', 'attempt', 'login', astra.model, 'medium', 'Planned', 0]
+  ]
+ )
+ for (const s of steps) {
+  const {title, detail, criteria, scope, profile, priority, depends, sessionId, verificationSetup} = s
+  assert.deepEqual(
+   {title, detail, criteria, scope, profile, priority, depends, sessionId, verificationSetup},
+   {
+    title: t.title,
+    detail: t.detail,
+    criteria: t.criteria,
+    scope: t.scope,
+    profile: 'Frontend',
+    priority: 3,
+    depends: ['setup'],
+    sessionId: 'talk',
+    verificationSetup: 'test_x.py'
+   }
+  )
+  assert.equal('retryAt' in s || 'contest' in s, false)
+  assert.notEqual(s.depends, t.depends)
+ }
+ assert.deepEqual(
+  steps.map(s => attemptNumber(s.id)),
+  [1, 2]
+ )
+})
+
+test('the status of a step follows its attempts', () => {
+ const cases: [string[], string][] = [
+  [['Planned', 'Planned'], 'Running'],
+  [['Running', 'Awaiting approval'], 'Running'],
+  [['Retrying', 'Failed'], 'Running'],
+  [['Planned', 'Awaiting approval', 'Failed'], 'Running'],
+  [['Awaiting approval', 'Awaiting approval'], 'Awaiting approval'],
+  [['Failed', 'Awaiting approval', 'Interrupted'], 'Awaiting approval'],
+  [['Stopped', 'Awaiting approval'], 'Awaiting approval'],
+  [['Failed', 'Needs review'], 'Failed'],
+  [['Blocked', 'Succeeded'], 'Failed'],
+  [['Succeeded', 'Succeeded'], 'Succeeded'],
+  [['Failed', 'Interrupted', 'Stopped'], 'Interrupted'],
+  [['Failed', 'Stopped'], 'Stopped'],
+  [[], 'Failed']
+ ]
+ for (const [statuses, expected] of cases) assert.equal(contestStatus(statuses), expected, statuses.join(', '))
+})
+
+test('a contest begins with waiting attempts right behind its step', () => {
+ const t = parent()
+ const b = {tasks: [t, makeTask('Later')], runs: [], auto: ['login', 'other']}
+ Object.assign(t.contest, {attempts: ['old'], recommendation: {attempt: 'old', reasons: 'x'}, compared: true})
+ const steps = beginContest(b, t)
+ assert.deepEqual(
+  b.tasks.map(a => a.id),
+  ['login', 'login-a1', 'login-a2', b.tasks[3].id]
+ )
+ assert.equal(b.tasks[3].title, 'Later')
+ assert.deepEqual(b.auto, ['other', 'login-a1', 'login-a2'])
+ assert.equal(t.status, 'Running')
+ assert.deepEqual(t.contest, {models: [fable, astra], attempts: ['login-a1', 'login-a2']})
+ assert.deepEqual(
+  steps.map(s => s.id),
+  ['login-a1', 'login-a2']
+ )
+})
+
+test('a closed contest leaves one main run and the others as declined side runs', () => {
+ const t = parent()
+ const other = {id: 'r0', task: 'other', main: true, status: 'Awaiting approval'}
+ const b = {tasks: [t], runs: [other] as {id: string; task: string; main?: boolean; status?: string}[], auto: ['login']}
+ const [one, two] = beginContest(b, t)
+ const picked = {id: 'r2', task: two.id, main: true, status: 'Awaiting approval'}
+ const parked = {id: 'r1', task: one.id, main: true, status: 'Awaiting approval'}
+ b.runs.unshift(picked, parked)
+ const left = closeContest(b, t.id, [one.id, two.id], picked)
+ assert.deepEqual(left, [parked])
+ assert.deepEqual(picked, {id: 'r2', task: 'login', main: true, status: 'Awaiting approval', contest: 'login-a2'})
+ assert.deepEqual(parked, {id: 'r1', task: 'login', main: false, status: 'Declined', phase: 'Declined', dismissed: true, contest: 'login-a1'})
+ assert.deepEqual(other, {id: 'r0', task: 'other', main: true, status: 'Awaiting approval'})
+ assert.deepEqual(
+  b.tasks.map(a => a.id),
+  ['login']
+ )
+ assert.deepEqual(b.auto, [])
+ assert.deepEqual(t.contest, {models: [fable, astra]})
+})
+test('a failed attempt keeps its own end when the contest closes', () => {
+ const t = parent()
+ const b = {tasks: [t], runs: [] as {id: string; task: string; main?: boolean; status?: string}[], auto: []}
+ const [one, two] = beginContest(b, t)
+ const failed = {id: 'r1', task: one.id, main: true, status: 'Failed', phase: 'Failed'}
+ b.runs.unshift(failed)
+ assert.deepEqual(closeContest(b, t.id, [one.id, two.id]), [failed])
+ assert.deepEqual(failed, {id: 'r1', task: 'login', main: false, status: 'Failed', phase: 'Failed', dismissed: true, contest: 'login-a1'})
+})
+
+const candidate = (attempt: string, patch: string) => ({attempt, check: 'passed', files: 2, added: 10, removed: 3, patch})
+test('the comparison names the attempts by number and never by model', () => {
+ const prompt = comparePrompt(parent(), [candidate('login-a1', 'PATCH ONE'), candidate('login-a3', 'PATCH THREE')])
+ for (const part of ['Fix the login', 'The button does nothing', 'It signs in', 'Attempt 1', 'Attempt 3', 'PATCH ONE', 'PATCH THREE', '10', 'passed'])
+  assert(prompt.includes(part), part)
+ assert(!/claude|gpt|login-a\d/.test(prompt), prompt)
+})
+test('a long patch is cut in the comparison and says so', () => {
+ const prompt = comparePrompt(parent(), [candidate('login-a1', 'x'.repeat(60000)), candidate('login-a2', 'y'.repeat(60001))])
+ assert.equal(prompt.match(/x{100,}/)?.[0].length, 60000)
+ assert.equal(prompt.match(/y{100,}/)?.[0].length, 60000)
+ assert.equal(prompt.match(/was cut/g)?.length, 1)
+})
+
+test('parsePick reads the recommended attempt and its reasons', () => {
+ const ids = ['login-a1', 'login-a3']
+ assert.deepEqual(parsePick('{"pick": 3, "reasons": " Smallest change. "}', ids), {attempt: 'login-a3', reasons: 'Smallest change.'})
+ assert.deepEqual(parsePick('```json\n{"pick": "1", "reasons": "Safe.", "confidence": 1}\n```', ids), {attempt: 'login-a1', reasons: 'Safe.'})
+ assert.deepEqual(parsePick('My answer: {"pick": 1, "reasons": "Uses {braces}."}', ids), {attempt: 'login-a1', reasons: 'Uses {braces}.'})
+ assert.equal(parsePick(JSON.stringify({pick: 1, reasons: 'r'.repeat(1300)}), ids)?.reasons.length, 1200)
+})
+test('parsePick refuses an unknown attempt and everything that is no answer', () => {
+ const ids = ['login-a1', 'login-a3']
+ const bad = ['', 'Attempt 1', 'null', '[]', '"1"', '{', '{"pick": 2, "reasons": "x"}', '{"pick": "login-a1", "reasons": "x"}', '{"pick": 1}']
+ for (const reply of [...bad, '{"pick": 1, "reasons": "  "}', '{"pick": 1, "reasons": 5}', '{"pick": [1], "reasons": "x"}', '{"reasons": "x"}'])
+  assert.equal(parsePick(reply, ids), null, reply)
+})
