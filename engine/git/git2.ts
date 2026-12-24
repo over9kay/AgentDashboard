@@ -85,6 +85,20 @@ async function inspect(dir: string) {
 async function dirty(dir: string) {
  return git(dir, 'status', '--porcelain', '--untracked-files=normal', '--ignore-submodules=none')
 }
+// A merge writes its files into the project folder one after another, and a starting builder first checks that this folder is
+// clean. They take turns here, so a half written merge never counts as changes of the owner. The repository lock of the
+// controller would keep a builder waiting for every check and review of the run ahead.
+const turns = new Map<string, Promise<unknown>>()
+function inTurn<T>(root: string, work: () => Promise<T>): Promise<T> {
+ const turn = (turns.get(root) ?? Promise.resolve()).then(work)
+ const over = turn
+  .catch(() => {})
+  .then(() => {
+   if (turns.get(root) === over) turns.delete(root)
+  })
+ turns.set(root, over)
+ return turn
+}
 async function target(root: string) {
  const [info, changes] = await Promise.all([inspect(root), dirty(root)])
  if (info.branch === 'HEAD') throw Error('Check out a target branch first')
@@ -102,7 +116,7 @@ async function builder(root: string, r: any) {
 }
 
 export async function prepare(root: string, r: any): Promise<string> {
- const info = await target(root)
+ const info = await inTurn(root, () => target(root))
  r.target = info.branch
  r.base = info.head
  r.branch = 'orbit/' + r.id
@@ -380,13 +394,15 @@ export async function integrate(root: string, r: any, opts: IntegrationOptions):
  await builder(root, r)
  if (await dirty(r.dir)) throw Error('Builder changed during verification. Review the new changes.')
  await opts.beforeAdvance?.()
- const current = await target(root)
- if (current.branch !== branch || current.head !== head || expected !== r.candidate) {
-  throw Error('Target moved during verification. Retry with a fresh candidate.')
- }
- opts.signal?.throwIfAborted()
- // Advance only to the exact commit reviewed and tested. Protect ignored user files too.
- await git(root, 'merge', '--ff-only', '--no-overwrite-ignore', expected)
+ await inTurn(root, async () => {
+  const current = await target(root)
+  if (current.branch !== branch || current.head !== head || expected !== r.candidate) {
+   throw Error('Target moved during verification. Retry with a fresh candidate.')
+  }
+  opts.signal?.throwIfAborted()
+  // Advance only to the exact commit reviewed and tested. Protect ignored user files too.
+  await git(root, 'merge', '--ff-only', '--no-overwrite-ignore', expected)
+ })
  r.merge = expected
  delete r.pending
  await cleanup(root, r)
@@ -565,17 +581,20 @@ export async function assertBuilderUnchanged(root: string, r: any) {
 // verified base to the exact verified tip.
 export async function advanceTo(root: string, plan: AdvancePlan, beforeAdvance?: () => Promise<void>, signal?: AbortSignal): Promise<string> {
  await beforeAdvance?.()
- const current = await target(root)
- if (current.branch !== plan.branch || current.head !== plan.base) {
-  throw Object.assign(Error('Target moved during verification. Retry with a fresh candidate.'), {code: 'BASE_MOVED'})
- }
- const tip = oid(plan.tip)
- if (!(await succeeds(git(root, 'merge-base', '--is-ancestor', oid(plan.base), tip)))) {
-  throw Error('The candidate does not descend from the target base')
- }
- signal?.throwIfAborted()
- // Advance only to the exact commit reviewed and tested. Protect ignored user files too.
- await git(root, 'merge', '--ff-only', '--no-overwrite-ignore', tip)
+ const tip = await inTurn(root, async () => {
+  const current = await target(root)
+  if (current.branch !== plan.branch || current.head !== plan.base) {
+   throw Object.assign(Error('Target moved during verification. Retry with a fresh candidate.'), {code: 'BASE_MOVED'})
+  }
+  const tip = oid(plan.tip)
+  if (!(await succeeds(git(root, 'merge-base', '--is-ancestor', oid(plan.base), tip)))) {
+   throw Error('The candidate does not descend from the target base')
+  }
+  signal?.throwIfAborted()
+  // Advance only to the exact commit reviewed and tested. Protect ignored user files too.
+  await git(root, 'merge', '--ff-only', '--no-overwrite-ignore', tip)
+  return tip
+ })
  const after = await git(root, 'rev-parse', '--verify', 'HEAD')
  if (after !== tip) throw Error('The target did not advance to the verified commit. Inspect ' + plan.branch)
  return tip
