@@ -139,6 +139,8 @@ for (const [path_, settings] of [
   let hangs = false
   const {b, c, jobs, send, build, merged, names} = fixture(t, {
    runner: async (cwd, command, signal, _minutes, options) => {
+    // As the real runner does: a stop that came before this call sends no event any more.
+    signal?.throwIfAborted()
     calls.push({command, options})
     if (options?.temp) {
      assert.ok(b.runs.some((r: any) => r.live && r.phase === PHASES.browserTests))
