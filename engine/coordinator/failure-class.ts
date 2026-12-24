@@ -92,7 +92,8 @@ function sentence(text: string) {
 // E-mail addresses, tokens and keys that a known prefix or name gives away.
 function hideSecrets(text: string): string {
  let s = text
- s = s.replace(/[A-Z0-9._%+-]+@[A-Z0-9-]+(?:\.[A-Z0-9-]+)*\.[A-Z]{2,}/gi, '[email]')
+ // The part before the @ has at most 64 characters. Without that limit a long word is read again from each of its letters.
+ s = s.replace(/[A-Z0-9._%+-]{1,64}@[A-Z0-9-]+(?:\.[A-Z0-9-]+)*\.[A-Z]{2,}/gi, '[email]')
  s = s.replace(/\b(Bearer|Basic|Token)\s+[A-Za-z0-9._~+\/=-]{6,}/g, '$1 [token]')
  s = s.replace(/\bbearer\s+[A-Za-z0-9._~+\/=-]{6,}/gi, 'Bearer [token]')
  s = s.replace(

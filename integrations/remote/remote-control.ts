@@ -2,6 +2,7 @@
 // switches it on in This PC mode, and Remote can never change it. A missing or damaged record means off.
 
 import {redactSecrets} from '../../engine/coordinator/failure-class.ts'
+import {namesPrivate} from '../../engine/workspace/project-files.ts'
 
 // A browser that paired itself with this PC. It counts only once the owner has allowed it on the PC.
 // code is the number both screens show, publicKey the SPKI key that checks its answers.
@@ -20,7 +21,8 @@ const isWait = (value: unknown): value is number => typeof value === 'number' &&
 const isCount = (value: unknown): value is number => typeof value === 'number' && Number.isSafeInteger(value) && value >= 0
 const isText = (value: unknown, pattern: RegExp): value is string => typeof value === 'string' && pattern.test(value)
 
-function readDevice(value: unknown): Device | null {
+/** A device as it may be stored, or null. */
+export function readDevice(value: unknown): Device | null {
  if (!isRecord(value)) return null
  const {id, label, publicKey, added, allowed, signCount, code} = value
  if (!isText(id, /^[\w-]{1,1024}$/) || !isText(label, /^.{0,60}$/) || !isText(publicKey, /^[\w-]{1,2048}$/) || !isText(code, /^\d{6}$/)) return null
@@ -55,9 +57,20 @@ export function parseRemoteControl(input: unknown, current: RemoteControl): {ok:
  return {ok: true, value: {review, approvals, confirm, waitMinutes, devices: current.devices}}
 }
 
-// Why an approval from the website is refused. The bridge tells these two apart, because the owner's next step differs.
-export const CANDIDATE_CHANGED = 'Candidate changed. Review it again.'
-export const APPROVE_AT_PC = 'Approve this change at the PC.'
+// Refusals with a next step for the owner. The website receives only the code, and has its own text for each.
+export const REFUSALS = {
+ candidateChanged: 'Candidate changed. Review it again.',
+ approveAtPc: 'Approve this change at the PC.',
+ requestExpired: 'Request has expired',
+ answerAtPc: 'Answer this request at the PC.',
+ notPaired: 'Pair this phone and allow it at the PC first.',
+ notConfirmed: 'The answer was not confirmed by an allowed phone.',
+ pairingFailed: 'The phone could not be paired.',
+ tooManyDevices: 'This PC already knows ' + MAX_DEVICES + ' phones. Remove one first.'
+}
+export function refusalCode(error: unknown): string | undefined {
+ return Object.entries(REFUSALS).find(([, text]) => error instanceof Error && error.message === text)?.[0]
+}
 
 // Long enough for a command, its folder and its reason. The text travels with every refresh of the website.
 export const APPROVAL_LIMIT = 8000
@@ -76,16 +89,26 @@ export function writeOut(text: string): string {
  })
 }
 
-type Request = {id: string; expiresAt?: number; text: string}
+// files names what a patch touches. A command has none.
+export type Request = {id: string; expiresAt?: number; text: string; files?: string[]}
 /** A permission request as the website shows it. */
-export function remoteApproval({id, expiresAt, text}: Request): RemoteApproval {
- const plain = text.replaceAll('\r\n', '\n')
+export function remoteApproval({id, expiresAt, text, files = []}: Request): RemoteApproval {
+ const hidden = files.some(namesPrivate)
+ const whole = hidden ? ['This patch changes a private file. Its content stays on the PC.', ...files].join('\n') : text
+ // Only the beginning can be shown, so no more of it is searched. It ends at a space, because nobody would recognise the
+ // first letters of a key as one.
+ const start = whole.slice(0, 2 * APPROVAL_LIMIT)
+ const part = start === whole ? whole : start.slice(0, Math.max(start.lastIndexOf(' '), start.lastIndexOf('\n')) + 1)
+ const plain = part.replaceAll('\r\n', '\n')
  const safe = redactSecrets(plain)
  const shown = writeOut(safe)
- return {id, expiresAt: expiresAt ?? 0, text: shown.slice(0, APPROVAL_LIMIT), complete: safe === plain && shown.length <= APPROVAL_LIMIT}
+ const complete = !hidden && part === whole && safe === plain && shown.length <= APPROVAL_LIMIT
+ return {id, expiresAt: expiresAt ?? 0, text: shown.slice(0, APPROVAL_LIMIT), complete}
 }
 // The website names a request by its id, so an id outside its pattern could never be answered from there.
-const isRequest = (value: unknown): value is Request => isRecord(value) && isText(value.id, /^[\w-]{1,80}$/) && typeof value.text === 'string'
+const isFiles = (value: unknown) => value === undefined || (Array.isArray(value) && value.every(file => typeof file === 'string'))
+const isRequest = (value: unknown): value is Request =>
+ isRecord(value) && isText(value.id, /^[\w-]{1,80}$/) && typeof value.text === 'string' && isFiles(value.files)
 /** The open requests of one run that the website can name and show. */
 export function remoteApprovals(list: unknown): RemoteApproval[] {
  return Array.isArray(list) ? list.filter(isRequest).slice(0, MAX_APPROVALS).map(remoteApproval) : []
