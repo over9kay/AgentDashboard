@@ -43,7 +43,7 @@
     --rail-label:block;--badge-top:11px;--badge-right:10px;
     width:var(--rail-width);border-color:var(--line)
   }
-  /* The pin belongs to the expanded sidebar, not the seven destinations. */
+  /* The pin belongs to the expanded sidebar, not to the destinations. */
   @media (hover:hover) {
     .workspace-sidebar .rail-pin {
       position:absolute;z-index:1;top:16px;right:10px;width:32px;justify-content:center;padding:0;
