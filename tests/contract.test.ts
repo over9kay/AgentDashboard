@@ -10,7 +10,6 @@ import {
  EFFORTS,
  FEATURES,
  describeLocal,
- engineOffers,
  validateDescriptor,
  compatible,
  peerStatus,
@@ -431,10 +430,11 @@ test('no remote operation requires a feature that the live relay does not report
 })
 
 test('a control of a 3.9 release shows only when the engine itself reports its feature', () => {
- assert.equal(engineOffers(local, 'remoteReview'), true)
+ const offers = (engine: unknown) => supports(compatibilityStatus(local, engine), 'remoteReview')
+ assert.equal(offers(local), true)
  // Two engines of different 3.9 releases share contract 3 and differ only in their lists.
- assert.equal(engineOffers({...local, features: local.features.filter(f => f !== 'remoteReview')}, 'remoteReview'), false)
- for (const unread of [contract2, undefined, null, 'x', {}, {features: ['remoteReview']}, hostile]) assert.equal(engineOffers(unread, 'remoteReview'), false)
+ assert.equal(offers({...local, features: local.features.filter(f => f !== 'remoteReview')}), false)
+ for (const unread of [contract2, undefined, null, 'x', {}, {features: ['remoteReview']}, hostile]) assert.equal(offers(unread), false)
 })
 
 test('describeEngine keeps the offered ids in order and leaves out anything that is not an id', () => {

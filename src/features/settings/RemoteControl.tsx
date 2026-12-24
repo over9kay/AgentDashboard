@@ -1,8 +1,8 @@
 import {useId, useState} from 'react'
 import {Smartphone} from 'lucide-react'
-import {useOrbit} from '../../app/client'
+import {useCompatibility, useOrbit} from '../../app/client'
 import {remoteControlOf, type RemoteControl as Settings} from '../../../integrations/remote/remote-control.ts'
-import {engineOffers} from '../../shared/contract.ts'
+import {supports} from '../../shared/contract.ts'
 import './remote-control.css'
 
 const WAITS = [5, 15, 30, 60, 120]
@@ -25,7 +25,7 @@ function Switch({title, note, on, locked, change}: {title: string; note: string;
 /** What the owner's website may do with this PC. Shown on This PC only, and it holds for every project here. */
 export default function RemoteControl() {
  const {db, send, online} = useOrbit()
- const offered = engineOffers(db.engineContract, 'remoteReview')
+ const offered = supports(useCompatibility(), 'remoteReview')
  const [busy, setBusy] = useState(false)
  const headingId = useId()
  const choiceName = useId()

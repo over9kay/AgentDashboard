@@ -156,16 +156,11 @@ export function peerStatus(remote: unknown): PeerStatus {
  return {...compatible(describeLocal(), remote), legacy, peerContract}
 }
 
-// Whether a peer can take part in a feature. An incompatible peer supports none.
-export function supports(status: Pick<Compatibility, 'level' | 'missingFeatures'>, feature: string) {
+// Whether a peer can take part in a feature. An incompatible peer supports none. An engine whose version the dashboard
+// could not read lists nothing as missing, so it counts for the features of contract 0 alone.
+export function supports(status: Pick<Compatibility | CompatibilityStatus, 'level' | 'missingFeatures'>, feature: string) {
+ if (status.level === 'legacy') return featuresAt(LEGACY_CONTRACT).includes(feature)
  return status.level !== 'incompatible' && !status.missingFeatures.includes(feature)
-}
-
-// Whether the engine itself reports a feature. The dashboard shows a control of a newer release only then. A missing or
-// unreadable report offers none, so an older engine never receives a request it does not know.
-export function engineOffers(engine: unknown, feature: string): boolean {
- const parsed = validateDescriptor(engine)
- return parsed.ok && parsed.descriptor.features.includes(feature)
 }
 
 // The engine's own descriptor, built from the model choices it actually offers at runtime
