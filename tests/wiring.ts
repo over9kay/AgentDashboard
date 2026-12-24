@@ -7,6 +7,7 @@ import os from 'node:os'
 import path from 'node:path'
 import {controller} from '../engine/coordinator/control.ts'
 import {migrate, project} from '../engine/coordinator/core.ts'
+import type {CheckOptions} from '../engine/git/git2.ts'
 import type {RuntimeOptions, RuntimeResult} from '../engine/providers/runtime.ts'
 
 // Real Git in a disposable repository. Only the agents are simulated.
@@ -15,7 +16,7 @@ export const board = 'wiring'
 export const timeouts = {queueMinutes: 5, reviewMinutes: 30}
 // files lists the working directory of an agent at its start.
 export type Job = {options: RuntimeOptions; files: string[]; finish: (text: string) => void; fail: (message: string) => void}
-export type Runner = (cwd: string, command: string, signal?: AbortSignal, minutes?: number, env?: Record<string, string>) => Promise<string>
+export type Runner = (cwd: string, command: string, signal?: AbortSignal, minutes?: number, options?: CheckOptions) => Promise<string>
 type Fixture = {folder?: string; choices?: {name: string; levels: string[]}[]; runner?: Runner}
 export const commitOf = (cwd: string) => execFileSync('git.exe', ['rev-parse', 'HEAD'], {cwd, windowsHide: true, encoding: 'utf8'}).trim()
 
