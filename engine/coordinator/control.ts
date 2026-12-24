@@ -32,6 +32,8 @@ import * as git from '../git/git2.ts'
 import {projectImports} from '../workspace/projects.ts'
 import {localProjects} from '../workspace/local-project.ts'
 import {verificationManager, assertSuite, assertTestResults} from '../verification/verification.ts'
+import {committedFiles} from '../verification/verification-detect.ts'
+import {parseCommands, suggestCommands, type ApprovedCommand} from '../verification/commands.ts'
 import {githubStatus} from '../../integrations/github/github.ts'
 import {runAgent, type AgentRun, type RuntimeEvent, type RuntimeOptions} from '../providers/runtime.ts'
 import {archiveAction, autoArchive, historySummary} from '../workspace/archive.ts'
@@ -280,6 +282,8 @@ interface ControlBoard extends Board {
  verification?: Verification
  // Validated settings from the delivery request. A missing field or section means exact 3.7 behaviour.
  delivery?: DeliverySettings
+ // The checks workers may run by name, besides the project's own test command. Read them only through approvedFor.
+ commands?: ApprovedCommand[]
  hold?: RunWait
  batches?: BatchRecord[]
  publications?: PublicationRecord[]
@@ -2119,6 +2123,21 @@ export function controller(
     if (!parsed.ok) throw Error(parsed.reason)
     if (Object.keys(parsed.settings).length) b.delivery = parsed.settings
     else delete b.delivery
+    break
+   }
+   case 'commands': {
+    // The owner approves commands only on This PC, because a worker can run whatever is saved here.
+    check(!remote, 'Approved checks require This PC mode.')
+    if (d.action === 'suggest') {
+     const [manifest] = await committedFiles(b.root, name => name === 'package.json')
+     return {suggestions: suggestCommands(manifest?.text ?? '')}
+    }
+    check(d.action === undefined)
+    check(!b.runs.some(r => r.live) && !verification.active.has(b), 'Finish active work before updating approved checks')
+    const parsed = parseCommands(d.list)
+    if (!parsed.ok) throw Error(parsed.reason)
+    if (parsed.list.length) b.commands = parsed.list
+    else delete b.commands
     break
    }
    case 'github': {

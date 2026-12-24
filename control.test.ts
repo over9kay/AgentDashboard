@@ -1229,6 +1229,60 @@ test('the delivery request stores a normalized copy and an empty object removes 
  assert.equal('delivery' in b, false)
 })
 
+test('the commands request stores the approved checks of a project and an empty list removes them', async t => {
+ const {b, send} = fixture(t)
+ const list = [
+  {name: 'lint', command: ' npm.cmd run lint ', minutes: 5},
+  {name: 'types', command: 'npm.cmd run check'}
+ ]
+ assert.deepEqual(await send('commands', {list}), {})
+ const stored = [
+  {name: 'lint', command: 'npm.cmd run lint', minutes: 5},
+  {name: 'types', command: 'npm.cmd run check', minutes: 10}
+ ]
+ assert.deepEqual(b.commands, stored)
+ // Later changes to the request object never reach the board.
+ list[0].command = 'del *'
+ assert.deepEqual(b.commands, stored)
+ assert.ok(b.events.some((e: any) => e.text.startsWith('commands · ')))
+ for (const bad of [undefined, {}, [{name: 'check', command: 'npm.cmd test'}], [{name: 'lint', command: 'a\nb'}]])
+  await assert.rejects(send('commands', {list: bad}))
+ await assert.rejects(send('commands', {action: 'remove', list: []}), {message: 'Invalid request'})
+ assert.deepEqual(b.commands, stored)
+ await send('commands', {list: []})
+ assert.equal('commands' in b, false)
+})
+
+test('approved checks change only on This PC and while the project is idle', async t => {
+ const {c, b, jobs, send, add} = fixture(t)
+ const list = [{name: 'lint', command: 'npm.cmd run lint', minutes: 5}]
+ await assert.rejects(c.handle({board: b.name, op: 'commands', list}, true), {message: 'Approved checks require This PC mode.'})
+ await assert.rejects(c.handle({board: b.name, op: 'commands', action: 'suggest'}, true), {message: 'Approved checks require This PC mode.'})
+ const id = await add('inspect')
+ await send('deploy', {id, profile: 'Researcher'})
+ await assert.rejects(send('commands', {list}), {message: 'Finish active work before updating approved checks'})
+ jobs[0].complete()
+ await setImmediate()
+ b.runs.unshift({id: 'checks', role: 'Verification', live: true})
+ await assert.rejects(send('commands', {list}), {message: 'Finish active work before updating approved checks'})
+ b.runs.shift()
+ assert.equal('commands' in b, false)
+ await send('commands', {list})
+ assert.deepEqual(b.commands, list)
+})
+
+test('suggested checks are read from the committed package.json, also while work is running, and approve nothing', async t => {
+ const {b, send, add} = fixture(t)
+ const id = await add('inspect')
+ await send('deploy', {id, profile: 'Researcher'})
+ // The board of this fixture is this repository.
+ const {suggestions} = await send('commands', {action: 'suggest'})
+ assert.ok(suggestions.some((s: any) => s.name === 'test' && s.command === 'npm.cmd run test'))
+ assert.equal('commands' in b, false)
+ b.root = path.join(tmpdir(), randomUUID())
+ assert.deepEqual(await send('commands', {action: 'suggest'}), {suggestions: []})
+})
+
 test('a delivery change is flushed with its request', async t => {
  const b: any = project('saved', process.cwd())
  const db = migrate({boards: [b]}, process.cwd())

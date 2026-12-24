@@ -874,7 +874,62 @@ async function addProjectChecks() {
  }
  await page.setViewportSize({width: 1440, height: 940})
 }
+// The checks workers may run by name: suggestions from the committed package.json, the trust question, saving and removal.
+async function approvedChecks() {
+ const panel = page.locator('#approved-checks')
+ const rows = panel.locator('tbody tr')
+ const save = () => panel.getByRole('button', {name: 'Save checks', exact: true})
+ /** @param {string} name */
+ const offer = name => panel.getByRole('button', {name: 'Add ' + name, exact: true})
+ /** @param {string} name */
+ const field = name => rows.last().getByLabel(name, {exact: true})
+ // The test command saved above is offered to workers as "check" without being approved again.
+ assert.match(await rows.first().innerText(), /^check\s+node --version\s+10/)
+ assert(await save().isDisabled())
+ await offer('lint').waitFor()
+ assert.equal(await offer('npm-check').count(), 1)
+ assert.equal(await panel.getByText('pretend').count(), 0)
+ await offer('lint').click()
+ assert.equal(await offer('lint').count(), 0)
+ assert.equal(await field('Command').inputValue(), 'npm.cmd run lint')
+ await field('Minutes').fill('5')
+ await confirmAction(/Trust these commands for Kugelbrause\?[\s\S]*npm\.cmd run lint/, () => save().click(), false)
+ await act('commands', () => confirmAction(/Trust these/, () => save().click()))
+ await page.getByText('Checks saved', {exact: true}).waitFor()
+ assert(await save().isDisabled())
+ // The engine's reason is shown where the check was entered, and nothing is saved.
+ await click('Add a check')
+ await field('Name').fill('lint')
+ await field('Command').fill('node --version')
+ await act('commands', () => confirmAction(/Trust these/, () => save().click()), /Two checks are named lint/)
+ await panel.getByRole('alert').filter({hasText: 'Could not save'}).waitFor()
+ await field('Name').fill('Not a name')
+ assert(await field('Name').evaluate(/** @param {HTMLInputElement} el */ el => !el.checkValidity()))
+ await rows
+  .last()
+  .getByRole('button', {name: /^Remove/})
+  .click()
+ for (const width of [360, 900, 1440]) {
+  await page.setViewportSize({width, height: 940})
+  assert(await panel.evaluate(el => el.scrollWidth <= el.clientWidth + 1 && el.getBoundingClientRect().right <= innerWidth), 'Approved checks fit at ' + width)
+ }
+ await page.reload()
+ await view('settings')
+ await rows.nth(1).waitFor()
+ assert.equal(await field('Name').inputValue(), 'lint')
+ assert.equal(await field('Minutes').inputValue(), '5')
+ // Taking a check away needs no trust question.
+ await panel.getByRole('button', {name: 'Remove lint', exact: true}).click()
+ await act('commands', () => save().click())
+ await offer('lint').waitFor()
+ assert.equal(await rows.count(), 1)
+ console.log('PASS approved checks: suggestions, trust question, saving, refusal and removal')
+}
 async function projectChecks() {
+ // Suggestions come from what is committed, so the scripts below reach Settings only through this commit.
+ fs.writeFileSync(path.join(repo, 'package.json'), JSON.stringify({scripts: {lint: 'node --version', check: 'node --version', pretend: 'node --version'}}))
+ git(repo, 'add', 'package.json')
+ git(repo, 'commit', '-m', 'Add scripts')
  await view('review')
  await view('merged')
  await page.fill('[aria-label="Search reviews"]', 'missing')
@@ -919,6 +974,7 @@ async function projectChecks() {
  await page.fill('[name=globalSlots]', '3')
  await page.uncheck('[name=autoRepair]')
  await act('config', () => confirmAction(/Trust these/, () => click('Save execution settings')))
+ await approvedChecks()
  await act('github', () => click('Detect GitHub origin'))
  await page.locator('a[href="https://github.com/orbit-smoke/example"]').waitFor()
  console.log('PASS resources, review and attention, settings and origin detection')
@@ -2046,6 +2102,7 @@ try {
     'roadmap',
     'add',
     'assign',
+    'commands',
     'config',
     'coordinator',
     'done',

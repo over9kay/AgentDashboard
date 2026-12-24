@@ -48,7 +48,8 @@ function git(root: string, args: string[], input = '') {
 const jsTest = /(?:^|\/)(?:__tests__\/.+|tests?\/.+|test(?:[-_.].*)?|[^/]+[._-](?:test|spec))\.[cm]?[jt]sx?$/
 const pythonTest = /^(?:tests?\/)?(?:test[^/]*|[^/]+_test)\.py$/
 const rustTest = /^(?:src|tests)\/.+\.rs$/
-async function snapshot(root: string, revision: string) {
+const testSource = (name: string) => name === 'package.json' || jsTest.test(name) || pythonTest.test(name) || rustTest.test(name) || name.endsWith('_test.go')
+async function snapshot(root: string, revision: string, wanted = testSource) {
  const commit = (await git(root, ['rev-parse', '--verify', '--end-of-options', revision + '^{commit}'])).toString().trim()
  if (!/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(commit) || (revision !== 'HEAD' && !commit.startsWith(revision.toLowerCase()))) throw Error()
  const tree = await git(root, ['ls-tree', '-rlz', commit])
@@ -61,7 +62,7 @@ async function snapshot(root: string, revision: string) {
   const [, oid, size, name] = match
   if (/(?:^|\/)(?:node_modules|\.venv|vendor|target|dist|build|coverage|__pycache__)\//.test(name)) continue
   files.add(name)
-  if (name !== 'package.json' && !jsTest.test(name) && !pythonTest.test(name) && !rustTest.test(name) && !name.endsWith('_test.go')) continue
+  if (!wanted(name)) continue
   if (objects.size >= 512) throw Error()
   budget -= Number(size)
   if (budget < 0) throw Error()
@@ -81,6 +82,17 @@ async function snapshot(root: string, revision: string) {
   }
  }
  return {files, sources}
+}
+
+// The committed text files a caller asks for by name. Only This PC reads them, to suggest settings. Without a commit or with
+// more than the budget there is nothing to suggest.
+export async function committedFiles(root: string, wanted: (name: string) => boolean): Promise<{name: string; text: string}[]> {
+ try {
+  const {sources} = await snapshot(root, 'HEAD', wanted)
+  return Array.from(sources, ([name, text]) => ({name, text}))
+ } catch {
+  return []
+ }
 }
 
 // Only structural facts leave the detector. No paths, source, manifest text or

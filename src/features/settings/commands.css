@@ -1,0 +1,18 @@
+#approved-checks{container-type:inline-size}
+#approved-checks table{width:100%;border-collapse:collapse;table-layout:fixed;font-size:var(--ds-text-body)}
+#approved-checks th{padding:0 var(--ds-space-2) var(--ds-space-1) 0;text-align:left;font-weight:var(--ds-weight-medium);color:var(--dim)}
+#approved-checks th:nth-child(1){width:27%}
+#approved-checks th:nth-child(3){width:78px}
+#approved-checks th:nth-child(4){width:var(--ds-icon-button);padding:0}
+#approved-checks td{padding:var(--ds-space-1) var(--ds-space-2) var(--ds-space-1) 0;overflow-wrap:anywhere}
+#approved-checks td:last-child{padding-right:0}
+#approved-checks input{width:100%}
+#approved-checks :is(.check-offers,.check-actions){flex-wrap:wrap}
+/* Narrow panels: name, minutes and Remove share a line, with the command on its own line below. */
+@container(max-width:480px){
+ #approved-checks thead{display:none}
+ #approved-checks :is(table,tbody){display:block}
+ #approved-checks tr{display:grid;grid-template-columns:minmax(0,1fr) 78px var(--ds-icon-button);align-items:center;padding-block:var(--ds-space-1)}
+ #approved-checks tr+tr{border-top:var(--ds-border)}
+ #approved-checks td:nth-child(2){grid-row:2;grid-column:1/-1;padding-right:0}
+}
