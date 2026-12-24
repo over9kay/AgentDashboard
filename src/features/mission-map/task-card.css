@@ -45,23 +45,25 @@
 .orbit-map .react-flow__edge .traveler {filter:none;pointer-events:none}
 :root[data-orbit-theme=contrast] .orbit-map .step[data-activity] {border-color:var(--tone)}
 
+/* The status color of a card below 50% zoom, where it replaces the profile color. */
+.orbit-map:is([data-detail=low],[data-detail=far]) .step {--status-ink:var(--ds-status-planned,#a9b6c4)}
+.orbit-map:is([data-detail=low],[data-detail=far]) .step[data-status=running] {--status-ink:var(--ds-status-running,#9dbbff)}
+.orbit-map:is([data-detail=low],[data-detail=far]) .step[data-status=waiting] {--status-ink:var(--ds-status-waiting,#8fd8e8)}
+.orbit-map:is([data-detail=low],[data-detail=far]) .step[data-status=reviewing] {--status-ink:var(--ds-status-reviewing,#c7b2ff)}
+.orbit-map:is([data-detail=low],[data-detail=far]) .step[data-status=succeeded] {--status-ink:var(--ds-status-succeeded,#6ae9c8)}
+/* The map's Attention filter groups Failed, Blocked, Stopped and similar
+   states, which full-detail cards draw in red. The failed token keeps that
+   meaning; --ds-status-attention is amber and would read like Running. */
+.orbit-map:is([data-detail=low],[data-detail=far]) .step[data-status=attention] {--status-ink:var(--ds-status-failed,#ff8c9a)}
+
 /* Low zoom level of detail. Map.tsx sets data-detail=low and --map-detail
    (1.2 to 2.3) below 50% zoom. Cards keep their 258 × 154 footprint, ports,
    menu button and fold control, but show only status and title, larger, in
    design-system status colors. No activity strip, byline or secondary chips. */
 .orbit-map[data-detail=low] .step {
-  --status-ink:var(--ds-status-planned,#a9b6c4);
   border-color:var(--status-ink);
   box-shadow:inset calc(4px * var(--map-detail,1)) 0 0 var(--status-ink);
 }
-.orbit-map[data-detail=low] .step[data-status=running] {--status-ink:var(--ds-status-running,#9dbbff)}
-.orbit-map[data-detail=low] .step[data-status=waiting] {--status-ink:var(--ds-status-waiting,#8fd8e8)}
-.orbit-map[data-detail=low] .step[data-status=reviewing] {--status-ink:var(--ds-status-reviewing,#c7b2ff)}
-.orbit-map[data-detail=low] .step[data-status=succeeded] {--status-ink:var(--ds-status-succeeded,#6ae9c8)}
-/* The map's Attention filter groups Failed, Blocked, Stopped and similar
-   states, which full-detail cards draw in red. The failed token keeps that
-   meaning; --ds-status-attention is amber and would read like Running. */
-.orbit-map[data-detail=low] .step[data-status=attention] {--status-ink:var(--ds-status-failed,#ff8c9a)}
 .orbit-map[data-detail=low] .step .step-body {
   display:flex;flex-direction:column;justify-content:center;gap:calc(5px * var(--map-detail,1));
   padding:12px 14px 12px calc(10px + 4px * var(--map-detail,1));
@@ -86,7 +88,38 @@
   width:calc(19px * min(var(--map-detail,1),1.6));height:calc(19px * min(var(--map-detail,1),1.6));
 }
 .orbit-map[data-detail=low] .step .fold {bottom:9px}
+
+/* Far zoom. Map.tsx sets data-detail=far below 15% zoom, where no title fits its card any more.
+   Tasks are plain blocks in their status color. Groups and milestones write their title over the
+   map: --map-detail follows the zoom there, so the letters stay about 11 px high on the screen. */
+.orbit-map[data-detail=far] .step {
+  border-radius:22px;border-color:var(--status-ink);background:color-mix(in srgb,var(--status-ink) 52%,var(--panel));
+  box-shadow:inset 0 0 0 var(--map-detail,1px) var(--status-ink);
+}
+/* What runs, is reviewed or needs attention stands out from what is done or still waits. */
+.orbit-map[data-detail=far] .step:is([data-status=running],[data-status=reviewing],[data-status=attention]) {background:var(--status-ink)}
+.orbit-map[data-detail=far] .step :is(.step-body>*,.step-activity,.map-node-menu,.fold) {display:none}
+/* The globe is the landmark: a bright ring, above the cards it grows over. Its label is too small
+   to read there, but still names the button. */
+.orbit-map[data-detail=far] .react-flow__node-hub {z-index:1!important}
+.orbit-map[data-detail=far] .map-coordinator .map-node-menu {display:none}
+.orbit-map[data-detail=far] .hub :is(b,.label) {opacity:0}
+.orbit-map[data-detail=far] .orb {
+  border-radius:50%;background:color-mix(in srgb,var(--panel) 80%,transparent);filter:brightness(1.5);
+  box-shadow:0 0 0 calc(1.5px * var(--map-detail,1) / var(--map-hub-scale,1)) var(--mint);
+}
+.orbit-map[data-detail=far] .step:is(.picked,.chosen) {
+  outline:calc(2px * var(--map-detail,1)) solid var(--text);outline-offset:calc(1.5px * var(--map-detail,1));
+}
+.orbit-map[data-detail=far] .react-flow__node:has(>.step:is([data-kind=group],[data-kind=milestone])) {z-index:1!important}
+.orbit-map[data-detail=far] .step:is([data-kind=group],[data-kind=milestone]) .step-body b {
+  display:block;position:absolute;left:50%;top:50%;translate:-50% -50%;width:max-content;max-width:26ch;
+  padding:calc(3px * var(--map-detail,1)) calc(7px * var(--map-detail,1));
+  border:calc(1.6px * var(--map-detail,1)) solid var(--status-ink);border-radius:calc(7px * var(--map-detail,1));
+  background:var(--panel);color:var(--text);white-space:nowrap;text-overflow:ellipsis;
+  font-size:calc(18px * var(--map-detail,1));line-height:1.2;
+}
 @media (forced-colors:active){
-  .orbit-map[data-detail=low] .step {border-color:CanvasText;box-shadow:none}
+  .orbit-map:is([data-detail=low],[data-detail=far]) .step {border-color:CanvasText;box-shadow:none}
   .orbit-map[data-detail=low] .step .step-body .label {color:CanvasText}
 }

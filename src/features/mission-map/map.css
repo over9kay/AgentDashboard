@@ -11,6 +11,8 @@
 .orbit-map .map-node-menu svg {width:19px;height:19px}
 .orbit-map .map-coordinator .map-node-menu {
   top:23px;right:5px;background:#101d23;border-color:#264244;color:var(--mint);
+  /* Keeps its place on the globe: the same centre as .hub, seen from the button. */
+  transform-origin:-90px 101px;scale:var(--map-hub-scale,1);
 }
 .orbit-map .map-node-menu:not(:disabled):hover {color:var(--mint);background:#193433;border-color:#30534e}
 .orbit-map .step.picked {outline:1.5px solid var(--mint);outline-offset:3px}
@@ -107,17 +109,17 @@
 .orbit-map-menu kbd {font:var(--ds-text-caption,11px) var(--mono);color:var(--dim)}
 .orbit-map-menu p {font-size:var(--ds-text-body,13px);text-align:center;padding:11px 8px}
 
-/* Low zoom: edges and their dash patterns grow with --map-detail (set by Map.tsx)
+/* Low and far zoom: edges and their dash patterns grow with --map-detail (set by Map.tsx)
    so links, subtask dashes and status colors read at the minimum zoom. The
    inline stroke styles need !important. */
-.orbit-map[data-detail=low] .react-flow__edge .react-flow__edge-path,
-.orbit-map[data-detail=low] .react-flow__edge:is(:hover,:focus-visible) .react-flow__edge-path {
+.orbit-map:is([data-detail=low],[data-detail=far]) .react-flow__edge .react-flow__edge-path,
+.orbit-map:is([data-detail=low],[data-detail=far]) .react-flow__edge:is(:hover,:focus-visible) .react-flow__edge-path {
   stroke-width:calc(1.6px * var(--map-detail,1))!important;stroke-opacity:.95!important;
 }
-.orbit-map[data-detail=low] .react-flow__edge.map-edge-parent .react-flow__edge-path {
+.orbit-map:is([data-detail=low],[data-detail=far]) .react-flow__edge.map-edge-parent .react-flow__edge-path {
   stroke-dasharray:calc(6px * var(--map-detail,1)) calc(5px * var(--map-detail,1))!important;
 }
-.orbit-map[data-detail=low] .react-flow__edge-observe .react-flow__edge-path {
+.orbit-map:is([data-detail=low],[data-detail=far]) .react-flow__edge-observe .react-flow__edge-path {
   stroke-dasharray:calc(1px * var(--map-detail,1)) calc(6px * var(--map-detail,1))!important;
 }
 

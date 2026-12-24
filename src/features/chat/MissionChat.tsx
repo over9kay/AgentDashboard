@@ -310,11 +310,11 @@ export default function MissionChat({
   <div className="mc-shell" data-panel={panel}>
    <div className="mc-main">
     <div className="mc-top row">
+     <ViewSwitcher />
      <span className="mc-logo">
       <Orbit />
      </span>
      <h1 className="truncate">Coordinator</h1>
-     <ViewSwitcher />
      <div className="space" />
      <Tooltip content="Search conversation" side="bottom">
       <button

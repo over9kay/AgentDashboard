@@ -8,6 +8,20 @@ export const sections = [
    {view: 'chat', label: 'Chat'}
   ]
  },
+ // Decisions, changes and the project's own files, use and notes live together, so what waits for the
+ // owner is always behind the same icon.
+ {
+  key: 'project',
+  label: 'Project',
+  tabs: [
+   {view: 'attention', label: 'Attention'},
+   {view: 'review', label: 'Changes'},
+   {view: 'merged', label: 'Merged'},
+   {view: 'files', label: 'Files'},
+   {view: 'resources', label: 'Resources'},
+   {view: 'memory', label: 'Memory'}
+  ]
+ },
  {
   key: 'agents',
   label: 'Agents',
@@ -17,30 +31,12 @@ export const sections = [
   ]
  },
  {
-  key: 'review',
-  label: 'Review',
-  tabs: [
-   {view: 'attention', label: 'Attention'},
-   {view: 'review', label: 'Changes'},
-   {view: 'merged', label: 'Merged'}
-  ]
- },
- {
   key: 'timeline',
   label: 'Timeline',
   tabs: [
    {view: 'timeline', label: 'Roadmap'},
    {view: 'execution', label: 'Execution'},
    {view: 'history', label: 'History'}
-  ]
- },
- {
-  key: 'project',
-  label: 'Project',
-  tabs: [
-   {view: 'files', label: 'Files'},
-   {view: 'resources', label: 'Resources'},
-   {view: 'memory', label: 'Memory'}
   ]
  },
  {
@@ -93,7 +89,7 @@ export function rovingIndex(key: string, index: number, count: number): number |
 
 // Only the rail restores a previous tab. Direct links and tab clicks always open their exact target.
 export function railTarget(section: Section, remembered: string | null, pending: number): View {
- if (section.key === 'review' && pending > 0) return 'attention'
+ if (section.key === 'project' && pending > 0) return 'attention'
  const tab = section.tabs.find(tab => tab.view === remembered)
- return tab?.view ?? (section.key === 'review' ? 'review' : section.tabs[0].view)
+ return tab?.view ?? (section.key === 'project' ? 'files' : section.tabs[0].view)
 }

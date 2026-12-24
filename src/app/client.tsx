@@ -3,6 +3,7 @@ import {createPortal} from 'react-dom'
 import {AlertCircle, ArrowRight, CheckCircle2, Play, Pause, Plus, ChevronRight, Save, Bell} from 'lucide-react'
 import {Review, RunDetail} from '../features/review/Review'
 import '../styles/extras.css'
+import {Fold} from '../components/Fold'
 import {StateBlock} from '../components/ui-kit'
 import Appearance from '../features/settings/Appearance'
 import ActiveRuns from '../features/agents/ActiveRuns'
@@ -746,6 +747,7 @@ function StudioInfo({view}: {view: StudioView}) {
   memory: ['Shared memory', 'Project notes and saved versions stay on the PC.']
  }
  const [heading, caption] = captions[view]
+ const workers: WorkerProfile[] = team.profiles.filter((a: WorkerProfile) => a.role !== 'Coordinator')
  return (
   <>
    <Heading caption={caption}>{heading}</Heading>
@@ -774,11 +776,11 @@ function StudioInfo({view}: {view: StudioView}) {
    {view === 'agents' && (
     <div className="stack">
      <TeamPresets />
-     {team.profiles
-      .filter((a: WorkerProfile) => a.role !== 'Coordinator')
-      .map((a: WorkerProfile) => (
+     <Fold pref="profiles.roles" title="Role settings" count={workers.length} hint="Model and effort of each role">
+      {workers.map(a => (
        <StudioWorker key={a.name} profile={a} />
       ))}
+     </Fold>
     </div>
    )}
   </>

@@ -682,6 +682,31 @@ async function verify(browser, remote) {
    await close()
    assert.equal(await node.getAttribute('data-id'), restoredId)
   }
+  // The wheel zooms the map while the pointer is over a docked chart, too. The scope list keeps the
+  // wheel to itself, and so does a window at full size.
+  /**
+   * @param {Locator} target
+   * @param {number} step
+   */
+  const wheelOver = async (target, step) => {
+   const zoom = () => area.locator('.react-flow__viewport').evaluate(el => new DOMMatrixReadOnly(getComputedStyle(el).transform).a)
+   const at = await centre(target)
+   await page.mouse.move(at.x, at.y)
+   const before = await zoom()
+   await page.mouse.wheel(0, step)
+   await settle()
+   return (await zoom()) / before
+  }
+  await fit()
+  const chart = win.locator('.vdock-body')
+  assert((await wheelOver(chart, 120)) < 0.95, 'The wheel over a docked visualizer zooms the map out')
+  assert((await wheelOver(chart, -120)) > 1.05, 'The wheel over a docked visualizer zooms the map in')
+  assert.equal(await wheelOver(scope, 120), 1, 'The wheel over the scope list leaves the map alone')
+  await press('Expand window')
+  await expanded.waitFor()
+  assert.equal(await wheelOver(expanded.locator('.vdock-body'), 120), 1, 'The wheel over a full-size visualizer leaves the map alone')
+  await press('Restore window', expanded)
+  await expanded.waitFor({state: 'hidden'})
   for (const width of [1366, 1024, 930, 770, 360]) {
    await page.setViewportSize({width, height: width === 1366 ? 768 : 842})
    await fit()
@@ -871,14 +896,23 @@ async function verify(browser, remote) {
   await close()
   assert.equal(await fromHub.count(), 0)
   assert.equal(await nodes.count(), 0)
-  // Low zoom keeps title and status only, drawn larger.
-  for (let i = 0; i < 14; i++) await area.locator('.map-tools [title="Zoom out"]').click()
-  await settle()
-  assert.equal(await area.getAttribute('data-detail'), 'low')
+  // Low zoom keeps title and status only, drawn larger. Far zoom keeps the status color only.
+  const detail = () => area.getAttribute('data-detail')
+  /** @param {string} level */
+  const zoomOutTo = async level => {
+   for (let i = 0; i < 14 && (await detail()) !== level; i++) {
+    await area.locator('.map-tools [title="Zoom out"]').click()
+    await settle()
+   }
+   assert.equal(await detail(), level)
+  }
+  await zoomOutTo('low')
   assert.equal(await area.locator('.node-activity-spark').first().isVisible(), false)
   const title = area.locator('.step-body[title="Track geometry"] b')
   assert(await title.isVisible())
   assert((await title.evaluate(el => parseFloat(getComputedStyle(el).fontSize))) >= 19, 'larger titles at low zoom')
+  await zoomOutTo('far')
+  assert.equal(await title.isVisible(), false)
   await fit()
   if (!remote) {
    /** @type {FixtureBoard} */
@@ -1073,6 +1107,8 @@ async function scaleSmoke(browser) {
     status: i < 12 ? 'Running' : 'Planned',
     depends: i >= 12 ? ['g' + (i - 12)] : []
    }))
+   Object.assign(b.tasks[142], {title: 'Polish the levels', kind: 'group'})
+   Object.assign(b.tasks[143], {title: 'First playable level', kind: 'milestone'})
    b.runs = Array.from({length: 12}, (_, i) => ({...run, task: 'g' + i, id: 'r' + i}))
    b.events = Array.from({length: 360}, (_, i) => ({...event, run: 'r' + (i % 12), task: 'g' + (i % 12), seq: 360 - i, time: now - i * 1000}))
    const start = Date.now()
@@ -1090,6 +1126,7 @@ async function scaleSmoke(browser) {
    await page.waitForTimeout(500)
    assert.ok(await first.evaluate(el => el.isConnected))
    assert.equal(await page.locator('.react-flow__node').count(), count)
+   await farZoomSmoke(page)
    await page.getByText('Chat', {exact: true}).first().click()
    await page.getByText('Map', {exact: true}).first().click()
    await page.waitForFunction(() => document.querySelectorAll('.react-flow__node').length >= 145)
@@ -1099,6 +1136,103 @@ async function scaleSmoke(browser) {
    await context.close()
   }
  }
+}
+
+// Wheels out over a large map until the zoom stops, and back in. Far out, tasks are plain blocks in
+// their status color, groups and milestones keep a title one can read, and the globe is three times
+// its size. The frames of the whole sweep are timed, because every step restyles the map.
+/** @param {Page} page */
+async function farZoomSmoke(page) {
+ const look = () =>
+  page.evaluate(() => {
+   /** @param {string} selector */
+   const find = selector => {
+    const el = document.querySelector(selector)
+    if (!el) throw Error('Missing on the map: ' + selector)
+    return el
+   }
+   const zoom = new DOMMatrixReadOnly(getComputedStyle(find('.react-flow__viewport')).transform).a
+   /** @param {string} title */
+   const card = title => {
+    const body = find('.step-body[title="' + title + '"]')
+    const step = body.closest('.step')
+    const text = body.querySelector('b')
+    if (!step || !text) throw Error('Missing card: ' + title)
+    const style = getComputedStyle(text)
+    return {
+     fill: getComputedStyle(step).backgroundColor,
+     // The height of the letters on the screen, or 0 while the title is not drawn.
+     letters: style.display === 'none' ? 0 : parseFloat(style.fontSize) * zoom,
+     whole: text.scrollWidth <= text.clientWidth + 1
+    }
+   }
+   return {
+    zoom,
+    detail: find('.orbit-map').getAttribute('data-detail'),
+    globe: find('.hub').getBoundingClientRect().width,
+    running: card('Step 1'),
+    planned: card('Step 140'),
+    group: card('Polish the levels'),
+    milestone: card('First playable level')
+   }
+  })
+ const settle = () => page.evaluate(/** @returns {Promise<void>} */ () => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(() => r()))))
+ /** @param {number} step */
+ const wheel = async step => {
+  let zoom = (await look()).zoom
+  for (let i = 0; i < 60; i++) {
+   await page.mouse.wheel(0, step)
+   await settle()
+   const next = (await look()).zoom
+   if (next === zoom) return
+   zoom = next
+  }
+  throw Error('The zoom never stops')
+ }
+ const area = await page.locator('.react-flow__pane').boundingBox()
+ assert.ok(area)
+ await page.mouse.move(area.x + area.width / 2, area.y + 24)
+ await page.evaluate(() => {
+  /** @type {Window & {frameTimes?: number[]}} */
+  const hooks = window
+  /** @type {number[]} */
+  const frames = []
+  hooks.frameTimes = frames
+  let last = performance.now()
+  requestAnimationFrame(function tick(now) {
+   if (hooks.frameTimes !== frames) return
+   frames.push(now - last)
+   last = now
+   requestAnimationFrame(tick)
+  })
+ })
+ await wheel(-240)
+ const near = await look()
+ assert.ok(Math.abs(near.zoom - 2.25) < 0.001, 'Closest zoom: ' + near.zoom)
+ assert.equal(near.detail, 'full')
+ assert.ok(Math.abs(near.globe - 248 * near.zoom) < 1, 'The globe keeps its size up close: ' + near.globe)
+ await wheel(240)
+ const far = await look()
+ assert.ok(far.zoom <= 0.031, 'Farthest zoom: ' + far.zoom)
+ assert.equal(far.detail, 'far')
+ assert.ok(far.globe >= 248 * far.zoom * 2.9, 'The globe grows on the far map: ' + far.globe + ' px at ' + far.zoom)
+ assert.equal(far.running.letters + far.planned.letters, 0, 'Tasks show no title from far away')
+ assert.notEqual(far.running.fill, far.planned.fill, 'Tasks show their status color')
+ assert.notEqual(far.running.fill, 'rgba(0, 0, 0, 0)')
+ for (const card of [far.group, far.milestone]) assert.ok(card.letters >= 10 && card.whole, 'Groups and milestones stay readable: ' + JSON.stringify(card))
+ const frames = await page.evaluate(() => {
+  /** @type {Window & {frameTimes?: number[]}} */
+  const hooks = window
+  const frames = hooks.frameTimes ?? []
+  hooks.frameTimes = undefined
+  return frames.sort((a, b) => a - b)
+ })
+ const typical = frames[Math.floor(frames.length / 2)],
+  slow = frames[Math.floor(frames.length * 0.95)]
+ assert.ok(typical < 100, 'Zooming over the whole range stutters: ' + typical + ' ms per frame')
+ console.log('zoom from 225% to 3%:', frames.length, 'frames,', typical.toFixed(1), 'ms typical,', slow.toFixed(1), 'ms for the slowest 5%')
+ await page.getByTitle('Fit map').click()
+ await settle()
 }
 
 /** @param {Browser} browser */

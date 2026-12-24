@@ -70,7 +70,7 @@
 @media(max-width:770px){
   .workspace-sidebar {border-right:0;border-bottom:1px solid var(--line)}
   .workspace-sidebar .rail-pin {display:none}
-  .workspace-sidebar .rail {display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:2px;padding:4px}
+  .workspace-sidebar .rail {display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:2px;padding:4px}
   .workspace-sidebar .rail button {
     min-width:0;height:46px;flex-direction:column;justify-content:center;gap:3px;padding:0;border-radius:7px;
   }
@@ -113,7 +113,19 @@
 }
 .section-tabs button:focus-visible {outline-offset:0}
 
-/* Map / Task Board / Chat: a compact switcher inside each page header, replacing the Mission Control row. */
+/* Map, Task Board and Chat start with one bar each, and the compact switcher is its first control. The
+   switcher's place depends on this block alone, so clicking through the three views never moves it: it
+   sits at the top left of the bar, whatever stands beside it and however often the bar wraps. */
+.section-shell {--view-bar-height:calc(28px * var(--ds-density-scale,1) + 35px)}
+.section-shell :is(.map-bar,.mc-top,.board-bar) {
+  flex:none;flex-wrap:wrap;align-content:flex-start;height:auto;min-height:var(--view-bar-height);
+  padding:calc(14px * var(--ds-density-scale,1)) calc(19px * var(--ds-density-scale,1)) calc(8px * var(--ds-density-scale,1));
+  background:var(--panel);border-bottom:1px solid var(--line)
+}
+.section-shell :is(.map-bar,.mc-top,.board-bar)>.view-switcher {align-self:flex-start}
+/* The Task Board scrolls under its bar. The map and the chat scroll inside their own areas. */
+.board-bar {position:sticky;top:0;z-index:2}
+.board-bar+.views {padding-top:clamp(16px,2vw,28px)}
 .section-tabs.view-switcher {flex:none;flex-wrap:nowrap;padding:2px;border-radius:9px}
 .section-tabs.view-switcher button {
   min-height:28px;padding:calc(4px * var(--ds-density-scale,1)) calc(10px * var(--ds-density-scale,1));font-size:12px;line-height:18px
@@ -121,33 +133,34 @@
 .section-tabs.view-switcher button:focus-visible {
   outline:2px solid var(--mint);outline-offset:-2px;box-shadow:0 0 0 3px color-mix(in srgb,var(--mint) 20%,transparent)
 }
-/* Task Board: the switcher joins the page's existing .heading and floats beside the eyebrow and
-   title, so the header keeps its height and no extra row appears. */
-.views>.heading>.heading-switcher {float:right;margin:0 0 6px 16px}
 
-.workspace .map-bar {container-type:inline-size;flex-wrap:wrap;height:auto;min-height:62px;padding-block:calc(8px * var(--ds-density-scale,1))}
+.workspace .map-bar {container-type:inline-size}
 @container(max-width:825px){
   .map-bar .mode {display:none}
 }
 @container(max-width:615px){
   .map-bar #stats {display:none}
 }
-@container(max-width:480px){
-  .map-bar .view-switcher {width:100%}
-  .map-bar .view-switcher button {flex:1 1 0;min-width:0}
+@media(max-width:1130px){
+  .section-shell :is(.map-bar,.mc-top,.board-bar) {padding-inline:calc(12px * var(--ds-density-scale,1))}
 }
+/* Sections with six tabs use two rows of three where one row would not fit. */
 @media(max-width:760px){
   .section-switcher .section-tabs:has(#tab-backups){display:grid;grid-template-columns:repeat(3,minmax(0,1fr));width:100%}
   .section-switcher .section-tabs:has(#tab-backups) button{padding-inline:3px}
+}
+@media(max-width:600px){
+  .section-switcher .section-tabs:has(#tab-memory){display:grid;grid-template-columns:repeat(3,minmax(0,1fr));width:100%}
 }
 @media(max-width:600px){
   .section-shell>.section-switcher {padding:calc(6px * var(--ds-density-scale,1)) 10px}
   .section-switcher>strong {display:none}
   .section-tabs {width:100%}
   .section-switcher .section-tabs button {flex:auto;padding:calc(8px * var(--ds-density-scale,1)) 5px;font-size:12px}
-  /* The header switcher spans its row on phones so all three views stay reachable without scrolling sideways. */
+  /* On phones the switcher takes the first row of its bar, so all three views stay reachable without scrolling sideways. */
+  .section-shell :is(.map-bar,.mc-top,.board-bar) {min-height:0;padding-block:calc(8px * var(--ds-density-scale,1))}
+  .section-shell :is(.map-bar,.mc-top,.board-bar)>.view-switcher {flex:1 1 100%}
   .section-tabs.view-switcher button {flex:1 1 0;min-width:0;padding-inline:4px}
-  .views>.heading>.heading-switcher {float:none;margin:0 0 8px}
 }
 @media(max-width:335px){
   .section-switcher .section-tabs button,.section-tabs.view-switcher button {font-size:11px;padding-inline:3px}

@@ -89,7 +89,7 @@ const STAGE_LABELS: Readonly<Record<OutlookStage, string>> = {
 const WAIT_NEXT: ReadonlyMap<string, string> = new Map([
  ['paused', 'Resume the queue to continue'],
  ['budget', 'Raise the token limit to continue'],
- ['approval', 'Approve or decline the request in Review'],
+ ['approval', 'Approve or decline the request in Project → Attention'],
  ['prerequisite', 'Starts after its prerequisites succeed'],
  ['scope-overlap', 'Starts when overlapping work finishes'],
  ['slots', 'Starts when an agent slot is free'],
