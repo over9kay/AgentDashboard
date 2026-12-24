@@ -53,6 +53,7 @@ function fixture(t: TestContext) {
         return open(new URL(url))
        },
        waitForLoadState: () => settle(),
+       async waitForTimeout() {},
        async screenshot(shot) {
         seen.shots.push(shot)
         return shoot(shot)
@@ -106,7 +107,7 @@ test('one picture per page, width and scheme', async t => {
   {...common, viewport: {width: 390, height: 844}, colorScheme: 'dark'},
   {...common, viewport: {width: 1280, height: 800}, colorScheme: 'light'}
  ])
- const {timeout, ...shot} = seen.shots[2]
+ const {timeout, ...shot} = seen.shots[4]
  assert.ok(timeout && timeout <= 20000)
  assert.deepEqual(shot, {
   type: 'jpeg',
@@ -182,6 +183,22 @@ test('a page that never gets quiet is photographed as it is', async t => {
  assert.equal((await take())[0].file, 'after-0.jpg')
 })
 
+test('a page that draws late is photographed once it stands still', async t => {
+ const {out, seen, take, set} = fixture(t)
+ const drawn = ['empty', 'half', 'full', 'full', 'never taken']
+ set({shoot: () => Buffer.from(drawn.shift() ?? '')})
+ const [picture] = await take()
+ assert.deepEqual([fs.readFileSync(path.join(out, 'after-0.jpg'), 'utf8'), picture.moving, seen.shots.length], ['full', undefined, 4])
+})
+
+test('a page that never stands still is marked, because its pictures always differ', async t => {
+ const {seen, take, set} = fixture(t)
+ set({shoot: () => Buffer.from('frame ' + seen.shots.length)})
+ const [picture] = await take()
+ assert.deepEqual([picture.file, picture.moving, picture.error], ['after-0.jpg', true, undefined])
+ assert.equal(seen.shots.length, 6)
+})
+
 test('after three minutes the pictures that are left say so', async t => {
  const {seen, take, set} = fixture(t)
  t.mock.timers.enable({apis: ['Date'], now: Date.now()})
@@ -218,6 +235,7 @@ test('a picture that is too large is taken again, smaller', async t => {
  assert.deepEqual(
   seen.shots.map(({quality, clip}) => [quality, clip?.height]),
   [
+   [80, 4000],
    [80, 4000],
    [60, 4000],
    [60, 2000]

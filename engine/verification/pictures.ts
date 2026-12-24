@@ -18,7 +18,8 @@ export type PictureSettings = {
  widths: number[]
  schemes: Scheme[]
 }
-export type Picture = View & {file?: string; bytes?: number; error?: string}
+/** moving: the page never stood still, so two pictures of it always differ. */
+export type Picture = View & {file?: string; bytes?: number; moving?: boolean; error?: string}
 
 const SCHEMES: readonly Scheme[] = ['light', 'dark']
 const MAX_PAGES = 6
@@ -85,6 +86,7 @@ type Route = {request(): {url(): string}; abort(): Promise<void>; continue(): Pr
 type Page = {
  goto(url: string, options: {timeout: number}): Promise<{status(): number} | null>
  waitForLoadState(state: 'networkidle', options: {timeout: number}): Promise<void>
+ waitForTimeout(ms: number): Promise<void>
  screenshot(options: PageScreenshotOptions): Promise<Buffer>
 }
 type Context = {
@@ -103,15 +105,18 @@ const QUIET_MS = 5_000
 const PICTURE_MS = 20_000
 const TOTAL_MS = 180_000
 const MAX_BYTES = 1_200_000
-// A picture that is too large is taken again: first coarser, then of only the upper half.
-const ATTEMPTS = [
- {quality: 80, height: 4000},
+type Format = {quality: number; height: number}
+const FORMAT: Format = {quality: 80, height: 4000}
+// For a picture that is too large: first coarser, then only the upper half.
+const SMALLER: Format[] = [
  {quality: 60, height: 4000},
  {quality: 60, height: 2000}
 ]
+const STILL_MS = 400
+const STILL_TRIES = 5
 
 /** One picture, or in plain words why there is none. */
-async function photograph(camera: Camera, origin: string, {page: address, width, scheme}: View, end: number): Promise<Buffer | string> {
+async function photograph(camera: Camera, origin: string, {page: address, width, scheme}: View, end: number): Promise<{data: Buffer; still: boolean} | string> {
  const left = (most: number) => Math.max(1, Math.min(most, end - Date.now()))
  const context = await camera.newContext({
   viewport: {width, height: width < 600 ? 844 : 800},
@@ -133,8 +138,8 @@ async function photograph(camera: Camera, origin: string, {page: address, width,
   if (status && status >= 400) return 'There is no page at this address.'
   // A page that keeps asking for news never gets quiet. It is photographed as it is.
   await page.waitForLoadState('networkidle', {timeout: left(QUIET_MS)}).catch(() => {})
-  for (const {quality, height} of ATTEMPTS) {
-   const picture = await page.screenshot({
+  const shoot = ({quality, height}: Format) =>
+   page.screenshot({
     type: 'jpeg',
     quality,
     fullPage: true,
@@ -143,9 +148,18 @@ async function photograph(camera: Camera, origin: string, {page: address, width,
     caret: 'hide',
     timeout: left(PICTURE_MS)
    })
-   if (picture.length <= MAX_BYTES) return picture
+  let data = await shoot(FORMAT)
+  // What a page draws late could be in the picture before a change and missing in the one after it. So the camera waits until
+  // two pictures in a row are the same.
+  let still = false
+  for (let tries = 0; !still && tries < STILL_TRIES && Date.now() < end; tries++) {
+   await page.waitForTimeout(STILL_MS)
+   const next = await shoot(FORMAT)
+   still = next.equals(data)
+   data = next
   }
-  return 'The picture is too large.'
+  for (const format of SMALLER) if (data.length > MAX_BYTES) data = await shoot(format)
+  return data.length > MAX_BYTES ? 'The picture is too large.' : {data, still}
  } finally {
   await context.close().catch(() => {})
  }
@@ -219,8 +233,8 @@ export async function takePictures({dir, settings, out, prefix, signal, launch =
     if (typeof taken === 'string') pictures.push({...view, error: taken})
     else {
      const file = prefix + '-' + index + '.jpg'
-     await writeFile(path.join(out, file), taken)
-     pictures.push({...view, file, bytes: taken.length})
+     await writeFile(path.join(out, file), taken.data)
+     pictures.push({...view, file, bytes: taken.data.length, ...(!taken.still && {moving: true})})
     }
    } catch {
     pictures.push({...view, error: 'The picture could not be taken.'})

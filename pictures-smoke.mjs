@@ -51,8 +51,11 @@ const call = async () => {
  await peer.setLocalDescription(await peer.createOffer())
 }
 addEventListener('load', async () => {
+ // The camera waits for a quiet network, so the page keeps it busy until all results are in.
+ const busy = setInterval(() => fetch('style.css'), 100)
  await call()
  document.querySelector('#result').textContent = JSON.stringify([await attempt(), await shared(), await socket()])
+ clearInterval(busy)
  console.log('result ' + document.querySelector('#result').textContent)
 })
 </script><img src="https://example.com/pixel.png" alt=""><div style="height:6000px"></div>`
