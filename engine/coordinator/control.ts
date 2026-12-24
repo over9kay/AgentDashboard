@@ -1,7 +1,7 @@
 import {destination, publish, publishOnce, git as publishingGit} from '../git/publishing.ts'
 import {manager} from '../../integrations/cloudflare/cloud.ts'
 import {homedir, tmpdir} from 'node:os'
-import {prepareDependencies, type DependencyOptions, type Environment} from '../verification/dependencies.ts'
+import {needsEnvironment, prepareDependencies, type DependencyOptions, type Environment} from '../verification/dependencies.ts'
 import {openStore, type DependencyStore} from '../verification/dependency-store.ts'
 import {randomUUID as uid} from 'node:crypto'
 import {execFile} from 'node:child_process'
@@ -32,6 +32,9 @@ import * as git from '../git/git2.ts'
 import {projectImports} from '../workspace/projects.ts'
 import {localProjects} from '../workspace/local-project.ts'
 import {verificationManager, assertSuite, assertTestResults} from '../verification/verification.ts'
+import {committedFiles} from '../verification/verification-detect.ts'
+import {approvedFor, parseCommands, suggestCommands, type ApprovedCommand} from '../verification/commands.ts'
+import {CHECK_LIMIT, checkDesk, requestedChecks, type CheckResult, type SelfCheck} from './worker-checks.ts'
 import {githubStatus} from '../../integrations/github/github.ts'
 import {parseRemoteControl, remoteControlOf, type RemoteControl} from '../../integrations/remote/remote-control.ts'
 import {runAgent, type AgentRun, type RuntimeEvent, type RuntimeOptions} from '../providers/runtime.ts'
@@ -228,6 +231,8 @@ interface ControlRun extends Run {
  failure?: Failure
  checkStatus?: string
  reviewStatus?: string
+ // The approved checks a Claude worker had run between its turns, the newest 50. Their output is never kept.
+ selfChecks?: SelfCheck[]
  dir?: string
  cleaned?: boolean
  branch?: string
@@ -281,6 +286,8 @@ interface ControlBoard extends Board {
  verification?: Verification
  // Validated settings from the delivery request. A missing field or section means exact 3.7 behaviour.
  delivery?: DeliverySettings
+ // The checks workers may run by name, besides the project's own test command. Read them only through approvedFor.
+ commands?: ApprovedCommand[]
  hold?: RunWait
  batches?: BatchRecord[]
  publications?: PublicationRecord[]
@@ -1590,6 +1597,39 @@ export function controller(
   }
   return start(b, null, profile(b, 'Coordinator'), input, false, d.auto === true)
  }
+ // Runs one approved check for a worker, in its own worktree and in the sandbox of the merge check.
+ // prefix prepares what the command needs around it. Everything that goes wrong is the worker's answer, not the end of its run.
+ async function selfCheck(
+  b: ControlBoard,
+  r: ControlRun,
+  cwd: string,
+  {name, command, minutes}: ApprovedCommand,
+  prefix: () => Promise<string>
+ ): Promise<CheckResult> {
+  const started = Date.now()
+  const report = (text: string) => {
+   r.last = Date.now()
+   r.action = text
+   log(b, r.profile, text, r, 'info')
+  }
+  report('Running approved check ' + name)
+  let ok = true,
+   output = ''
+  try {
+   output = await runCheck(cwd, (await prefix()) + command, slotOf(r).control.signal, minutes)
+   if (name === 'check') assertTestResults(b, output)
+  } catch (e) {
+   ok = false
+   if (isRecord(e) && typeof e.output === 'string') output = e.output
+   // The first line of the reason goes last, where a long log cannot push it out.
+   output += '\n' + errorMessage(e).split('\n', 1)[0]
+  }
+  assertLive(r)
+  const seconds = Math.round((Date.now() - started) / 1000)
+  r.selfChecks = appendBounded(r.selfChecks, {name, ok, seconds, at: Date.now()}, 50)
+  report('Approved check ' + name + (ok ? ' passed' : ' failed') + ' after ' + seconds + ' s')
+  return {ok, output, seconds}
+ }
  async function execute(b: ControlBoard, r: ControlRun, p: Profile, input: string, autoplan = false) {
   const t = subject(b, r)
   try {
@@ -1631,9 +1671,17 @@ export function controller(
     cwd = r.dir = owner.dir
    }
    // Runs are recorded with a confirmed model. A run without one is still refused by ask before anything launches.
-   const rules = r.model?.startsWith('claude-')
-    ? '\nUse only permitted project file tools. You cannot run commands. Nexus handles configured checks and Git. Never claim to have run a test you did not run. Return the required output without surrounding markdown.'
-    : ''
+   const claude = !!r.model?.startsWith('claude-')
+   const approved = claude && r.role === 'Builder' ? approvedFor(b) : []
+   // Packages outside the worktree are prepared for the first check and removed with the last turn.
+   let environment: Environment | undefined
+   const prefix = async () => {
+    if (!needsEnvironment(b)) return ''
+    environment ??= await prepareDependencies(b, cwd, slotOf(r).control.signal, label => log(b, r.profile, label, r, 'info'), runCheck)
+    return environment.prefix
+   }
+   const desk = checkDesk(approved, item => selfCheck(b, r, cwd, item, prefix))
+   const rules = claude ? desk.rules : ''
    const notes = t ? b.tasks.filter(n => !n.archivedAt && n.kind === 'note' && n.parent === t.id).map(n => [n.title, n.detail]) : []
    const context =
     t && notes.length
@@ -1647,35 +1695,45 @@ export function controller(
    const slot = slotOf(r)
    // Restricted print adapters cannot accept mid-turn input. Stay on this exact
    // assignment and worktree, and process its inbox before verification or merge.
-   let answer = ''
-   do {
-    assertLive(r)
-    if (slot.inbox?.length) check(!exhausted(b), 'Project token limit reached before guidance')
-    const inbox = slot.inbox?.splice(0) || []
-    const instructions = inbox.map(item => item.text)
-    const extra = snapshot
-     ? '\n' + guidancePrompt(snapshot)
-     : instructions.length
-       ? '\nContinue this same assignment. Inspect work already done and apply these owner updates within its scope before finishing.\n' +
-         JSON.stringify(instructions) +
-         '\nPrior report (reference only) ' +
-         answer.slice(-2500)
-       : ''
-    const turn = ask(b, r, cwd, prompt + extra)
-    // ask() launches synchronously, so a missing agent here means the turn never started.
-    const launched = !!slot.agent
-    for (const item of inbox) {
-     if (!launched) {
-      updateReceipt(item, 'failed', 'The worker’s next turn did not start, so this was not delivered.')
-      continue
+   let answer = '',
+    results = ''
+   try {
+    do {
+     assertLive(r)
+     if (slot.inbox?.length) check(!exhausted(b), 'Project token limit reached before guidance')
+     if (results) check(!exhausted(b), 'Project token limit reached before the next turn')
+     const inbox = slot.inbox?.splice(0) || []
+     const instructions = inbox.map(item => item.text)
+     const extra = snapshot
+      ? '\n' + guidancePrompt(snapshot)
+      : (instructions.length
+         ? '\nContinue this same assignment. Inspect work already done and apply these owner updates within its scope before finishing.\n' +
+           JSON.stringify(instructions)
+         : '') +
+        results +
+        // After a check the worker's own notes are all it knows of its last turn.
+        (instructions.length || results ? '\nPrior report (reference only) ' + answer.slice(results ? -6000 : -2500) : '')
+     const turn = ask(b, r, cwd, prompt + extra)
+     // ask() launches synchronously, so a missing agent here means the turn never started.
+     const launched = !!slot.agent
+     for (const item of inbox) {
+      if (!launched) {
+       updateReceipt(item, 'failed', 'The worker’s next turn did not start, so this was not delivered.')
+       continue
+      }
+      updateReceipt(item, 'sent', 'Delivered with this worker’s next turn.')
+      log(b, 'Operator', item.text, r, 'guidance')
      }
-     updateReceipt(item, 'sent', 'Delivered with this worker’s next turn.')
-     log(b, 'Operator', item.text, r, 'guidance')
-    }
-    answer = await turn
-   } while (slot.inbox?.length)
+     answer = await turn
+     results = await desk.serve(answer)
+    } while (slot.inbox?.length || results)
+   } finally {
+    await environment?.cleanup().catch(() => log(b, 'Verification', 'Unable to remove temporary dependencies.', r, 'info'))
+   }
    slot.closingTurn = true
    check(answer, 'Agent returned no report')
+   // A request that is still open here came after the last check of the run.
+   if (approved.length && requestedChecks(answer).length) answer += '\nNexus ran no further check, because this run has used all ' + CHECK_LIMIT + '.'
    r.report = answer
    if (r.role === 'Coordinator') {
     const response = coordinatorResponse(answer)
@@ -2149,6 +2207,21 @@ export function controller(
     log(b, 'Operator', 'Website · reviews ' + (review ? 'on' : 'off') + ' · permission answers ' + (approvals ? 'on' : 'off'), undefined, 'state')
     flush()
     return {ok: true}
+   }
+   case 'commands': {
+    // The owner approves commands only on This PC, because a worker can run whatever is saved here.
+    check(!remote, 'Approved checks require This PC mode.')
+    if (d.action === 'suggest') {
+     const [manifest] = await committedFiles(b.root, name => name === 'package.json')
+     return {suggestions: suggestCommands(manifest?.text ?? '')}
+    }
+    check(d.action === undefined)
+    check(!b.runs.some(r => r.live) && !verification.active.has(b), 'Finish active work before updating approved checks')
+    const parsed = parseCommands(d.list)
+    if (!parsed.ok) throw Error(parsed.reason)
+    if (parsed.list.length) b.commands = parsed.list
+    else delete b.commands
+    break
    }
    case 'github': {
     b.github = await git.github(b.root)
