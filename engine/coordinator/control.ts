@@ -2048,9 +2048,10 @@ export function controller(
   }
  }
  let passes = 0
+ let comparisons = 0
  // One pass after a restart over the interrupted runs of a project that allows automatic resume.
  async function reconcileBoard(b: ControlBoard) {
-  passes++
+  comparisons++
   try {
    await Promise.resolve()
    let scheduled = 0
@@ -2071,7 +2072,7 @@ export function controller(
    }
    dispatch()
   } finally {
-   passes--
+   comparisons--
   }
  }
  const jobs = jobRunner<ControlBoard>({
@@ -2156,7 +2157,7 @@ export function controller(
    }
   }
   // The comparison with Git after a restart can resume a queue, so jobs wait for it. A clock that was set back counts as a new look.
-  if (!passes && !store.maintenance) {
+  if (!comparisons && !store.maintenance) {
    const due = Math.abs(now - jobsAt) >= 30000
    if (due) jobsAt = now
    for (const b of db.boards) jobs.pass(b, now, due)
@@ -2588,7 +2589,7 @@ export function controller(
    }
   },
   get busy() {
-   return !!pendingRequests || !!passes || cloud.busy()
+   return !!pendingRequests || !!passes || !!comparisons || cloud.busy()
   },
   monitor,
   active,
