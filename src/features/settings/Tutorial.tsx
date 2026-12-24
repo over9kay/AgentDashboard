@@ -134,10 +134,16 @@ const navigation: Lesson = {
   <Example label="Workspace">
    <Line>
     <Network />
-    <b>Page header</b>
+    <b>Mission Control</b>
     <Chip tone="active">Map</Chip>
     <Chip>Task Board</Chip>
     <Chip>Chat</Chip>
+   </Line>
+   <Line>
+    <FolderGit2 />
+    <b>Project</b>
+    <Chip tone="warning">2</Chip>
+    <small>Attention · Changes · Files</small>
    </Line>
    <Line>
     <Users />
@@ -145,19 +151,9 @@ const navigation: Lesson = {
     <small>Profiles · Active Runs</small>
    </Line>
    <Line>
-    <GitMerge />
-    <b>Review</b>
-    <small>Attention · Changes · Merged</small>
-   </Line>
-   <Line>
-    <History />
+    <Activity />
     <b>Timeline</b>
     <small>Roadmap · Execution · History</small>
-   </Line>
-   <Line>
-    <FolderGit2 />
-    <b>Project</b>
-    <small>Files · Resources · Memory</small>
    </Line>
   </Example>
  ),
@@ -167,18 +163,55 @@ const navigation: Lesson = {
    On desktop, hover over the sidebar to read labels. Choose <b>Pin sidebar</b> to keep them visible. On a phone, tap a section in the navigation bar.
   </>,
   <>
-   Mission Control has no separate tab row. <b>Map</b>, <b>Task Board</b> and <b>Chat</b> share a compact switcher in each page’s own header. Choose <b>Map</b>{' '}
-   for the full graph, <b>Task Board</b> to organize work or <b>Chat</b> for the coordinator and task details. Nexus remembers the last tab for each section of
-   a project.
+   Choose <b>Map</b> for the full graph, <b>Task Board</b> to organize work or <b>Chat</b> for the coordinator and task details. Their switcher stays in the
+   same place at the top left, so you can click back and forth. Nexus remembers the last tab for each section of a project.
   </>,
   <>
-   Open <b>Agents</b> to manage profiles or check active runs. Use <b>Timeline</b> for the roadmap, execution log and history. Find files, resources and memory
-   under <b>Project</b>.
+   <b>Project</b> holds everything about the project. <b>Attention</b> lists what waits for you, and a number on the icon counts it. <b>Changes</b> and{' '}
+   <b>Merged</b> show the work of the agents. <b>Files</b>, <b>Resources</b> and <b>Memory</b> are beside them.
   </>,
   <>
-   Use <b>Search and bookmarks</b> to jump straight to an item. Open <b>Settings</b> for <b>General</b>, <b>Deployments</b>, <b>Appearance</b> or{' '}
-   <b>Help &amp; Tutorial</b>.
+   Open <b>Agents</b> to manage profiles or check active runs. Use <b>Timeline</b> for the roadmap, execution log and history.
+  </>,
+  <>
+   Use <b>Search and bookmarks</b> to jump straight to an item. Open <b>Settings</b> for <b>General</b>, <b>Deployments</b>, <b>Backups</b>, <b>Connections</b>,{' '}
+   <b>Appearance</b> or <b>Help &amp; Tutorial</b>.
   </>
+ ]
+}
+
+const sameProject: Lesson = {
+ name: 'Same project',
+ title: 'Carry on in the project you left',
+ picture: (
+  <Example label="After a reload">
+   <Line>
+    <FolderGit2 />
+    <b>Recipe book</b>
+    <Chip>
+     Project list
+     <ChevronDown />
+    </Chip>
+   </Line>
+   <Line>
+    <RotateCcw />
+    <b>Reload the page</b>
+    <ArrowRight />
+    <Chip tone="active">Recipe book</Chip>
+   </Line>
+  </Example>
+ ),
+ caption: 'Nexus opens the project you chose last, on This PC and in Remote.',
+ steps: [
+  <>
+   Choose a project in the list at the top. It is the list that ends with <b>+ Add project</b>. The next time you open or reload Nexus, the same project is
+   there.
+  </>,
+  <>
+   Every browser remembers its own project, so your phone and your PC can show different ones. On <b>This PC</b>, a browser without a choice of its own opens
+   the project that was chosen last on the PC.
+  </>,
+  <>If that project was removed, Nexus opens the first one in the list.</>
  ]
 }
 
@@ -296,7 +329,7 @@ const conversations: Lesson = {
  caption: 'Starting or continuing a conversation saves the current chat first. Tasks stay on the board.',
  steps: [
   <>
-   Open <b>Chat</b> from the header switcher and choose <b>New conversation</b>. You can also choose <b>Start fresh</b> in the coordinator’s map menu. Let the
+   Open <b>Chat</b> at the top left and choose <b>New conversation</b>. You can also choose <b>Start fresh</b> in the coordinator’s map menu. Let the
    coordinator finish its reply before switching.
   </>,
   <>
@@ -305,6 +338,46 @@ const conversations: Lesson = {
   </>,
   <>
    Choose <b>Continue conversation</b> to return to the saved chat. Review the latest reply before sending a follow-up.
+  </>
+ ]
+}
+
+const chatStyle: Lesson = {
+ name: 'Answer style',
+ title: 'Choose simple or technical answers',
+ picture: (
+  <Example label="Chat · message box">
+   <div className="lesson-input">How is the recipe filter coming along?</div>
+   <Line>
+    <Chip>
+     <Bot />
+     Coordinator
+     <ChevronDown />
+    </Chip>
+    <Chip tone="active">Simple</Chip>
+    <Chip>Technical</Chip>
+   </Line>
+   <Line>
+    <MessageSquare />
+    <b>The filter works. I am testing it with an empty list now.</b>
+   </Line>
+  </Example>
+ ),
+ caption: 'The switch changes how the coordinator writes to you, never how carefully the work is done.',
+ steps: [
+  <>
+   Open <b>Chat</b>. Below the message box, beside the recipient, choose <b>Simple</b> or <b>Technical</b>. The next answer follows your choice.
+  </>,
+  <>
+   <b>Simple</b> is the default. The coordinator uses everyday words and short sentences, says what happens next and tells you what it needs from you. It leaves
+   out file names and commands unless you mention them first.
+  </>,
+  <>
+   <b>Technical</b> gives precise answers for developers and names files and commands where that helps.
+  </>,
+  <>
+   The choice counts for all projects, on This PC and in Remote. The instructions for the workers stay exact in both styles. The switch is hidden while you
+   write to a worker instead of the coordinator.
   </>
  ]
 }
@@ -341,8 +414,8 @@ const workerGuidance: Lesson = {
  caption: 'Each worker gets its own receipt. Check the finished task to confirm the change.',
  steps: [
   <>
-   Open <b>Chat</b> from the header switcher. You can ask the coordinator questions even when every worker slot is busy. Name the agent or task when asking it
-   to pass on an instruction.
+   Open <b>Chat</b> at the top left. You can ask the coordinator questions even when every worker slot is busy. Name the agent or task when asking it to pass on
+   an instruction.
   </>,
   <>
    To send a message directly, choose one worker or <b>All active agents</b> in the recipient selector. Use a short instruction that makes sense on its own.
@@ -354,8 +427,8 @@ const workerGuidance: Lesson = {
   </>,
   <>
    <b>Failed</b> and <b>Unsupported</b> show the reason, for example <b>Delivery unconfirmed. Check the run before resending.</b> Nexus never resends guidance
-   on its own. If a permission request is waiting, resolve it in <b>Review</b> first. Check <b>Agents → Active Runs</b> before resending, because a worker may
-   already have finished.
+   on its own. If a permission request is waiting, resolve it in <b>Project → Attention</b> first. Check <b>Agents → Active Runs</b> before resending, because a
+   worker may already have finished.
   </>
  ]
 }
@@ -530,6 +603,24 @@ const layout: Lesson = {
  ]
 }
 
+const zoomFar: Lesson = {
+ name: 'Zoom far out',
+ title: 'See a whole project at once',
+ picture: <FarMap />,
+ caption: 'Far out, each task is one block in the color of its status. The large globe is the coordinator.',
+ steps: [
+  <>
+   Scroll, pinch or choose <b>Zoom out</b> to see more of the map, down to 3%. <b>Fit map</b> brings the whole project into view, however large it is.
+  </>,
+  <>
+   Below 50%, cards show only their title and status. Below 15%, a task is a plain colored block. Blocks that are running, in review or need attention are
+   bright. Planned, waiting and finished work is dimmed.
+  </>,
+  <>The globe shrinks slower than the cards around it and gets a bright ring when you are far out. Use it to find your way on a large map.</>,
+  <>Point at the part you want to read and zoom back in. The mouse wheel also zooms the map while the pointer is over a visualizer.</>
+ ]
+}
+
 const templates: Lesson = {
  name: 'Templates',
  title: 'Reuse a workflow',
@@ -689,8 +780,8 @@ const archive: Lesson = {
  caption: 'Archiving keeps the original task and its evidence. Duplicating creates a new planned assignment.',
  steps: [
   <>
-   Choose <b>Archive</b> in task details or <b>Archive completed</b> on the <b>Task Board</b>, which you open from the header switcher. Finish active work,
-   resolve approvals and clear any unmet prerequisites first.
+   Choose <b>Archive</b> in task details or <b>Archive completed</b> on the <b>Task Board</b>. Finish active work, resolve approvals and clear any unmet
+   prerequisites first.
   </>,
   <>
    Open <b>Timeline → History → Tasks</b>. Leave <b>Auto-archive</b> off or set it to 1, 7 or 30 days after completion. Bulk and automatic archiving skip pinned
@@ -747,6 +838,47 @@ const evidence: Lesson = {
    Choose <b>Inspect run evidence</b> on the PC to examine logs and diffs. From a map card, <b>View history</b> and <b>View changes</b> take you straight to the
    relevant records.
   </>
+ ]
+}
+
+const profilesFolded: Lesson = {
+ name: 'Folded lists',
+ title: 'Open only the team settings you need',
+ picture: (
+  <Example label="Agents · Profiles">
+   <Line>
+    <Users />
+    <b>Recipe book team</b>
+    <small>Working team</small>
+   </Line>
+   <Line>
+    <ChevronRight />
+    <b>Team library (10)</b>
+    <small>Folded</small>
+   </Line>
+   <Line>
+    <ChevronDown />
+    <b>Role settings (8)</b>
+    <small>Open</small>
+   </Line>
+   <Line>
+    <Chip tone="active">Developer</Chip>
+    <Chip>Reviewer</Chip>
+    <Chip>Researcher</Chip>
+   </Line>
+  </Example>
+ ),
+ caption: 'The working team is always visible. The two long lists below it stay folded until you open them.',
+ steps: [
+  <>
+   Open <b>Agents → Profiles</b>. The team this project works with is at the top. Select <b>Team library</b> or <b>Role settings</b> to open that list and
+   select it again to fold it away. The number says how many entries it holds.
+  </>,
+  <>
+   Use <b>Team library</b> to preview, apply, copy, export or import a whole team. Use <b>Role settings</b> for the model, effort, instructions and file scope
+   of a single role. In Remote, it shows the model and effort of each role.
+  </>,
+  <>This browser remembers which list you left open. Folding a list keeps what you typed in it.</>
  ]
 }
 
@@ -814,11 +946,11 @@ const manageTeams: Lesson = {
    <Line>
     <Chip>
      <RotateCcw />
-     Reset
+     Reset to Default
     </Chip>
     <Chip tone="active">
      <Check />
-     Save as team
+     Save as new preset
     </Chip>
     <Chip>
      <Copy />
@@ -841,14 +973,16 @@ const manageTeams: Lesson = {
  caption: 'Customizing a project changes only its working copy. Library teams change only when you save.',
  steps: [
   <>
-   Choose <b>Reset</b> to discard the project’s customizations and restore the team it was based on. Other projects and the library are unaffected.
+   Choose <b>Reset to Default</b> to give the project your original setup again. To drop your changes to another team, open <b>Team library</b> and apply that
+   team once more. Other projects and the library are unaffected.
   </>,
   <>
-   To keep a customized setup, choose <b>Save as team</b> and give it a name. <b>Duplicate</b> copies any team, including a built-in one, as a starting point
-   for your own.
+   To keep a customized setup, choose <b>Save as new preset</b> and give it a name. <b>Duplicate</b> copies any team, including a built-in one, as a starting
+   point for your own.
   </>,
   <>
-   Use <b>Export</b> to save a team as a file and <b>Import</b> to add one from a file. Review imported instructions and restrictions before applying them.
+   Use <b>Export</b> to save a team as a file and <b>Import JSON file</b> to add one from a file. Review imported instructions and restrictions before applying
+   them.
   </>,
   <>
    Rename, update or delete custom teams on <b>This PC</b>. Built-in teams and the captured <b>Default</b> cannot be changed or deleted.
@@ -1783,6 +1917,55 @@ const estimates: Lesson = {
  ]
 }
 
+// A project seen from far away, as the map draws it below 15%: one block per task, and the globe as the landmark.
+const FAR_TONES = {done: '#6ae9c8', running: '#9dbbff', review: '#c7b2ff', attention: '#ff8c9a', planned: '#a9b6c4'}
+type FarStatus = keyof typeof FAR_TONES
+const FAR_ROWS: {y: number; tasks: FarStatus[]}[] = [
+ {y: 14, tasks: ['done', 'done', 'done', 'review', 'planned', 'planned']},
+ {y: 38, tasks: ['done', 'done', 'running', 'planned', 'planned']},
+ {y: 62, tasks: ['done', 'attention', 'planned', 'planned', 'planned', 'planned']},
+ {y: 86, tasks: ['done', 'done', 'done', 'running', 'planned']},
+ {y: 110, tasks: ['done', 'done', 'planned', 'planned', 'planned', 'planned']}
+]
+// What runs, is reviewed or needs attention is bright. The rest is dimmed.
+const farFill = (status: FarStatus) =>
+ status === 'done' || status === 'planned' ? 'color-mix(in srgb,' + FAR_TONES[status] + ' 52%,#111b24)' : FAR_TONES[status]
+function FarMap() {
+ return (
+  <div className="lesson-road">
+   <Line>
+    <Network />
+    <strong>Whole project</strong>
+    <small>EXAMPLE · 8%</small>
+   </Line>
+   <svg viewBox="0 0 400 124" aria-hidden="true">
+    {FAR_ROWS.map(({y, tasks}) => (
+     <path key={y} d={'M44 62C84 62 78 ' + y + ' 112 ' + y + 'H' + (74 + 46 * tasks.length)} fill="none" stroke="#396074" />
+    ))}
+    {FAR_ROWS.flatMap(({y, tasks}) =>
+     tasks.map((status, i) => {
+      const x = 112 + 46 * i
+      return <rect key={x + ' ' + y} x={x} y={y - 7} width="30" height="14" rx="3" stroke={FAR_TONES[status]} fill={farFill(status)} />
+     })
+    )}
+    <circle cx="44" cy="62" r="30" fill="#0b141b" stroke={ROLE.mint} strokeWidth="2" />
+    <g fill="none" stroke={ROLE.mint} opacity=".75">
+     <circle cx="44" cy="62" r="24" />
+     <ellipse cx="44" cy="62" rx="11" ry="24" />
+     <ellipse cx="44" cy="62" rx="24" ry="9" />
+    </g>
+   </svg>
+   <div style={keyRow}>
+    <Swatch fill={farFill('done')} border={'1px solid ' + FAR_TONES.done} label="Done" />
+    <Swatch fill={farFill('running')} label="Running" />
+    <Swatch fill={farFill('review')} label="In review" />
+    <Swatch fill={farFill('attention')} label="Needs attention" />
+    <Swatch fill={farFill('planned')} border={'1px solid ' + FAR_TONES.planned} label="Planned" />
+   </div>
+  </div>
+ )
+}
+
 function VisualizerOnMap() {
  return (
   <div className="lesson-road">
@@ -1915,7 +2098,7 @@ const activityNodes: Lesson = {
   </>,
   <>
    Use the expand icon or double-click an unpinned header to fill the map temporarily. Choose the restore icon or press <b>Escape</b> to return. The <b>×</b>{' '}
-   closes the visualizer.
+   closes the visualizer. The mouse wheel zooms the map, also over a visualizer. In the expanded view it scrolls the chart.
   </>,
   <>
    Switch charts with the tabs. On a focused tab use the left and right arrow keys, <b>Home</b> or <b>End</b>. Select an arc, strand, run or file tile, or focus
@@ -2244,10 +2427,10 @@ const lessons: Chapter[] = [
  {
   name: 'Start here',
   label: 'First plan',
-  more: [navigation, search, appearance, conversations, workerGuidance],
+  more: [navigation, sameProject, search, appearance, conversations, chatStyle, workerGuidance],
   title: 'Plan your first change',
   picture: (
-   <Example label="Chat · header switcher">
+   <Example label="Chat · your first plan">
     <Line>
      <Chip>Map</Chip>
      <Chip>Task Board</Chip>
@@ -2267,8 +2450,8 @@ const lessons: Chapter[] = [
     Choose a project at the top, or select <b>+ Add project</b> in the same list.
    </>,
    <>
-    Choose <b>Chat</b> in the switcher at the top of the map. Tell the coordinator what you want and how to check it. If chat is disabled, open{' '}
-    <b>Settings → General</b> and check project verification.
+    Choose <b>Chat</b> at the top left. Tell the coordinator what you want and how to check it. If chat is disabled, open <b>Settings → General</b> and check
+    project verification.
    </>,
    <>
     Leave <b>Start proposed tasks automatically</b> off for your first plan. Select any proposed step to see task details. Ask follow-up questions before you
@@ -2373,7 +2556,7 @@ const lessons: Chapter[] = [
  {
   name: 'Map & dependencies',
   label: 'Links',
-  more: [nodes, layout, templates],
+  more: [nodes, layout, zoomFar, templates],
   title: 'Show what has to happen first',
   picture: <TaskGraph />,
   caption: 'Both tasks on the right depend on the filter definition. They can start together once it succeeds.',
@@ -2464,8 +2647,8 @@ const lessons: Chapter[] = [
     project.
    </>,
    <>
-    Turn on <b>Mixed</b> for per-task choices on new plans. The coordinator can choose the default, Astra, Claude Sonnet or Claude Opus. Pin a worker in{' '}
-    <b>Agents → Profiles</b> to keep its choice fixed.
+    Turn on <b>Mixed</b> for per-task choices on new plans. The coordinator can choose the default, Astra, Claude Sonnet, Claude Opus or Claude Fable. Pin a
+    worker under <b>Agents → Profiles → Role settings</b> to keep its choice fixed.
    </>,
    <>
     Claude or Mixed can send project files, instructions and conversation context to Anthropic. Keep secrets out of the project and prompts. Use Codex for
@@ -2476,7 +2659,7 @@ const lessons: Chapter[] = [
  {
   name: 'Team presets',
   label: 'Presets',
-  more: [builtIns, manageTeams, routing, fable, exactVersion],
+  more: [profilesFolded, builtIns, manageTeams, routing, fable, exactVersion],
   title: 'Apply a team to one project',
   picture: (
    <Example label="Team presets · Preview">
@@ -2513,7 +2696,8 @@ const lessons: Chapter[] = [
     Nexus captures your original setup once as <b>Default</b> and keeps it permanently. You can always return to it, whichever teams you try.
    </>,
    <>
-    Open <b>Team presets</b> and choose a team. <b>Preview</b> shows each setting and restriction that would change before you apply it.
+    Open <b>Agents → Profiles → Team library</b> and choose <b>Preview &amp; apply</b> beside a team. You see each setting and restriction that would change
+    before you confirm.
    </>,
    <>Applying a team creates a working copy for the current project. Other projects keep their own teams.</>,
    <>
@@ -2640,8 +2824,8 @@ const lessons: Chapter[] = [
     <b>Run in order</b> starts one worker at a time.
    </>,
    <>
-    Higher priority numbers go first among ready tasks. On the PC, open <b>Task Board</b> from the header switcher and drag cards to order equal priorities. If
-    a decision blocks work, inspect it before choosing <b>Approve decision</b>.
+    Higher priority numbers go first among ready tasks. On the PC, open <b>Task Board</b> and drag cards to order equal priorities. If a decision blocks work,
+    inspect it before choosing <b>Approve decision</b>.
    </>,
    <>
     Two options under <b>Settings → General → Faster verified delivery</b> change this when switched on. With <b>Scheduling</b>, tasks of equal priority that
@@ -2691,11 +2875,11 @@ const lessons: Chapter[] = [
     <b>Direct automatic</b> skips those safeguards.
    </>,
    <>
-    For <b>Manual approval</b>, open <b>Review → Changes</b> on the PC and inspect the diff. Choose <b>Approve and merge</b> or <b>Decline</b>. Review again if
+    For <b>Manual approval</b>, open <b>Project → Changes</b> on the PC and inspect the diff. Choose <b>Approve and merge</b> or <b>Decline</b>. Review again if
     the candidate changes.
    </>,
    <>
-    Open <b>Review → Attention</b> for blocked work and permission requests. Read the command and its scope before allowing any one-time exception.
+    Open <b>Project → Attention</b> for blocked work and permission requests. Read the command and its scope before allowing any one-time exception.
    </>
   ]
  },
@@ -2835,7 +3019,7 @@ const lessons: Chapter[] = [
     exceed the limit.
    </>,
    <>
-    Open <b>Timeline → History</b> for archived work or <b>Review → Merged</b> for integrated changes. To undo a merge on the PC, <b>Prepare rollback</b>{' '}
+    Open <b>Timeline → History</b> for archived work or <b>Project → Merged</b> for integrated changes. To undo a merge on the PC, <b>Prepare rollback</b>{' '}
     creates a separate change for review.
    </>
   ]
@@ -2924,7 +3108,7 @@ const lessons: Chapter[] = [
      <Bell />
      <b>Blocked task</b>
      <ArrowRight />
-     <Chip>Review · Attention</Chip>
+     <Chip>Project · Attention</Chip>
     </Line>
     <Line>
      <History />
@@ -2947,7 +3131,7 @@ const lessons: Chapter[] = [
     again.
    </>,
    <>
-    For a waiting task, check <b>Run after</b>, file overlap, a paused queue, slot limits and the token budget. Check <b>Review → Attention</b> for decisions
+    For a waiting task, check <b>Run after</b>, file overlap, a paused queue, slot limits and the token budget. Check <b>Project → Attention</b> for decisions
     waiting on you.
    </>,
    <>
@@ -3053,19 +3237,19 @@ function Guide({close, start}: {close: () => void; start: Page}) {
        <div className="guide-pages">
         {[
          navigation,
+         zoomFar,
+         chatStyle,
+         profilesFolded,
+         sameProject,
          activityDrawer,
          allThreads,
-         appearance,
          failures,
          modelUsed,
          workerGuidance,
          compatibility,
          openActivity,
-         threadFlow,
          builtIns,
-         fable,
-         exactVersion,
-         templates
+         exactVersion
         ].map(page => (
          <button key={page.name} onClick={() => jump(page)}>
           {page.name}

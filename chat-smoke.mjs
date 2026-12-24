@@ -27,6 +27,7 @@ import {assets, html} from './.state-cloud/orbit-bundle.js'
  */
 /** @typedef {{op: 'chat', board: string, text: string, auto?: boolean}} ChatRequest */
 /** @typedef {{op: 'queue', board: string, parallel: boolean}} QueueRequest */
+/** @typedef {{op: 'chatStyle', style: string}} StyleRequest */
 /**
  * The page globals the local fixture replaces. fixtureUpdate exists once the client subscribes.
  * @typedef {{EventSource: new (url: string) => {close(): void}, fixtureUpdate?: () => Promise<void>}} FixtureWindow
@@ -70,8 +71,12 @@ function fixture() {
   */
  const push = (who, text, extra = {}) => b.chat.push({who, text, time: Date.now(), ...extra})
  const engine = {
-  /** @param {ChatRequest | QueueRequest} msg */
+  /** @param {ChatRequest | QueueRequest | StyleRequest} msg */
   handle: async msg => {
+   if (msg.op === 'chatStyle') {
+    Object.assign(db, {chatStyle: msg.style})
+    return {}
+   }
    if (msg.op === 'queue') {
     launches.push(msg)
     b.auto = ['checks']
@@ -134,6 +139,13 @@ function fixture() {
 async function check(browser, studio) {
  const {store, engine, sent, name, launches} = fixture()
  let confirmed = false
+ // An engine from before the answer style does not name it among its features.
+ let older = false
+ /** @param {{engineContract: {features: string[]}}} payload */
+ const seen = payload => {
+  const {engineContract} = payload
+  return older ? {...payload, engineContract: {...engineContract, features: engineContract.features.filter(f => f !== 'chatStyle')}} : payload
+ }
  // Chat 'Send and start' requests (chat with auto:true). Recorded here, never passed to the engine.
  /** @type {ChatRequest[]} */
  const starts = []
@@ -216,11 +228,11 @@ async function check(browser, studio) {
     body: studio ? gunzipSync(Buffer.from(assets[p], 'base64')) : readFileSync(path.join(dist, p))
    })
   }
-  if (!studio && p === '/events') return route.fulfill({body: store.payload()})
+  if (!studio && p === '/events') return route.fulfill({json: seen(JSON.parse(store.payload()))})
   if (studio && p === '/orbit/data') {
    // Like the website, which reports a project the PC does not have the same way as a PC that is off.
    const {dashboard} = await remoteRequest(store, engine, {op: 'dashboard', board: url.searchParams.get('board') || ''})
-   return route.fulfill(dashboard ? {json: {dashboard}} : {status: 503, json: {error: 'PC unavailable'}})
+   return route.fulfill(dashboard ? {json: {dashboard: seen(dashboard)}} : {status: 503, json: {error: 'PC unavailable'}})
   }
   if (studio && p === '/orbit/monitor') return route.fulfill({json: {events: []}})
   if (p === (studio ? '/orbit/action' : '/api') && req.method() === 'POST') {
@@ -229,7 +241,8 @@ async function check(browser, studio) {
     starts.push(msg)
     return route.fulfill({json: studio ? {ok: true} : {}})
    }
-   if (msg.board === name && (msg.op === 'chat' || (msg.op === 'queue' && confirmed && msg.parallel === true))) {
+   const styled = msg.op === 'chatStyle' && Object.keys(msg).length === 2
+   if (styled || (msg.board === name && (msg.op === 'chat' || (msg.op === 'queue' && confirmed && msg.parallel === true)))) {
     if (msg.op === 'queue') confirmed = false
     const json = studio ? await remoteRequest(store, engine, msg) : await engine.handle(msg)
     if (!studio)
@@ -276,6 +289,28 @@ async function check(browser, studio) {
   await page.locator('#tab-chat').click()
   await page.locator('.mc-starters').waitFor()
   await snap('empty')
+  // The answer style is simple until it is changed. A choice counts at once and is still there after a reload.
+  const styles = page.getByRole('radiogroup', {name: 'Answer style', exact: true})
+  const simple = styles.getByRole('radio', {name: 'Simple', exact: true})
+  const technical = styles.getByRole('radio', {name: 'Technical', exact: true})
+  const reopen = async () => {
+   await page.reload()
+   await page.locator('#tab-chat').click()
+   await page.locator('.mc-starters').waitFor()
+  }
+  assert.ok(await simple.isChecked())
+  await technical.check()
+  await reopen()
+  assert.ok(await technical.isChecked())
+  await technical.press('ArrowLeft')
+  assert.ok(await simple.isChecked())
+  await reopen()
+  assert.ok(await simple.isChecked())
+  older = true
+  await reopen()
+  assert.equal(await styles.count(), 0)
+  older = false
+  await reopen()
   await page.getByRole('button', {name: 'Plan a new feature'}).click()
   assert.match(await input.inputValue(), /Plan/)
   await send(requestPlan)
@@ -403,6 +438,17 @@ async function check(browser, studio) {
   await page.locator('#tab-chat').click()
   await page.locator('.mc-shell[data-panel="false"]').waitFor()
   assert.ok(await input.isVisible())
+  await layout()
+  // On a phone the recipients, the answer style and the send button share one row.
+  await page.setViewportSize({width: 360, height: 800})
+  const middles = await page.locator('.mc-target,.mc-style,.mc-actions .primary').evaluateAll(all =>
+   all.map(el => {
+    const {top, height} = el.getBoundingClientRect()
+    return top + height / 2
+   })
+  )
+  assert.equal(middles.length, 3)
+  assert.ok(Math.max(...middles) - Math.min(...middles) < 8, 'The message box needs a second row')
   await layout()
   if (studio) {
    // Planning-only Studio project: every role entry point of the Activity drawer's Agents tab (the

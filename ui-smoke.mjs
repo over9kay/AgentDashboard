@@ -12,6 +12,7 @@ import {PassThrough} from 'node:stream'
 import {pathToFileURL} from 'node:url'
 import {chromium} from 'playwright-core'
 import {remoteRequest} from './integrations/remote/remote-bridge.mjs'
+import {sections} from './src/app/sections.ts'
 /** @typedef {import('playwright-core').Page} Page */
 /** @typedef {import('playwright-core').Locator} Locator */
 const liveGitHub = process.argv.includes('--github')
@@ -835,6 +836,220 @@ async function tutorialChecks(mobile) {
  await guide.waitFor({state: 'detached'})
  await page.locator('#tutorial-open:focus').waitFor()
 }
+// What a part of the screen calls its visible controls and headings: their texts, labels and tooltips, and the entries of lists.
+/** @param {Locator} region */
+const namesIn = region =>
+ region.evaluate(root => {
+  /** @type {Set<string>} */
+  const names = new Set()
+  /** @param {string | null} text */
+  const add = text => names.add((text || '').replace(/\s+/g, ' ').trim())
+  for (const el of [root, ...root.querySelectorAll('*')]) {
+   if (!(el.closest('select') || el).checkVisibility()) continue
+   add([...el.childNodes].map(node => (node.nodeType === Node.TEXT_NODE ? node.textContent : '')).join(''))
+   for (const label of ['aria-label', 'title', 'label']) add(el.getAttribute(label))
+  }
+  return [...names]
+ })
+// Where the help lessons send their reader. Each one opens a page, dialog or menu and returns that part of the screen.
+/** @type {Record<string, () => Promise<Locator>>} */
+const helpPlaces = {
+ ...Object.fromEntries(
+  ['map', 'tasks', 'chat', 'attention', 'files', 'resources', 'memory', 'active', 'timeline', 'execution', 'history', 'settings', 'appearance'].map(key => [
+   key,
+   async () => {
+    await view(key)
+    return page.locator('body')
+   }
+  ])
+ ),
+ agents: async () => {
+  await view('agents')
+  for (const title of ['Team library', 'Role settings']) {
+   const part = page.locator('.fold-part button').filter({hasText: title})
+   if ((await part.getAttribute('aria-expanded')) === 'false') await part.click()
+  }
+  return page.locator('body')
+ },
+ search: async () => {
+  await page.click('#command-search')
+  return page.locator('#workspace-tools')
+ },
+ addProject: async () => {
+  await page.getByRole('combobox', {name: 'Project', exact: true}).selectOption({value: ''})
+  return page.locator('#add-project')
+ },
+ newTask: async () => {
+  await click('New task')
+  return page.locator('#modal')
+ },
+ taskDetails: async () => {
+  await view('map')
+  await task('Build interface').click()
+  await click('Task details')
+  return page.locator('#inspector')
+ },
+ mapMenu: async () => {
+  await view('map')
+  await click('Map menu')
+  return page.locator('[role=menu]')
+ },
+ taskMenu: async () => {
+  await view('map')
+  await task('Build interface').click({button: 'right'})
+  return page.locator('[role=menu]')
+ },
+ coordinatorMenu: async () => {
+  await view('map')
+  await page.locator('.map-coordinator').click({button: 'right'})
+  return page.locator('[role=menu]')
+ },
+ drawer: async () => {
+  await view('map')
+  await page.locator('.nx-activity-bar').click()
+  return page.locator('.activity-drawer')
+ },
+ visualizer: async () => {
+  const menu = await helpPlaces.coordinatorMenu()
+  await menu.getByRole('menuitem', {name: 'Add visualizer: All threads', exact: true}).click()
+  return page.locator('.vdock')
+ }
+}
+// Every help lesson, and the controls it names in the place where they are. A lesson has to print these names itself, so
+// renaming or moving a control fails here until its lesson is corrected.
+/** @type {Record<string, Record<string, string[]>>} */
+const lessonTargets = {
+ 'Start here': {chat: ['Start proposed tasks automatically'], map: ['Run parallel', 'Run in order']},
+ Navigation: {
+  attention: ['Pin sidebar', 'Attention', 'Changes', 'Merged', 'Files', 'Resources', 'Memory', 'Agents', 'Timeline', 'Search and bookmarks'],
+  settings: ['General', 'Deployments', 'Backups', 'Connections', 'Appearance', 'Help & Tutorial']
+ },
+ 'Same project': {map: ['+ Add project']},
+ 'Search & bookmarks': {map: ['Search and bookmarks'], search: ['Manage nodes'], taskMenu: ['Pin node']},
+ Appearance: {appearance: ['Interface scale', 'Font size', 'Density', 'Compact', 'Spacious', 'Sparse', 'Reduced', 'Reset appearance']},
+ Conversations: {chat: ['New conversation', 'History'], coordinatorMenu: ['Start fresh'], history: ['Conversations']},
+ 'Answer style': {chat: ['Simple', 'Technical']},
+ 'Worker guidance': {active: ['Active Runs']},
+ 'Add a project': {addProject: ['Open local folder', 'Import from GitHub', 'Create new project']},
+ Files: {files: ['Largest', 'Recent', 'Folder', 'Dependencies', 'Build output', 'Git storage']},
+ 'Storage change': {files: ['Rescan', 'Storage change', 'Agent worktrees']},
+ Deployments: {settings: ['Deployments', 'Automatic publishing']},
+ 'Map & dependencies': {map: ['New task'], newTask: ['Parent task', 'Run after'], taskMenu: ['Link existing node', 'Add prerequisite', 'Add follow-up']},
+ 'Node types': {map: ['Node'], newTask: ['Task', 'Note', 'Group', 'Verification', 'Decision', 'Milestone'], coordinatorMenu: ['Manage nodes']},
+ Layout: {map: ['Auto-arrange', 'Fit map'], taskMenu: ['Focus on node', 'Add to selection']},
+ 'Zoom far out': {map: ['Zoom out', 'Fit map']},
+ Templates: {mapMenu: ['Use template'], coordinatorMenu: ['Use template'], taskMenu: ['Save as template']},
+ 'Roles & assignment': {drawer: ['Agents'], taskDetails: ['Assign or deploy agent']},
+ 'Models & effort': {map: ['Mixed'], agents: ['Role settings']},
+ 'Team presets': {agents: ['Team library', 'Preview & apply', 'Default']},
+ 'Folded lists': {agents: ['Team library', 'Role settings']},
+ 'Built-in teams': {
+  agents: [
+   'Default',
+   'Quick fixes',
+   'Feature development',
+   'Complex engineering',
+   'UI & design',
+   'Game development',
+   'Debugging',
+   'Research & planning',
+   'Economy'
+  ]
+ },
+ 'Manage teams': {agents: ['Reset to Default', 'Team library', 'Save as new preset', 'Duplicate', 'Export', 'Import JSON file']},
+ 'Mixed & Reviewer': {map: ['Mixed'], agents: ['Reviewer']},
+ 'Claude Fable': {map: ['Claude Fable']},
+ 'Exact Claude version': {map: ['Claude · follows Claude Code', 'Claude · exact version']},
+ 'Effort by risk': {settings: ['Adaptive effort']},
+ 'Tests & setup': {settings: ['Project verification', 'Detect tests', 'Test now']},
+ 'First tests': {settings: ['Project verification']},
+ 'Run the plan': {map: ['Run parallel', 'Run in order'], tasks: ['Task Board'], settings: ['Scheduling', 'Time limits']},
+ 'Review & merge': {settings: ['Verified automatic', 'Direct automatic', 'Manual approval']},
+ 'Faster delivery': {settings: ['Faster verified delivery', 'Verified automatic', 'Parallel reviews', 'Batch integration']},
+ 'Trace & recovery': {map: ['Activity'], execution: ['Execution']},
+ 'Failures & recovery': {settings: ['Maximum retries', 'Return failed checks to the builder for repair']},
+ 'Model & effort used': {active: ['Active Runs'], drawer: ['Agent runs']},
+ 'Run history': {history: ['Agent runs', 'Changes'], taskMenu: ['View history', 'View changes']},
+ 'After a restart': {settings: ['Recovery · resume interrupted runs after reconciliation', 'Maximum retries']},
+ Activity: {taskMenu: ['Add visualizer']},
+ 'Activity drawer': {drawer: ['Agent runs', 'Execution trace', 'Agents', 'Search', 'Choose a task', 'Assign']},
+ 'Open visualizers': {taskMenu: ['Add visualizer', 'Focus in visualizer', 'Thread flow', 'Run timeline', 'File activity']},
+ 'All threads': {coordinatorMenu: ['Add visualizer', 'All threads', 'Thread flow', 'Run timeline', 'File activity']},
+ 'Follow tasks': {taskMenu: ['Add to selection'], visualizer: ['All threads']},
+ 'Visualizer nodes': {visualizer: ['Previous item', 'Next item']},
+ 'Thread flow': {visualizer: ['Thread flow', 'Dependency', 'Parent']},
+ 'Run timeline': {visualizer: ['Run timeline']},
+ 'File activity': {visualizer: ['File activity']},
+ 'Limits & privacy': {appearance: ['Reduced', 'System']},
+ 'Estimates & waiting': {active: ['Active Runs'], drawer: ['Agent runs']},
+ 'Git & sync': {settings: ['Detect GitHub origin']},
+ Roadmap: {timeline: ['Day', 'Week', 'Month', 'All', 'Fit roadmap']},
+ Milestones: {timeline: ['Milestone', 'Suggest milestones'], newTask: ['Target date', 'Run after'], coordinatorMenu: ['Create roadmap']},
+ 'Budget & history': {resources: ['Resources'], settings: ['Scheduling']},
+ 'Archive tasks': {tasks: ['Archive completed'], history: ['Auto-archive']},
+ 'Studio & the PC': {settings: ['General']},
+ Compatibility: {settings: ['Version and compatibility']},
+ Connections: {settings: ['Connections'], map: ['+ Add project']},
+ Troubleshooting: {settings: ['Test now', 'Version and compatibility']}
+}
+// Shown only for a project with a local pair. The test project has none.
+const pairOnly = 'Settings → General → Local Git sync'
+async function helpChecks() {
+ await view('help')
+ await page.locator('.help-list button b').first().waitFor()
+ const lessons = await page.locator('.help-list button b').allTextContents()
+ /** @type {string[]} */
+ const wrong = []
+ /** @type {Record<string, [lesson: string, name: string][]>} */
+ const wanted = Object.fromEntries(Object.keys(helpPlaces).map(place => [place, []]))
+ for (const lesson of lessons) {
+  await page
+   .locator('.help-list button')
+   .filter({has: page.getByText(lesson, {exact: true})})
+   .click()
+  const guide = page.locator('dialog#orbit-tutorial')
+  const text = [lesson, ...(await guide.locator('#tutorial-title,figcaption,article>ol').allTextContents())].join(' ').replace(/\s+/g, ' ')
+  const paths = (await guide.locator('article>ol b').allTextContents()).filter(name => name.includes('→') && name !== pairOnly)
+  await guide.press('Escape')
+  await guide.waitFor({state: 'detached'})
+  if (!lessonTargets[lesson]) wrong.push(lesson + ': add its controls to lessonTargets')
+  for (const [place, names] of Object.entries(lessonTargets[lesson] || {})) {
+   for (const name of names) {
+    if (!text.includes(name)) wrong.push(lesson + ': does not mention ' + name)
+    wanted[place].push([lesson, name])
+   }
+  }
+  // A path such as Settings → General → Scheduling: a section, one of its tabs, then something on that page.
+  for (const path of paths) {
+   const [first, second, ...rest] = path.split('→').flatMap(part => (part.trim() === 'This PC' ? [] : part.trim()))
+   const section = sections.find(each => each.label === first)
+   const target = section?.tabs.find(each => each.label === second)
+   if (!section || !target) wrong.push(lesson + ': there is no ' + path)
+   else for (const name of [second, ...rest]) wanted[target.view in helpPlaces ? target.view : section.tabs[0].view].push([lesson, name])
+  }
+ }
+ for (const lesson of Object.keys(lessonTargets)) if (!lessons.includes(lesson)) wrong.push(lesson + ': there is no such lesson')
+ for (const [place, open] of Object.entries(helpPlaces)) {
+  if (!wanted[place].length) continue
+  const region = await open()
+  // Some pages load their content a moment after they open.
+  let missing = wanted[place]
+  for (let i = 0; i < 30 && missing.length; i++) {
+   if (i) await page.waitForTimeout(100)
+   const names = await namesIn(region)
+   missing = missing.filter(([, name]) => !names.some(each => each === name || each.startsWith(name + ' ')))
+  }
+  for (const [lesson, name] of missing) wrong.push(lesson + ': ' + name + ' is not in ' + place)
+  if (place === 'drawer') await page.locator('.nx-activity-bar').click()
+  else if (place === 'visualizer') await page.getByRole('button', {name: 'Close visualizer'}).click()
+  else if (await region.evaluate(el => el.matches('dialog,[role=menu]'))) {
+   await region.press('Escape')
+   await region.waitFor({state: 'hidden'})
+  }
+ }
+ assert.deepEqual(wrong, [], 'every lesson target resolves')
+ console.log('PASS every lesson target resolves in ' + lessons.length + ' help lessons')
+}
 async function addProjectChecks() {
  const project = page.getByRole('combobox', {name: 'Project', exact: true})
  const modal = page.locator('dialog[open]')
@@ -1279,7 +1494,7 @@ async function switchProject(name, tasks) {
  * @param {import('playwright-core').Browser} browser
  * @param {(route: import('playwright-core').Route) => unknown} guard
  */
-async function sameProjectChecks(browser, guard) {
+async function keptChoiceChecks(browser, guard) {
  const context = await browser.newContext({viewport: {width: 1440, height: 940}, reducedMotion: 'reduce'})
  try {
   await context.addInitScript(() => {
@@ -1308,10 +1523,19 @@ async function sameProjectChecks(browser, guard) {
    await tab.reload()
    assert.equal(await first(), name)
   }
+  // The answer style counts for every project, so it stays when another one is opened.
+  const technical = tab.getByRole('radio', {name: 'Technical', exact: true})
+  await tab.locator('#tab-chat').click()
+  assert.equal(await technical.isChecked(), false)
+  await Promise.all([tab.waitForResponse(origin + '/api'), technical.check()])
+  await tab.reload()
+  await tab.selectOption('#project', 'Kugelbrause')
+  await tab.locator('#tab-chat').click()
+  assert.ok(await technical.isChecked())
  } finally {
   await context.close()
  }
- console.log('PASS the same project opens after a reload when the browser keeps nothing')
+ console.log('PASS the project and the answer style stay after a reload when the browser keeps nothing')
 }
 const crew = (extra = {}) => ({
  name: 'API crew',
@@ -2256,6 +2480,7 @@ try {
     'memory',
     'move',
     'opened',
+    'chatStyle',
     'profile',
     'project',
     'remove',
@@ -2279,8 +2504,9 @@ try {
  await taskChecks()
  await agentChecks()
  await projectChecks()
+ await helpChecks()
  await teamChecks()
- await sameProjectChecks(browser, guard)
+ await keptChoiceChecks(browser, guard)
  await historyChecks()
  await page.goto('about:blank')
  await stop()

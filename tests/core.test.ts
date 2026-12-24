@@ -255,6 +255,54 @@ test('promptFor names review and sensitive only when adaptive effort is enabled'
  assert.equal(lines.filter(line => line !== added[0]).join('\n'), plain)
 })
 
+const simpleStyle =
+ 'Write the reply for someone who is not a programmer. Use everyday words and short sentences. Leave out file names, code and commands unless the user used them first, and explain any technical word you cannot avoid. Say what happens next and what you need from the user. Keep step titles plain. Step details, scope and acceptance criteria stay exact and technical, because workers read them.'
+const technicalStyle = 'Write the reply for a developer. Be precise and name files and commands where that helps.'
+function coordinatorLines(chatStyle?: unknown) {
+ const db: any = workspace()
+ const b = db.boards[0]
+ if (chatStyle !== undefined) db.chatStyle = chatStyle
+ return promptFor(db, b, {role: 'Coordinator'}, undefined, b.team.profiles[0], 'Plan', choices).split('\n')
+}
+
+test('promptFor uses the simple paragraph by default', () => {
+ const lines = coordinatorLines()
+ assert.equal(lines.filter(line => line === simpleStyle).length, 1)
+ assert.equal(lines.includes(technicalStyle), false)
+ for (const other of ['simple', 'Technical', '', null, 1, ['technical']]) assert.deepEqual(coordinatorLines(other), lines)
+})
+
+test('promptFor uses the technical paragraph when set', () => {
+ const lines = coordinatorLines('technical')
+ assert.equal(lines.filter(line => line === technicalStyle).length, 1)
+ // Nothing else in the prompt depends on the choice.
+ assert.deepEqual(
+  lines.map(line => (line === technicalStyle ? simpleStyle : line)),
+  coordinatorLines()
+ )
+})
+
+test('the style paragraph precedes the reply instruction', () => {
+ for (const [chatStyle, paragraph] of [
+  ['simple', simpleStyle],
+  ['technical', technicalStyle]
+ ]) {
+  const lines = coordinatorLines(chatStyle)
+  assert.match(lines[lines.indexOf(paragraph) + 1], /^Reply to the user\. /)
+ }
+})
+
+test('the chat style never reaches a worker', () => {
+ const db: any = workspace()
+ const b = db.boards[0]
+ const task = editTask(db, b, {title: 'Change'})
+ const prompt = () => promptFor(db, b, {role: 'Builder', task: task.id}, task, b.team.profiles[1], 'Go', choices)
+ const plain = prompt()
+ db.chatStyle = 'technical'
+ assert.equal(prompt(), plain)
+ assert.doesNotMatch(plain, /Write the reply/)
+})
+
 test('a child run uses the team recorded on it before its parent team', () => {
  const db: any = workspace()
  const b = db.boards[0]

@@ -50,6 +50,7 @@ import {projectFiles} from '../workspace/project-files.ts'
 import {fileStatsTracker} from '../workspace/file-stats.ts'
 import {guidanceSnapshot, guidancePrompt, deliverGuidance, type GuidanceReceipt} from './guidance.ts'
 import {parseChat, requestsGuidance, requestsStart} from '../../src/shared/chat-request.ts'
+import {isChatStyle, type ChatStyle} from '../../src/shared/chat-style.ts'
 import {classifyFailure, nextRecovery, redactSummary, resumePlan, type Failure} from './failure-class.ts'
 import {reconcileRun} from './reconcile.ts'
 import {limitDecision, QUEUE_LIMIT, REVIEW_LIMIT} from './run-limits.ts'
@@ -312,7 +313,14 @@ type Slot = {
  waitingSince?: number
  waitedMs?: number
 }
-type Workspace = {boards: ControlBoard[]; slots: number; backend: RuntimeOptions['backend']; lastOpened?: string; remoteControl?: RemoteControl}
+type Workspace = {
+ boards: ControlBoard[]
+ slots: number
+ backend: RuntimeOptions['backend']
+ lastOpened?: string
+ chatStyle?: ChatStyle
+ remoteControl?: RemoteControl
+}
 // The store parameter stays untyped for its callers. These are the members the controller reads from it.
 type ControlStore = {
  db: Workspace
@@ -2144,6 +2152,13 @@ export function controller(
  }
  async function handle(d: Action, remote = false) {
   check(!closing, 'Nexus is shutting down')
+  // One choice for every project, so the request names none.
+  if (d.op === 'chatStyle') {
+   check(isChatStyle(d.style) && Object.keys(d).length === 2, 'Choose Simple or Technical')
+   db.chatStyle = d.style
+   flush()
+   return {}
+  }
   const b = getBoard(d.board)
   if (
    (verification.active.has(b) || b.runs.some(r => r.live && r.role === 'Verification')) &&
