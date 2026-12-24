@@ -252,6 +252,7 @@ export function migrate(raw: any, base: string) {
   imports: Array.isArray(raw?.imports) ? raw.imports : [],
   presets: raw?.presets,
   // Only what is named here outlives a restart. A field the workspace never had stays absent.
+  ...(typeof raw?.lastOpened === 'string' && {lastOpened: String(raw.lastOpened)}),
   ...(raw?.remoteControl === undefined ? {} : {remoteControl: remoteControlOf(raw)})
  }
 }
