@@ -21,6 +21,8 @@ type Session = {chat?: Message[]; coordinatorThread?: string}
 type Run = {
  id: string
  task?: string
+ main?: boolean
+ contest?: string
  profile?: string
  role?: string
  status?: string
@@ -456,12 +458,15 @@ export function scopeOverlap(a: string | undefined, b: string | undefined) {
  return parts(a).some(x => parts(b).some(y => x === y || x.startsWith(y + '/') || y.startsWith(x + '/')))
 }
 export function blockedBy(db: any, b: any, t: any) {
+ // Attempts at the same step work in separate copies, so they never wait for each other.
+ const step = t.kind === 'attempt' ? t.parent : t.id
+ const own = (id: string | undefined) => id === step || b.tasks.some((a: Task) => a.id === id && a.kind === 'attempt' && a.parent === step)
  const unresolved = t.depends.map((id: string) => b.tasks.find((a: Task) => a.id === id)).filter((a: Task | undefined) => a?.status !== 'Succeeded')
  if (unresolved.length) return 'Waiting for ' + unresolved.map((a: Task | undefined) => a?.title || 'missing prerequisite').join(', ')
  const p = teamOf(db, b).profiles.find((p: Profile) => p.name === t.profile)
  if (p?.role === 'Builder') {
   const other = b.runs.find(
-   (r: Run) => r.role === 'Builder' && r.task !== t.id && (r.live || r.status === 'Awaiting approval') && scopeOverlap(t.scope || p.scope, r.scope)
+   (r: Run) => r.role === 'Builder' && !own(r.task) && (r.live || r.status === 'Awaiting approval') && scopeOverlap(t.scope || p.scope, r.scope)
   )
   if (other) return 'File overlap with ' + (b.tasks.find((a: Task) => a.id === other.task)?.title || other.profile)
  }
@@ -474,7 +479,7 @@ export function readyTask(db: any, b: any): any {
  const ready: Task[] = b.tasks.filter(
   (t: Task) =>
    !t.archivedAt &&
-   (!t.kind || ['task', 'verification'].includes(t.kind)) &&
+   (!t.kind || ['task', 'verification', 'attempt'].includes(t.kind)) &&
    b.auto.includes(t.id) &&
    ['Planned', 'Retrying'].includes(t.status) &&
    !((t.retryAt ?? 0) > Date.now()) &&
@@ -505,6 +510,8 @@ export function promptFor(db: any, b: any, r: any, t: any, p: any, input: string
     .filter(
      (a: Run) =>
       a.result &&
+      // Work the owner did not pick is not part of the project.
+      !(a.contest && !a.main) &&
       (!a.task || b.tasks.some((n: Task) => n.id === a.task && !n.archivedAt)) &&
       (!a.sessionId || a.sessionId === b.sessionId || t?.depends.includes(a.task)) &&
       (a.task === r.task || t?.depends.includes(a.task) || r.role === 'Coordinator')
@@ -543,7 +550,7 @@ export function promptFor(db: any, b: any, r: any, t: any, p: any, input: string
       ]
     : []),
    'Existing board:',
-   JSON.stringify(b.tasks.filter((t: Task) => !t.archivedAt)),
+   JSON.stringify(b.tasks.filter((t: Task) => !t.archivedAt && t.kind !== 'attempt')),
    'Recent conversation:',
    JSON.stringify(b.chat.slice(-10)),
    'Latest request:',

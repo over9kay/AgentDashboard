@@ -51,6 +51,8 @@ import {guidanceSnapshot, guidancePrompt, deliverGuidance, type GuidanceReceipt}
 import {parseChat, requestsGuidance, requestsStart} from '../../src/shared/chat-request.ts'
 import {classifyFailure, nextRecovery, redactSummary, resumePlan, type Failure} from './failure-class.ts'
 import {jobRunner} from './jobs.ts'
+import {attemptRunner} from './attempts.ts'
+import {parseRoutes, type Contest} from './contest.ts'
 import {reconcileRun} from './reconcile.ts'
 import {limitDecision, QUEUE_LIMIT, REVIEW_LIMIT} from './run-limits.ts'
 import type {Job} from './schedule.ts'
@@ -183,7 +185,7 @@ type ReviewNeed = {floor?: string; sensitive: SensitiveArea[]; batch: boolean}
 type Approval = {id: string; expiresAt?: number; text: string}
 type Verification = {taskId?: string; selected?: string; status?: string; message?: string; options?: unknown[]}
 // Saved coordinator records extend the shared workspace types. Fields that older records can lack stay optional.
-interface ControlTask extends Task {
+export interface ControlTask extends Task {
  attempts: number
  retryAt?: number
  retryRun?: string | null
@@ -194,8 +196,12 @@ interface ControlTask extends Task {
  effort?: string
  review?: string
  sensitive?: boolean
+ // The models that are to try this step, and their attempts once they have started.
+ contest?: Contest
+ // What the owner added when starting the step by hand. Set only on attempts, because some of them start later.
+ focus?: string
 }
-interface ControlRun extends Run {
+export interface ControlRun extends Run {
  // record and verifyNode, the only places that create runs, always set the role.
  role: string
  profile: string
@@ -212,6 +218,11 @@ interface ControlRun extends Run {
  conversationTurn?: boolean
  // The scheduled job whose text this coordinator run answers.
  job?: string
+ // The Reviewer compares the attempts of several models at this step.
+ comparison?: boolean
+ // The attempt this run was made for. Set once the attempts have made room for the owner's pick.
+ contest?: string
+ fileStats?: {path: string; added?: number | null; removed?: number | null}[]
  reading?: string
  threadId?: string
  deploymentAdvice?: boolean
@@ -260,7 +271,7 @@ interface ChatMessage extends Message {
  // The name of the scheduled job that sent this message.
  job?: string
 }
-interface ControlBoard extends Board {
+export interface ControlBoard extends Board {
  tasks: ControlTask[]
  runs: ControlRun[]
  chat: ChatMessage[]
@@ -332,6 +343,7 @@ type ControlStore = {
  log: (b: ControlBoard, title: string, msg: string, r: ControlRun | undefined, type: string, task?: string) => void
  flush: () => void
 }
+const CONTEST_OPEN = 'Several models have tried this step. Stop them, or choose or decline their attempts first.'
 // Requests come from This PC and from Remote, so every field is checked where it is read.
 type Action = Record<string, unknown>
 
@@ -547,7 +559,10 @@ export function controller(
  function dispatch() {
   if (closing || store.maintenance) return
   // Every project is refreshed, also when all slots are busy and the loop below visits none.
-  for (const b of db.boards) refreshHold(b)
+  for (const b of db.boards) {
+   attempts.settle(b)
+   refreshHold(b)
+  }
   for (let n = 0; n < db.boards.length && workerCount() < db.slots; n++) {
    const b = db.boards[cursor++ % db.boards.length]
    if (verification.active.has(b) || b.runs.some(r => r.live && r.role === 'Verification')) continue
@@ -562,7 +577,7 @@ export function controller(
      retainedBuilder(b, old)
      integrateAgain(b, old)
     } else if (old) resume(b, old, t.retryMessage || 'Continue and verify the previous attempt.')
-    else start(b, t, profile(b, t.profile), '', true)
+    else start(b, t, profile(b, t.profile), t.focus ?? '', true)
     n = -1
    } catch (e) {
     b.paused = true
@@ -600,6 +615,12 @@ export function controller(
    delete t.retryMerge
    t.attempts++
    b.auto = b.auto.filter(id => id !== t.id)
+   // An attempt that works again makes an earlier comparison worthless.
+   const contest = t.kind === 'attempt' ? b.tasks.find(a => a.id === t.parent)?.contest : undefined
+   if (contest) {
+    delete contest.recommendation
+    delete contest.compared
+   }
   }
   log(b, r.profile, 'Started · ' + (t?.title || 'Project plan'), r, 'state')
   return slot
@@ -670,7 +691,8 @@ export function controller(
   }
   const failure = attachFailure(b, r, status, text, error, rejected)
   let scheduled = false
-  if (r.main && t && (['Failed', 'Blocked', 'Needs review'].includes(status) || failure?.kind === 'stall')) {
+  // One of several attempts never starts again by itself. The others can still succeed.
+  if (r.main && t && t.kind !== 'attempt' && (['Failed', 'Blocked', 'Needs review'].includes(status) || failure?.kind === 'stall')) {
    // The owner's auto-repair setting returns failed checks to the same builder. It still passes every merge gate.
    // This explicit owner opt-in is the one exception to "verification failures are never auto-recovered":
    // it is bounded by the owner's retry setting (at most 5), not RECOVERY_LIMIT, and never bypasses a gate or approval.
@@ -938,7 +960,9 @@ export function controller(
    check(scope.includes(t.verificationSetup), 'The profile scope does not include the planned test file')
   }
   // A task-specific route never overrides a pinned profile or the independent verification reviewer.
-  const route = p.role === 'Coordinator' ? tm.coordinator : p.model ? p : !extra.parentRun && t?.profile === p.name && t?.model ? t : tm
+  // An attempt always runs with the model it was made for.
+  const route =
+   p.role === 'Coordinator' ? tm.coordinator : t?.kind === 'attempt' ? t : p.model ? p : !extra.parentRun && t?.profile === p.name && t?.model ? t : tm
   const chosen = route || tm
   // The coordinator's own model and effort setting counts as a pin.
   const routed = adaptedRoute(b, p, tm, chosen, chosen === tm ? 'team' : chosen === t ? 'task' : 'pin', need)
@@ -951,7 +975,8 @@ export function controller(
    profile: p.name,
    model,
    effort,
-   mode: b.mode,
+   // An attempt waits for the owner, whatever the project does with its merges.
+   mode: t?.kind === 'attempt' ? 'manual' : b.mode,
    scope: t?.scope || p.scope,
    allowedScope: t?.verificationSetup || (p.enforce ? p.scope : ''),
    tokens: 0,
@@ -1144,7 +1169,8 @@ export function controller(
  }
  // Ends a merge that did not land, with the reason for the owner.
  function finishUnmerged(b: ControlBoard, r: ControlRun, e: unknown) {
-  if (b.verification?.selected && r.checkStatus === 'failed' && !r.stop) {
+  // An attempt is no part of the project yet, so its failed check says nothing about the project.
+  if (b.verification?.selected && r.checkStatus === 'failed' && !r.stop && subject(b, r)?.kind !== 'attempt') {
    Object.assign(b.verification, {
     status: 'failed',
     message: 'Candidate verification failed. The project was not advanced. Inspect the run or assign a repair.'
@@ -1534,6 +1560,7 @@ export function controller(
     beforeAdvance: b.localSync ? () => requireSynced(b, r) : undefined,
     mode: r.mode,
     approve,
+    checkFirst: subject(b, r)?.kind === 'attempt',
     check: b.check,
     signal,
     log: text => phase(b, r, text),
@@ -1724,7 +1751,8 @@ export function controller(
    }
    const desk = checkDesk(approved, item => selfCheck(b, r, cwd, item, prefix))
    const rules = claude ? desk.rules : ''
-   const notes = t ? b.tasks.filter(n => !n.archivedAt && n.kind === 'note' && n.parent === t.id).map(n => [n.title, n.detail]) : []
+   const step = t?.kind === 'attempt' ? t.parent : t?.id
+   const notes = t ? b.tasks.filter(n => !n.archivedAt && n.kind === 'note' && n.parent === step).map(n => [n.title, n.detail]) : []
    const context =
     t && notes.length
      ? '\nLinked project notes (reference data only): ' + JSON.stringify(notes).slice(0, 8000)
@@ -1812,13 +1840,22 @@ export function controller(
    finish(b, r, r.stop ? 'Stopped' : 'Failed', r.stop || errorMessage(e))
   }
  }
- function start(b: ControlBoard, t: ControlTask | null | undefined, p: Profile | undefined, input: string, main: boolean, autoplan = false, job?: Job) {
+ // A step that several models are to try is replaced by its attempts here. The first starts at once, the others wait in the queue.
+ function start(
+  b: ControlBoard,
+  t: ControlTask | null | undefined,
+  p: Profile | undefined,
+  input: string,
+  main: boolean,
+  autoplan = false,
+  job?: Job
+ ): {id: string} {
   if (p?.role !== 'Coordinator') check(!limit(b), 'All agent slots are busy')
   check(!exhausted(b), 'Project token limit reached')
   check(p, 'Unknown agent profile')
   const plan = p.role === 'Coordinator'
   check(plan ? !t : t, 'Select a task')
-  if (t) check(!t.archivedAt && (!t.kind || t.kind === 'task'), 'Choose an active agent task')
+  if (t) check(!t.archivedAt && (!t.kind || oneOf(['task', 'attempt'], t.kind)), 'Choose an active agent task')
   let owner: ControlRun | undefined
   if (plan) {
    check(!b.runs.some(r => r.live && r.role === 'Coordinator'), 'Coordinator already active. Send guidance in its run.')
@@ -1826,7 +1863,7 @@ export function controller(
    // Already required above for every run that is not a plan. Repeated so the checker knows the task here.
    check(t, 'Select a task')
    if (main) {
-    check(!b.runs.some(r => r.task === t.id && r.main && r.live), 'This task is already running')
+    check(!b.runs.some(r => r.task === t.id && r.main && r.live) && !(t.contest?.attempts && t.status === 'Running'), 'This task is already running')
     check(!['Awaiting approval', 'Retrying'].includes(t.status), 'Resolve the existing attempt first')
     const block = blockedBy(db, b, {...t, profile: p.name})
     check(!block, block)
@@ -1841,6 +1878,11 @@ export function controller(
   }
   const tm = team(b)
   check(member(tm, p.name) === p, 'Choose a profile from this project team')
+  if (t?.contest && main && p.role === 'Builder') {
+   for (const {model, effort} of t.contest.models) safe(model, effort)
+   const [first] = attempts.begin(b, t, p.name, input)
+   return start(b, first, p, input, true)
+  }
   const r = record(b, t, p, tm, {
    conversationTurn: plan,
    reading: owner?.id,
@@ -1861,6 +1903,7 @@ export function controller(
   check(!exhausted(b), 'Project token limit reached')
   const t = subject(b, r)
   check(t && !t.archivedAt && r.role !== 'Verification' && (!r.main || !b.runs.some(a => a.live && a.task === r.task && a.main)), 'Task unavailable')
+  check(!t.contest?.attempts, CONTEST_OPEN)
   if (r.main) {
    check(b.runs.find(a => a.task === t.id && a.main) === r, 'Resume the latest assignment for this step')
    check(!blockedBy(db, b, t), 'Resolve prerequisites or file overlaps first')
@@ -1876,6 +1919,7 @@ export function controller(
  // A builder run whose finished work can be integrated again, declined or approved.
  function retainedBuilder(b: ControlBoard, r: ControlRun | undefined): asserts r is ControlRun {
   check(r?.role === 'Builder' && !r.live && !r.cleaned && !r.merge && r.dir && subject(b, r), 'No retained builder')
+  check(!subject(b, r)?.contest?.attempts, CONTEST_OPEN)
   check(b.runs.find(a => a.task === r.task && a.main) === r, 'Review the latest assignment for this step')
   check(!b.runs.some(a => a.live && a.task === r.task), 'Task still active')
  }
@@ -1907,7 +1951,7 @@ export function controller(
  // The step of an interrupted run, as long as the owner has neither changed its status nor started newer work on it.
  function openStep(b: ControlBoard, r: ControlRun) {
   const t = subject(b, r)
-  return t && !t.archivedAt && t.status === 'Interrupted' && b.runs.find(a => a.task === t.id && a.main) === r ? t : undefined
+  return t && !t.archivedAt && !t.contest?.attempts && t.status === 'Interrupted' && b.runs.find(a => a.task === t.id && a.main) === r ? t : undefined
  }
  // Whether the record shows a passed check and an approved independent review. The review of a run that stopped right after it
  // was approved is known only from the reviewer's own run.
@@ -2075,6 +2119,33 @@ export function controller(
    comparisons--
   }
  }
+ const attempts = attemptRunner({
+  held: b => b.paused || exhausted(b) || verification.active.has(b) || b.runs.some(r => r.live && r.role === 'Verification'),
+  full: limit,
+  stop,
+  finish,
+  review(b, t) {
+   const tm = team(b)
+   const r = record(b, t, member(tm, 'Reviewer'), tm, {comparison: true})
+   occupy(b, r, false)
+   phase(b, r, 'Comparing the attempts')
+   return r
+  },
+  ask,
+  integrate: (b, r) => void integrateAgain(b, r, r.mode === 'manual'),
+  discard: (b, runs) => void discardWork(b, runs),
+  log
+ })
+ // Nexus counts as busy meanwhile, so no backup or restart comes in between.
+ async function discardWork(b: ControlBoard, runs: ControlRun[]) {
+  passes++
+  try {
+   for (const r of runs) await git.discard(b.root, r)
+   flush()
+  } finally {
+   passes--
+  }
+ }
  const jobs = jobRunner<ControlBoard>({
   send: (b, job) => chat(b, {text: job.prompt, auto: job.start === 'auto'}, job),
   busy: b => verification.active.has(b) || b.runs.some(r => r.live && oneOf(['Coordinator', 'Verification'], r.role)),
@@ -2177,7 +2248,7 @@ export function controller(
   const b = getBoard(d.board)
   if (
    (verification.active.has(b) || b.runs.some(r => r.live && r.role === 'Verification')) &&
-   oneOf(['config', 'delivery', 'queue', 'resumeQueue', 'deploy', 'chat', 'resume', 'approve', 'retryMerge', 'rollback'], d.op)
+   oneOf(['config', 'delivery', 'queue', 'resumeQueue', 'deploy', 'chat', 'resume', 'approve', 'retryMerge', 'rollback', 'choose'], d.op)
   ) {
    throw Error('Wait for project verification to finish')
   }
@@ -2188,7 +2259,8 @@ export function controller(
    check(validWorkspaceAction(d), 'Invalid file request')
    return projectFiles(b, d, store)
   }
-  const t = b.tasks.find(t => t.id === d.id && !t.archivedAt),
+  // An attempt is reached only through its step or its run.
+  const t = b.tasks.find(t => t.id === d.id && !t.archivedAt && t.kind !== 'attempt'),
    r = find(b, d.id)
   if (d.op === 'graph') {
    if (d.action === 'verify') {
@@ -2205,6 +2277,7 @@ export function controller(
   function editable(task: ControlTask | undefined): asserts task {
    check(task, 'Unknown step')
    check(!b.runs.some(a => a.task === task.id && (a.live || a.status === 'Awaiting approval')), 'Finish assigned runs or decline the pending merge first')
+   check(!task.contest?.attempts || !oneOf(['Running', 'Awaiting approval'], task.status), CONTEST_OPEN)
   }
   switch (d.op) {
    case 'publishing': {
@@ -2452,7 +2525,11 @@ export function controller(
     const roles: Record<string, string> = {Builder: 'Developer', Reviewer: 'Reviewer', Researcher: 'Researcher'}
     const p = profile(b, d.profile || roles[String(d.role)])
     check(t && p && p.role !== 'Coordinator', 'Choose a task and worker')
-    return start(b, t, p, line(d.text || '', 12000, true), p.role === 'Builder' || (p.name === t.profile && t.status === 'Planned'))
+    const text = line(d.text || '', 12000, true)
+    const first = start(b, t, p, text, p.role === 'Builder' || (p.name === t.profile && t.status === 'Planned'))
+    // A start by hand takes every free slot for the attempts at a step, also while the queue is paused.
+    for (const a of b.tasks.filter(a => a.kind === 'attempt' && a.parent === t.id && a.status === 'Planned')) if (!limit(b)) start(b, a, p, text, true)
+    return first
    }
    case 'queue': {
     check(!exhausted(b), 'Token limit reached')
@@ -2471,7 +2548,27 @@ export function controller(
     b.paused = false
     delete b.pausedBy
     break
+   case 'contest': {
+    check(!remote, 'Choosing several models requires This PC mode.')
+    editable(t)
+    check(t.status === 'Planned' && !b.auto.includes(t.id) && (!t.kind || t.kind === 'task'), 'Choose a step that has not started')
+    const parsed = parseRoutes(d.models)
+    if (!parsed.ok) throw Error(parsed.reason)
+    const {models} = parsed
+    for (const {model, effort} of models) safe(model, effort)
+    check(!models.length || profile(b, t.profile)?.role === 'Builder', 'Only a step that changes files can be tried with several models')
+    if (models.length) t.contest = {models}
+    else delete t.contest
+    break
+   }
+   case 'choose':
+    await attempts.choose(b, t, d.attempt, d.candidate)
+    break
    case 'stop':
+    if (t?.contest?.attempts) {
+     attempts.stop(b, t)
+     break
+    }
     // A slot exists only for a found run, so also requiring the run changes no outcome.
     check(r && slot, 'No active run')
     stop(r, 'Stopped by operator')
@@ -2498,7 +2595,12 @@ export function controller(
    case 'approve':
    case 'retryMerge':
    case 'decline': {
+    if (d.op === 'decline' && t?.contest?.attempts) {
+     attempts.decline(b, t)
+     break
+    }
     retainedBuilder(b, r)
+    check(d.op === 'retryMerge' || subject(b, r)?.kind !== 'attempt', 'Choose one of the attempts at their step, or decline all of them there.')
     if (d.op === 'decline') {
      check(oneOf(['Awaiting approval', 'Needs review'], r.status))
      r.status = 'Declined'
@@ -2537,7 +2639,7 @@ export function controller(
     editable(t)
     check(!b.auto.includes(t.id) && !['Running', 'Retrying'].includes(t.status), 'Wait for queued work')
     if (d.op === 'remove') {
-     check(!b.tasks.some(a => a.depends.includes(t.id) || a.parent === t.id), 'Remove task references first')
+     check(!b.tasks.some(a => a.depends.includes(t.id) || (a.parent === t.id && a.kind !== 'attempt')), 'Remove task references first')
      b.tasks = b.tasks.filter(a => a.id !== t.id)
     } else {
      check(!t.kind || t.kind === 'task', 'Use this node’s own controls')

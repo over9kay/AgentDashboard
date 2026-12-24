@@ -11,6 +11,8 @@ export type IntegrationOptions = {
  mode: 'direct' | 'verified' | 'manual'
  check: string
  approve?: boolean
+ /** Runs the check before a manual candidate waits for the owner, instead of only after the approval. */
+ checkFirst?: boolean
  review?: (cwd: string) => Promise<void>
  executeCheck?: typeof runCheck
  onCandidate?: (cwd: string) => void | Promise<void>
@@ -139,14 +141,26 @@ function warning(r: any, message: string) {
  r.warning = [r.warning, message].filter(Boolean).join('\n').slice(-4000)
 }
 
+async function removeWorktree(root: string, r: any) {
+ await builder(root, r)
+ await git(root, 'worktree', 'remove', r.dir)
+ r.cleaned = true
+}
 async function cleanup(root: string, r: any) {
  try {
-  await builder(root, r)
-  await git(root, 'worktree', 'remove', r.dir)
-  r.cleaned = true
+  await removeWorktree(root, r)
   await git(root, 'branch', '-d', r.branch)
  } catch (e: any) {
   warning(r, 'Inspect ' + r.branch + ' before removing it. ' + e.message)
+ }
+}
+/** Removes the folder of work that nobody needs any more. Its branch stays as a copy. A folder with unsaved changes stays too. */
+export async function discard(root: string, r: any) {
+ if (r.merge || r.cleaned || !r.dir) return
+ try {
+  await removeWorktree(root, r)
+ } catch (e: any) {
+  warning(r, 'Worktree retained at ' + r.dir + '. ' + e.message)
  }
 }
 
@@ -401,6 +415,7 @@ export async function integrate(root: string, r: any, opts: IntegrationOptions):
   return 'unchanged'
  }
  if (opts.mode === 'manual' && (!opts.approve || changed || r.pending !== r.candidate)) {
+  if (opts.checkFirst && opts.check.trim()) await validateCandidate(root, r, opts)
   r.pending = r.candidate
   opts.log(opts.approve ? 'Changes since review. Inspect and approve the new diff.' : 'Awaiting approval')
   return 'pending'
