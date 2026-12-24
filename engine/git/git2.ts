@@ -30,7 +30,27 @@ for (const key of ['GIT_DIR', 'GIT_COMMON_DIR', 'GIT_WORK_TREE', 'GIT_INDEX_FILE
  delete (env as NodeJS.ProcessEnv)[key]
 }
 
-async function git(cwd: string, ...args: string[]): Promise<string> {
+// Git writes the record of a new worktree in steps, and a command that looks through all records fails on one that is half
+// written. So the commands that add, remove or look through worktrees take turns in each repository.
+const turns = new Map<string, Promise<void>>()
+async function inTurn<T>(root: string, work: () => Promise<T>): Promise<T> {
+ const before = turns.get(root)
+ const {promise, resolve} = Promise.withResolvers<void>()
+ turns.set(root, promise)
+ await before
+ try {
+  return await work()
+ } finally {
+  if (turns.get(root) === promise) turns.delete(root)
+  resolve()
+ }
+}
+
+function git(cwd: string, ...args: string[]): Promise<string> {
+ return args[0] === 'worktree' || args[0] === 'branch' ? inTurn(cwd, () => execute(cwd, args)) : execute(cwd, args)
+}
+
+async function execute(cwd: string, args: string[]): Promise<string> {
  const patch = args[0] === 'diff' && args.includes('--patch')
  try {
   const {stdout} = await run(gitExe, ['-c', 'color.ui=false', ...args], {
@@ -85,20 +105,9 @@ async function inspect(dir: string) {
 async function dirty(dir: string) {
  return git(dir, 'status', '--porcelain', '--untracked-files=normal', '--ignore-submodules=none')
 }
-// A merge writes its files into the project folder one after another, and a starting builder first checks that this folder is
-// clean. They take turns here, so a half written merge never counts as changes of the owner. The repository lock of the
-// controller would keep a builder waiting for every check and review of the run ahead.
-const turns = new Map<string, Promise<unknown>>()
-function inTurn<T>(root: string, work: () => Promise<T>): Promise<T> {
- const turn = (turns.get(root) ?? Promise.resolve()).then(work)
- const over = turn
-  .catch(() => {})
-  .then(() => {
-   if (turns.get(root) === over) turns.delete(root)
-  })
- turns.set(root, over)
- return turn
-}
+// A merge writes its files into the project folder one after another. This check and the merges below take turns, so a
+// half written merge never counts as changes of the owner. The repository lock of the controller is no help here: it would
+// keep a starting builder waiting for every check and review of the run ahead.
 async function target(root: string) {
  const [info, changes] = await Promise.all([inspect(root), dirty(root)])
  if (info.branch === 'HEAD') throw Error('Check out a target branch first')

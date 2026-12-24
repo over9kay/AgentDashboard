@@ -74,6 +74,17 @@ function fixture() {
  return {root, head, start}
 }
 
+test('worktrees of one repository are made one after another', async () => {
+ const {root, start} = fixture()
+ const hooks = fs.mkdtempSync(path.join(base, 'hooks-'))
+ // Git runs this hook while it makes a worktree. A second one at the same moment finds the folder taken.
+ const hook = '#!/bin/sh\nmkdir "$0.busy" || echo overlap >> "$0.log"\nsleep 0.3\nrmdir "$0.busy"\ntouch "$0.ran"\n'
+ fs.writeFileSync(path.join(hooks, 'post-checkout'), hook, {mode: 0o755})
+ git(root, 'config', 'core.hooksPath', hooks)
+ await Promise.all([start(), start(), start('beta')])
+ assert.deepEqual(fs.readdirSync(hooks).sort(), ['post-checkout', 'post-checkout.ran'])
+})
+
 test('Claude review receives a complete candidate diff or stops before approval', async () => {
  const {root} = fixture()
  function commit(value: string) {
