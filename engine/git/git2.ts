@@ -211,7 +211,12 @@ const nextStart = startGate(5000)
 
 // Use only operator-approved commands or fixed verification presets. Never
 // interpolate repository content, task text, model output or file names.
-export async function runCheck(cwd: string, command: string, signal?: AbortSignal, minutes = 10, env?: Record<string, string>): Promise<string> {
+export type CheckOptions = {
+ /** A private folder outside the checkout that the command may write to as well. It becomes its TEMP. */
+ temp?: string
+ env?: Record<string, string>
+}
+export async function runCheck(cwd: string, command: string, signal?: AbortSignal, minutes = 10, {temp, env}: CheckOptions = {}): Promise<string> {
  signal?.throwIfAborted()
  if (!command.trim()) throw Error('A command is required')
  if (!windows) throw Error('Configured checks require the Windows Codex sandbox')
@@ -227,6 +232,7 @@ export async function runCheck(cwd: string, command: string, signal?: AbortSigna
    'sandbox_workspace_write.exclude_tmpdir_env_var=true',
    '-c',
    'sandbox_workspace_write.exclude_slash_tmp=true',
+   ...(temp ? ['-c', 'sandbox_workspace_write.writable_roots=' + JSON.stringify([temp])] : []),
    '--',
    'cmd.exe',
    '/d',
@@ -234,7 +240,7 @@ export async function runCheck(cwd: string, command: string, signal?: AbortSigna
    '/c',
    command
   ]
-  const child = launchCodex(cwd, args, env)
+  const child = launchCodex(cwd, args, temp ? {...env, TEMP: temp, TMP: temp} : env)
   child.stdin.end()
   let stopped = ''
   let output = ''
