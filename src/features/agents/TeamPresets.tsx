@@ -2,6 +2,7 @@ import {useEffect, useId, useRef, useState, type ChangeEvent, type FormEvent, ty
 import {AlertCircle, CheckCircle2, Copy, Download, Layers, Lock, PencilLine, RotateCcw, Save, Trash2, Upload, X} from 'lucide-react'
 import {useOrbit, claude, modelName, effortName, disclosure, scopeList, scopeKey, teamSignature, teamPresetId} from '../../app/client'
 import {studio} from '../../../integrations/remote/studio'
+import {Fold} from '../../components/Fold'
 import './team-presets.css'
 
 // Local copies of the owner-side preset contract. Unknown or future fields are ignored.
@@ -1092,7 +1093,7 @@ export default function TeamPresets() {
  }
  function exportTeam(name: string, value: Team) {
   const errors = download(name, value)
-  if (errors.length) return fail('Export blocked. Fix the following in Agent profiles first.', errors)
+  if (errors.length) return fail('Export blocked. Fix the following in Role settings first.', errors)
   setError('')
   setDetails([])
   setStatus('Exported ' + name + ' without credentials or project data')
@@ -1181,8 +1182,8 @@ export default function TeamPresets() {
       : !source && working
         ? 'Not linked to a saved preset. Save it to keep these settings.'
         : source && modified
-          ? 'Edits made in Agent profiles are not saved to ' + source.name + ' yet.'
-          : 'Edit model overrides, prompts and scopes in Agent profiles. Changes apply to new work.'}
+          ? 'Edits made in Role settings are not saved to ' + source.name + ' yet.'
+          : 'Edit model overrides, prompts and scopes in Role settings below. Changes apply to new work.'}
      {b?.runs?.some((r: any) => r.live) ? ' Running agents keep their current settings.' : ''}
     </small>
     <div className="tp-actions">
@@ -1212,8 +1213,7 @@ export default function TeamPresets() {
    </div>
 
    {available && (
-    <div className="stack tp-gap">
-     <h3>Library</h3>
+    <Fold pref="profiles.library" title="Team library" count={presets.length} hint="Ready-made and saved teams to apply, copy, export or import">
      <ul className="tp-list" aria-label="Preset library">
       {presets.map(p => {
        const active = source?.id === p.id
@@ -1277,44 +1277,42 @@ export default function TeamPresets() {
        </li>
       )}
      </ul>
-    </div>
-   )}
-
-   {available && (
-    <div className="tp-import stack tp-gap">
-     <h3>Import</h3>
-     <small>
-      Only team settings are read: models, efforts, Mixed routing, roles, prompts, overrides, restrictions, scopes and runtimes. Credentials, project paths and
-      other data are discarded. Teams need exactly one Coordinator, Developer and Reviewer profile. Imports are added as new custom presets and are not applied.
-     </small>
-     <div className="tp-actions">
-      <input ref={fileRef} id={fileId} className="tp-sr" type="file" accept=".json,application/json" tabIndex={-1} aria-hidden="true" onChange={readFile} />
-      <button type="button" disabled={libraryDisabled} onClick={() => fileRef.current?.click()}>
-       <Upload />
-       Import JSON file
-      </button>
-     </div>
-     <details>
-      <summary>Paste JSON instead</summary>
-      <div className="stack tp-gap">
-       <label htmlFor={pasteId}>Preset JSON</label>
-       <textarea
-        id={pasteId}
-        rows={6}
-        spellCheck={false}
-        value={paste}
-        maxLength={MAX_SOURCE}
-        disabled={libraryDisabled}
-        onChange={e => setPaste(e.target.value)}
-       />
-       <div className="row end">
-        <button type="button" disabled={libraryDisabled || !paste.trim()} onClick={() => startImport(paste, 'Pasted JSON')}>
-         Check import
-        </button>
-       </div>
+     <div className="tp-import stack tp-gap">
+      <h3>Import</h3>
+      <small>
+       Only team settings are read: models, efforts, Mixed routing, roles, prompts, overrides, restrictions, scopes and runtimes. Credentials, project paths and
+       other data are discarded. Teams need exactly one Coordinator, Developer and Reviewer profile. Imports are added as new custom presets and are not
+       applied.
+      </small>
+      <div className="tp-actions">
+       <input ref={fileRef} id={fileId} className="tp-sr" type="file" accept=".json,application/json" tabIndex={-1} aria-hidden="true" onChange={readFile} />
+       <button type="button" disabled={libraryDisabled} onClick={() => fileRef.current?.click()}>
+        <Upload />
+        Import JSON file
+       </button>
       </div>
-     </details>
-    </div>
+      <details>
+       <summary>Paste JSON instead</summary>
+       <div className="stack tp-gap">
+        <label htmlFor={pasteId}>Preset JSON</label>
+        <textarea
+         id={pasteId}
+         rows={6}
+         spellCheck={false}
+         value={paste}
+         maxLength={MAX_SOURCE}
+         disabled={libraryDisabled}
+         onChange={e => setPaste(e.target.value)}
+        />
+        <div className="row end">
+         <button type="button" disabled={libraryDisabled || !paste.trim()} onClick={() => startImport(paste, 'Pasted JSON')}>
+          Check import
+         </button>
+        </div>
+       </div>
+      </details>
+     </div>
+    </Fold>
    )}
 
    <div aria-live="polite" className="tp-live">

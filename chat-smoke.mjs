@@ -475,6 +475,24 @@ async function check(browser, studio) {
    await planningBar.click()
    assert.equal(await planningBar.getAttribute('aria-expanded'), 'false')
   }
+  if (studio) {
+   // Remote's Agents page keeps the active team in view. The role settings start folded and stay as they were left.
+   const roles = page.getByRole('button', {name: /^Role settings \(\d+\)$/})
+   const model = page.getByLabel('Developer model')
+   const openAgents = async () => {
+    await page.locator('.rail [data-section=agents]').click()
+    await page.locator('.tp-current').waitFor()
+   }
+   await openAgents()
+   assert.equal(await model.isVisible(), false)
+   assert.equal(await roles.getAttribute('aria-expanded'), 'false')
+   await roles.click()
+   await model.waitFor()
+   await page.reload()
+   await openAgents()
+   await model.waitFor()
+   assert.equal(await roles.getAttribute('aria-expanded'), 'true')
+  }
   assert.equal(sent.length, actions.length)
   assert.equal(launches.length, 1)
   assert.equal(starts.length, 1)

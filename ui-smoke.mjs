@@ -623,14 +623,43 @@ async function taskChecks() {
  console.log('PASS tasks, references, cycle rejection, drag reorder, filters and canceled launches')
 }
 
+/**
+ * The button that folds one part of a page, such as "Role settings (7)".
+ * @param {string} name
+ */
+const fold = name => page.getByRole('button', {name: new RegExp('^' + name + ' \\(\\d+\\)$')})
+
 async function agentChecks() {
  await view('agents')
+ // The working team stays in view. The team library and the role settings start folded, open with
+ // one click and stay as they were left.
+ const role = page.locator('.role-line').first()
+ const folds = () => Promise.all(['Team library', 'Role settings'].map(name => fold(name).getAttribute('aria-expanded')))
+ assert.equal(await workingName(), 'Default')
+ assert(await working().isVisible())
+ assert.deepEqual(await folds(), ['false', 'false'])
+ for (const part of [library(), button('Import JSON file'), role, page.locator('textarea[name=prompt]')]) assert.equal(await part.isVisible(), false)
+ await button('Team library (' + builtinPresets.length + ')').click()
+ await library().waitFor()
+ assert(await button('Import JSON file').isVisible())
+ await page.reload()
+ await view('agents')
+ await library().waitFor()
+ assert.deepEqual(await folds(), ['true', 'false'])
+ assert.equal(await role.isVisible(), false)
+ await button('Role settings (' + defaultProfiles.length + ')').click()
+ await role.waitFor()
  await click('New profile')
  await page.fill('[name=name]', 'Inspector')
  await page.selectOption('[name=role]', 'Reviewer')
  await page.fill('[name=prompt]', 'Check for regressions')
  await page.fill('[name=scope]', 'tests')
  await page.fill('[name=minutes]', '12')
+ // Folding the role settings away keeps what is typed there.
+ await fold('Role settings').click()
+ await role.waitFor({state: 'hidden'})
+ await fold('Role settings').click()
+ assert.equal(await page.inputValue('[name=prompt]'), 'Check for regressions')
  await confirmAction(/Anthropic/, () => page.locator('.pair select').first().selectOption('claude-opus'))
  await page.selectOption('[name=effort]', 'medium')
  await act('profile', () => click('Save to working team'))

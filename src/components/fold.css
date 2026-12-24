@@ -1,0 +1,20 @@
+/* One part of a page behind one click: a row with its title, its count and a short hint. */
+.fold-part {display:grid;gap:14px;min-width:0}
+.fold-part>h3 {display:flex}
+.fold-part>h3>button {
+  flex:1;display:grid;grid-template-columns:auto auto minmax(0,1fr);justify-content:start;gap:2px 10px;padding:14px 16px;
+  border-color:var(--line);border-radius:12px;font-size:14px;font-weight:600;text-align:left;white-space:normal;
+}
+.fold-part>h3>button>svg {color:var(--mint);transition:transform .16s}
+.fold-part>h3>button[aria-expanded=true]>svg {transform:rotate(90deg)}
+.fold-part>h3>button>small {font-weight:400;letter-spacing:0}
+.fold-body {display:grid;gap:18px;min-width:0}
+.fold-body[hidden] {display:none}
+.views>.fold-part {margin-top:20px}
+@media (max-width:640px){
+  .fold-part>h3>button {grid-template-columns:auto minmax(0,1fr)}
+  .fold-part>h3>button>small {grid-column:2}
+}
+@media (pointer:coarse){.fold-part>h3>button {min-height:44px}}
+@media (prefers-reduced-motion:reduce){.fold-part>h3>button>svg {transition:none}}
+:root[data-orbit-motion=reduced] .fold-part>h3>button>svg {transition:none}
