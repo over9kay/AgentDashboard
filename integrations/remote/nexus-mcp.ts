@@ -361,7 +361,7 @@ async function call(store: any, engine: any, c: Client, allowed: any[], name: st
 const legacy = ['2025-11-25', '2025-06-18', '2025-03-26', '2024-11-05']
 const modern = '2026-07-28'
 const supported = [modern, ...legacy]
-const serverInfo = {name: 'Nexus', version: '3.8.0'}
+const serverInfo = {name: 'Nexus', version: '3.9.0'}
 const capabilities = {tools: {}}
 function toolError(text: string) {
  return {content: [{type: 'text', text}], isError: true}

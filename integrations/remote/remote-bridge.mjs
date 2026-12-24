@@ -695,7 +695,9 @@ function dashboard(store, allowed, selected) {
  }
 }
 
-// Each remote operation needs one contract feature from the handshaken peer.
+// Each remote operation needs one contract feature from the handshaken peer. The website's relay says hello without
+// capabilities and counts as a legacy peer, so map a new operation to a feature every legacy peer has, such as chat,
+// tasks or workspace. An operation mapped to a newer name would be refused on the live site.
 /** @type {ReadonlyMap<unknown, string>} */
 const opFeatures = new Map(
  Object.entries({

@@ -12,3 +12,8 @@ test('the Codex client version matches package.json', () => {
 test('the MCP server version matches package.json', () => {
  assert.equal(/\bserverInfo = \{[^}]*\bversion: '([^']*)'/.exec(read('integrations/remote/nexus-mcp.ts'))?.[1], version)
 })
+
+test('the lockfile carries the version of package.json', () => {
+ const lock: {version?: string; packages?: Record<string, {version?: string}>} = JSON.parse(read('package-lock.json'))
+ assert.deepEqual([lock.version, lock.packages?.['']?.version], [version, version])
+})

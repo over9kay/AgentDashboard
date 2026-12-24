@@ -391,7 +391,7 @@ export function runAgent(options: RuntimeOptions, launch: Launch = launchCodex):
     child.stdin.end(prompt)
     return
    }
-   await call('initialize', {clientInfo: {name: 'orbit', title: 'Nexus', version: '3.8.0'}, capabilities: {experimentalApi: false, requestAttestation: false}})
+   await call('initialize', {clientInfo: {name: 'orbit', title: 'Nexus', version: '3.9.0'}, capabilities: {experimentalApi: false, requestAttestation: false}})
    if (stopped || finished) return
    // A server that initialized successfully must report policy or turn
    // failures to the operator. Replaying a submitted turn could duplicate edits.

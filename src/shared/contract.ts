@@ -3,7 +3,7 @@
 // A descriptor names versions, model ids, effort levels and features. It never carries paths,
 // project names, account data or secrets, and validation rejects anything that could hold them.
 
-export const CONTRACT_VERSION = 2
+export const CONTRACT_VERSION = 3
 // Peers that predate capability descriptors send none. Policy: such a peer is always a degraded
 // legacy peer that supports exactly the contract 0 features, whatever CONTRACT_VERSION becomes.
 // The one-version window applies only to peers that send a descriptor.
@@ -35,7 +35,11 @@ const FEATURE_HISTORY: readonly (readonly string[])[] = Object.freeze([
  // 1: capability descriptors and version checks.
  Object.freeze(['capabilityContract']),
  // 2: the 3.8 delivery features. No existing operation requires one of them.
- Object.freeze(['deliverySettings', 'stageTiming', 'parallelReview', 'batchIntegration', 'adaptiveEffort', 'dependencyReuse', 'boundedResume'])
+ Object.freeze(['deliverySettings', 'stageTiming', 'parallelReview', 'batchIntegration', 'adaptiveEffort', 'dependencyReuse', 'boundedResume']),
+ // 3: Nexus 3.9. Its five releases share this number. The task that ships a feature appends the feature's name, so a
+ // dashboard and an engine from different 3.9 releases can tell what is missing. The dashboard checks these names in
+ // the engine's descriptor before it shows a control. No remote operation may require one: see opFeatures in remote-bridge.mjs.
+ Object.freeze([])
 ])
 export function featuresAt(version: number): string[] {
  return FEATURE_HISTORY.slice(0, Math.max(0, version) + 1).flat()
