@@ -21,6 +21,8 @@ export interface RuntimeOptions {
  coordinator?: boolean
  previousTokens?: number
  backend: 'auto' | Backend
+ // How long a permission request waits for the owner. Without it, 5 minutes.
+ approvalWaitMs?: number
  onEvent: (event: RuntimeEvent) => void
 }
 export interface RuntimeResult {
@@ -105,6 +107,7 @@ export function runAgent(options: RuntimeOptions, launch: Launch = launchCodex):
   ? {type: 'workspaceWrite', networkAccess: false, writableRoots: [], excludeTmpdirEnvVar: true, excludeSlashTmp: true}
   : {type: 'readOnly', networkAccess: false}
  const approvalPolicy = write ? 'on-request' : 'never'
+ const approvalWait = options.approvalWaitMs ?? approvalTimeout
  let stopped = false
  let interrupt: () => void
  let steer: AgentRun['steer']
@@ -227,9 +230,9 @@ export function runAgent(options: RuntimeOptions, launch: Launch = launchCodex):
     } catch (error) {
      finish(Error(message(error)))
     }
-   }, approvalTimeout)
+   }, approvalWait)
    approvals.set(id, {requestId, timer})
-   emit('approval', description, {id, expiresAt: Date.now() + approvalTimeout})
+   emit('approval', description, {id, expiresAt: Date.now() + approvalWait})
   }
 
   function item(i: Json, completed: boolean) {

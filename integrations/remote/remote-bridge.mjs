@@ -9,6 +9,7 @@ import {validWorkspaceAction} from '../../src/shared/orbit-actions.js'
 import {validAction} from '../../engine/verification/verification.ts'
 import {teamFor} from '../../engine/coordinator/team-presets.ts'
 import {nexusRpc} from './nexus-mcp.ts'
+import {remoteApprovals, remoteControlOf} from './remote-control.ts'
 import {describeLocal, describeEngine, peerStatus, supports} from '../../src/shared/contract.ts'
 import {redactSummary} from '../../engine/coordinator/failure-class.ts'
 import {PHASES, readInstall, readRoute, readTimings, readWait} from '../../src/shared/delivery.ts'
@@ -17,6 +18,7 @@ import {PHASES, readInstall, readRoute, readTimings, readWait} from '../../src/s
 /** @import {GuidanceReceipt} from '../../engine/coordinator/guidance.ts' */
 /** @import {Plan, Release} from '../cloudflare/cloud-types.ts' */
 /** @import {PeerStatus} from '../../src/shared/contract.ts' */
+/** @import {RemoteApproval, RemoteControl} from './remote-control.ts' */
 
 // Saved records, typed by the fields Remote reads. Remote clients receive only the projections below.
 /** @typedef {Task & {model?: string, effort?: string, attempts?: number, retryAt?: number}} SavedTask */
@@ -94,7 +96,7 @@ import {PHASES, readInstall, readRoute, readTimings, readWait} from '../../src/s
 /** @typedef {{issue(binding?: string): string, consume(token: unknown, binding?: string): boolean}} Tickets */
 /**
  * @typedef {object} RemoteStore
- * @property {{boards: SavedBoard[], imports?: {id: string, name: string, status: string, error: string}[], slots?: number}} db
+ * @property {{boards: SavedBoard[], imports?: {id: string, name: string, status: string, error: string}[], slots?: number, remoteControl?: unknown}} db
  * @property {() => string} payload
  * @property {boolean} [maintenance]
  * @property {{challenges: Tickets, grants: Tickets}} [desktop]
@@ -158,7 +160,8 @@ import {PHASES, readInstall, readRoute, readTimings, readWait} from '../../src/s
  * @property {string} [reviewStatus]
  * @property {boolean} [dismissed]
  * @property {number} [approvalCount]
- * @property {never[]} [approvals]
+ * @property {RemoteApproval[]} [approvals]
+ * @property {string} [candidate]
  * @property {ReturnType<typeof remoteFailure>} [failure]
  * @property {ReturnType<typeof remoteActual>} [actual]
  * @property {RunTimings} [timings]
@@ -310,6 +313,8 @@ const teamLabel = team => clean(team?.name, 60).trim() || 'Custom team'
 const num = value => (typeof value === 'number' && Number.isFinite(value) ? value : 0)
 /** @param {unknown} value */
 const shortHash = value => (typeof value === 'string' && /^[a-f0-9]{7,64}$/i.test(value) ? value.slice(0, 12) : '')
+/** @param {unknown} value */
+const commitId = value => (typeof value === 'string' && /^[a-f0-9]{40,64}$/.test(value) ? value : '')
 /** @param {unknown} value */
 const identifier = value => (typeof value === 'string' && /^[\w.-]{1,80}$/.test(value) ? value : '')
 /**
@@ -508,6 +513,8 @@ function dashboard(store, allowed, selected) {
  const team = teamFor(db, selected)
  const model = clean(team.model),
   effort = clean(team.effort)
+ // What the owner opened to the website on this PC. While both switches are off, nothing below mentions it.
+ const {review, approvals, confirm, devices} = remoteControlOf(db)
  const profiles = team.profiles.slice(0, 64).map(p => ({name: clean(p.name), role: identifier(p.role), model: clean(p.model), effort: clean(p.effort)}))
  const boards = allowed.map(saved => {
   /** @type {DashboardBoard} */
@@ -622,7 +629,8 @@ function dashboard(store, allowed, selected) {
     reviewStatus: identifier(r.reviewStatus),
     dismissed: !!r.dismissed,
     approvalCount: Array.isArray(r.approvals) ? r.approvals.length : 0,
-    approvals: [],
+    approvals: approvals ? remoteApprovals(r.approvals) : [],
+    ...(review ? {candidate: commitId(r.candidate)} : {}),
     ...(r.failure ? {failure: remoteFailure(r.failure)} : {}),
     ...(r.actual ? {actual: remoteActual(r.actual)} : {}),
     ...remoteDelivery(r)
@@ -689,6 +697,7 @@ function dashboard(store, allowed, selected) {
   slots: num(db.slots),
   backups: store.backups?.remote(),
   resources: {...sample(s), total: num(s.total), history: s.history.slice(-31).map(sample)},
+  ...(review || approvals ? {remoteControl: {review, approvals, confirm, paired: devices.filter(d => d.allowed).map(d => d.id)}} : {}),
   // The engine's descriptor, built only from the redacted model list above, so the Remote bundle can
   // check compatibility without the relay hello. Versions, model ids, efforts and feature names only.
   engineContract: describeEngine(models)

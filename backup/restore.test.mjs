@@ -46,7 +46,7 @@ const db = dir => new DatabaseSync(path.join(dir, file))
 /**
  * String() is the conversion JSON.parse applies itself to a missing or non-text value.
  * @param {DatabaseSync} conn
- * @returns {{boards: StoredBoard[]}}
+ * @returns {{boards: StoredBoard[], remoteControl?: unknown}}
  */
 const workspace = conn => JSON.parse(String(conn.prepare('SELECT doc FROM workspace WHERE id=1').get()?.doc))
 /** @param {DatabaseSync} conn */
@@ -262,6 +262,26 @@ test('restored jobs cannot resume automatically or reuse pending and revoked per
   assert.equal(b.publishing, undefined)
  } finally {
   conn.close()
+ }
+})
+
+test('a restore keeps what this PC allows the website now, never what the backup allowed', async t => {
+ const device = {id: 'lost-phone', label: 'Phone', publicKey: 'MFkw', added: 1, allowed: true, signCount: 0, code: '123456'}
+ const open = {review: true, approvals: true, confirm: 'signin', waitMinutes: 60, devices: [device]}
+ const closed = {review: true, approvals: false, confirm: 'passkey', waitMinutes: 30, devices: []}
+ for (const now of [closed, undefined]) {
+  const {base, stage, header} = await fixture(t, ({current, saved}) => {
+   Object.assign(saved, {remoteControl: open})
+   if (now) Object.assign(current, {remoteControl: now})
+  })
+  applyRestore(base, stage, header)
+  const restored = db(base)
+  try {
+   assert.deepEqual(workspace(restored).remoteControl, now)
+   assert.equal(workspace(restored).boards[0].chat[0].text, 'Restored')
+  } finally {
+   restored.close()
+  }
  }
 })
 

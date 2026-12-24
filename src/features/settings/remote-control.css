@@ -1,0 +1,11 @@
+.nx-clients.rc-switches {grid-template-columns:repeat(2,minmax(0,1fr))}
+.rc-choice {min-width:0;margin:0;padding:var(--ds-space-2) var(--ds-space-3) var(--ds-space-3);border:var(--ds-border);border-radius:var(--ds-radius-md);display:grid;gap:var(--ds-space-2)}
+.rc-choice legend {padding:0 var(--ds-space-1);font-weight:var(--ds-weight-strong)}
+.rc-choice label {display:grid;grid-template-columns:auto minmax(0,1fr);gap:var(--ds-space-2);align-items:start;padding:var(--ds-space-2);border-radius:var(--ds-radius-sm);cursor:pointer}
+.rc-choice label:has(:checked) {background:var(--bg)}
+.rc-choice input {margin:3px 0 0;accent-color:var(--mint)}
+.rc-choice em {font-style:normal;color:var(--mint);white-space:nowrap}
+.rc-choice small,.rc-wait small {display:block}
+.rc-wait {display:grid;gap:var(--ds-space-1);justify-items:start}
+.rc-wait select {width:auto;min-width:min(100%,220px)}
+@container(max-width:620px){.nx-clients.rc-switches {grid-template-columns:minmax(0,1fr)}}

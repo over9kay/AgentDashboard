@@ -39,7 +39,7 @@ const FEATURE_HISTORY: readonly (readonly string[])[] = Object.freeze([
  // 3: Nexus 3.9. Its five releases share this number. The task that ships a feature appends the feature's name, so a
  // dashboard and an engine from different 3.9 releases can tell what is missing. The dashboard checks these names in
  // the engine's descriptor before it shows a control. No remote operation may require one: see opFeatures in remote-bridge.mjs.
- Object.freeze([])
+ Object.freeze(['remoteReview', 'remoteApprovals'])
 ])
 export function featuresAt(version: number): string[] {
  return FEATURE_HISTORY.slice(0, Math.max(0, version) + 1).flat()
@@ -159,6 +159,13 @@ export function peerStatus(remote: unknown): PeerStatus {
 // Whether a peer can take part in a feature. An incompatible peer supports none.
 export function supports(status: Pick<Compatibility, 'level' | 'missingFeatures'>, feature: string) {
  return status.level !== 'incompatible' && !status.missingFeatures.includes(feature)
+}
+
+// Whether the engine itself reports a feature. The dashboard shows a control of a newer release only then. A missing or
+// unreadable report offers none, so an older engine never receives a request it does not know.
+export function engineOffers(engine: unknown, feature: string): boolean {
+ const parsed = validateDescriptor(engine)
+ return parsed.ok && parsed.descriptor.features.includes(feature)
 }
 
 // The engine's own descriptor, built from the model choices it actually offers at runtime

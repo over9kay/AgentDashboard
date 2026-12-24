@@ -52,7 +52,7 @@ import {restore as migrateWorkspace} from '../engine/workspace/store.ts'
  * @property {unknown} [finished]
  * @property {unknown} [pending]
  */
-/** @typedef {{boards: RestoreBoard[]}} RestoreWorkspace */
+/** @typedef {{boards: RestoreBoard[], remoteControl?: unknown}} RestoreWorkspace */
 
 const database = '.state-orbit.sqlite'
 const owner = '.state-orbit-owner.sqlite'
@@ -251,6 +251,9 @@ function prepareWorkspace(saved, current) {
    b.verification.message = 'Restored from backup. Run verification again when ready.'
   }
  }
+ // What the website may do, and from which devices, is what the owner chose on this PC last. A backup could bring back a lost phone.
+ if (current.remoteControl === undefined) delete saved.remoteControl
+ else saved.remoteControl = current.remoteControl
  return summary
 }
 

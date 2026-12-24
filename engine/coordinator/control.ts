@@ -33,6 +33,7 @@ import {projectImports} from '../workspace/projects.ts'
 import {localProjects} from '../workspace/local-project.ts'
 import {verificationManager, assertSuite, assertTestResults} from '../verification/verification.ts'
 import {githubStatus} from '../../integrations/github/github.ts'
+import {parseRemoteControl, remoteControlOf, type RemoteControl} from '../../integrations/remote/remote-control.ts'
 import {runAgent, type AgentRun, type RuntimeEvent, type RuntimeOptions} from '../providers/runtime.ts'
 import {archiveAction, autoArchive, historySummary} from '../workspace/archive.ts'
 import {graphAction, runnable, type Board, type Message, type Run, type Task} from '../workspace/graph.ts'
@@ -301,8 +302,11 @@ type Slot = {
  scanning?: boolean
  scanAt?: number
  statsAt?: number
+ // Kept only while permission requests may be answered from the website: when an open one arrived, and earlier waits in total.
+ waitingSince?: number
+ waitedMs?: number
 }
-type Workspace = {boards: ControlBoard[]; slots: number; backend: RuntimeOptions['backend']}
+type Workspace = {boards: ControlBoard[]; slots: number; backend: RuntimeOptions['backend']; remoteControl?: RemoteControl}
 // The store parameter stays untyped for its callers. These are the members the controller reads from it.
 type ControlStore = {
  db: Workspace
@@ -718,6 +722,13 @@ export function controller(
    effortSource: effort ? 'provider' : 'requested'
   }
  }
+ // Time spent waiting for the owner's answer. The time limits leave it out.
+ const waitedMs = (slot: Slot, now: number) => (slot.waitedMs ?? 0) + (slot.waitingSince === undefined ? 0 : now - slot.waitingSince)
+ function endWait(slot: Slot | undefined) {
+  if (slot?.waitingSince === undefined) return
+  slot.waitedMs = waitedMs(slot, Date.now())
+  delete slot.waitingSince
+ }
  async function ask(b: ControlBoard, r: ControlRun, cwd: string, prompt: string) {
   assertLive(r)
   // A run executes and resumes only with the model and effort resolved for it. Never substitute.
@@ -730,6 +741,7 @@ export function controller(
     ' effort). Nexus never substitutes another model.'
   )
   const slot = active.get(r.id)
+  const {approvals: answersFromWebsite, waitMinutes} = remoteControlOf(db)
   let usage = 0,
    partial = ''
   // Reported token totals are untrusted. Only a finite number counts, as Number.isFinite already required.
@@ -777,6 +789,7 @@ export function controller(
    if (type === 'approval') {
     check(data && r.approvals, 'Invalid approval event')
     r.approvals.push({id: data.id, expiresAt: data.expiresAt, text})
+    if (slot && answersFromWebsite) slot.waitingSince ??= r.last
    }
    if (type === 'resolved') {
     check(r.approvals, 'Invalid approval event')
@@ -785,6 +798,7 @@ export function controller(
      check(data, 'Invalid approval event')
      return a.id !== data.id
     })
+    if (!r.approvals.length) endWait(slot)
    }
    // An expired, declined or out-of-scope permission request counts as a denial for this attempt.
    if ((type === 'resolved' && /expired|declined/i.test(text || '')) || (type === 'info' && /^Declined a permission request/.test(text || '')))
@@ -806,6 +820,7 @@ export function controller(
    backend: db.backend,
    threadId: r.threadId,
    previousTokens: r.threadId ? b.runs.reduce((sum, a) => (a.threadId === r.threadId ? sum + (a.tokens || 0) : sum), 0) : 0,
+   ...(answersFromWebsite ? {approvalWaitMs: waitMinutes * 60000} : {}),
    onEvent
   })
   slot.agent = agent
@@ -818,6 +833,7 @@ export function controller(
    return String(result.text || '').trim()
   } finally {
    slot.agent = null
+   endWait(slot)
   }
  }
  async function consult(b: ControlBoard, signals: Record<string, number | boolean>, signal: AbortSignal) {
@@ -1981,6 +1997,8 @@ export function controller(
     runtimeMinutes: member(pinned(b, r), r.profile)?.minutes || b.minutes,
     stallMinutes: b.stall,
     reviewChild: !!r.parentRun,
+    waiting: slot.waitingSince !== undefined,
+    waitedMs: waitedMs(slot, now),
     timeouts: readDelivery(b).timeouts
    })
    if (reason) stop(r, reason)
@@ -2120,6 +2138,17 @@ export function controller(
     if (Object.keys(parsed.settings).length) b.delivery = parsed.settings
     else delete b.delivery
     break
+   }
+   case 'remoteControl': {
+    // What the website may do with this PC is decided only on This PC.
+    check(!remote, 'Remote control settings require This PC mode.')
+    const parsed = parseRemoteControl(d, remoteControlOf(db))
+    if (!parsed.ok) throw Error(parsed.reason)
+    db.remoteControl = parsed.value
+    const {review, approvals} = parsed.value
+    log(b, 'Operator', 'Website · reviews ' + (review ? 'on' : 'off') + ' · permission answers ' + (approvals ? 'on' : 'off'), undefined, 'state')
+    flush()
+    return {ok: true}
    }
    case 'github': {
     b.github = await git.github(b.root)

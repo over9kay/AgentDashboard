@@ -6,6 +6,7 @@ import {claudeModels, claudeVersions} from '../providers/claude.ts'
 import {isClaudeVersion, readVersionList} from '../../src/shared/claude-models.ts'
 import {EFFORTS} from '../../src/shared/contract.ts'
 import {readDelivery} from '../../src/shared/delivery.ts'
+import {remoteControlOf} from '../../integrations/remote/remote-control.ts'
 import type {GuidanceReceipt} from './guidance.ts'
 import {orderReady} from './start-policy.ts'
 import {ensureTeams, teamFor} from './team-presets.ts'
@@ -248,7 +249,9 @@ export function migrate(raw: any, base: string) {
   profiles: savedProfiles,
   boards,
   imports: Array.isArray(raw?.imports) ? raw.imports : [],
-  presets: raw?.presets
+  presets: raw?.presets,
+  // Only what is named here outlives a restart. A field the workspace never had stays absent.
+  ...(raw?.remoteControl === undefined ? {} : {remoteControl: remoteControlOf(raw)})
  }
 }
 // Idempotent real-engine team migration. Default captures the current setup only the first

@@ -1,6 +1,7 @@
 // Pure run time-limit decisions for Nexus 3.8. Side-effect free.
 // Without timeouts the verdict is exactly the 3.7 rule in monitor(). With timeouts, waiting stages no longer count against a builder,
 // and runs without usable timings fall back to the 3.7 elapsed rule so that no run becomes unbounded.
+// Time spent waiting for the owner's answer to a permission request does not count either, up to MAX_WAITED for one attempt.
 
 import {queueMs, readTimings, runtimeMs} from '../../src/shared/delivery.ts'
 import type {DeliverySettings} from '../../src/shared/delivery.ts'
@@ -22,10 +23,14 @@ export type LimitInput = {
  runtimeMinutes: number
  stallMinutes: number
  reviewChild: boolean
+ // Set only while requests may be answered from the website: whether one is open now, and how long this attempt has waited in total.
+ waiting?: boolean
+ waitedMs?: number
  timeouts?: NonNullable<DeliverySettings['timeouts']>
 }
 
 const MINUTE = 60000
+const MAX_WAITED = 8 * 60 * MINUTE
 
 /** Milliseconds since at. A missing time gives NaN, which never exceeds a limit, exactly as Number(undefined) did in 3.7. */
 function since(now: number, at: number | undefined) {
@@ -33,13 +38,14 @@ function since(now: number, at: number | undefined) {
 }
 
 function stalled(input: LimitInput): boolean {
- return input.hasAgent && since(input.now, input.lastEventAt) > MINUTE * input.stallMinutes
+ return input.hasAgent && !input.waiting && since(input.now, input.lastEventAt) > MINUTE * input.stallMinutes
 }
 
 /** The stop reason for a live run, or null to keep it running. */
 export function limitDecision(input: LimitInput): LimitReason | null {
  const {now, startedAt, attempt, timeouts} = input
- const elapsed = since(now, startedAt)
+ const waited = Math.min(input.waitedMs ?? 0, MAX_WAITED)
+ const elapsed = since(now, startedAt) - waited
  if (!timeouts) {
   if (elapsed > MINUTE * input.runtimeMinutes) return RUNTIME_LIMIT
   return stalled(input) ? STALL_LIMIT : null
@@ -54,7 +60,7 @@ export function limitDecision(input: LimitInput): LimitReason | null {
   if (elapsed > MINUTE * input.runtimeMinutes) return RUNTIME_LIMIT
   return stalled(input) ? STALL_LIMIT : null
  }
- if (runtimeMs(timings, now, attempt) > MINUTE * input.runtimeMinutes) return RUNTIME_LIMIT
+ if (runtimeMs(timings, now, attempt) - waited > MINUTE * input.runtimeMinutes) return RUNTIME_LIMIT
  if (queueMs(timings, now, attempt) > MINUTE * timeouts.queueMinutes) return QUEUE_LIMIT
  return stalled(input) ? STALL_LIMIT : null
 }
