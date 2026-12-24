@@ -148,7 +148,7 @@ export function runAgent(options: RuntimeOptions, launch: Launch = launchCodex):
   const done = Promise.withResolvers<string>()
   const exited = Promise.withResolvers<void>()
   const approvals = new Map<string, {requestId: string | number; timer: NodeJS.Timeout}>()
-  const patchRequests = new Map<string, string>()
+  const patchRequests = new Map<string, Json>()
   let threadId = options.threadId
   let turnId: string | undefined
   let answer = '',
@@ -217,7 +217,8 @@ export function runAgent(options: RuntimeOptions, launch: Launch = launchCodex):
    }
    // Only a human can grant an exception, for this exact action once. No
    // session grants, rule changes, expanded roots or read-only exceptions.
-   const action = file ? patchRequests.get(p.itemId) : p.command
+   const changes = file ? patchRequests.get(p.itemId) : undefined
+   const action = file ? Array.isArray(changes) && JSON.stringify(changes, null, 2) : p.command
    const id = String(requestId)
    if (stopped || !write || p.threadId !== threadId || p.turnId !== turnId || p.grantRoot || !action || approvals.has(id) || p.kind === 'writeStdin') {
     emit('info', 'Declined a permission request outside the permitted scope.')
@@ -232,7 +233,9 @@ export function runAgent(options: RuntimeOptions, launch: Launch = launchCodex):
     }
    }, approvalWait)
    approvals.set(id, {requestId, timer})
-   emit('approval', description, {id, expiresAt: Date.now() + approvalWait})
+   // The names in a patch: every file and, for a moved one, its new name.
+   const files = changes?.flatMap((c: Json) => [c?.path, c?.kind?.move_path]).filter((name: unknown) => typeof name === 'string')
+   emit('approval', description, {id, expiresAt: Date.now() + approvalWait, ...(file ? {files} : {})})
   }
 
   function item(i: Json, completed: boolean) {
@@ -247,7 +250,7 @@ export function runAgent(options: RuntimeOptions, launch: Launch = launchCodex):
     const output = i.aggregatedOutput || i.aggregated_output
     if (output || exitCode) emit('output', (output || 'Command exited with code ' + exitCode).slice(-16_000), {id, exitCode})
    } else if (type === 'fileChange' || type === 'file_change') {
-    if (!completed) patchRequests.set(id, JSON.stringify(i.changes, null, 2))
+    if (!completed) patchRequests.set(id, i.changes)
     else {
      patchRequests.delete(id)
      emit('file', (i.changes || []).map((c: Json) => c.path).join('\n'), {id, status: i.status})
@@ -277,7 +280,7 @@ export function runAgent(options: RuntimeOptions, launch: Launch = launchCodex):
      emit('outputDelta', p.delta, {id: p.itemId})
      break
     case 'item/fileChange/patchUpdated':
-     patchRequests.set(p.itemId, JSON.stringify(p.changes, null, 2))
+     patchRequests.set(p.itemId, p.changes)
      break
     case 'turn/plan/updated':
      emit('plan', [p.explanation, ...p.plan.map((s: Json) => s.status + ' · ' + s.step)].filter(Boolean).join('\n'), {plan: p.plan})

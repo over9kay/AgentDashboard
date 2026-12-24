@@ -1,41 +1,8 @@
-import test, {type TestContext} from 'node:test'
+import test from 'node:test'
 import assert from 'node:assert/strict'
-import fs from 'node:fs'
 import path from 'node:path'
-import {remoteRequest} from '../integrations/remote/remote-bridge.mjs'
-import {board, fixture, until, windows} from './wiring.ts'
-
-// The owner's website asks through the bridge, the controller answers, and Git is real. Only the workers are simulated.
-async function website(t: TestContext) {
- const made = fixture(t)
- const {b, c, db, build, send} = made
- b.mode = 'manual'
- b.ownerProject = {name: b.name, root: b.root}
- const store = {db, payload: () => '{}', log() {}, flush() {}}
- const web = (op: string, fields: object = {}): Promise<any> => remoteRequest(store, c, {op, board, ...fields})
- const allow = (settings: object = {}) => send('remoteControl', {review: true, approvals: false, confirm: 'signin', waitMinutes: 30, ...settings})
- await allow()
- // Lets a worker write these files besides its own, and finishes it when asked. The change then waits for the owner.
- async function start(files: Record<string, string> = {}) {
-  const {run, job} = await build('change')
-  for (const [name, text] of Object.entries(files)) {
-   fs.mkdirSync(path.dirname(path.join(run.dir, name)), {recursive: true})
-   fs.writeFileSync(path.join(run.dir, name), text)
-  }
-  const finish = async () => {
-   job.finish('Worked in ' + run.dir + '\nDONE')
-   await until(() => !run.live, 'the change to wait')
-   assert.equal(run.status, 'Awaiting approval', run.result)
-  }
-  return {run, finish}
- }
- async function change(files?: Record<string, string>) {
-  const {run, finish} = await start(files)
-  await finish()
-  return run
- }
- return {...made, web, allow, start, change}
-}
+import {website} from './website.ts'
+import {board, windows} from './wiring.ts'
 
 // One project for all of them, because every new one starts many Git processes.
 test('the owner reads changes on the website', windows, async t => {

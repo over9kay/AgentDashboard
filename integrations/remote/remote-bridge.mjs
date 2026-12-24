@@ -9,7 +9,7 @@ import {validWorkspaceAction} from '../../src/shared/orbit-actions.js'
 import {validAction} from '../../engine/verification/verification.ts'
 import {teamFor} from '../../engine/coordinator/team-presets.ts'
 import {nexusRpc} from './nexus-mcp.ts'
-import {remoteApprovals, remoteControlOf} from './remote-control.ts'
+import {refusalCode, remoteApprovals, remoteControlOf} from './remote-control.ts'
 import {commitId} from './remote-evidence.ts'
 import {describeLocal, describeEngine, peerStatus, supports} from '../../src/shared/contract.ts'
 import {redactSummary} from '../../engine/coordinator/failure-class.ts'
@@ -272,6 +272,12 @@ import {PHASES, readInstall, readRoute, readTimings, readWait} from '../../src/s
  * @property {number} [priority]
  * @property {string} [title]
  * @property {boolean} [parallel]
+ * @property {boolean} [diff]
+ * @property {unknown} [candidate]
+ * @property {object} [registration]
+ * @property {string} [key]
+ * @property {boolean} [allow]
+ * @property {object} [assertion]
  * @property {JobInput} [job]
  * @property {boolean} [active]
  */
@@ -551,6 +557,8 @@ function dashboard(store, allowed, selected) {
   effort = clean(team.effort)
  // What the owner opened to the website on this PC. While both switches are off, nothing below mentions it.
  const {review, approvals, confirm, devices} = remoteControlOf(db)
+ /** @param {boolean} allowed */
+ const phones = allowed => devices.filter(d => d.allowed === allowed).map(d => d.id)
  const profiles = team.profiles.slice(0, 64).map(p => ({name: clean(p.name), role: identifier(p.role), model: clean(p.model), effort: clean(p.effort)}))
  const boards = allowed.map(saved => {
   /** @type {DashboardBoard} */
@@ -735,7 +743,8 @@ function dashboard(store, allowed, selected) {
   slots: num(db.slots),
   backups: store.backups?.remote(),
   resources: {...sample(s), total: num(s.total), history: s.history.slice(-31).map(sample)},
-  ...(review || approvals ? {remoteControl: {review, approvals, confirm, paired: devices.filter(d => d.allowed).map(d => d.id)}} : {}),
+  // A phone finds its own id in one of the two lists. In neither, the owner has removed it.
+  ...(review || approvals ? {remoteControl: {review, approvals, confirm, paired: phones(true), waiting: phones(false)}} : {}),
   // The engine's descriptor, built only from the redacted model list above, so the Remote bundle can
   // check compatibility without the relay hello. Versions, model ids, efforts and feature names only.
   engineContract: describeEngine(models)
@@ -764,6 +773,14 @@ const opFeatures = new Map(
   graph: 'workspace',
   files: 'workspace',
   evidence: 'workspace',
+  approve: 'workspace',
+  decline: 'workspace',
+  retryMerge: 'workspace',
+  resume: 'workspace',
+  pairStart: 'workspace',
+  pairFinish: 'workspace',
+  permitStart: 'workspace',
+  permit: 'workspace',
   roadmap: 'workspace',
   archive: 'workspace',
   importGitHub: 'importGitHub',
@@ -849,6 +866,73 @@ export function remoteSession(store, engine) {
   },
   contract: () => (peer ? structuredClone(peer) : null)
  }
+}
+
+// Runs what the owner opened with a switch on This PC. The controller checks the switch and every rule again.
+/**
+ * @param {unknown} engine
+ * @param {EngineRequest} request
+ * @returns {Promise<RemoteReply<unknown>>}
+ */
+async function opened(engine, request) {
+ try {
+  if (!isEngine(engine)) return {error: 'declined'}
+  return {ok: true, data: await engine.handle(request, true)}
+ } catch (e) {
+  return {error: refusalCode(e) ?? 'declined'}
+ }
+}
+// Never pass on more of an object than these fields. What is in them is checked where it is used.
+/**
+ * @param {unknown} value
+ * @param {readonly string[]} names
+ */
+const picked = (value, names) => (isRecord(value) ? Object.fromEntries(names.map(name => [name, value[name]])) : undefined)
+/**
+ * Pairing a phone and answering a permission request, opened by the second switch.
+ * @param {unknown} engine
+ * @param {SavedBoard} b
+ * @param {Record<string, unknown>} msg
+ * @returns {Promise<RemoteReply<unknown>>}
+ */
+async function answerRequest(engine, b, {op, id, key, allow, assertion, registration}) {
+ /** @type {EngineRequest} */
+ const request = {op, board: b.name}
+ if (op === 'pairFinish') request.registration = picked(registration, ['id', 'publicKey', 'alg', 'clientDataJSON', 'label'])
+ if (listed(['pairStart', 'pairFinish'], op)) return opened(engine, request)
+ if (!b.runs.some(r => r.id === id) || typeof key !== 'string' || !/^[\w-]{1,80}$/.test(key)) return {error: 'invalid'}
+ Object.assign(request, {id, key})
+ if (op === 'permitStart') return opened(engine, request)
+ if (typeof allow !== 'boolean') return {error: 'invalid'}
+ const {error} = await opened(engine, {...request, allow, assertion: picked(assertion, ['id', 'authenticatorData', 'clientDataJSON', 'signature'])})
+ return error ? {error} : {ok: true}
+}
+/**
+ * Reading and deciding about a change, opened by the first switch.
+ * @param {unknown} engine
+ * @param {SavedBoard} b
+ * @param {Record<string, unknown>} msg
+ * @returns {Promise<RemoteReply<unknown>>}
+ */
+async function reviewRequest(engine, b, {op, id, diff, candidate, text}) {
+ const run = b.runs.find(r => r.id === id)
+ if (!run) return {error: 'invalid'}
+ /** @type {EngineRequest} */
+ const request = {op, board: b.name, id}
+ if (op === 'evidence') {
+  if (typeof diff !== 'boolean') return {error: 'invalid'}
+  request.diff = diff
+ } else if (op === 'approve') {
+  if (!commitId(candidate)) return {error: 'invalid'}
+  request.candidate = candidate
+ } else if (op === 'resume') {
+  if (!field(text, 6000)) return {error: 'invalid'}
+  request.text = text
+ }
+ // Work in manual mode always waits for the owner again. Any other starts only where the website may start work.
+ if (listed(['retryMerge', 'resume'], op) && run.mode !== 'manual' && !canRun(b)) return {error: 'verification'}
+ const answer = await opened(engine, request)
+ return op === 'evidence' || answer.error ? answer : {ok: true}
 }
 
 // Optional task texts an add may set, each checked before it is forwarded.
@@ -989,17 +1073,9 @@ export async function remoteRequest(store, engine, msg, peer) {
   * @returns {value is string}
   */
  const knownTask = value => typeof value === 'string' && b.tasks.some(t => !t.archivedAt && t.id === value)
- const {review} = remoteControlOf(db)
- // The owner opened reviews on This PC. Waiting for approval is what a manual project does, so these need no verified mode.
- if (review && op === 'evidence') {
-  if (!b.runs.some(r => r.id === id) || typeof msg.diff !== 'boolean') return {error: 'invalid'}
-  try {
-   if (!isEngine(engine)) return {error: 'declined'}
-   return {ok: true, data: await engine.handle({op, board: b.name, id, diff: msg.diff}, true)}
-  } catch {
-   return {error: 'declined'}
-  }
- }
+ const {review, approvals} = remoteControlOf(db)
+ if (review && listed(['evidence', 'approve', 'decline', 'retryMerge', 'resume'], op)) return reviewRequest(engine, b, msg)
+ if (approvals && listed(['pairStart', 'pairFinish', 'permitStart', 'permit'], op)) return answerRequest(engine, b, msg)
  // Do not pass incoming objects to the controller. An operation must opt in here.
  // Switching a job off or removing it starts nothing, so that works like a pause.
  const calms = op === 'job' && (msg.action === 'remove' || (msg.action === 'toggle' && msg.active === false))

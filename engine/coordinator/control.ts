@@ -38,7 +38,8 @@ import {committedFiles} from '../verification/verification-detect.ts'
 import {approvedFor, parseCommands, suggestCommands, type ApprovedCommand} from '../verification/commands.ts'
 import {CHECK_LIMIT, checkDesk, requestedChecks, type CheckResult, type SelfCheck} from './worker-checks.ts'
 import {githubStatus} from '../../integrations/github/github.ts'
-import {parseRemoteControl, remoteControlOf, type RemoteControl} from '../../integrations/remote/remote-control.ts'
+import {parseRemoteControl, REFUSALS, remoteControlOf, type RemoteControl} from '../../integrations/remote/remote-control.ts'
+import {remoteAnswers} from '../../integrations/remote/remote-answers.ts'
 import {remotePatch, remoteRun} from '../../integrations/remote/remote-evidence.ts'
 import {runAgent, type AgentRun, type RuntimeEvent, type RuntimeOptions} from '../providers/runtime.ts'
 import {archiveAction, autoArchive, historySummary} from '../workspace/archive.ts'
@@ -182,7 +183,8 @@ type ReviewRequest = {
 }
 // What an adaptive review run must meet, with the sensitive areas that were found.
 type ReviewNeed = {floor?: string; sensitive: SensitiveArea[]; batch: boolean}
-type Approval = {id: string; expiresAt?: number; text: string}
+// files names what a patch would change. A command has none.
+type Approval = {id: string; expiresAt?: number; text: string; files?: string[]}
 type Verification = {taskId?: string; selected?: string; status?: string; message?: string; options?: unknown[]}
 // Saved coordinator records extend the shared workspace types. Fields that older records can lack stay optional.
 export interface ControlTask extends Task {
@@ -329,13 +331,7 @@ type Slot = {
  waitingSince?: number
  waitedMs?: number
 }
-type Workspace = {
- boards: ControlBoard[]
- slots: number
- backend: RuntimeOptions['backend']
- remoteControl?: RemoteControl
- lastOpened?: string
-}
+type Workspace = {boards: ControlBoard[]; slots: number; backend: RuntimeOptions['backend']; lastOpened?: string; remoteControl?: RemoteControl}
 // The store parameter stays untyped for its callers. These are the members the controller reads from it.
 type ControlStore = {
  db: Workspace
@@ -434,6 +430,7 @@ export function controller(
  }
  const verification = verificationManager(store, consult, {run: runCheck, settled: b => void offerBrowserTests(b)})
  const imports = projectImports(store, clone, verification.register)
+ const answers = remoteAnswers(db)
  const local = localProjects(store, imports.busy, verification.register)
  const cloud = manager(store, async (b, info) => {
   check(!b.paused && !limit(b) && !exhausted(b), 'Coordinator unavailable')
@@ -829,7 +826,7 @@ export function controller(
    // Anything else stops here as before, now with a clear error instead of a TypeError.
    if (type === 'approval') {
     check(data && r.approvals, 'Invalid approval event')
-    r.approvals.push({id: data.id, expiresAt: data.expiresAt, text})
+    r.approvals.push({id: data.id, expiresAt: data.expiresAt, text, ...(data.files ? {files: data.files} : {})})
     if (slot && answersFromWebsite) slot.waitingSince ??= r.last
    }
    if (type === 'resolved') {
@@ -1926,7 +1923,6 @@ export function controller(
  }
  // What the owner's website may read of a run. The saved record itself never leaves this PC.
  async function remoteEvidence(b: ControlBoard, r: ControlRun, diff: boolean) {
-  check(remoteControlOf(db).review, 'Reviews from the website are switched off on this PC.')
   const {candidate} = r
   const waiting = () => !!candidate && !r.live && r.pending === candidate && r.candidate === candidate
   // Only then does Git answer with the exact change that an approval would merge.
@@ -2274,6 +2270,13 @@ export function controller(
   }
   const slot = r && active.get(r.id)
   const text = () => line(d.text)
+  if (remote && oneOf(['evidence', 'approve', 'decline', 'retryMerge', 'resume'], d.op)) {
+   check(remoteControlOf(db).review, 'Reviews from the website are switched off on this PC.')
+  }
+  // The history tells what the owner decided on the website from what was decided on this PC.
+  const decided = (what: string) => {
+   if (remote) log(b, 'Operator', what + ' from the website', r, 'state')
+  }
   // Takes the selected step so each caller can rely on it afterwards.
   function editable(task: ControlTask | undefined): asserts task {
    check(task, 'Unknown step')
@@ -2583,16 +2586,46 @@ export function controller(
     return {}
    }
    case 'permit': {
-    // Approval ids are strings, so a key of any other type never matched one.
     // A slot exists only for a found run, so requiring the run first changes no outcome.
-    check(r && slot?.agent && typeof d.key === 'string' && r.approvals?.some(a => a.id === d.key), 'Request has expired')
-    await slot.agent.approve(d.key, d.allow === true)
-    if (d.allow !== true) r.approvalDenied = true
-    log(b, 'Operator', d.allow ? 'One-time approval' : 'Permission denied', r, 'state')
+    const request = r?.approvals?.find(a => a.id === d.key)
+    check(r && slot?.agent && request, REFUSALS.requestExpired)
+    const allow = d.allow === true
+    // Nothing may come between this check and the answer, or the worker could be asking for something else by then.
+    const from = remote ? ' from ' + answers.answeredBy(r.id, request, allow, d.assertion) : ''
+    await slot.agent.approve(request.id, allow)
+    if (!allow) r.approvalDenied = true
+    log(b, 'Operator', (allow ? 'One-time approval' : 'Permission denied') + from, r, 'state')
     return {}
    }
-   case 'resume':
-    return resume(b, r, text())
+   case 'permitStart': {
+    check(remote, 'Only the website confirms with a phone.')
+    const request = r?.approvals?.find(a => a.id === d.key)
+    check(r && slot?.agent && request, REFUSALS.requestExpired)
+    return answers.permitStart(r.id, request)
+   }
+   case 'pairStart':
+    check(remote, 'Only the website pairs a phone.')
+    return answers.pairStart()
+   case 'pairFinish': {
+    check(remote, 'Only the website pairs a phone.')
+    const {label, code} = answers.pairFinish(d.registration)
+    log(b, 'Operator', 'Website · ' + label + ' wants to confirm permissions and waits for you in Settings', undefined, 'state')
+    flush()
+    return {code}
+   }
+   case 'device': {
+    // A phone gets or loses its right only here, where the owner compares its number.
+    check(!remote, 'Paired phones require This PC mode.')
+    const {label} = answers.decide(d.id, d.action)
+    log(b, 'Operator', 'Website · ' + label + (d.action === 'allow' ? ' allowed to confirm permissions' : ' removed'), undefined, 'state')
+    flush()
+    return {ok: true}
+   }
+   case 'resume': {
+    const resumed = resume(b, r, text())
+    decided('Sent back')
+    return resumed
+   }
    case 'approve':
    case 'retryMerge':
    case 'decline': {
@@ -2609,11 +2642,19 @@ export function controller(
      const step = subject(b, r)
      check(step, 'No retained builder')
      step.status = 'Stopped'
+     decided('Declined')
      break
     }
     check(oneOf(['Awaiting approval', 'Needs review'], r.status), 'Review this run before merging')
-    if (d.op === 'approve') check(r.mode === 'manual' && r.status === 'Awaiting approval' && d.candidate === r.candidate, 'Candidate changed. Review it again.')
-    return integrateAgain(b, r, d.op === 'approve')
+    const approve = d.op === 'approve'
+    if (approve) {
+     check(r.mode === 'manual' && r.status === 'Awaiting approval' && d.candidate === r.candidate, REFUSALS.candidateChanged)
+     // From the website the owner approves only a change that was shown there completely.
+     check(!remote || r.remoteSeen === r.candidate, REFUSALS.approveAtPc)
+    }
+    const integrating = integrateAgain(b, r, approve)
+    decided(approve ? 'Approved' : 'Merge retried')
+    return integrating
    }
    case 'rollback': {
     check(r?.merge && !limit(b), 'Select a merged change and free a slot')

@@ -179,6 +179,23 @@ test('an unanswered request waits as long as the owner allows', async t => {
  await agent.result
 })
 
+test('a request to change files names each of them, with the new name of a moved one', async () => {
+ const {agent, events, notify} = fixture()
+ await setImmediate()
+ const changes = [
+  {path: 'src/a.ts', kind: {type: 'update', move_path: null}, diff: '+a'},
+  {path: 'notes.txt', kind: {type: 'update', move_path: '.env'}, diff: '+b'},
+  {path: 'new.txt', kind: {type: 'add'}, diff: '+c'}
+ ]
+ notify('item/started', {item: {type: 'fileChange', id: 'patch', changes}})
+ notify('item/fileChange/requestApproval', {itemId: 'patch'}, 5)
+ agent.stop()
+ await assert.rejects(agent.result, /Stopped by user/)
+ const event = events.find(e => e.type === 'approval')
+ assert.deepEqual(event?.data?.files, ['src/a.ts', 'notes.txt', '.env', 'new.txt'])
+ assert(event.text.endsWith(JSON.stringify(changes, null, 2)))
+})
+
 test('startup failure can fall back to sandboxed CLI, preserving thread and result', async () => {
  const {agent, launches, push, end} = fixture({threadId: 'thread', previousTokens: 10}, true)
  await setImmediate()

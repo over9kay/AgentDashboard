@@ -148,3 +148,41 @@ test('characters that change how a command looks are written out', () => {
  // An invisible letter, a no-break space and a hidden tag character look like nothing or like a normal space.
  assert.equal(remoteApproval(ask('a\u3164b\u00a0c\u{e0041}d ü €')).text, 'a\\u3164b\\u00a0c\\u{e0041}d ü €')
 })
+
+test('a request to change a private file keeps its content on the PC and can only be denied', () => {
+ const text =
+  'Allow a one-time sandbox exception for this patch?\nNeeds the settings\nC:\\Work\\app\n[{"path": "C:\\\\Work\\\\app\\\\.env", "diff": "+PASSWORD_HINT=blue horse"}]'
+ for (const files of [['C:\\Work\\app\\.env'], ['src/a.ts', 'config/service-account.json'], ['C:\\Work\\certs.pem\\a.txt']]) {
+  const shown = remoteApproval({id: '1', text, files})
+  assert.equal(shown.complete, false)
+  assert.doesNotMatch(shown.text, /blue horse/)
+  assert.match(shown.text, /stay[^\n]* on the PC/)
+  for (const file of files) assert(shown.text.includes(file), file)
+ }
+ // Any other file is shown with its content.
+ const open = remoteApproval({id: '1', text, files: ['C:\\Work\\app\\src\\env.ts']})
+ assert.deepEqual([open.text, open.complete], [text, true])
+})
+
+test('a request too long to show is cut, whatever its text consists of', () => {
+ // The website asks every two seconds, so even the text of a huge patch must not cost time.
+ const started = performance.now()
+ for (const unit of ['x', 'eyJ-', '\r\n', 'a.b-c_d', 'token="a" ']) {
+  const shown = remoteApproval({id: '1', text: unit.repeat(2_000_000 / unit.length)})
+  assert.equal(shown.complete, false, unit)
+  assert(shown.text.length <= APPROVAL_LIMIT, unit)
+ }
+ assert(performance.now() - started < 5000)
+ const text = 'x '.repeat(APPROVAL_LIMIT / 2)
+ assert.deepEqual([remoteApproval({id: '1', text}).complete, remoteApproval({id: '1', text: text + 'x'}).complete], [true, false])
+})
+
+test('a key that lies across the end of the searched part leaves no letters behind', () => {
+ const key = 'ghp_' + 'a1B2c3D4e5'.repeat(4)
+ // Hidden keys make the text so much shorter that its end is shown too. The space moves where the last key is cut.
+ for (let before = 0; before < 50; before++) {
+  const {text, complete} = remoteApproval({id: '1', text: 'Allow?\n' + 'p'.repeat(before) + ' ' + (key + ' ').repeat(400)})
+  assert.equal(complete, false)
+  assert.doesNotMatch(text, /ghp_|a1B2/, String(before))
+ }
+})

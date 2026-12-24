@@ -3,7 +3,7 @@
 
 import {redactSummary, redactText} from '../../engine/coordinator/failure-class.ts'
 import {changedFiles, plainName} from '../../engine/git/names.ts'
-import {privateName} from '../../engine/workspace/project-files.ts'
+import {namesPrivate} from '../../engine/workspace/project-files.ts'
 import {writeOut} from './remote-control.ts'
 
 export const PATCH_LIMIT = 400_000
@@ -23,11 +23,7 @@ function headOf(section: string): string {
  return end < 0 ? section : section.slice(0, end)
 }
 // Git may quote a name, and a setting can change what stands before it, so each part of each line is tested on its own.
-const isPrivate = (head: string) =>
- head
-  .replace(/"(?:[^"\\\n]|\\.)*"/g, plainName)
-  .split(/[\\/\s"]+/)
-  .some(part => privateName.test(part))
+const isPrivate = (head: string) => namesPrivate(head.replace(/"(?:[^"\\\n]|\\.)*"/g, plainName))
 
 function pathOf(head: string): string {
  const lines = head.split('\n').map(line => line.replace(/\t$/, ''))

@@ -599,3 +599,13 @@ test('resumePlan reasons come from a fixed table and never repeat input text', (
      }
  assert.ok(reasons.size <= 12)
 })
+
+test('a long text without spaces is cleaned in a moment, and every address in it is found', () => {
+ const started = performance.now()
+ // A pattern that reads the rest of the word again at each letter needs over ten minutes for this.
+ assert.equal(redactSecrets('x'.repeat(500_000)).length, 500_000)
+ redactSecrets('a.b-c_d'.repeat(70_000))
+ assert(performance.now() - started < 10_000)
+ for (const text of ['kay.smith+test@example.com', 'x.y@example.com.a@b.example.org', 'from:a_b%c@sub.example.co.uk', 'l'.repeat(64) + '@example.com'])
+  assert.doesNotMatch(redactSecrets(text), /@/, text)
+})

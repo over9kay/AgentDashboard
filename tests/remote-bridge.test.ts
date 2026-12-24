@@ -385,18 +385,19 @@ test('with both switches off the Remote payload is the one of a PC that never ha
  assert.doesNotMatch(JSON.stringify(before), /npm install|c0ffee|123456/)
 })
 
-test('once a switch is on the Remote payload names the switches and the devices the owner allowed', async () => {
- const devices = [phone, {...phone, id: 'stranger', allowed: false}]
+test('once a switch is on the Remote payload names the switches and the phones by their ids alone', async () => {
+ const devices = [phone, {...phone, id: 'tablet', label: 'Tablet', allowed: false}]
  assert.deepEqual((await controlled({review: true, devices}).dashboard()).remoteControl, {
   review: true,
   approvals: false,
   confirm: 'passkey',
-  paired: ['phone']
+  paired: ['phone'],
+  waiting: ['tablet']
  })
  const both = await controlled({approvals: true, confirm: 'signin', devices}).dashboard()
- assert.deepEqual(both.remoteControl, {review: false, approvals: true, confirm: 'signin', paired: ['phone']})
- // Keys, codes, names and waiting devices stay on the PC.
- assert.doesNotMatch(JSON.stringify(both), /MFkw|123456|stranger/)
+ assert.deepEqual(both.remoteControl, {review: false, approvals: true, confirm: 'signin', paired: ['phone'], waiting: ['tablet']})
+ // Keys, codes and names stay on the PC.
+ assert.doesNotMatch(JSON.stringify(both), /MFkw|123456|Phone|Tablet/)
 })
 
 test('a candidate reaches Remote only with review on, permission text only with permission answers on', async () => {
