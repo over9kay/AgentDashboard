@@ -19,7 +19,7 @@ import {compatibilityStatus, describeLocal, supports, type CompatibilityStatus} 
 import {choiceNote, modelGroups, remoteRefusal} from '../shared/model-choice.ts'
 import {startProject} from '../shared/start-project.ts'
 // These only read, so the project shown is still right afterwards.
-const READS = ['files', 'roadmap', 'evidence', 'pairStart', 'permitStart']
+const READS = ['files', 'roadmap', 'evidence', 'picture', 'pairStart', 'permitStart']
 // Third-party storage can be disabled when the local app runs in Studio.
 function saved(key: string, value?: string) {
  try {

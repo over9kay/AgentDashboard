@@ -83,6 +83,7 @@ export async function studioAction(request: any) {
    'verification',
    'publishing',
    'evidence',
+   'picture',
    'approve',
    'decline',
    'retryMerge',

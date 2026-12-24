@@ -10,7 +10,7 @@ import {validAction} from '../../engine/verification/verification.ts'
 import {teamFor} from '../../engine/coordinator/team-presets.ts'
 import {nexusRpc} from './nexus-mcp.ts'
 import {refusalCode, remoteApprovals, remoteControlOf} from './remote-control.ts'
-import {commitId} from './remote-evidence.ts'
+import {commitId, isPictureId} from './remote-evidence.ts'
 import {chatStyleOf, isChatStyle} from '../../src/shared/chat-style.ts'
 import {describeLocal, describeEngine, peerStatus, supports} from '../../src/shared/contract.ts'
 import {redactSummary} from '../../engine/coordinator/failure-class.ts'
@@ -269,6 +269,7 @@ import {PHASES, readInstall, readRoute, readTimings, readWait} from '../../src/s
  * @property {string} [title]
  * @property {boolean} [parallel]
  * @property {boolean} [diff]
+ * @property {string} [file]
  * @property {unknown} [candidate]
  * @property {object} [registration]
  * @property {string} [key]
@@ -736,6 +737,7 @@ const opFeatures = new Map(
   graph: 'workspace',
   files: 'workspace',
   evidence: 'workspace',
+  picture: 'workspace',
   approve: 'workspace',
   decline: 'workspace',
   retryMerge: 'workspace',
@@ -879,7 +881,7 @@ async function answerRequest(engine, b, {op, id, key, expiresAt, allow, assertio
  * @param {Record<string, unknown>} msg
  * @returns {Promise<RemoteReply<unknown>>}
  */
-async function reviewRequest(engine, b, {op, id, diff, candidate, text}) {
+async function reviewRequest(engine, b, {op, id, diff, file, candidate, text}) {
  const run = b.runs.find(r => r.id === id)
  if (!run) return {error: 'invalid'}
  /** @type {EngineRequest} */
@@ -887,6 +889,9 @@ async function reviewRequest(engine, b, {op, id, diff, candidate, text}) {
  if (op === 'evidence') {
   if (typeof diff !== 'boolean') return {error: 'invalid'}
   request.diff = diff
+ } else if (op === 'picture') {
+  if (!isPictureId(file)) return {error: 'invalid'}
+  request.file = file
  } else if (op === 'approve') {
   if (!commitId(candidate)) return {error: 'invalid'}
   request.candidate = candidate
@@ -897,7 +902,7 @@ async function reviewRequest(engine, b, {op, id, diff, candidate, text}) {
  // Work in manual mode always waits for the owner again. Any other starts only where the website may start work.
  if (listed(['retryMerge', 'resume'], op) && run.mode !== 'manual' && !canRun(b)) return {error: 'verification'}
  const answer = await opened(engine, request)
- return op === 'evidence' || answer.error ? answer : {ok: true}
+ return listed(['evidence', 'picture'], op) || answer.error ? answer : {ok: true}
 }
 
 // Optional task texts an add may set, each checked before it is forwarded.
@@ -1050,7 +1055,7 @@ export async function remoteRequest(store, engine, msg, peer) {
   */
  const knownTask = value => typeof value === 'string' && b.tasks.some(t => !t.archivedAt && t.id === value)
  const {review, approvals} = remoteControlOf(db)
- if (review && listed(['evidence', 'approve', 'decline', 'retryMerge', 'resume'], op)) return reviewRequest(engine, b, msg)
+ if (review && listed(['evidence', 'picture', 'approve', 'decline', 'retryMerge', 'resume'], op)) return reviewRequest(engine, b, msg)
  if (approvals && listed(['pairStart', 'pairFinish', 'permitStart', 'permit'], op)) return answerRequest(engine, b, msg)
  // Do not pass incoming objects to the controller. An operation must opt in here.
  if (!listed(['pause', 'stop', 'add', 'importGitHub', 'verification'], op) && !canRun(b)) return {error: 'verification'}
