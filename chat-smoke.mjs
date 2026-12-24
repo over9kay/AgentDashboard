@@ -470,6 +470,15 @@ async function check(browser, studio) {
    await page.locator('#tab-map').click()
    const hint = (await page.locator('.planning-notice .space').innerText()).trim()
    assert.ok(hint)
+   // The notice sits below the map toolbar, so the view switcher keeps the place it has on Chat.
+   const place = () => page.locator('[data-view-switcher]').boundingBox()
+   const onMap = await place()
+   await page.locator('#tab-chat').click()
+   await page.locator('#tab-chat[aria-selected="true"]').waitFor()
+   const onChat = await place()
+   assert.ok(onMap && onChat && Math.abs(onMap.x - onChat.x) <= 1 && Math.abs(onMap.y - onChat.y) <= 1, 'The notice moves the view switcher')
+   await page.locator('#tab-map').click()
+   await page.locator('#tab-map[aria-selected="true"]').waitFor()
    const notice = async () => {
     const toast = page.locator('.toast2').filter({hasText: hint})
     await toast.waitFor()
@@ -524,6 +533,41 @@ async function check(browser, studio) {
    await drawer.locator('.nx-activity-search input').fill('')
    await planningBar.click()
    assert.equal(await planningBar.getAttribute('aria-expanded'), 'false')
+  }
+  // Project shows how many things wait for the owner, here a paused queue, and opens on them. With
+  // nothing waiting it opens where it was left.
+  const project = page.locator('.rail [data-section=project]')
+  const board = store.db.boards[0]
+  board.paused = true
+  await page.reload()
+  await project.locator('.pending-count').waitFor()
+  assert.equal(await project.locator('.pending-count').innerText(), '1')
+  await project.click()
+  await page.locator('#tab-attention[aria-selected="true"]').waitFor()
+  await page.locator('#tab-memory').click()
+  board.paused = false
+  await page.reload()
+  await page.locator('#tab-map').waitFor()
+  assert.equal(await project.locator('.pending-count').count(), 0)
+  await project.click()
+  await page.locator('#tab-memory[aria-selected="true"]').waitFor()
+  if (studio) {
+   // Remote's Agents page keeps the active team in view. The role settings start folded and stay as they were left.
+   const roles = page.getByRole('button', {name: /^Role settings \(\d+\)$/})
+   const model = page.getByLabel('Developer model')
+   const openAgents = async () => {
+    await page.locator('.rail [data-section=agents]').click()
+    await page.locator('.tp-current').waitFor()
+   }
+   await openAgents()
+   assert.equal(await model.isVisible(), false)
+   assert.equal(await roles.getAttribute('aria-expanded'), 'false')
+   await roles.click()
+   await model.waitFor()
+   await page.reload()
+   await openAgents()
+   await model.waitFor()
+   assert.equal(await roles.getAttribute('aria-expanded'), 'true')
   }
   assert.equal(sent.length, actions.length)
   assert.equal(launches.length, 1)

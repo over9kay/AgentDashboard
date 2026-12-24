@@ -228,6 +228,7 @@ try {
   if ((await tab.getAttribute('aria-selected')) !== 'true') await tab.click()
  }
  await agents()
+ for (const name of [/^Team library/, /^Role settings/]) await frame.getByRole('button', {name}).click()
  const presets = frame.locator('ul.tp-list[aria-label="Preset library"] > li')
  await presets.first().waitFor()
  assert.equal(await presets.count(), 10)

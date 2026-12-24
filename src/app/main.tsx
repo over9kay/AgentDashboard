@@ -39,7 +39,7 @@ import '@xyflow/react/dist/style.css'
 // Design tokens (spacing, density, focus) load once here, before the app styles that use them.
 import '../styles/design-system.css'
 import '../styles/ui.css'
-import {HeadingSwitcher, Rail, SectionTabs, ViewSwitcher} from './Navigation'
+import {BoardBar, Rail, SectionTabs, ViewSwitcher} from './Navigation'
 import {headerSwitcher, sectionFor} from './sections'
 import {useAppearance} from '../features/settings/Appearance'
 import '../styles/workspace.css'
@@ -576,15 +576,6 @@ function MapBar() {
  }
  return (
   <>
-   {planningOnly(b) && (
-    <div className="planning-notice">
-     <ShieldCheck />
-     <span className="space">{verificationHint(b)}</span>
-     <button id="verification-open" onClick={() => setView('settings')}>
-      Settings
-     </button>
-    </div>
-   )}
    <div className="map-bar row">
     <ViewSwitcher />
     <span className="muted" id="stats">
@@ -631,6 +622,16 @@ function MapBar() {
      </button>
     )}
    </div>
+   {/* Below the toolbar, so the view switcher keeps its place. */}
+   {planningOnly(b) && (
+    <div className="planning-notice">
+     <ShieldCheck />
+     <span className="space">{verificationHint(b)}</span>
+     <button id="verification-open" onClick={() => setView('settings')}>
+      Settings
+     </button>
+    </div>
+   )}
   </>
  )
 }
@@ -1576,9 +1577,9 @@ function Shell() {
     <AddProject />
     <div key={b.name} className="section-shell">
      <BackupWarning />
-     {/* Other sections keep their tab row. Map, Task Board and Chat carry a switcher in their own header. */}
+     {/* Other sections keep their tab row. Map, Task Board and Chat carry the view switcher in their own bar. */}
      <SectionTabs />
-     {/* With a tab row, main is that row's tabpanel. Header switchers sit inside main, so there it
+     {/* With a tab row, main is that row's tabpanel. The view switcher sits inside main, so there it
           is a plain landmark named after the current view. */}
      <main
       id="section-panel"
@@ -1602,8 +1603,7 @@ function Shell() {
        />
       ) : (
        <>
-        {/* Task Board's switcher joins the board's existing page heading; no separate row. */}
-        {view === 'tasks' && <HeadingSwitcher panel="section-panel" />}
+        {view === 'tasks' && <BoardBar />}
         <Extras />
        </>
       )}

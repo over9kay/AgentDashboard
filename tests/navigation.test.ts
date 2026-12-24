@@ -26,11 +26,33 @@ test('Scheduled sits beside the roadmap in Timeline', () => {
  )
 })
 
-test('only Review redirects to Attention with pending items', () => {
- const review = sectionFor('merged')
- assert.equal(railTarget(review, null, 0), 'review')
- assert.equal(railTarget(review, 'merged', 1), 'attention')
- assert.equal(railTarget(review, 'review', 2), 'attention')
+test('five sections, with everything about the project in one of them', () => {
+ assert.deepEqual(
+  sections.map(section => section.key),
+  ['mission', 'project', 'agents', 'timeline', 'settings']
+ )
+ const project = sectionFor('files')
+ assert.equal(project.label, 'Project')
+ assert.deepEqual(
+  project.tabs.map(tab => [tab.view, tab.label]),
+  [
+   ['attention', 'Attention'],
+   ['review', 'Changes'],
+   ['merged', 'Merged'],
+   ['files', 'Files'],
+   ['resources', 'Resources'],
+   ['memory', 'Memory']
+  ]
+ )
+ for (const view of ['attention', 'review', 'merged', 'files', 'resources', 'memory']) assert.equal(sectionFor(view).key, 'project', view)
+})
+
+test('only Project opens on Attention while something is pending', () => {
+ const project = sectionFor('attention')
+ assert.equal(railTarget(project, null, 2), 'attention')
+ assert.equal(railTarget(project, 'memory', 1), 'attention')
+ assert.equal(railTarget(project, null, 0), 'files')
+ assert.equal(railTarget(project, 'merged', 0), 'merged')
  assert.equal(railTarget(sectionFor('tasks'), 'tasks', 1), 'tasks')
 })
 

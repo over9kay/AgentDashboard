@@ -1,6 +1,5 @@
 import {Fragment, useEffect, useRef, useState, type KeyboardEvent} from 'react'
-import {createPortal} from 'react-dom'
-import {Activity, FolderGit2, GitPullRequest, Network, Pin, PinOff, Search, Settings2, Users} from 'lucide-react'
+import {Activity, FolderGit2, Network, Pin, PinOff, Search, Settings2, Users} from 'lucide-react'
 import {useCompatibility, useOrbit} from './client'
 import {supports} from '../shared/contract.ts'
 import {headerSwitcher, railTarget, rovingIndex, sectionFor, sections, tabStorageKey, type Section, type View} from './sections'
@@ -8,7 +7,7 @@ import '../styles/navigation.css'
 
 // Nexus proposals as the engine reports them. Only their status is read here.
 type Proposal = {status: string}
-const icons = {mission: Network, agents: Users, review: GitPullRequest, timeline: Activity, project: FolderGit2, settings: Settings2}
+const icons = {mission: Network, project: FolderGit2, agents: Users, timeline: Activity, settings: Settings2}
 const pinKey = 'orbit.rail.pinned'
 
 function read(key: string) {
@@ -35,8 +34,8 @@ function useNavigate() {
    if (view === 'files') setFileFocus('')
    setView(view)
   }
-  // Map, Task Board and Chat mount their switchers in their own page headers, and the Task Board
-  // switcher joins its heading a moment after the page renders, so wait a few frames for the tab.
+  // Map, Task Board and Chat each mount the switcher in their own bar, so wait a few frames for the
+  // tab of the page that is about to render.
   if (focusTab) {
    let frames = 0
    const focus = () => {
@@ -98,7 +97,7 @@ export function Rail({onSearch}: {onSearch: () => void}) {
    <nav id="workspace-nav" className="rail" aria-label="Workspace" data-pinned={pinned}>
     {sections.map(section => {
      const Icon = icons[section.key]
-     const badge = section.key === 'review' ? pending : section.key === 'settings' ? proposals : 0
+     const badge = section.key === 'project' ? pending : section.key === 'settings' ? proposals : 0
      return (
       <Fragment key={section.key}>
        {section.key === 'settings' && (
@@ -139,8 +138,8 @@ export function Rail({onSearch}: {onSearch: () => void}) {
  )
 }
 
-// controls: the panel the tabs switch. Header switchers sit inside that panel, so they omit it.
-function TabList({section, className, label, controls}: {section: Section; className: string; label: string; controls?: string}) {
+// controls: the panel the tabs switch. The view switcher sits inside that panel, so it omits it.
+function TabList({section, className, label, controls, switcher}: {section: Section; className: string; label: string; controls?: string; switcher?: boolean}) {
  const {view, pending, b} = useOrbit()
  const proposals = b.nexus?.proposals?.filter((p: Proposal) => p.status === 'pending').length || 0
  const navigate = useNavigate()
@@ -156,7 +155,7 @@ function TabList({section, className, label, controls}: {section: Section; class
  }
 
  return (
-  <div className={className} role="tablist" aria-label={label}>
+  <div className={className} role="tablist" aria-label={label} data-view-switcher={switcher}>
    {tabs.map((tab, index) => {
     const selected = tab.view === view
     const badge = tab.view === 'attention' ? pending : tab.view === 'connections' ? proposals : 0
@@ -196,41 +195,20 @@ export function SectionTabs() {
  )
 }
 
-// Compact Map / Task Board / Chat switcher, rendered inside each of those page headers.
+// Compact Map / Task Board / Chat switcher. It is the first control of the bar at the top of each of
+// those pages, and navigation.css gives the three bars one geometry, so the switcher never moves.
 export function ViewSwitcher() {
  const {view} = useOrbit()
  const section = sectionFor(view)
  if (!headerSwitcher(section)) return null
- return <TabList section={section} className="section-tabs view-switcher" label={section.label + ' views'} />
+ return <TabList section={section} className="section-tabs view-switcher" label={section.label + ' views'} switcher />
 }
 
-// Places the ViewSwitcher inside the existing `.heading` of a page rendered elsewhere (the Task
-// Board heading comes from client.tsx), so the page keeps its own header and gains no extra row.
-// The slot is created and removed here; the heading's own children are never touched.
-export function HeadingSwitcher({panel}: {panel: string}) {
- const [host, setHost] = useState<HTMLElement | null>(null)
- useEffect(() => {
-  const root = document.getElementById(panel)
-  if (!root) return
-  let slot: HTMLElement | null = null
-  const attach = () => {
-   const heading = root.querySelector<HTMLElement>('.views>.heading')
-   if (!heading || slot?.parentElement === heading) return
-   slot?.remove()
-   slot = document.createElement('div')
-   slot.className = 'heading-switcher'
-   heading.prepend(slot)
-   setHost(slot)
-  }
-  attach()
-  // The page may render after this effect (lazy views, Suspense), so wait for its heading.
-  const observer = new MutationObserver(attach)
-  observer.observe(root, {childList: true, subtree: true})
-  return () => {
-   observer.disconnect()
-   slot?.remove()
-   setHost(null)
-  }
- }, [panel])
- return host ? createPortal(<ViewSwitcher />, host) : null
+// The Task Board's bar. The map toolbar and the chat header are the other two.
+export function BoardBar() {
+ return (
+  <div className="board-bar row">
+   <ViewSwitcher />
+  </div>
+ )
 }

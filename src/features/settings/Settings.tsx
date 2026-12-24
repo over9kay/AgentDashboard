@@ -5,6 +5,7 @@ import {choiceNote} from '../../shared/model-choice'
 import {GitHub} from '../projects/GitHub.tsx'
 import TeamPresets from '../agents/TeamPresets'
 import DeliverySettings from './DeliverySettings'
+import {Fold} from '../../components/Fold'
 export {TeamPresets}
 
 // Engine payload shapes, limited to the fields read in this file.
@@ -271,27 +272,29 @@ export function Profiles() {
     Agent profiles
    </Heading>
    <TeamPresets />
-   <div className="settings-grid">
-    <div className="stack" role="group" aria-label={'Profiles in the working team of ' + b.name}>
-     {list.map(a => (
-      <button className="role-line" aria-pressed={a.name === shown} key={a.name} onClick={() => choose(a.name)}>
-       <Bot />
-       <span>
-        {a.name}
-        <small>
-         {a.role} · {profileLabel(team, a)}
-        </small>
-       </span>
-       <i>{b.runs.filter((r: Run) => r.live && r.profile === a.name).length || ''}</i>
+   <Fold pref="profiles.roles" title="Role settings" count={list.length} hint="Model, effort, instructions and file scope of each role">
+    <div className="settings-grid">
+     <div className="stack" role="group" aria-label={'Profiles in the working team of ' + b.name}>
+      {list.map(a => (
+       <button className="role-line" aria-pressed={a.name === shown} key={a.name} onClick={() => choose(a.name)}>
+        <Bot />
+        <span>
+         {a.name}
+         <small>
+          {a.role} · {profileLabel(team, a)}
+         </small>
+        </span>
+        <i>{b.runs.filter((r: Run) => r.live && r.profile === a.name).length || ''}</i>
+       </button>
+      ))}
+      <button aria-pressed={shown === ''} onClick={() => choose('')}>
+       <Plus />
+       New profile
       </button>
-     ))}
-     <button aria-pressed={shown === ''} onClick={() => choose('')}>
-      <Plus />
-      New profile
-     </button>
+     </div>
+     <ProfileForm key={version} profile={p} saved={choose} />
     </div>
-    <ProfileForm key={version} profile={p} saved={choose} />
-   </div>
+   </Fold>
   </>
  )
 }

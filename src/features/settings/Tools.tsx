@@ -16,6 +16,7 @@ type Bookmark = {id: string; kind: string}
 const aliases: Record<string, string> = {
  map: 'Mission map',
  tasks: 'Tasks Kanban',
+ agents: 'Team library Presets Role settings',
  active: 'Running workers',
  attention: 'Attention center Notifications Approvals',
  review: 'Review changes',

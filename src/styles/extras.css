@@ -2,7 +2,6 @@
 .views .local-pair small{display:block}
 .local-sync[data-state="synced"]{color:var(--mint)}
 .local-sync[data-state="blocked"]{color:var(--gold)}
-.map-bar:has(.local-sync){height:auto;min-height:62px;flex-wrap:wrap;padding-block:8px}
 .views{max-width:1460px;margin:auto;padding:clamp(18px,3vw,48px)}
 .views .heading{margin-bottom:26px}.views .eyebrow{font:12px var(--mono);letter-spacing:.11em;text-transform:uppercase;color:var(--mint)}
 .views .heading h1{font-size:clamp(24px,2.4vw,36px);margin:7px 0}
