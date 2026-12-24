@@ -197,18 +197,17 @@ async function navigationChecks() {
  console.log('PASS grouped sidebar, pinning, remembered tabs, appearance persistence, keyboard and search')
 }
 
-// Mission Control has no separate tab row. Map, Task Board and Chat each carry a compact
-// Map / Task Board / Chat switcher in their own header; other sections keep their tab row.
-// Task Board uses its existing page heading (client.tsx Heading); no separate switcher row.
+// Mission Control has no tab row. Map, Task Board and Chat each start with the same bar, and the
+// compact Map / Task Board / Chat switcher is its first control. Other sections keep their tab row.
 /** @type {Record<string, string>} */
-const headers = {map: '.map-bar', tasks: '#section-panel .views>.heading', chat: '.mc-top'}
+const headers = {map: '.map-bar', tasks: '#section-panel>.board-bar', chat: '.mc-top'}
 async function switcherChecks() {
  for (const key of ['tasks', 'chat', 'map']) {
   await tab(key).click()
   await page.locator('#tab-' + key + '[aria-selected="true"]').waitFor()
   assert.equal(await page.locator('.section-shell>.section-switcher').count(), 0, 'No Mission Control row on ' + key)
-  assert.equal(await page.locator('.view-header').count(), 0, 'No separate switcher row on ' + key)
-  const switcher = page.locator(headers[key] + ' .view-switcher[role=tablist]')
+  const switcher = page.locator(headers[key] + '>[data-view-switcher][role=tablist]')
+  assert(await switcher.evaluate(el => el === el.parentElement?.firstElementChild), 'The switcher is the first control on ' + key)
   assert.equal(await switcher.getAttribute('aria-label'), 'Mission Control views')
   assert.deepEqual(await switcher.locator('[role=tab]').allTextContents(), ['Map', 'Task Board', 'Chat'])
   assert.deepEqual(
@@ -221,13 +220,9 @@ async function switcherChecks() {
   assert.equal(await switcher.locator('[role=tab][aria-controls]').count(), 0)
   assert.equal(await page.locator('#section-panel[role=tabpanel]').count(), 0)
  }
- // Task Board: the switcher sits inside the existing heading, within its height, beside the title.
+ await switcherStaysPut()
  await tab('tasks').click()
- const heading = page.locator(headers.tasks)
- const [outer, inner] = await Promise.all([heading.boundingBox(), heading.locator('.view-switcher').boundingBox()])
- assert(outer && inner, 'Task Board heading and switcher are laid out')
- assert(inner.y >= outer.y - 1 && inner.y + inner.height <= outer.y + outer.height + 1, 'Task Board switcher within its heading')
- assert.equal(await heading.locator('h1').innerText(), 'Task board')
+ assert.equal(await page.locator('#section-panel .views>.heading h1').innerText(), 'Task board')
  await tab('tasks').press('ArrowLeft')
  await page.locator('.map-bar #tab-map:focus').waitFor()
  await tab('map').press('ArrowRight')
@@ -295,6 +290,49 @@ async function switcherChecks() {
  })
  assert(short.column >= 439 && short.scrolls, 'Short landscape keeps a minimum map height and scrolls: ' + JSON.stringify(short))
  await page.setViewportSize({width: 1440, height: 940})
+}
+// Clicking through Map, Task Board and Chat never moves the switcher or one of its three tabs, on a
+// desktop or on a phone. It stays at the top left of the page, also on a Task Board that is scrolled.
+async function switcherStaysPut() {
+ const spots = () =>
+  page.locator('[data-view-switcher]').evaluate(el => {
+   const panel = el.closest('#section-panel')?.getBoundingClientRect()
+   if (!panel) throw Error('The switcher is outside the page')
+   return {
+    left: el.getBoundingClientRect().x - panel.x,
+    top: el.getBoundingClientRect().y - panel.y,
+    places: [el, ...el.children].map(part => part.getBoundingClientRect()).map(r => [r.x, r.y])
+   }
+  })
+ for (const size of [
+  {width: 1440, height: 900},
+  {width: 360, height: 800}
+ ]) {
+  await page.setViewportSize(size)
+  /** @type {number[][] | undefined} */
+  let first
+  for (const key of ['map', 'tasks', 'chat', 'map']) {
+   await tab(key).click()
+   await page.locator('#tab-' + key + '[aria-selected="true"]').waitFor()
+   const {left, top, places} = await spots()
+   assert(left >= 0 && left <= 24 && top >= 0 && top <= 24, 'Switcher at the top left on ' + key + ': ' + JSON.stringify({left, top}))
+   first ??= places
+   const moved = Math.max(...places.flatMap((place, i) => place.map((value, axis) => Math.abs(value - present(first, 'First place')[i][axis]))))
+   assert(moved <= 1, 'The switcher moves ' + moved + ' px on ' + key + ' at ' + size.width + 'x' + size.height)
+  }
+ }
+ await page.setViewportSize({width: 360, height: 420})
+ await tab('tasks').click()
+ await page.locator('#tab-tasks[aria-selected="true"]').waitFor()
+ const before = await spots()
+ const scrolled = await page.locator('#section-panel').evaluate(el => {
+  el.scrollTop = 200
+  return el.scrollTop
+ })
+ assert(scrolled > 100, 'The Task Board scrolls on a small screen')
+ assert.deepEqual(await spots(), before, 'The switcher stays put while the Task Board scrolls')
+ await page.setViewportSize({width: 1440, height: 940})
+ console.log('PASS switcher stays put')
 }
 // The collapsed Activity bar is a single line: every visible part sits inside its height, and
 // zero counts are left out rather than shown.

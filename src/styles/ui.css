@@ -85,7 +85,6 @@ dialog::backdrop {background:#03060aaa;backdrop-filter:blur(4px)}
 .extras,.workspace {overflow:auto;min-width:0;min-height:0}
 .workspace {display:grid;grid-template-columns:minmax(0,1fr);grid-template-rows:minmax(580px,1fr);overflow-x:hidden}
 .map-column,#inspector {display:flex;flex-direction:column;min-width:0;min-height:0}
-.map-bar {height:62px;padding:0 calc(19px * var(--ds-density-scale,1));border-bottom:1px solid var(--line);background:var(--panel);flex:none}
 .map-bar h1 {margin-right:6px}
 .map-bar button {font-size:12px;padding:7px 10px}
 #stats {font-size:12px}
@@ -192,7 +191,7 @@ dialog::backdrop {background:#03060aaa;backdrop-filter:blur(4px)}
 }
 @media (max-width:1130px) {
   .topbar {padding-right:14px;gap:10px}
-  .map-bar {padding:0 calc(12px * var(--ds-density-scale,1));gap:6px}
+  .map-bar {gap:6px}
   .map-bar h1 {font-size:16px}
   .map-bar button {padding:7px}
 }
@@ -227,7 +226,6 @@ dialog::backdrop {background:#03060aaa;backdrop-filter:blur(4px)}
   .rail svg.lucide {width:17px;height:17px}
   .rail button:is(:hover,:focus-visible):after {display:none}
   .map-column {height:max(695px,100%)}
-  .map-bar {flex-wrap:wrap;height:auto;padding:10px 12px}
   .map-bar h1 {width:100%}
   .map-bar button {font-size:12px}
   .map-bar .space {display:none}

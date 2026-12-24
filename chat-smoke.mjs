@@ -411,6 +411,15 @@ async function check(browser, studio) {
    await page.locator('#tab-map').click()
    const hint = (await page.locator('.planning-notice .space').innerText()).trim()
    assert.ok(hint)
+   // The notice sits below the map toolbar, so the view switcher keeps the place it has on Chat.
+   const place = () => page.locator('[data-view-switcher]').boundingBox()
+   const onMap = await place()
+   await page.locator('#tab-chat').click()
+   await page.locator('#tab-chat[aria-selected="true"]').waitFor()
+   const onChat = await place()
+   assert.ok(onMap && onChat && Math.abs(onMap.x - onChat.x) <= 1 && Math.abs(onMap.y - onChat.y) <= 1, 'The notice moves the view switcher')
+   await page.locator('#tab-map').click()
+   await page.locator('#tab-map[aria-selected="true"]').waitFor()
    const notice = async () => {
     const toast = page.locator('.toast2').filter({hasText: hint})
     await toast.waitFor()

@@ -2,13 +2,14 @@
 .mc-main{--chat-width:840px;--chat-gutter:clamp(14px,3vw,34px);display:flex;flex-direction:column;flex:1;min-width:0;container:chat / inline-size}
 .mc-shell #inspector{width:clamp(320px,26vw,422px);height:auto;flex:none}
 /* Spacing follows html[data-density]; at the default scale of 1 every value matches the original layout. */
-.mc-top,.mc-side-title,.mc-find{flex:none;padding:calc(10px * var(--ds-density-scale,1)) 19px;min-height:calc(60px * var(--ds-density-scale,1));border-bottom:1px solid var(--line);gap:7px}
+/* navigation.css places .mc-top: it is one of the three bars that carry the view switcher. */
+.mc-top{gap:7px}
+.mc-side-title,.mc-find{flex:none;padding:calc(10px * var(--ds-density-scale,1)) 19px;min-height:var(--view-bar-height);border-bottom:1px solid var(--line);gap:7px}
 .mc-top button,.mc-side-title button{font-size:12px;padding:6px 9px}
 .mc-top h1,.mc-side-title h2{font-size:16px}
 .mc-top h1{flex:0 1 auto}
-.mc-top .view-switcher{margin-left:6px}
 .mc-side-title h2 svg,.mc-logo,.mc-workers h3 svg{color:var(--mint)}
-.mc-logo{display:flex;align-items:center;margin-right:3px}
+.mc-logo{display:flex;align-items:center;margin:0 3px 0 9px}
 .mc-logo svg.lucide{width:23px;height:23px}
 .mc-toggle[aria-expanded=true]{background:color-mix(in srgb,var(--mint) 9%,transparent);color:var(--mint);border-color:color-mix(in srgb,var(--mint) 20%,transparent)}
 .mc-find{min-height:46px;padding-block:6px}
@@ -74,12 +75,9 @@
 .mc-list .mc-state p{padding:0}
 .mc-list .mc-state .ds-state-title{color:var(--text)}
 @container chat (max-width:670px){
- .mc-top{padding:calc(6px * var(--ds-density-scale,1)) 10px;gap:3px;min-height:calc(48px * var(--ds-density-scale,1));flex-wrap:wrap}
+ .mc-top{gap:3px}
  .mc-top button span{display:none}
  .mc-top button{padding:6px}
- /* The view switcher takes its own full-width row so the header never scrolls sideways. */
- .mc-top .view-switcher{order:10;flex:1 1 100%;width:100%;margin:3px 0 0}
- .mc-top .view-switcher button{flex:1 1 0;min-width:0;padding:4px}
  .mc-intro>div{max-width:340px}
  .mc-starters{display:grid;margin-top:16px}
  .mc-starters button{justify-content:flex-start;padding:8px 14px}
