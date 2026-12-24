@@ -4,6 +4,7 @@ import path from 'node:path'
 import {WebSocketServer} from 'ws'
 import {openStore} from './engine/workspace/store.ts'
 import {controller} from './engine/coordinator/control.ts'
+import {readPicture} from './engine/verification/picture-store.ts'
 import {startRemote} from './integrations/remote/remote-bridge.mjs'
 import {createTickets} from './engine/system/desktop-proof.mjs'
 import {startLocalSync} from './sync.ts'
@@ -205,6 +206,13 @@ const server = http.createServer(async (req, res) => {
    return res.end(JSON.stringify(result))
   }
   const route = req.url.split('?')[0]
+  const picture = /^\/pictures\/([\da-f-]+)\/([\w.-]+)$/.exec(route)
+  if (req.method === 'GET' && picture) {
+   const data = readPicture(store.state, picture[1], picture[2])
+   if (!data) throw Error('This picture is not kept any more.')
+   res.writeHead(200, {'Content-Type': 'image/jpeg', 'Cross-Origin-Resource-Policy': 'same-origin'})
+   return res.end(data)
+  }
   const desktop = req.url === '/desktop'
   if (req.method !== 'GET' || !(desktop || route === '/' || /^\/assets\/[\w.-]+\.(js|css|woff2|svg)$/.test(route))) throw Error('Unknown route')
   if (desktop) {

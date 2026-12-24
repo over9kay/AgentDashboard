@@ -151,6 +151,8 @@ test('a live builder in each stage gets the rest of that stage plus the stages a
   ['install', 3 * MIN, 29 * MIN, 35 * MIN, 'Installing dependencies'],
   ['queue', 2 * MIN, 14 * MIN, 14 * MIN, 'Waiting for integration'],
   ['test', MIN, 10 * MIN, 10 * MIN, 'Testing the combined revision'],
+  // Older runs took no pictures, so only the smallest bound of an open stage is added.
+  ['pictures', 10_000, 7 * MIN, 8 * MIN, 'Taking pictures'],
   ['review', 2 * MIN, 5 * MIN, 5 * MIN, 'In independent review'],
   ['publish', 30_000, 30_000, MIN, 'Publishing']
  ]

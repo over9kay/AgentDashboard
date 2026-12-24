@@ -10,6 +10,7 @@ import {
  assertBuilderUnchanged,
  diff,
  inCandidate,
+ inScratch,
  observeRun,
  reviewPatch,
  github,
@@ -655,6 +656,41 @@ test('inCandidate retains a modified worktree, keeps callback errors and seriali
  assert.equal(await inCandidate(root, commit, undefined, async dir => read(dir, 'beta'), warn, serialize), 'initial')
  assert.deepEqual(changes, [1, -1])
  assert.equal(warnings.length, 1)
+})
+
+test('inScratch opens a commit that may be changed freely and leaves nothing behind', async () => {
+ const {root, head} = fixture()
+ const commit = head()
+ const warn = (message: string) => assert.fail(message)
+ const worktrees = () => git(root, 'worktree', 'list').split('\n').length
+ const {signal} = new AbortController()
+ let cwd = ''
+ const steps: number[] = []
+ const serialize = async (work: () => Promise<unknown>) => {
+  const before = worktrees()
+  const value = await work()
+  steps.push(worktrees() - before)
+  return value
+ }
+ const use = async (dir: string) => {
+  cwd = dir
+  write(dir, 'alpha', 'edited')
+  write(dir, 'built', 'new')
+  assert.notEqual(git(dir, 'status', '--porcelain'), '')
+  return read(dir, 'beta')
+ }
+ assert.equal(await inScratch(root, commit, signal, use, warn, serialize), 'initial')
+ assert.equal(fs.existsSync(cwd), false)
+ assert.deepEqual(steps, [1, -1])
+ const fail = async (dir: string) => {
+  await use(dir)
+  throw Error('build failed')
+ }
+ await assert.rejects(inScratch(root, commit, signal, fail, warn), {message: 'build failed'})
+ await assert.rejects(inScratch(root, commit, AbortSignal.abort(Error('stopped')), use, warn), {message: 'stopped'})
+ await assert.rejects(inScratch(root, 'main', signal, use, warn), {message: 'Invalid Git commit'})
+ assert.equal(worktrees(), 1)
+ assert.equal(git(root, 'status', '--porcelain'), '')
 })
 
 test('settle refuses commits that are not the member merge and observeRun only reports state', async () => {

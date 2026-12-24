@@ -39,7 +39,7 @@ const FEATURE_HISTORY: readonly (readonly string[])[] = Object.freeze([
  // 3: Nexus 3.9. Its five releases share this number. The task that ships a feature appends the feature's name, so a
  // dashboard and an engine from different 3.9 releases can tell what is missing. The dashboard checks these names in
  // the engine's descriptor before it shows a control. No remote operation may require one: see opFeatures in remote-bridge.mjs.
- Object.freeze([])
+ Object.freeze(['pictures'])
 ])
 export function featuresAt(version: number): string[] {
  return FEATURE_HISTORY.slice(0, Math.max(0, version) + 1).flat()
