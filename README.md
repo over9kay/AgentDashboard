@@ -2,6 +2,19 @@
 
 Returning to this project after a break or starting a new chat? Read the [project handoff](HANDOFF.md) for the current state, recovery steps and code map. Build, test, CI and supported-runtime details are in [docs/LAYOUT.md](docs/LAYOUT.md).
 
+## What's new in 3.9
+
+Nexus 3.9 arrives in five steps. This is the first one, a calmer daily screen. None of it needs a setting.
+
+- **The view switcher stays put** — **Map**, **Task Board** and **Chat** are in the same place at the top left of all three views, so you can click back and forth.
+- **Zoom far out** — The map zooms out to 3%. Far out, each task is a block in the color of its status, and the coordinator's globe stays large enough to find. The mouse wheel also zooms the map while the pointer is over a visualizer.
+- **Folded lists** — **Team library** and **Role settings** on **Agents → Profiles** open when you need them and stay as you left them.
+- **One Project section** — What waits for you, the changes, the merged work, files, resources and memory are behind one icon. A number on it counts what waits.
+- **Same project after a reload** — Nexus opens the project you used last, on This PC and in Remote.
+- **Simple or technical answers** — A switch in **Chat** sets how the coordinator writes to you. **Simple** is the default.
+- **Steadier starts** — A builder no longer fails because another run is being merged into the project folder at that moment.
+- **Help & Tutorial** — Every lesson was compared with the screens and corrected. Four lessons are new.
+
 ## What's new in 3.8
 
 Every new way of working is off by default and set per project in the [Delivery panel](#faster-verified-delivery). With all of them off, Nexus schedules, integrates and recovers work as in 3.7.
@@ -14,7 +27,7 @@ Every new way of working is off by default and set per project in the [Delivery 
 - **Bounded automatic resume** — After a restart, Nexus compares interrupted runs with Git and can resume the safe ones within a fixed limit.
 - **Stages and estimates** — Mission Control, the Activity drawer and Active Runs show where a run is, why it waits, an estimate and what happens next. This display needs no setting.
 
-**Still here from 3.7** — The header switcher, the Activity drawer, the coordinator's **All threads** visualizer, **Density**, failure kinds with bounded recovery, the model and effort a run used, guidance delivery states and **Version and compatibility**. The sections below describe them.
+**Still here from 3.7** — The view switcher, the Activity drawer, the coordinator's **All threads** visualizer, **Density**, failure kinds with bounded recovery, the model and effort a run used, guidance delivery states and **Version and compatibility**. The sections below describe them.
 
 Use [Studio → Nexus](https://stats.liquidbrain.games/nexus) as your everyday dashboard. Windows starts the engine in the background when you sign in. The supervisor restarts a crashed engine. The computer must be awake for local work. Cloudflare checks and rollback continue independently.
 
@@ -30,31 +43,32 @@ Studio frames only `/desktop` on 127.0.0.1 port 4782. Every 30 seconds the frame
 
 ## Find your way around
 
-Hover over the sidebar for labels and use the pin to keep it open. On smaller screens the seven destinations appear in a row. The sidebar remembers the last tab for each project in this browser. Use Left and Right on a focused tab to switch, or Home and End to jump to the first and last tab.
+Hover over the sidebar for labels and use the pin to keep it open. On smaller screens the six destinations appear in a row. The sidebar remembers the last tab for each project in this browser. Use Left and Right on a focused tab to switch, or Home and End to jump to the first and last tab.
 
-Mission Control has no separate tab row. Its three views carry a compact **Map / Task Board / Chat** switcher inside their own page headers: the map toolbar, the Task Board heading and the Chat header. Other sections keep their tab row above the page.
+Mission Control has no separate tab row. Its three views share one compact **Map / Task Board / Chat** switcher, which stays in the same place at the top left. Other sections keep their tab row above the page.
 
 | Section | Tabs and shortcuts |
 | --- | --- |
-| Mission Control | Use the header switcher. Map shows the full graph with the Activity drawer below it. Task Board organizes work by status. Chat brings together the coordinator, plan progress, worker messages and task details. |
-| Agents | Profiles configures workers. Active Runs shows elapsed time, models, effort, queue and slot use. |
-| Review | Attention lists decisions, blocked runs and paused queues. The badge takes priority over the last tab. Changes lists unmerged builders. Merged includes completed integrations for archived tasks and opens historical records in Timeline → History. |
+| Mission Control | Use the switcher at the top left. Map shows the full graph with the Activity drawer below it. Task Board organizes work by status. Chat brings together the coordinator, plan progress, worker messages and task details. |
+| Project | A number on the icon counts what waits for you. The icon then opens Attention, otherwise the last tab. Attention lists decisions, blocked runs and paused queues. Changes lists unmerged builders. Merged includes completed integrations for archived tasks and opens historical records in Timeline → History. Files, Resources and Memory are beside them. Select the CPU, GPU or RAM strip to open Resources. Select a changed file to locate it in the current project. |
+| Agents | Profiles shows the working team. **Team library** and **Role settings** below it stay folded until you open them. Active Runs shows elapsed time, models, effort, queue and slot use. |
 | Timeline | Roadmap shows Git and planned work. Execution shows live events and replay. History stores conversations, tasks, runs and changes. |
-| Project | Files, Resources and Memory. Select the CPU, GPU or RAM strip to open Resources. Select a changed file to locate it in the current project. |
 | Search | Ctrl+K or Cmd+K finds tabs, actions, tasks, files and conversations. |
 | Settings | General contains project controls and, on This PC, the [Delivery panel](#faster-verified-delivery). Deployments manages releases and health checks. [Backups](backup/README.md) shows restore points and alerts across all projects. Connections manages assistant access on This PC. Appearance adjusts theme, accent, density, interface scale, text size, graph density and motion. Help & Tutorial includes illustrated, searchable lessons. |
 
 Appearance and sidebar preferences apply to this browser and site. Reset appearance returns to the defaults. Studio uses the same navigation with a restricted project summary. Open the local dashboard for private details, permission grants, editing shared memory, reviewing patches and manual merges.
 
+Nexus opens the project you chose last. Each browser keeps its own choice, so a phone and the PC can show different projects. On This PC, a browser without a choice of its own opens the project last chosen on the PC. A link that names a project opens that one. If a project is gone, the first one in the list opens.
+
 ## Start a mission
 
 1. Choose **+ Add project** in the top project list or **Settings → General**. Open an existing folder, import from GitHub or create a new project. Review and commit the files you want to share with agents before starting. Nexus requires a clean branch. Untracked files, ignored dependencies and uncommitted changes do not appear in a new worktree.
 2. **Project → Memory** stores project conventions, design decisions and known issues. Every agent receives those notes. Keep private credentials out of instructions and project files. Use **Agents** to add profiles and configure roles, instructions, effort overrides, maximum runtime and file scope.
-3. Choose **Chat** in the header switcher. Choose the coordinator model and effort there, and set worker defaults in the header. Both default to GPT-6.3 Astra Lite on new installations. The selected project keeps its own choices. Existing runs retain the settings they started with.
+3. Choose **Chat** at the top left. Choose the coordinator model and effort there, and set worker defaults in the header. Both default to GPT-6.3 Astra Lite on new installations. The selected project keeps its own choices. Existing runs retain the settings they started with.
 4. Ask a question or describe a change. Leave **Start proposed tasks automatically** off to review up to 24 proposed steps first. Select a step in the chat to see task details. Review all planned work, then open **Map** and choose **Run parallel** or **Run in order**.
 5. Pan, zoom, filter and fold the **Mission map**. Select a step to edit prerequisites, inspect its criteria or create a subtask. Parent links group steps. A dependency controls when a step can run. Drag a role from the **Agents** tab of the Activity drawer onto a step, or use that tab's task picker and **Assign**. Both open **Assign agent**, and nothing starts until you confirm there. A task allows one builder at a time and additional read-only agents. Use child tasks for separate writing assignments.
-6. Select a live run to see its plan, diff and activity, steer the agent or stop the run. Open **Review → Attention** for decisions, blocked work and time-limited permission requests. Approval can allow a one-time exception to the worker sandbox. Review the command first. Background alerts are opt-in and require browser permission and an open page.
-7. **Review** shows patches, changed lines, test results, reviewer reports and rollback controls. Click a diff line to attach a comment to guidance for an active or resumable worker. A rollback creates a new, unmerged revert for inspection. It never resets the target branch. **Timeline → Execution** replays recorded task snapshots without modifying files. **Project → Resources** shows reported tokens, rate limits when available, slots, host CPU, GPU and RAM. Token limits stop new work when reported usage reaches the threshold. In-flight work may exceed it.
+6. Select a live run to see its plan, diff and activity, steer the agent or stop the run. Open **Project → Attention** for decisions, blocked work and time-limited permission requests. Approval can allow a one-time exception to the worker sandbox. Review the command first. Background alerts are opt-in and require browser permission and an open page.
+7. **Project → Changes** and **Project → Merged** show patches, changed lines, test results, reviewer reports and rollback controls. Click a diff line to attach a comment to guidance for an active or resumable worker. A rollback creates a new, unmerged revert for inspection. It never resets the target branch. **Timeline → Execution** replays recorded task snapshots without modifying files. **Project → Resources** shows reported tokens, rate limits when available, slots, host CPU, GPU and RAM. Token limits stop new work when reported usage reaches the threshold. In-flight work may exceed it.
 
 ## Talk to the coordinator
 
@@ -67,11 +81,14 @@ Appearance and sidebar preferences apply to this browser and site. Reset appeara
 
 You can keep talking to the coordinator even when all worker slots are occupied. Check each worker’s delivery receipt under **Guidance**, which also counts how many were sent. **Sent** means the active worker accepted the message. **Queued** means Nexus will pass it to the same assignment on its next turn before integration. It becomes **Sent** only when that turn starts, or **Failed** if the run ends first. Codex App Server supports live delivery. Claude and Codex CLI use the next turn. **Unsupported** and **Failed** show a reason, for example a pending permission request or an unconfirmed delivery. Nexus never resends guidance by itself. Check **Agents → Active Runs** before resending.
 
+**Simple** and **Technical** below the message box set how the coordinator words its answers. **Simple** is the default: everyday words, short sentences, what happens next and what it needs from you. **Technical** is precise and names files and commands where that helps. The choice counts for every project, on This PC and in Remote, from the next answer on. It never changes the instructions for workers, so the switch is hidden while a worker is the recipient.
+
 Chat text alone never starts a plan, and a message never starts tasks that are already planned. On **Map**, **Run parallel** queues all eligible planned and retrying work for this project, including earlier tasks. **Run in order** queues the same work one worker at a time. Both respect prerequisites. Check the project’s merge, GitHub push and deployment settings before starting work.
 
 ## Working visually
 
 - **Mission map** — Drag cards, the coordinator or starter shortcuts to arrange the map. The globe rotates faster as the workload grows, with one orbiting marker per active worker and a gold ring while planning. Open the coordinator’s three-dot menu to set its model and effort. Right-click or long-press a card, the coordinator, the background or a connection. Add a child task, a linked note, a group or a prerequisite. Drag a connection to empty space to create a step. Notes supply context. Decision and milestone nodes wait for a person. Verification nodes run the configured checks on a detached copy of the combined revision. They require a verified project.
+- **Zoom** — Scroll, pinch or use the map controls, from 225% down to 3%. Below 50%, a card shows its title and status. Below 15%, it is a plain block in the color of its status. What runs, is in review or needs attention is bright there, and everything else is dimmed. The coordinator's globe shrinks slower than the cards and gets a ring, so you can find it on a large map. **Fit map** shows the whole project.
 - **Workflows** — Select multiple nodes with Shift. Save the selection as a workflow, or start with a built-in template. Use focus, folding and automatic layout to manage large plans. Undo and redo apply to layout changes. Removing nodes from the active map archives them.
 - **Timeline → History** — In **Chat**, choose **New conversation** to save the previous chat or **History** to find earlier conversations. Continue a saved chat, restore a task or duplicate it with a fresh status. Archive completed tasks in bulk. Automatic archiving is optional and skips pinned tasks and work that is still needed. Permanent deletion requires the local dashboard and confirmation. Archiving never rewrites Git history.
 - **Timeline → Roadmap** — Use the graph to follow branches, merges, tags, milestones and tasks. Drag to pan, scroll or pinch to zoom, or use the plus and minus controls. Click the percentage to reset or Fit roadmap to see the loaded history. Select a commit to inspect changed files. Load older commits as needed. The time scale compresses quiet periods. Dated plans appear beyond Today and undated tasks stay in a separate list.
@@ -94,7 +111,7 @@ Chat text alone never starts a plan, and a message never starts tasks that are a
 - **Choose tasks** — Open the visualizer from a task to follow it. Thread flow also shows its parent, prerequisites and dependents for context. Open from a thread to follow both ends, or from empty map space to show **All threads**. To select a group, Shift-click or Ctrl-click cards, choose **Add to selection** or press Ctrl+A, then open the selection menu. The selector in the visualizer switches between a single task and All threads.
 - **All threads from the coordinator** — On the coordinator, **Add visualizer** is marked **All threads**. It creates one node per project beside the coordinator, linked to it, that follows every thread the map shows and picks up new ones automatically. Asking again brings the existing node into view. Its scope selector can limit it to **Running**, **Planned**, **Succeeded** or **Attention** threads. When filters hide threads, the node shows the hidden count and why. With a status filter, **Reveal** in the node shows all threads and leaves the map filters alone. When the map filter, search, focus or folding hide threads it would show, the map's filter bar shows the count and **Reveal**, which clears those map filters but not the node's own filter. Dropping a task output on it changes nothing. **Stop following** on one thread turns it into a fixed selection.
 - **Follow a task** — Drag the task’s output dot to the visualizer. The first drop on an **All threads** node opened from empty map space narrows the chart to one task. The coordinator's node keeps following all threads. Drop more task outputs to compare them. Dotted links show which visible tasks the node follows. Right-click a link to focus on that task or stop following it. These links never create dependencies or start work.
-- **Arrange nodes** — Visualizers move with the map when you pan or zoom. **Fit map** includes them. Drag the header to move a node or its corner to resize it. On the focused grip or handle, arrow keys move or resize and Shift takes larger steps. Pinning locks position and size on the map. Expand or double-click an unpinned header to fill the map temporarily. Restore or press Escape to return. Close a visualizer with **×**. Opening a fifth visualizer replaces the least recently used unpinned one. If all four are pinned, unpin or close one first. This browser remembers the layout per project under a key derived from the project name.
+- **Arrange nodes** — Visualizers move with the map when you pan or zoom. The mouse wheel zooms the map over them too. In the expanded view it scrolls the chart. **Fit map** includes them. Drag the header to move a node or its corner to resize it. On the focused grip or handle, arrow keys move or resize and Shift takes larger steps. Pinning locks position and size on the map. Expand or double-click an unpinned header to fill the map temporarily. Restore or press Escape to return. Close a visualizer with **×**. Opening a fifth visualizer replaces the least recently used unpinned one. If all four are pinned, unpin or close one first. This browser remembers the layout per project under a key derived from the project name.
 - **Inspect activity** — Switch charts using the tabs, or press Left, Right, Home or End on a focused tab. Select an item or press Enter on it to see what happened, who was involved and when. Use **Previous item** and **Next item**, or the arrow keys, Home and End on a focused item.
 - **Thread flow** — Arc segments are threads grouped and colored by role: mint Builders, blue Researchers, violet Reviewers, gold Coordination and grey Other. Curved strands show recorded relationships: dependency (solid), parent (long dash), reviewer handoff (short dash), read-only worktree inspection (dotted) and shared files (dash-dot), meaning the same relative path changed in separate worktrees. Strands are observed relationships, not communication. Nexus does not record agents messaging each other.
 - **Run timeline** — Each parallel lane is one run. Bars show recorded work, observed waits (hatched gold), review (violet) and checks (blue). Child reviews and inspections indent under their run with a handoff connector. An hourglass marks a run waiting now, and a live run ends at the **now** line. Grey hatching marks phases older than the recent activity log. Missing starts and ends are labeled.
@@ -147,7 +164,7 @@ Commit the files you want agents to use. For an empty GitHub repository, make an
 
 ## Team presets
 
-A team preset bundles worker and Reviewer models, effort, builder routing and restrictions. **Settings → Help & Tutorial → Team presets** has illustrated lessons.
+A team preset bundles worker and Reviewer models, effort, builder routing and restrictions. Open **Agents → Profiles → Team library** to see all teams. **Settings → Help & Tutorial → Team presets** has illustrated lessons.
 
 | Built-in team | Intended for |
 |---|---|
@@ -162,10 +179,10 @@ A team preset bundles worker and Reviewer models, effort, builder routing and re
 | Maximum quality | Highest effort and strictest review. Uses the most quota. |
 | Economy | Routine work with low usage. |
 
-- **Preview** lists every setting and restriction a team would change before you apply it.
+- **Preview & apply** lists every setting and restriction a team would change before you confirm.
 - **Applying** a team creates a working copy for the selected project only. Other projects keep their own teams. Customizing the working copy never alters the library automatically.
-- **Reset** discards the project's customizations and restores the team it was based on. **Save as team** stores the customized setup in the library. **Duplicate** copies any team, including a built-in one, as a starting point.
-- **Export** writes a team to a file and **Import** adds one from a file. Review imported instructions and restrictions before applying them. Rename, update and delete custom teams on **This PC**. Built-in teams and the captured Default stay unchanged.
+- **Reset to Default** gives the project your original setup again. To drop your changes to another team, apply that team once more. **Save as new preset** stores the customized setup in the library. **Duplicate** copies any team, including a built-in one, as a starting point.
+- **Export** writes a team to a file and **Import JSON file** adds one from a file. Review imported instructions and restrictions before applying them. Rename, update and delete custom teams on **This PC**. Built-in teams and the captured Default stay unchanged.
 - With **Mixed** builder routing, the coordinator chooses a model and effort for each new builder step. Profile pins still take priority. The **Reviewer** is configured separately, so changing builder routing never changes independent review.
 - Switching teams leaves running jobs untouched. They finish with the model, effort and restrictions they started with. Work that starts after the switch uses the new team.
 
@@ -368,8 +385,8 @@ Run the build first. Tests use disposable repositories and do not require your p
 | `npm run bench:delivery` | Compares the 3.7 procedure with the 3.8 one on a simulated workload and fails if a safety rule is broken. It uses a virtual clock and no provider, network or Git, so its times are not measurements of real work. The report goes to `.state-benchmark/delivery.json` |
 | `node sandbox-test.mjs` | Windows workspace and read-only isolation |
 | `node studio-build.mjs --worker` then `npm run test:visualizers` | Charts, node activity, visualizer controls and Remote privacy at desktop and mobile widths |
-| `npm run test:ui` | Headless Edge against a temporary Nexus server, no agent turns |
-| `npm run test:chat` | Builds the Studio bundle, then checks chat, the header switcher and the Activity drawer in a browser |
+| `npm run test:ui` | Headless Edge against a temporary Nexus server, no agent turns. It also checks that every help lesson names controls that exist |
+| `npm run test:chat` | Builds the Studio bundle, then checks chat, the view switcher and the Activity drawer in a browser |
 | `node ui-smoke.mjs --github` | Includes a live public GitHub import in a temporary folder, then checks owner visibility after restart |
 | `node integration.mjs --git-only` | Two Git integrations and conflict isolation |
 | `npm run test:live` | Two live Astra Lite builders from the dashboard, simultaneous edits, automatic merges and conflict handling |

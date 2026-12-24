@@ -1,4 +1,4 @@
-# Nexus 3.8 development guide
+# Nexus 3.9 development guide
 
 Keep the engine and browser entry points on the same revision. The working folder also contains the live installation on a paired PC. Check the branch, worktrees, health, pending work and local changes before updating it. Use a disposable checkout for browser tests.
 
@@ -45,7 +45,7 @@ Contributors and agents run these from the repository root and report which ones
 3. `npm run format:check` must report no formatting differences.
 4. `npm test`: every discovered suite must pass. Some suites run only on Windows.
 5. `npm run build` and `node studio-build.mjs --worker` must complete. A following `npm run check` must also report no errors, because CI repeats the type check with the generated bundle present.
-6. For UI work, the browser checks above that cover the change: `npm run test:ui` for the local UI, `npm run test:chat` for chat, the header switcher and the Activity drawer, `npm run test:visualizers` or `npm run test:scale` for visualizers and large maps, `npm run test:backups` for backups, `node deployments-smoke.mjs` for deployments and `node desktop-smoke.mjs` for This PC and Remote.
+6. For UI work, the browser checks above that cover the change: `npm run test:ui` for the local UI and the help lessons, `npm run test:chat` for chat, the view switcher and the Activity drawer, `npm run test:visualizers` or `npm run test:scale` for visualizers and large maps, `npm run test:backups` for backups, `node deployments-smoke.mjs` for deployments and `node desktop-smoke.mjs` for This PC and Remote.
 
 What must hold in the code:
 
@@ -64,6 +64,18 @@ What must hold in the code:
 ### History: the staged strict subset (superseded)
 
 The staged snapshot recorded in [FOUNDATIONS.md](FOUNDATIONS.md) left `tsconfig.json` at `strict: false` and `checkJs: false`, so JS and MJS files were not type-checked. It ran a second strict check only over the modules listed in `tsconfig.strict.json`, and lint and formatting were not yet part of CI. This guide used to say that the strict check covered the modules listed in `tsconfig.strict.json`. Repository-wide enforcement has superseded all of this. The current rules are under [Type checking and lint](#type-checking-and-lint), and section 5 of FOUNDATIONS.md keeps the full record.
+
+## Modules added in 3.9
+
+These files came with the first of the five 3.9 releases. [HANDOFF.md](../HANDOFF.md#39-architecture-additions) describes how they are used.
+
+| File | Role | Test |
+| --- | --- | --- |
+| [`src/features/mission-map/zoom.ts`](../src/features/mission-map/zoom.ts) | Zoom limits, level of detail, and the size of the globe, lines and titles at each zoom | [`tests/map-zoom.test.ts`](../tests/map-zoom.test.ts) |
+| [`src/shared/start-project.ts`](../src/shared/start-project.ts) | Chooses the project a freshly loaded screen opens | [`tests/start-project.test.ts`](../tests/start-project.test.ts) |
+| [`src/shared/chat-style.ts`](../src/shared/chat-style.ts) | The two answer styles and their default | [`tests/core.test.ts`](../tests/core.test.ts), `control.test.ts` and [`tests/remote-bridge.test.ts`](../tests/remote-bridge.test.ts) |
+| [`src/components/Fold.tsx`](../src/components/Fold.tsx) | One part of a page behind a button with a count | `ui-smoke.mjs` and `chat-smoke.mjs` |
+| [`src/components/fold.css`](../src/components/fold.css) | Styles of that part | None |
 
 ## Modules added in 3.8
 

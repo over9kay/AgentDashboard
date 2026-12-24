@@ -432,8 +432,9 @@ export function Provider({children}: {children: React.ReactNode}) {
     setView('map')
     return {}
    }
-   // Every request names the project it was prepared for, so a write never lands on another project.
-   const request = {...data, board: b.name, op}
+   // Every request names the project it was prepared for, so a write never lands on another project. The answer style
+   // counts for all of them.
+   const request = op === 'chatStyle' ? {...data, op} : {...data, board: b.name, op}
    if (op === 'preset') {
     if (studio) throw Error('Team presets are managed in Nexus on This PC.')
     if (!['apply', 'reset', 'save', 'rename', 'delete', 'import'].includes(data.action)) throw Error('Unsupported team preset action.')

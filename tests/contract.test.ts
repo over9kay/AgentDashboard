@@ -385,6 +385,11 @@ test('a contract-2 peer stays compatible and reports every 3.9 key as unsupporte
  for (const f of keys) assert.equal(supports(status, f), false, f)
 })
 
+test('the chat style is announced from contract 3 on', () => {
+ assert.equal(featuresAt(3).includes('chatStyle'), true)
+ assert.equal(featuresAt(2).includes('chatStyle'), false)
+})
+
 test('scheduled jobs are announced from contract 3 on', () => {
  assert.equal(featuresAt(3).includes('jobs'), true)
  assert.equal(featuresAt(2).includes('jobs'), false)
@@ -396,10 +401,11 @@ test('an engine without a version report is offered only what every engine has',
   const status = compatibilityStatus(local, report)
   assert.equal(status.level, 'legacy')
   assert.equal(supports(status, 'chat'), true)
-  for (const f of ['jobs', 'deliverySettings']) assert.equal(supports(status, f), false, f)
+  for (const f of ['chatStyle', 'jobs', 'deliverySettings']) assert.equal(supports(status, f), false, f)
  }
  const current = compatibilityStatus(local, local)
  assert.equal(supports(current, 'jobs'), true)
+ assert.equal(supports(current, 'chatStyle'), true)
 })
 
 test('a contract 1 peer is two versions behind and supports nothing any more', () => {

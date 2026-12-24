@@ -50,6 +50,7 @@ import {projectFiles} from '../workspace/project-files.ts'
 import {fileStatsTracker} from '../workspace/file-stats.ts'
 import {guidanceSnapshot, guidancePrompt, deliverGuidance, type GuidanceReceipt} from './guidance.ts'
 import {parseChat, requestsGuidance, requestsStart} from '../../src/shared/chat-request.ts'
+import {isChatStyle, type ChatStyle} from '../../src/shared/chat-style.ts'
 import {classifyFailure, nextRecovery, redactSummary, resumePlan, type Failure} from './failure-class.ts'
 import {jobRunner} from './jobs.ts'
 import {attemptRunner} from './attempts.ts'
@@ -331,7 +332,14 @@ type Slot = {
  waitingSince?: number
  waitedMs?: number
 }
-type Workspace = {boards: ControlBoard[]; slots: number; backend: RuntimeOptions['backend']; lastOpened?: string; remoteControl?: RemoteControl}
+type Workspace = {
+ boards: ControlBoard[]
+ slots: number
+ backend: RuntimeOptions['backend']
+ lastOpened?: string
+ chatStyle?: ChatStyle
+ remoteControl?: RemoteControl
+}
 // The store parameter stays untyped for its callers. These are the members the controller reads from it.
 type ControlStore = {
  db: Workspace
@@ -342,6 +350,8 @@ type ControlStore = {
 const CONTEST_OPEN = 'Several models have tried this step. Stop them, or choose or decline their attempts first.'
 // Requests come from This PC and from Remote, so every field is checked where it is read.
 type Action = Record<string, unknown>
+// The numbers of requests repeat, so an answer from the website also names the end of the request the owner was reading.
+const stillShown = (request: Approval, d: Action) => d.expiresAt === (request.expiresAt ?? 0)
 
 // runCheck is replaced only by tests. The engine always uses the sandboxed runner.
 export function controller(
@@ -2242,6 +2252,13 @@ export function controller(
  }
  async function handle(d: Action, remote = false) {
   check(!closing, 'Nexus is shutting down')
+  // One choice for every project, so the request names none.
+  if (d.op === 'chatStyle') {
+   check(isChatStyle(d.style) && Object.keys(d).length === 2, 'Choose Simple or Technical')
+   db.chatStyle = d.style
+   flush()
+   return {}
+  }
   const b = getBoard(d.board)
   if (
    (verification.active.has(b) || b.runs.some(r => r.live && r.role === 'Verification')) &&
@@ -2588,7 +2605,7 @@ export function controller(
    case 'permit': {
     // A slot exists only for a found run, so requiring the run first changes no outcome.
     const request = r?.approvals?.find(a => a.id === d.key)
-    check(r && slot?.agent && request, REFUSALS.requestExpired)
+    check(r && slot?.agent && request && (!remote || stillShown(request, d)), REFUSALS.requestExpired)
     const allow = d.allow === true
     // Nothing may come between this check and the answer, or the worker could be asking for something else by then.
     const from = remote ? ' from ' + answers.answeredBy(r.id, request, allow, d.assertion) : ''
@@ -2600,7 +2617,7 @@ export function controller(
    case 'permitStart': {
     check(remote, 'Only the website confirms with a phone.')
     const request = r?.approvals?.find(a => a.id === d.key)
-    check(r && slot?.agent && request, REFUSALS.requestExpired)
+    check(r && slot?.agent && request && stillShown(request, d), REFUSALS.requestExpired)
     return answers.permitStart(r.id, request)
    }
    case 'pairStart':

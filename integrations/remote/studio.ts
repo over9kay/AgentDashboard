@@ -71,6 +71,7 @@ export async function studioAction(request: any) {
    'archive',
    'add',
    'chat',
+   'chatStyle',
    'job',
    'deploy',
    'stop',

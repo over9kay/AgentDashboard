@@ -50,8 +50,11 @@ async function asking(t: TestContext, settings: object = {}) {
  // Ids of requests repeat, because every worker process starts counting again.
  const ask = (text = 'Allow a one-time sandbox exception for this command?\nnpm install', data: object = {}) =>
   emit({type: 'approval', text, data: {id: '1', expiresAt: Date.now() + 60_000, ...data}})
- const permit = (fields: object) => web('permit', {id, key: '1', ...fields})
- const start = async () => (await web('permitStart', {id, key: '1'})).data.challenge as string
+ // The website names the request it shows by its id and its end.
+ const shown = () => ({id, key: '1', expiresAt: run.approvals?.at(-1)?.expiresAt ?? 0})
+ const permit = (fields: object) => web('permit', {...shown(), ...fields})
+ const permitStart = (fields: object = {}) => web('permitStart', {...shown(), ...fields})
+ const start = async () => (await permitStart()).data.challenge as string
  const pair = async (made = phone()) => {
   const {data} = await web('pairStart')
   return web('pairFinish', {registration: made.register(data.challenge)})
@@ -62,11 +65,11 @@ async function asking(t: TestContext, settings: object = {}) {
   await pc('device', {id: made.id, action: 'allow'})
   return made
  }
- return {b, c, db, run, logs, answers, saved, pc, web, allow, ask, permit, start, pair, paired}
+ return {b, c, db, run, logs, answers, saved, pc, web, allow, ask, permit, permitStart, start, pair, paired}
 }
 
 test('a phone pairs with a code and waits until the owner allows it on This PC', async t => {
- const {b, db, web, pc, pair, ask, saved, logs} = await asking(t)
+ const {db, web, pc, pair, ask, permitStart, saved, logs} = await asking(t)
  const {ok, data} = await web('pairStart')
  assert.equal(ok, true)
  assert.deepEqual(Object.keys(data), ['challenge', 'rpId', 'userId'])
@@ -83,13 +86,12 @@ test('a phone pairs with a code and waits until the owner allows it on This PC',
  assert.deepEqual(await web('pairFinish', {registration: made.register(data.challenge)}), {error: 'pairingFailed'})
  assert.deepEqual(await web('pairFinish', {registration: phone().register('made-up')}), {error: 'pairingFailed'})
  ask()
- const id = b.runs[0].id
- assert.deepEqual(await web('permitStart', {id, key: '1'}), {error: 'notPaired'})
+ assert.deepEqual(await permitStart(), {error: 'notPaired'})
  await pc('device', {id: made.id, action: 'allow'})
  assert.equal(db.remoteControl.devices[0].allowed, true)
- assert.deepEqual((await web('permitStart', {id, key: '1'})).data.devices, [made.id])
+ assert.deepEqual((await permitStart()).data.devices, [made.id])
  await pair()
- assert.deepEqual((await web('permitStart', {id, key: '1'})).data.devices, [made.id], 'a waiting phone is not offered')
+ assert.deepEqual((await permitStart()).data.devices, [made.id], 'a waiting phone is not offered')
  assert(logs.some(line => /Pixel 9.*wait/.test(line)) && logs.some(line => /Pixel 9.*allowed/.test(line)), logs.join('\n'))
 })
 
@@ -119,6 +121,24 @@ test('a fingerprint for one request never answers another one with the same id',
  ask('Allow a one-time sandbox exception for this command?\nnpm publish')
  assert.deepEqual(await permit({allow: true, assertion: made.confirm(challenge)}), {error: 'notConfirmed'})
  assert.deepEqual(answers, [['1', false]])
+})
+
+test('an answer never reaches a newer request that took the number of the one the owner was reading', async t => {
+ const {pc, run, answers, ask, permit, permitStart, paired, allow} = await asking(t)
+ await paired()
+ const read = Date.now() + 60_000
+ ask('Allow a one-time sandbox exception for this command?\nnpm test', {expiresAt: read})
+ // The request ends, the worker starts again and asks for something else, while the phone still shows the old text.
+ await pc('permit', {id: run.id, key: '1', allow: false})
+ ask('Allow a one-time sandbox exception for this command?\nnpm publish', {expiresAt: read + 5000})
+ assert.deepEqual(await permitStart({expiresAt: read}), {error: 'requestExpired'})
+ await allow({confirm: 'signin'})
+ for (const answer of [true, false]) assert.deepEqual(await permit({expiresAt: read, allow: answer}), {error: 'requestExpired'})
+ assert.deepEqual(answers, [['1', false]])
+ assert.deepEqual(await permit({allow: true}), {ok: true})
+ // A request without an end is named with 0, as the website receives it.
+ ask('Allow a one-time sandbox exception for this command?\nnpm test', {expiresAt: undefined})
+ assert.deepEqual([await permit({expiresAt: 1, allow: true}), await permit({allow: true})], [{error: 'requestExpired'}, {ok: true}])
 })
 
 test("with confirm 'signin' an allow without an assertion passes and a sent assertion is not read", async t => {
@@ -187,7 +207,7 @@ test('the history line names the device or the website', async t => {
 })
 
 test('a request that holds a secret, a private file or too much text can only be denied from the website', async t => {
- const {answers, run, web, ask, permit} = await asking(t, {confirm: 'signin'})
+ const {answers, ask, permit, permitStart} = await asking(t, {confirm: 'signin'})
  const requests: [string, object][] = [
   ['Allow a one-time sandbox exception for this command?\ncurl -H "Authorization: Bearer ' + 'a1B2'.repeat(12) + '"', {}],
   ['Allow a one-time sandbox exception for this patch?\n[]', {files: ['config/.env']}],
@@ -196,7 +216,7 @@ test('a request that holds a secret, a private file or too much text can only be
  for (const [text, data] of requests) {
   ask(text, data)
   assert.deepEqual(await permit({allow: true}), {error: 'answerAtPc'}, text.slice(0, 80))
-  assert.deepEqual(await web('permitStart', {id: run.id, key: '1'}), {error: 'answerAtPc'})
+  assert.deepEqual(await permitStart(), {error: 'answerAtPc'})
   assert.deepEqual(await permit({allow: false}), {ok: true})
  }
  assert.deepEqual(
@@ -209,7 +229,9 @@ test('while answers from the website are off, nothing is answered or paired ther
  const {b, c, run, answers, web, allow, ask} = await asking(t)
  ask()
  await allow({review: true, approvals: false})
- const requests = [{op: 'pairStart'}, {op: 'pairFinish', registration: {}}, ...['permitStart', 'permit'].map(op => ({op, id: run.id, key: '1', allow: false}))]
+ const [{expiresAt}] = run.approvals
+ const answer = {id: run.id, key: '1', expiresAt, allow: false}
+ const requests = [{op: 'pairStart'}, {op: 'pairFinish', registration: {}}, {op: 'permitStart', ...answer}, {op: 'permit', ...answer}]
  for (const {op, ...fields} of requests) {
   assert.deepEqual(await web(op, fields), {error: 'verification'}, op)
   await assert.rejects(c.handle({op, board: b.name, ...fields}, true), /switched off/, op)
@@ -218,11 +240,14 @@ test('while answers from the website are off, nothing is answered or paired ther
 })
 
 test('an answer needs a known run, a request that is still open and a clear yes or no', async t => {
- const {web, run, answers, ask, permit} = await asking(t, {confirm: 'signin'})
- for (const fields of [{id: 'missing'}, {id: [run.id]}, {key: ''}, {key: '1 2'}, {key: 1}, {allow: 'true'}, {allow: undefined}])
+ const {run, answers, ask, permit, permitStart} = await asking(t, {confirm: 'signin'})
+ const ends = [undefined, null, '1', -1, 1.5]
+ const wrong = [{id: 'missing'}, {id: [run.id]}, {key: ''}, {key: '1 2'}, {key: 1}, ...ends.map(expiresAt => ({expiresAt}))]
+ for (const fields of wrong) assert.deepEqual(await permitStart(fields), {error: 'invalid'}, JSON.stringify(fields))
+ for (const fields of [...wrong, {allow: 'true'}, {allow: undefined}])
   assert.deepEqual(await permit({allow: true, ...fields}), {error: 'invalid'}, JSON.stringify(fields))
  assert.deepEqual(await permit({allow: true}), {error: 'requestExpired'})
- assert.deepEqual(await web('permitStart', {id: run.id, key: '1'}), {error: 'requestExpired'})
+ assert.deepEqual(await permitStart(), {error: 'requestExpired'})
  ask()
  assert.deepEqual(await permit({allow: true, key: '2'}), {error: 'requestExpired'})
  assert.deepEqual([await permit({allow: true}), await permit({allow: true})], [{ok: true}, {error: 'requestExpired'}])
