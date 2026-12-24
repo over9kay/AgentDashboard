@@ -29,7 +29,7 @@ function isEffort(value: unknown): value is string {
 
 // Stage timings
 
-export const STAGES = ['active', 'install', 'queue', 'test', 'review', 'publish'] as const
+export const STAGES = ['active', 'install', 'queue', 'test', 'pictures', 'review', 'publish'] as const
 export type Stage = (typeof STAGES)[number]
 export type StageSpan = {stage: Stage; start: number; end?: number; attempt: number}
 export type RunTimings = {spans: StageSpan[]}
@@ -62,7 +62,7 @@ export function enterStage(timings: RunTimings, stage: Stage, now: number, attem
 
 /** Milliseconds per stage, optionally for one attempt. An open span counts up to now. */
 export function stageTotals(timings: RunTimings, now: number, attempt?: number): Record<Stage, number> {
- const totals: Record<Stage, number> = {active: 0, install: 0, queue: 0, test: 0, review: 0, publish: 0}
+ const totals: Record<Stage, number> = {active: 0, install: 0, queue: 0, test: 0, pictures: 0, review: 0, publish: 0}
  for (const span of timings.spans) if (attempt === undefined || span.attempt === attempt) totals[span.stage] += spanMs(span, now)
  return totals
 }
@@ -123,6 +123,7 @@ export const PHASES = {
  staging: 'Preparing combined revision',
  batchTest: 'Testing combined batch',
  browserTests: 'Running browser tests',
+ pictures: 'Taking pictures',
  batchReview: 'Reviewing combined batch',
  rebuilding: 'Rebuilding candidate on a new base',
  splitting: 'Splitting batch',
@@ -148,6 +149,7 @@ const PHASE_GROUPS: readonly (readonly [Stage, readonly string[]])[] = [
  ],
  ['queue', [PHASES.queued, PHASES.reviewSlot, PHASES.rebuilding, PHASES.splitting]],
  ['test', [PHASES.staging, 'Testing combined revision', PHASES.batchTest, PHASES.browserTests, 'Configured check passed']],
+ ['pictures', [PHASES.pictures]],
  ['review', ['Independent review', PHASES.batchReview]],
  ['publish', [PHASES.publishing]]
 ]

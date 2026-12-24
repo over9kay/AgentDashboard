@@ -150,6 +150,10 @@ async function cleanup(root: string, r: any) {
  }
 }
 
+// What was learned about a candidate goes with it.
+function dropCandidate(r: any) {
+ for (const key of ['candidate', 'candidateBase', 'pending', 'pictures']) delete r[key]
+}
 async function snapshot(root: string, r: any) {
  await builder(root, r)
  if (await git(r.dir, 'ls-files', '--unmerged')) throw Error('Resolve conflicts in the builder worktree first')
@@ -171,9 +175,7 @@ async function snapshot(root: string, r: any) {
   const [commit, previous] = (await git(r.dir, 'rev-list', '--parents', '-1', 'HEAD')).split(' ')
   if (previous !== parent) throw Error('Builder history changed during commit')
   r.commit = oid(commit)
-  delete r.candidate
-  delete r.candidateBase
-  delete r.pending
+  dropCandidate(r)
  }
  if (await dirty(r.dir)) throw Error('Builder changed during commit. Inspect its worktree and retry.')
  r.files = r.commit ? await git(root, 'diff', '--name-only', base, oid(r.commit), '--') : ''
@@ -190,9 +192,7 @@ async function candidate(root: string, r: any, head: string) {
   tree = oid(await git(root, 'merge-tree', '--write-tree', '--name-only', '--no-messages', head, r.commit))
  } catch (e: any) {
   r.conflicts = e.conflicts
-  delete r.candidate
-  delete r.candidateBase
-  delete r.pending
+  dropCandidate(r)
   throw e
  }
  if (tree === (await git(root, 'rev-parse', head + '^{tree}'))) return null
@@ -205,6 +205,7 @@ async function candidate(root: string, r: any, head: string) {
  }
  r.candidate = oid(await git(root, 'commit-tree', tree, '-p', head, '-p', r.commit, '-m', 'Merge ' + r.branch))
  r.candidateBase = head
+ delete r.pictures
  return true
 }
 
@@ -214,7 +215,12 @@ const nextStart = startGate(5000)
 
 // Use only operator-approved commands or fixed verification presets. Never
 // interpolate repository content, task text, model output or file names.
-export async function runCheck(cwd: string, command: string, signal?: AbortSignal, minutes = 10, env?: Record<string, string>): Promise<string> {
+export type CheckOptions = {
+ /** A private folder outside the checkout that the command may write to as well. It becomes its TEMP. */
+ temp?: string
+ env?: Record<string, string>
+}
+export async function runCheck(cwd: string, command: string, signal?: AbortSignal, minutes = 10, {temp, env}: CheckOptions = {}): Promise<string> {
  signal?.throwIfAborted()
  if (!command.trim()) throw Error('A command is required')
  if (!windows) throw Error('Configured checks require the Windows Codex sandbox')
@@ -230,6 +236,7 @@ export async function runCheck(cwd: string, command: string, signal?: AbortSigna
    'sandbox_workspace_write.exclude_tmpdir_env_var=true',
    '-c',
    'sandbox_workspace_write.exclude_slash_tmp=true',
+   ...(temp ? ['-c', 'sandbox_workspace_write.writable_roots=' + JSON.stringify([temp])] : []),
    '--',
    'cmd.exe',
    '/d',
@@ -237,7 +244,7 @@ export async function runCheck(cwd: string, command: string, signal?: AbortSigna
    '/c',
    command
   ]
-  const child = launchCodex(cwd, args, env)
+  const child = launchCodex(cwd, args, temp ? {...env, TEMP: temp, TMP: temp} : env)
   child.stdin.end()
   let stopped = ''
   let output = ''
@@ -394,9 +401,7 @@ export async function integrate(root: string, r: any, opts: IntegrationOptions):
  // Another builder may already have landed the same patch. There is no
  // target change to approve or roll back, and no reason for an empty merge.
  if (changed === null) {
-  delete r.pending
-  delete r.candidate
-  delete r.candidateBase
+  dropCandidate(r)
   await cleanup(root, r)
   return 'unchanged'
  }
@@ -529,9 +534,7 @@ export async function stageCandidate(root: string, r: any, onto?: string): Promi
  }
  const changed = await candidate(root, r, base)
  if (changed === null) {
-  delete r.pending
-  delete r.candidate
-  delete r.candidateBase
+  dropCandidate(r)
   if (base !== head && !(await contained(root, r, head))) return {status: 'covered'}
   await cleanup(root, r)
   return {status: 'unchanged'}
@@ -591,6 +594,29 @@ export async function inCandidate<T>(
  }
  await release()
  return result
+}
+
+// Runs use(cwd) in a new detached worktree that may be changed freely. It holds nothing but the commit and what use made of it, so
+// it always goes, together with its changes.
+export async function inScratch<T>(
+ root: string,
+ commit: string,
+ signal: AbortSignal,
+ use: (cwd: string) => Promise<T>,
+ onWarning: (message: string) => void,
+ serialize: (work: () => Promise<unknown>) => Promise<unknown> = work => work()
+): Promise<T> {
+ const expected = oid(commit)
+ signal.throwIfAborted()
+ const cwd = worktree(randomUUID())
+ await serialize(() => git(root, 'worktree', 'add', '--detach', cwd, expected))
+ try {
+  signal.throwIfAborted()
+  return await use(cwd)
+ } finally {
+  const remove = serialize(() => git(root, 'worktree', 'remove', '--force', cwd))
+  await remove.catch(e => onWarning('Copy retained at ' + cwd + '. ' + e.message))
+ }
 }
 
 export async function assertBuilderUnchanged(root: string, r: any) {

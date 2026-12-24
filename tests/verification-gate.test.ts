@@ -12,6 +12,7 @@ import {registeredProject} from '../engine/workspace/projects.ts'
 import {migrate, models} from '../engine/coordinator/core.ts'
 import {remoteRequest} from '../integrations/remote/remote-bridge.mjs'
 import type {Run} from '../engine/workspace/graph.ts'
+import type {CheckOptions} from '../engine/git/git2.ts'
 import {PHASES} from '../src/shared/delivery.ts'
 
 test('empty suites cannot satisfy a detected verification gate', () => {
@@ -133,20 +134,22 @@ for (const [path_, settings] of [
  ['with parallel reviews', {review: {parallel: 2}}]
 ] satisfies [string, object][])
  test('browser tests decide about a merge once they are on, merging ' + path_, windows, async t => {
-  const calls: {command: string; env?: Record<string, string>}[] = []
+  const calls: {command: string; options?: CheckOptions}[] = []
   let answers: Record<string, () => string> = {}
   let hangs = false
   const {b, c, jobs, send, build, merged, names} = fixture(t, {
-   runner: async (cwd, command, signal, _minutes, env) => {
-    calls.push({command, env})
-    if (env) {
+   runner: async (cwd, command, signal, _minutes, options) => {
+    // As the real runner does: a stop that came before this call sends no event any more.
+    signal?.throwIfAborted()
+    calls.push({command, options})
+    if (options?.temp) {
      assert.ok(b.runs.some((r: any) => r.live && r.phase === PHASES.browserTests))
-     // The browser keeps its profile here, inside the checkout and out of sight of Git.
-     assert.equal(env.TEMP, env.TMP)
-     assert.equal(path.dirname(env.TEMP), cwd)
-     fs.writeFileSync(path.join(env.TEMP, 'profile.txt'), 'x')
+     // The browser keeps its profile here. No repository contains the folder, and it goes with the run.
+     assert.equal(path.dirname(options.temp), path.dirname(cwd))
+     assert.deepEqual(fs.readdirSync(options.temp), [])
+     fs.writeFileSync(path.join(options.temp, 'profile.txt'), 'x')
     }
-    if (hangs && env) await new Promise((_resolve, reject) => signal?.addEventListener('abort', () => reject(signal.reason)))
+    if (hangs && options) await new Promise((_resolve, reject) => signal?.addEventListener('abort', () => reject(signal.reason)))
     return (answers[command] ?? (() => 'fine'))()
    }
   })
@@ -180,8 +183,9 @@ for (const [path_, settings] of [
   assert.deepEqual(passed.commands, both)
   assert.deepEqual([passed.run.checkStatus, passed.run.browserStatus], ['passed', 'passed'])
   assert.equal(passed.run.checkOutput, 'fine\n[browser tests]\n3 passed')
-  assert.equal(calls[0].env, undefined)
-  assert.equal(calls[1].env?.CI, '1')
+  assert.equal(calls[0].options, undefined)
+  assert.deepEqual(calls[1].options?.env, {CI: '1'})
+  assert.equal(fs.existsSync(calls[1].options?.temp ?? ''), false)
 
   const failed = await change('failed', 'on', {
    [suite.command]: () => {

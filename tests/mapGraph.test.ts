@@ -12,6 +12,7 @@ import {
  sizes,
  type Layout
 } from '../src/features/mission-map/mapGraph.ts'
+import {MIN_ZOOM, hubScale} from '../src/features/mission-map/zoom.ts'
 
 const point = (y: number, x = 0) => ({x, y})
 const restore = (saved: Layout) =>
@@ -134,6 +135,20 @@ test('fit padding leaves room for an expanded drawer and keeps the default other
  assert.equal(fitPadding(900, 1000).bottom, 655)
  assert.equal(fitPadding(-5, 500).bottom, 55)
  assert.equal(fitPadding(NaN, 500).bottom, 55)
+})
+
+test('a narrow map leaves room for the globe, which grows beyond its place as the map zooms out', () => {
+ // The globe is 248 wide at full size. This is the most it grows to one side, on the screen, at any zoom.
+ const zooms = Array.from({length: 222}, (_, i) => MIN_ZOOM + i / 100)
+ const growth = Math.max(...zooms.map(zoom => (248 * zoom * (hubScale(zoom) - 1)) / 2))
+ for (const width of [320, 360, 390, 768, 1440]) {
+  const {left, right} = fitPadding(0, 500, width)
+  const room = left.endsWith('%') ? (width * parseFloat(left)) / 100 : parseFloat(left)
+  assert.ok(room >= growth + 8, width + ' px wide leaves ' + room + ' px for ' + growth)
+  assert.equal(left, right)
+ }
+ assert.equal(fitPadding(0, 500, 1440).left, '4%')
+ assert.equal(fitPadding(0, 500, NaN).left, '4%')
 })
 
 test('board snapshots share unchanged parts and never mutate their inputs', () => {

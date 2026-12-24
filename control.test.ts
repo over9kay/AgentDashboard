@@ -1392,6 +1392,34 @@ test('op browser is refused from Remote', async t => {
  await assert.rejects(send('browser', {state: 'on'}), {message: 'Nexus found no browser tests it can run in this project.'})
 })
 
+test('the pictures request stores its own copy of the settings, and the build name must be an approved command', async t => {
+ const {b, c, send} = fixture(t)
+ while (c.busy) await setImmediate()
+ const settings = {on: true, root: './site/', pages: ['/', '/about.html'], widths: [390], schemes: ['light', 'dark']}
+ assert.deepEqual(await send('pictures', {settings}), {})
+ assert.deepEqual(b.pictures, {...settings, root: 'site'})
+ const saved = structuredClone(b.pictures)
+ const refusals: [object, string | RegExp][] = [
+  [{settings: undefined}, 'Invalid picture settings'],
+  [{settings: {...settings, folder: 'x'}}, 'Invalid picture settings'],
+  [{settings: {...settings, root: '../other'}}, /inside the project/],
+  [{settings: {...settings, build: 'pages'}}, 'Approve the check pages first. It makes the pages for the pictures.'],
+  [{action: 'take', settings}, 'Invalid request']
+ ]
+ for (const [fields, message] of refusals) await assert.rejects(send('pictures', fields), {message})
+ for (const fields of [{settings}, {action: 'suggest'}])
+  await assert.rejects(c.handle({board: b.name, op: 'pictures', ...fields}, true), {message: 'Pictures require This PC mode.'})
+ assert.deepEqual(b.pictures, saved)
+
+ await send('commands', {list: [{name: 'pages', command: 'npm.cmd run pages'}]})
+ await send('pictures', {settings: {...settings, build: 'pages'}})
+ assert.equal(b.pictures.build, 'pages')
+ // This repository keeps its page as a template that its build finishes. A suggestion changes nothing.
+ const {suggestion} = await send('pictures', {action: 'suggest'})
+ assert.deepEqual([suggestion.on, suggestion.root, suggestion.build, suggestion.pages], [false, 'dist', 'build', ['/']])
+ assert.equal(b.pictures.root, 'site')
+})
+
 test('a delivery change is flushed with its request', async t => {
  const b: any = project('saved', process.cwd())
  const db = migrate({boards: [b]}, process.cwd())

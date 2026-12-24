@@ -7,6 +7,8 @@ import os from 'node:os'
 import path from 'node:path'
 import {controller} from '../engine/coordinator/control.ts'
 import {migrate, project} from '../engine/coordinator/core.ts'
+import type {CheckOptions} from '../engine/git/git2.ts'
+import type {takePictures} from '../engine/verification/pictures.ts'
 import type {RuntimeOptions, RuntimeResult} from '../engine/providers/runtime.ts'
 
 // Real Git in a disposable repository. Only the agents are simulated.
@@ -15,8 +17,8 @@ export const board = 'wiring'
 export const timeouts = {queueMinutes: 5, reviewMinutes: 30}
 // files lists the working directory of an agent at its start.
 export type Job = {options: RuntimeOptions; files: string[]; finish: (text: string) => void; fail: (message: string) => void}
-export type Runner = (cwd: string, command: string, signal?: AbortSignal, minutes?: number, env?: Record<string, string>) => Promise<string>
-type Fixture = {folder?: string; choices?: {name: string; levels: string[]}[]; runner?: Runner}
+export type Runner = (cwd: string, command: string, signal?: AbortSignal, minutes?: number, options?: CheckOptions) => Promise<string>
+type Fixture = {folder?: string; choices?: {name: string; levels: string[]}[]; runner?: Runner; camera?: typeof takePictures}
 export const commitOf = (cwd: string) => execFileSync('git.exe', ['rev-parse', 'HEAD'], {cwd, windowsHide: true, encoding: 'utf8'}).trim()
 
 export async function until(ready: () => unknown, what: string) {
@@ -27,8 +29,9 @@ export async function until(ready: () => unknown, what: string) {
  }
 }
 
-// folder is where builders write their file. choices replaces the single model with one level. runner replaces the sandboxed check.
-export function fixture(t: TestContext, {folder = '', choices, runner}: Fixture = {}) {
+// folder is where builders write their file. choices replaces the single model with one level. runner replaces the sandboxed check and
+// camera the browser that photographs pages.
+export function fixture(t: TestContext, {folder = '', choices, runner, camera}: Fixture = {}) {
  const parent = fs.realpathSync(process.env.LOCALAPPDATA || os.tmpdir())
  const base = fs.mkdtempSync(path.join(parent, 'orbit-wiring-'))
  const previous = process.env.ORBIT_WORKTREES
@@ -54,7 +57,8 @@ export function fixture(t: TestContext, {folder = '', choices, runner}: Fixture 
  const engines: ReturnType<typeof controller>[] = []
  function engine(workspace: any) {
   const log = (_b: unknown, title: string, msg: string) => logs.push(title + ' · ' + msg)
-  const next = controller({db: workspace, log, flush() {}, choices: choices ?? [{name: db.model, levels: ['low']}]}, launch, undefined, runner)
+  const store = {db: workspace, state: base, log, flush() {}, choices: choices ?? [{name: db.model, levels: ['low']}]}
+  const next = controller(store, launch, undefined, runner, camera)
   engines.push(next)
   return next
  }

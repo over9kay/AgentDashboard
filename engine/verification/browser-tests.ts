@@ -1,7 +1,6 @@
 // A project's own browser tests. Once the owner has switched them on, they run after the project check in the same checkout and
 // the same sandbox. They use the Edge that is installed on the PC. Nexus never downloads a browser.
-import {mkdtemp, writeFile} from 'node:fs/promises'
-import path from 'node:path'
+import {mkdtemp, rm} from 'node:fs/promises'
 import {dirty, type runCheck} from '../git/git2.ts'
 import {startGate} from '../git/start-gate.ts'
 import {providesPackages} from './dependencies.ts'
@@ -37,14 +36,6 @@ export async function findBrowserTests(b: any): Promise<BrowserSuite | null> {
  }
 }
 
-// Browsers keep their profile in the temporary folder, and a sandboxed command can write only inside the checkout. The folder is
-// new every time, so nothing a project has committed decides where it leads.
-async function temporaryFolder(cwd: string) {
- const folder = await mkdtemp(path.join(cwd, '.nexus-'))
- await writeFile(path.join(folder, '.gitignore'), '*\n')
- return {TEMP: folder, TMP: folder}
-}
-
 function reasonOf(error: unknown) {
  const text = (error instanceof Error ? error.message : String(error)).replace(/^(?:Configured check|Check) /, 'Browser tests ')
  const missing = /Executable doesn't exist|playwright install/.test(text)
@@ -55,10 +46,14 @@ function reasonOf(error: unknown) {
 export async function runBrowserTests(cwd: string, suite: BrowserSuite, {prefix, signal, run, started}: Options): Promise<string> {
  const done = await nextSuite(signal)
  let output = ''
+ let temp = ''
  try {
   started()
+  // Browsers keep their profile in TEMP, which a check otherwise cannot write to. This folder is new for every run and lies beside
+  // the checkout, so that tests which make repositories there do not find themselves inside another one.
+  temp = await mkdtemp(cwd + '-temp-')
   // CI tells the usual test tools to start their own server instead of using one that already runs on this PC.
-  output = await run(cwd, prefix + suite.command, signal, MINUTES, {...(await temporaryFolder(cwd)), CI: '1'})
+  output = await run(cwd, prefix + suite.command, signal, MINUTES, {temp, env: {CI: '1'}})
   const files = (await dirty(cwd)).split('\n').filter(Boolean)
   if (files.length) {
    const names = files.slice(0, 5).map(line => line.trim().replace(/^\S+\s+/, ''))
@@ -70,5 +65,7 @@ export async function runBrowserTests(cwd: string, suite: BrowserSuite, {prefix,
   throw Object.assign(Error(reasonOf(error)), {output: printed})
  } finally {
   done()
+  // A file that is still in use may stay behind.
+  if (temp) await rm(temp, {recursive: true, force: true, maxRetries: 5}).catch(() => {})
  }
 }

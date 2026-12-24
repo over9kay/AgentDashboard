@@ -1231,6 +1231,19 @@ async function farZoomSmoke(page) {
   slow = frames[Math.floor(frames.length * 0.95)]
  assert.ok(typical < 100, 'Zooming over the whole range stutters: ' + typical + ' ms per frame')
  console.log('zoom from 225% to 3%:', frames.length, 'frames,', typical.toFixed(1), 'ms typical,', slow.toFixed(1), 'ms for the slowest 5%')
+ // On a phone the fitted map is far out, so the globe is larger than its place. It still stays clear of the edges.
+ const size = page.viewportSize()
+ assert.ok(size)
+ await page.setViewportSize({width: 360, height: 800})
+ await page.getByTitle('Fit map').click()
+ await settle()
+ const room = await page.evaluate(() => {
+  const map = document.querySelector('.react-flow__pane')?.getBoundingClientRect(),
+   globe = document.querySelector('.orb')?.getBoundingClientRect()
+  return map && globe ? {left: globe.left - map.left, right: map.right - globe.right, width: globe.width} : null
+ })
+ assert.ok(room && room.left >= 8 && room.right >= 8, 'The globe is clear of the edges on a phone: ' + JSON.stringify(room))
+ await page.setViewportSize(size)
  await page.getByTitle('Fit map').click()
  await settle()
 }

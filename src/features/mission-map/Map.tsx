@@ -461,7 +461,7 @@ function fitFor(panel: HTMLElement | null) {
   height = area.height
   covered = Math.max(0, Math.min(area.bottom, over.bottom) - Math.max(area.top, over.top))
  }
- return {...fit, padding: fitPadding(covered, height)}
+ return {...fit, padding: fitPadding(covered, height, panel?.clientWidth)}
 }
 // Shared by every flow node, so unchanged nodes keep equal props.
 const passThrough = {pointerEvents: 'all'} as const

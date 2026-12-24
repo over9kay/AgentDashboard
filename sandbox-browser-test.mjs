@@ -18,7 +18,7 @@ const variants = [
  {flags: 'default flags', options: {chromiumSandbox: true}}
 ]
 
-// The part that runs inside the sandbox, with the workspace as its current folder and its only writable one.
+// The part that runs inside the sandbox, with the workspace as its current folder.
 /** @param {{flags: string, options: import('playwright-core').LaunchOptions}} variant */
 async function inside({flags, options}) {
  let stage = 'launch'
@@ -57,16 +57,19 @@ async function probe() {
  let passed = false
  for (const [index, {flags}] of variants.entries()) {
   const cwd = fs.mkdtempSync(path.join(parent, 'probe-'))
-  fs.mkdirSync(path.join(cwd, 'tmp'))
+  // Browser tests get a TEMP of their own, because Playwright keeps the browser profile there.
+  const temp = fs.mkdtempSync(cwd + '-temp-')
   fs.writeFileSync(path.join(cwd, 'probe.mjs'), 'import ' + JSON.stringify(import.meta.url) + '\n')
-  // Playwright keeps the browser profile in TEMP, and a check can write only to its own folder.
-  const command = 'set TEMP=%CD%\\tmp&& set TMP=%CD%\\tmp&& node probe.mjs --inside ' + index
-  const run = control ? promisify(exec)(command, {cwd, windowsHide: true}).then(({stdout}) => stdout) : runCheck(cwd, command)
+  const command = 'node probe.mjs --inside ' + index
+  const env = {...process.env, TEMP: temp, TMP: temp}
+  const run = control
+   ? promisify(exec)(command, {cwd, env, windowsHide: true}).then(({stdout}) => stdout)
+   : runCheck(cwd, command, undefined, undefined, {temp})
   const answer = (await run.catch(error => 'FAIL sandbox ' + flags + ': ' + String(error))).trim()
   console.log(answer)
   if (answer.startsWith('PASS ')) passed = true
   // Files made by the sandbox account may refuse to go. They are small, so they may stay.
-  await fs.promises.rm(cwd, {recursive: true, force: true, maxRetries: 3}).catch(() => {})
+  for (const dir of [cwd, temp]) await fs.promises.rm(dir, {recursive: true, force: true, maxRetries: 3}).catch(() => {})
  }
  process.exitCode = passed ? 0 : 1
 }
