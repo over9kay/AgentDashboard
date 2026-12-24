@@ -31,7 +31,27 @@ for (const key of ['GIT_DIR', 'GIT_COMMON_DIR', 'GIT_WORK_TREE', 'GIT_INDEX_FILE
  delete (env as NodeJS.ProcessEnv)[key]
 }
 
-async function git(cwd: string, ...args: string[]): Promise<string> {
+// Git writes the record of a new worktree in steps, and a command that looks through all records fails on one that is half
+// written. So the commands that add, remove or look through worktrees take turns in each repository.
+const turns = new Map<string, Promise<void>>()
+async function inTurn<T>(root: string, work: () => Promise<T>): Promise<T> {
+ const before = turns.get(root)
+ const {promise, resolve} = Promise.withResolvers<void>()
+ turns.set(root, promise)
+ await before
+ try {
+  return await work()
+ } finally {
+  if (turns.get(root) === promise) turns.delete(root)
+  resolve()
+ }
+}
+
+function git(cwd: string, ...args: string[]): Promise<string> {
+ return args[0] === 'worktree' || args[0] === 'branch' ? inTurn(cwd, () => execute(cwd, args)) : execute(cwd, args)
+}
+
+async function execute(cwd: string, args: string[]): Promise<string> {
  const patch = args[0] === 'diff' && args.includes('--patch')
  try {
   const {stdout} = await run(gitExe, ['-c', 'color.ui=false', ...args], {
