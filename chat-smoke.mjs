@@ -5,6 +5,7 @@ import {readFileSync} from 'node:fs'
 import path from 'node:path'
 import {gunzipSync} from 'node:zlib'
 import {chromium} from 'playwright-core'
+import {beginContest, closeContest} from './engine/coordinator/contest.ts'
 import {makeTask} from './engine/coordinator/core.ts'
 import {restore, ownerPayload} from './engine/workspace/store.ts'
 import {remoteRequest} from './integrations/remote/remote-bridge.mjs'
@@ -24,12 +25,14 @@ import {assets, html} from './.state-cloud/orbit-bundle.js'
 /** @typedef {{who: string, text: string, time: number, run?: string, job?: string, planIds?: string[], receipts?: Receipt[]}} ChatEntry */
 /**
  * The project fields the stub engine edits.
- * @typedef {{tasks: Task[], runs: FixtureRun[], chat: ChatEntry[], auto: string[], jobs?: Job[]}} FixtureBoard
+ * @typedef {{tasks: (Task & {attempts: number})[], runs: FixtureRun[], chat: ChatEntry[], auto: string[], jobs?: Job[]}} FixtureBoard
  */
 /** @typedef {{op: 'chat', board: string, text: string, auto?: boolean}} ChatRequest */
 /** @typedef {{op: 'queue', board: string, parallel: boolean}} QueueRequest */
 /** @typedef {{op: 'job', board: string, action: string, id?: string, active?: boolean, job?: Partial<Job>}} JobRequest */
 /** @typedef {{op: 'chatStyle', style: string}} StyleRequest */
+/** @typedef {{op: 'choose', board: string, id: string, attempt: string, candidate: string}} ChooseRequest */
+/** @typedef {{op: 'evidence', board: string, id: string, diff: boolean}} EvidenceRequest */
 /**
  * The page globals the local fixture replaces. fixtureUpdate exists once the client subscribes.
  * @typedef {{EventSource: new (url: string) => {close(): void}, fixtureUpdate?: () => Promise<void>}} FixtureWindow
@@ -46,6 +49,72 @@ const single = 'Keep focus in the search field when results change.'
 const broadcast = 'Use the same labels on desktop and mobile.'
 const proposal = 'plan-1'
 const actions = [requestPlan, typedStart, relay, '/guide ui@2\n' + single, '/guide ui@2,index@1\n' + broadcast]
+
+/**
+ * A step that three models have tried. The reviewer recommends the second attempt, and the third one has failed its check.
+ * @param {FixtureBoard} b
+ * @param {string} model
+ */
+function tryModels(b, model) {
+ const recommendation = {attempt: 'prices-a2', reasons: 'Attempt 2 prints every price. Attempt 1 leaves out the discounts.'}
+ const step = {
+  ...makeTask('Print the price list'),
+  id: 'prices',
+  profile: 'Developer',
+  contest: {
+   models: [
+    {model, effort: 'high'},
+    {model: 'claude-opus', effort: 'high'},
+    {model: 'claude-sonnet', effort: 'medium'}
+   ]
+  }
+ }
+ const waiting = b.auto
+ b.tasks.push(step)
+ const attempts = beginContest(b, step)
+ b.auto = waiting
+ Object.assign(step.contest, {recommendation, compared: true})
+ step.status = 'Awaiting approval'
+ const lines = [
+  [310, 42],
+  [96, 8],
+  [12, 0]
+ ]
+ const runs = attempts.map((attempt, i) => {
+  const passed = i < 2
+  const status = passed ? 'Awaiting approval' : 'Needs review'
+  const candidate = passed ? String(i + 1).repeat(40) : ''
+  const [added, removed] = lines[i]
+  attempt.status = status
+  return {
+   id: 'try-' + (i + 1),
+   task: attempt.id,
+   role: 'Builder',
+   main: true,
+   profile: 'Developer',
+   mode: 'manual',
+   model: attempt.model,
+   effort: attempt.effort,
+   status,
+   phase: status,
+   checkStatus: passed ? 'passed' : 'failed',
+   candidate,
+   pending: candidate,
+   dir: 'fixture',
+   files: 'src/prices.ts\nsrc/print.css',
+   fileStats: [
+    {path: 'src/prices.ts', added, removed},
+    {path: 'src/print.css', added: 4, removed: 0}
+   ],
+   tokens: 21000 * (i + 1),
+   time: Date.now() - 900000,
+   finished: Date.now() - 600000 + i * 60000,
+   approvals: []
+  }
+ })
+ b.runs.unshift(...runs.toReversed())
+ return step
+}
 
 function fixture() {
  const name = 'Northstar',
@@ -68,6 +137,8 @@ function fixture() {
  const launches = []
  /** @type {JobRequest[]} */
  const jobCalls = []
+ /** @type {ChooseRequest[]} */
+ const picks = []
  b.jobs = [
   {
    id: 'job-1',
@@ -91,8 +162,21 @@ function fixture() {
   */
  const push = (who, text, extra = {}) => b.chat.push({who, text, time: Date.now(), ...extra})
  const engine = {
-  /** @param {ChatRequest | QueueRequest | JobRequest | StyleRequest} msg */
+  /** @param {ChatRequest | QueueRequest | JobRequest | StyleRequest | ChooseRequest | EvidenceRequest} msg */
   handle: async msg => {
+   if (msg.op === 'evidence') {
+    const [shown] = JSON.parse(store.payload()).boards
+    const patch = 'diff --git a/src/prices.ts b/src/prices.ts\n--- a/src/prices.ts\n+++ b/src/prices.ts\n@@ -1 +1 @@\n-const old = 1\n+const next = 2\n'
+    return {run: shown.runs.find((/** @type {FixtureRun} */ r) => r.id === msg.id), patch}
+   }
+   if (msg.op === 'choose') {
+    picks.push(msg)
+    const step = b.tasks.find(t => t.id === msg.id)
+    const picked = b.runs.find(r => r.task === msg.attempt)
+    closeContest(b, msg.id, ['prices-a1', 'prices-a2', 'prices-a3'], picked)
+    for (const entry of [step, picked]) Object.assign(entry ?? {}, {status: 'Running'})
+    return {}
+   }
    if (msg.op === 'job') {
     jobCalls.push(msg)
     const [job] = b.jobs ?? []
@@ -156,7 +240,7 @@ function fixture() {
    return {}
   }
  }
- return {store, engine, sent, name, launches, jobCalls}
+ return {store, engine, board: b, sent, name, launches, jobCalls, picks}
 }
 
 /**
@@ -164,7 +248,7 @@ function fixture() {
  * @param {boolean} studio
  */
 async function check(browser, studio) {
- const {store, engine, sent, name, launches, jobCalls} = fixture()
+ const {store, engine, board: shownBoard, sent, name, launches, jobCalls, picks} = fixture()
  let confirmed = false
  // An engine from before the answer style does not name it among its features.
  let older = false
@@ -269,7 +353,7 @@ async function check(browser, studio) {
     return route.fulfill({json: studio ? {ok: true} : {}})
    }
    const styled = msg.op === 'chatStyle' && Object.keys(msg).length === 2
-   const allowed = msg.op === 'chat' || msg.op === 'job' || (msg.op === 'queue' && confirmed && msg.parallel === true)
+   const allowed = ['chat', 'job', 'choose', 'evidence'].includes(msg.op) || (msg.op === 'queue' && confirmed && msg.parallel === true)
    if (styled || (msg.board === name && allowed)) {
     if (msg.op === 'queue') confirmed = false
     const json = studio ? await remoteRequest(store, engine, msg) : await engine.handle(msg)
@@ -330,6 +414,59 @@ async function check(browser, studio) {
   await page.locator('[data-section="mission"]').click()
   await page.locator('#tab-chat').click()
   await page.locator('.cf-meta').filter({hasText: 'Scheduled: Morning check'}).waitFor()
+ }
+ // Several models at one step. It is one entry everywhere, its attempts stand side by side, and the pick is sent once.
+ const contest = async () => {
+  const {title} = tryModels(shownBoard, store.db.model)
+  const steps = page.locator('.step-body')
+  const step = steps.filter({hasText: title})
+  const dialog = page.locator('dialog#contest[open]')
+  const attempts = dialog.locator('.ct-attempt')
+  const compare = page.getByRole('button', {name: 'Compare attempts'})
+  await page.setViewportSize({width: 1440, height: 1040})
+  await page.reload()
+  await step.getByText('Choose an attempt', {exact: true}).waitFor()
+  assert.equal(await steps.count(), 4, 'The attempts are steps on the map')
+  assert.equal(await page.locator('.rail [data-section=project] .pending-count').innerText(), '1')
+  await page.locator('#tab-tasks').click()
+  const card = page.locator('.lane .panel').filter({hasText: title})
+  await card.getByText('Choose an attempt', {exact: true}).waitFor()
+  assert.equal(await card.count(), 1, 'The attempts are cards on the board')
+  await card.locator(compare).click()
+  assert.deepEqual(await attempts.locator('h3').allInnerTexts(), ['Attempt 1', 'Attempt 2', 'Attempt 3'])
+  assert.equal(await attempts.filter({hasText: 'Recommended'}).locator('h3').innerText(), 'Attempt 2')
+  await dialog.getByText('Attempt 2 prints every price. Attempt 1 leaves out the discounts.').waitFor()
+  assert.match(await attempts.first().innerText(), /2 files[\s\S]*\+314[\s\S]*−42/)
+  assert.match(await attempts.last().innerText(), /check failed/i)
+  await snap('contest')
+  // The change of an attempt opens on top. It cannot be merged past the comparison.
+  await attempts.first().getByRole('button', {name: 'View change'}).click()
+  const run = page.locator('#run-detail[open]')
+  await run.getByText('Attempt 1 · Developer').waitFor()
+  assert.equal(await run.getByRole('button', {name: /^(Decline|Approve and merge)$/}).count(), 0)
+  await run.getByRole('button', {name: /^Close( run)?$/}).click()
+  await page.setViewportSize({width: 360, height: 800})
+  await layout('#contest,#contest *')
+  await snap('contest-phone')
+  const choose = dialog.getByRole('button', {name: /^Choose attempt/})
+  if (studio) {
+   // Remote shows the whole change first, so the choice is made there.
+   assert.equal(await choose.count(), 0)
+   await dialog.getByRole('button', {name: 'Close', exact: true}).click()
+  } else {
+   assert.deepEqual(await choose.allInnerTexts(), ['Choose attempt 1', 'Choose attempt 2'])
+   await choose.last().click()
+   const question = page.locator('dialog.ds-dialog[open]')
+   await question.getByText('Choose attempt 2?').waitFor()
+   await question.getByRole('button', {name: 'Choose attempt 2', exact: true}).click()
+   await dialog.waitFor({state: 'detached'})
+   assert.deepEqual(picks, [{op: 'choose', board: name, id: 'prices', attempt: 'prices-a2', candidate: '2'.repeat(40)}])
+   assert.equal(await card.locator(compare).count(), 0)
+  }
+  // The later checks count the steps and what needs attention.
+  shownBoard.tasks = shownBoard.tasks.filter(t => !t.id.startsWith('prices'))
+  shownBoard.runs = shownBoard.runs.filter(r => !r.task.startsWith('prices'))
+  await page.reload()
  }
  /** @param {string} label */
  const snap = async label => {
@@ -510,6 +647,7 @@ async function check(browser, studio) {
   assert.ok(Math.max(...middles) - Math.min(...middles) < 8, 'The message box needs a second row')
   await layout()
   await jobs()
+  await contest()
   if (studio) {
    // Planning-only Studio project: every role entry point of the Activity drawer's Agents tab (the
    // role button by click, Enter and Space, the task picker's Assign and a real pointer drag of the

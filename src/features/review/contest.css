@@ -1,0 +1,38 @@
+/* The recommended attempt is the only lit column. Its reasons above it carry the same light. */
+.ct-window{--ct-light:color-mix(in srgb,var(--mint) 9%,var(--panel));width:min(1040px,94vw)}
+.ct-view{container:contest / inline-size;gap:var(--ds-space-4)}
+.ct-view>header{align-items:flex-start}
+.ct-view h2{font-size:20px;overflow-wrap:anywhere}
+.ct-advice{padding:var(--ds-space-3) var(--ds-space-4);border-left:3px solid var(--mint);background:var(--ct-light)}
+.ct-attempts{display:grid;margin:0;padding:0;list-style:none;border:var(--ds-border);border-radius:var(--ds-radius-lg);overflow:hidden}
+.ct-attempt{display:grid;align-content:start;gap:var(--ds-space-3);min-width:0;padding:var(--ds-space-4)}
+.ct-attempt+.ct-attempt{border-top:var(--ds-border)}
+.ct-attempt[data-recommended]{background:var(--ct-light)}
+.ct-attempt h3{font-size:16px}
+.ct-attempt>.ds-chip{justify-self:start}
+.ct-tag{padding:2px var(--ds-space-2);border-radius:var(--ds-radius-sm);background:var(--mint);color:var(--ds-on-accent);font-size:12px;font-weight:650}
+.ct-facts{display:grid;align-content:start;gap:var(--ds-space-2);margin:0;font-size:13px}
+.ct-facts>div{display:grid;grid-template-columns:96px minmax(0,1fr);align-items:baseline}
+.ct-facts dt{color:var(--dim)}
+.ct-facts dd{margin:0}
+.ct-lines{margin-left:var(--ds-space-2);font-family:var(--mono);white-space:nowrap}
+.ct-bar{display:flex;gap:1px;height:6px;margin-top:var(--ds-space-1);border-radius:var(--ds-radius-xs);background:var(--surface);overflow:hidden}
+.ct-bar i{background:var(--mint)}
+.ct-bar i+i{background:var(--red)}
+.ct-actions,.ct-end{flex-wrap:wrap}
+.ct-actions{align-self:end}
+.ct-actions>.ds-button{flex:1 1 auto}
+.ct-end>p{flex:1 1 260px;color:var(--dim)}
+@container contest (min-width:640px){
+ .ct-attempts{grid-auto-flow:column;grid-auto-columns:minmax(0,1fr);grid-template-rows:repeat(5,auto)}
+ .ct-attempt{grid-row:1/-1;grid-template-rows:subgrid}
+ .ct-attempt+.ct-attempt{border-top:0;border-left:var(--ds-border)}
+ .ct-actions>.ds-button{flex:none}
+}
+@media(forced-colors:active){
+ .ct-tag{border:1px solid CanvasText}
+ .ct-attempt[data-recommended]{outline:2px solid Highlight;outline-offset:-2px}
+ .ct-bar{border:1px solid CanvasText}
+ .ct-bar i{background:CanvasText}
+ .ct-bar i+i{background:GrayText}
+}

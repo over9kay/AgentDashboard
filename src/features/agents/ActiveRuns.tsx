@@ -3,6 +3,7 @@ import {Activity, ArrowRight, Bot, ChevronRight, Clock3, ListChecks} from 'lucid
 import {Heading, effortName, issues, modelName, useOrbit} from '../../app/client'
 import {ChangedFiles, runFiles, titleOf} from '../review/Review'
 import {studio} from '../../../integrations/remote/studio'
+import {contestOf, contestText, workerOf} from '../../shared/contest.ts'
 import {STAGES, currentStage, readRoute, readTimings, readWait, stageTotals, type Stage} from '../../shared/delivery'
 import {describeRoute} from '../../shared/effort-route'
 import {boardOutlook, formatOutlook, runOutlook, type Outlook} from '../../shared/estimate'
@@ -24,6 +25,7 @@ type ActiveRun = {
  id: string
  role?: string
  profile?: string
+ contest?: string
  status: string
  model: string
  live?: boolean
@@ -194,7 +196,7 @@ function LiveRuns({runs}: {runs: any[]}) {
  return (
   <div className="active-list">
    {runs.map(r => {
-    const name = r.profile || r.role
+    const name = workerOf(r)
     const title = titleOf(b, r)
     const pending = studio ? r.approvalCount : r.approvals?.length
     const stopping = !studio && !!r.stop
@@ -208,7 +210,7 @@ function LiveRuns({runs}: {runs: any[]}) {
        <div className="row active-agent">
         <Bot />
         {name}
-        {name !== r.role && <small>{r.role}</small>}
+        {(r.profile || r.role) !== r.role && <small>{r.role}</small>}
        </div>
        <h2>{title}</h2>
       </div>
@@ -261,7 +263,7 @@ function LiveRuns({runs}: {runs: any[]}) {
 }
 
 export default function ActiveRuns() {
- const {b, online, inspectRun, setView} = useOrbit()
+ const {b, online, inspectRun, openContest, setView} = useOrbit()
  const live: ActiveRun[] = b.runs.filter((r: ActiveRun) => r.live)
  const pending: ActiveRun[] = issues(b).filter((r: ActiveRun) => !r.live)
  // Independent review runs share their builder's slot.
@@ -321,22 +323,24 @@ export default function ActiveRuns() {
       </button>
      </div>
      <div className="active-list">
-      {pending.slice(0, 3).map(r => (
-       <div className="active-issue-item stack" key={r.id}>
-        <button className="active-issue" onClick={() => inspectRun(r)}>
-         <span className="stack">
-          <strong>{titleOf(b, r)}</strong>
-          <small>
-           {r.profile || r.role}
-           {recordedModel(r)}
-          </small>
-         </span>
-         <span className={['Failed', 'Blocked'].includes(r.status) ? 'red' : 'gold'}>{r.status}</span>
-         <ChevronRight />
-        </button>
-        <FailureNote r={r} />
-       </div>
-      ))}
+      {pending.slice(0, 3).map(r => {
+       // This one stands for all attempts at its step.
+       const step = contestOf<{id: string; status: string; profile: string}>(b.tasks, r)
+       const {status} = step ?? r
+       return (
+        <div className="active-issue-item stack" key={r.id}>
+         <button className="active-issue" onClick={() => (step ? openContest(step.id) : inspectRun(r))}>
+          <span className="stack">
+           <strong>{titleOf(b, r)}</strong>
+           <small>{step ? step.profile : workerOf(r) + recordedModel(r)}</small>
+          </span>
+          <span className={['Failed', 'Blocked'].includes(status) ? 'red' : 'gold'}>{step ? contestText(step) : status}</span>
+          <ChevronRight />
+         </button>
+         {!step && <FailureNote r={r} />}
+        </div>
+       )
+      })}
      </div>
     </section>
    )}

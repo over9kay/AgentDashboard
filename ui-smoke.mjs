@@ -2434,6 +2434,72 @@ async function scheduleChecks() {
  console.log('PASS scheduled jobs: create, switch, edit, refuse a past time, remove and phone width')
 }
 
+// Several models for one step: the form offers them and says what they cost, and the cost is said again before the start.
+async function contestChecks() {
+ const several = page.getByRole('checkbox', {name: 'Try with several models', exact: true})
+ /** @param {string} name */
+ const pick = name => page.locator('#editor').getByRole('combobox', {name, exact: true})
+ /** @param {number} count */
+ const usage = count => page.locator('dialog[open]').getByText('Uses about ' + count + ' times the usage of one attempt.')
+ const wish = task('Compare models').getByText('Tries 2 models', {exact: true})
+ const mixed = () => page.click('#coordinator-mixed')
+ await view('chat')
+ await act('coordinator', mixed)
+ await view('map')
+ await page.click('[data-op=new]')
+ // Only a worker that changes files can be compared.
+ await pick('Agent profile').selectOption('Reviewer')
+ await several.waitFor({state: 'detached'})
+ await pick('Agent profile').selectOption('Developer')
+ await several.check()
+ // The step's own model comes first, then one of another provider.
+ assert.deepEqual([await pick('Model 1').inputValue(), await pick('Effort 1').inputValue()], ['gpt-6.3-astra', 'medium'])
+ assert.match(await pick('Model 2').inputValue(), /^claude-/)
+ await usage(2).waitFor()
+ await click('Add a third model')
+ await usage(3).waitFor()
+ assert.equal(await button('Add a third model').count(), 0)
+ await pick('Model 3').selectOption('gpt-6.3-astra')
+ await pick('Effort 3').selectOption('medium')
+ await page.fill('#title', 'Compare models')
+ await click('Save task')
+ await page.getByText('Choose a different model or effort for each attempt.', {exact: true}).waitFor()
+ await page.setViewportSize({width: 360, height: 800})
+ assert.deepEqual(
+  await page.locator('#editor').evaluate(form => {
+   const {right} = form.getBoundingClientRect()
+   return [...form.querySelectorAll('*')].filter(el => el.getBoundingClientRect().right > right + 1).map(el => el.className)
+  }),
+  []
+ )
+ await page.setViewportSize({width: 1440, height: 940})
+ await click('Remove model 3')
+ // No worker of this project uses Claude yet, so the form asks before it saves.
+ await confirmAction(/Anthropic/, () => click('Save task'), false)
+ await act('contest', () => confirmAction(/Anthropic/, () => click('Save task')))
+ await page.locator('#modal').waitFor({state: 'hidden'})
+ await wish.waitFor()
+ await confirmAction(/1 task is tried with 2 models\. It uses about 2 times the usage of one attempt\./, () => click('Run parallel'), false)
+ await task('Compare models').click()
+ await page.locator('.map-bar').getByRole('button', {name: 'Task details'}).click()
+ await details('Compare models')
+ await page.locator('#inspector').getByText('Tries 2 models', {exact: true}).waitFor()
+ await click('Assign or deploy agent')
+ await usage(2).waitFor()
+ await page.locator('#deploy').getByRole('button', {name: 'Close', exact: true}).click()
+ // The form shows what is saved, and switching it off goes back to one model.
+ await click('Edit')
+ assert(await several.isChecked())
+ assert.match(await pick('Model 2').inputValue(), /^claude-/)
+ await several.uncheck()
+ await act('contest', () => saveTask('Compare models', 'edit'))
+ await page.locator('#inspector').getByText('Tries 2 models', {exact: true}).waitFor({state: 'detached'})
+ await act('remove', () => confirmAction(/Remove this task/, () => click('Remove task')))
+ await act('coordinator', () => confirmAction(/Anthropic/, mixed))
+ await view('map')
+ await task('Compare models').waitFor({state: 'hidden'})
+ console.log('PASS several models: offered for workers, refused twice, their usage, saved, shown and switched off')
+}
 async function workspaceChecks() {
  await view('timeline')
  await page.locator('.road-graph').waitFor()
@@ -2556,6 +2622,7 @@ try {
     'commands',
     'browser',
     'config',
+    'contest',
     'coordinator',
     'done',
     'edit',
@@ -2594,6 +2661,7 @@ try {
  await keptChoiceChecks(browser, guard)
  await historyChecks()
  await scheduleChecks()
+ await contestChecks()
  await page.goto('about:blank')
  await stop()
  await start()

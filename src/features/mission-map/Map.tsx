@@ -116,6 +116,7 @@ import {MAX_ZOOM, MIN_ZOOM, detailFor, hubScale, mapDetail} from './zoom'
 import '../../styles/design-system.css'
 import './map.css'
 import './task-card.css'
+import {contestText} from '../../shared/contest'
 import {taskInk} from '../../shared/task-ink'
 
 // Keep chart rendering independent of dragging and camera changes.
@@ -320,7 +321,7 @@ function Step({data: d, selected}: NodeProps<Item>) {
       : t.kind === 'group'
         ? (d.count || 0) + ' direct members'
         : d.description
- const detail = files ? files + (files === 1 ? ' file' : ' files') : phase !== label ? phase : ''
+ const detail = contestText(t) || (files ? files + (files === 1 ? ' file' : ' files') : phase !== label ? phase : '')
  return (
   <div
    style={style(activity ? taskInk(profile) : d.tone)}
@@ -377,7 +378,7 @@ function Step({data: d, selected}: NodeProps<Item>) {
      {detail && (
       <>
        <span className="muted">·</span>
-       <span className="truncate step-detail" title={phase || detail}>
+       <span className="truncate step-detail" title={contestText(t) || phase || detail}>
         {detail}
        </span>
       </>
@@ -1364,7 +1365,7 @@ function Canvas({onChat, onNew, onDeploy, onSettings, onAction}: Controller) {
     add(CheckCheck, t.kind === 'decision' ? 'Approve decision' : 'Complete milestone', action('approve'), {group: 'run'})
    add(FileText, 'Open details', details, {group: 'view'})
    add(PencilLine, 'Edit node', action('edit'), {group: 'view', disabled: active})
-   if (executable(t)) add(GitPullRequest, 'View changes', action('changes'), {group: 'view'})
+   if (executable(t)) add(GitPullRequest, t.contest?.attempts ? 'Compare attempts' : 'View changes', action('changes'), {group: 'view'})
    add(History, 'View history', action('history'), {group: 'view'})
    add(Scan, focus === id ? 'Exit focus' : 'Focus on node', () => (focus === id ? clear() : showFocus(id)), {group: 'view'})
    if (children.has(id))

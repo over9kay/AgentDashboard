@@ -25,6 +25,7 @@ import {studio} from '../../../integrations/remote/studio'
 import {ConversationFeed} from './ConversationFeed'
 import {chatRequest} from '../../shared/chat-request'
 import {chatStyleOf, type ChatStyle} from '../../shared/chat-style'
+import {contestText, workerOf, type ShownContest} from '../../shared/contest'
 import {supports} from '../../shared/contract'
 import Orb from '../../components/Globe'
 import {useAppearance} from '../settings/Appearance'
@@ -37,9 +38,22 @@ type Confirm = (options: {title: string; body: ReactNode; confirmLabel: string; 
 // The board as this view reads it. useOrbit() is untyped, so the shape is stated here, built on the
 // conversation feed's board so the two stay compatible. Runs add the worker details shown here.
 type FeedBoard = ComponentProps<typeof ConversationFeed>['b']
-type Task = FeedBoard['tasks'][number]
-type Run = FeedBoard['runs'][number] & {profile: string; phase?: string; task?: string; parentRun?: string; attempt?: number}
-type Board = Omit<FeedBoard, 'runs'> & {runs: Run[]; canRun?: boolean; mode?: string; publishing?: {enabled?: boolean; deploy?: boolean}}
+type Task = FeedBoard['tasks'][number] & {contest?: ShownContest}
+type Run = FeedBoard['runs'][number] & {
+ profile: string
+ phase?: string
+ task?: string
+ contest?: string
+ parentRun?: string
+ attempt?: number
+}
+type Board = Omit<FeedBoard, 'runs' | 'tasks'> & {
+ tasks: Task[]
+ runs: Run[]
+ canRun?: boolean
+ mode?: string
+ publishing?: {enabled?: boolean; deploy?: boolean}
+}
 // Whether the task details panel is open, remembered per project. Only explicit toggles are saved.
 const panelKey = (board: string) => 'chat.details.' + board
 const wide = () => window.innerWidth > 1000
@@ -52,7 +66,7 @@ const starters = [
 const worker = (r: Run) => r.live && !r.parentRun && r.task && ['Builder', 'Researcher', 'Reviewer'].includes(r.role)
 const recipient = (r: Run) => ({run: r.id, attempt: r.attempt || 1})
 const targetKey = (r: Run) => r.id + '@' + (r.attempt || 1)
-const stage = (task: Task, b: Board) => (b.auto.includes(task.id) ? 'Queued' : task.status)
+const stage = (task: Task, b: Board) => (task.contest?.attempts ? contestText(task) : b.auto.includes(task.id) ? 'Queued' : task.status)
 const review = (task: Task) => ['Needs review', 'Blocked', 'Failed', 'Awaiting approval', 'Interrupted'].includes(task.status)
 
 function WorkList({show, focus}: {show: (id: string) => void; focus: (r?: Run) => void}) {
@@ -105,11 +119,11 @@ function WorkList({show, focus}: {show: (id: string) => void; focus: (r?: Run) =
      <div key={r.id} className="row">
       <button className="ghost space" onClick={() => openRun(r.id)}>
        <i className="mc-pulse" />
-       <span className="truncate">{r.profile}</span>
+       <span className="truncate">{workerOf(r)}</span>
        <small className="truncate">{r.phase}</small>
       </button>
-      <Tooltip content={'Message ' + r.profile} align="end">
-       <button className="icon" aria-label={'Message ' + r.profile} onClick={() => focus(r)}>
+      <Tooltip content={'Message ' + workerOf(r)} align="end">
+       <button className="icon" aria-label={'Message ' + workerOf(r)} onClick={() => focus(r)}>
         <MessageSquarePlus />
        </button>
       </Tooltip>
@@ -477,7 +491,7 @@ export default function MissionChat({
          {!!workers.length && <option value="all">All active agents ({workers.length})</option>}
          {workers.map(r => (
           <option key={r.id} value={targetKey(r)}>
-           {r.profile} · {b.tasks.find(t => t.id === r.task)?.title}
+           {workerOf(r)} · {b.tasks.find(t => t.id === r.task)?.title}
           </option>
          ))}
          {unavailable && <option value={target}>Run finished</option>}

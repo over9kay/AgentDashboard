@@ -1,6 +1,8 @@
 // Several models try the same step and the owner picks one of their attempts. The engine and the screens share these records and rules.
 // Pure data and functions only: no Node or browser APIs and no feature imports.
 
+import {isClaudeFamily, isClaudeVersion} from './claude-models.ts'
+import {effortRank} from './delivery.ts'
 import type {Route} from './effort-route.ts'
 
 export type Recommendation = {attempt: string; reasons: string}
@@ -41,3 +43,123 @@ export function readContest(saved: unknown): Contest | undefined {
 
 /** The number by which the owner and the reviewer know an attempt. */
 export const attemptNumber = (id: string) => Number(id.slice(id.lastIndexOf('-a') + 2))
+/** Who worked on a run, and in which attempt. */
+export const workerOf = (r: {contest?: string; profile?: string; role?: string}) =>
+ (r.contest ? 'Attempt ' + attemptNumber(r.contest) + ' · ' : '') + (r.profile || r.role)
+
+/** A step, a run and a model as the screens read them. */
+type ShownStep = {status: string; contest?: ShownContest}
+type ShownRun = {task?: string; contest?: string; comparison?: boolean; dismissed?: boolean}
+export type AttemptRun = ShownRun & {live?: boolean; phase?: string; checkStatus?: string; browserStatus?: string}
+type Offered = {name: string; levels?: string[]}
+
+export type AttemptState = {label: string; tone: 'waiting' | 'running' | 'succeeded' | 'failed' | 'attention' | 'planned'}
+export type AttemptRow<R> = {
+ id: string
+ number: number
+ route: Route
+ run?: R
+ state: AttemptState
+ recommended: boolean
+ /** Whether the owner can pick it now. */
+ ready: boolean
+}
+
+const working = ({status}: {status: string}) => ['Planned', 'Running', 'Retrying'].includes(status)
+
+function stateOf(status: string, run?: AttemptRun): AttemptState {
+ if (status === 'Running') return {label: run?.phase || 'Working', tone: 'running'}
+ if (status === 'Planned' || status === 'Retrying') return {label: 'Waiting', tone: 'waiting'}
+ if (status === 'Awaiting approval') return {label: 'Ready', tone: 'succeeded'}
+ if (status === 'Succeeded') return {label: 'Nothing changed', tone: 'planned'}
+ if (status === 'Stopped' || status === 'Interrupted') return {label: status, tone: 'attention'}
+ return {label: run?.checkStatus === 'failed' ? 'Check failed' : run?.browserStatus === 'failed' ? 'Browser tests failed' : status, tone: 'failed'}
+}
+
+/** One row per attempt of a step, in their order. runs is the board's list, newest first. */
+export function attemptRows<R extends AttemptRun>(t: ShownStep, runs: R[]): AttemptRow<R>[] {
+ const {models = [], attempts = [], recommendation} = t.contest ?? {}
+ const open = attempts.some(working)
+ return attempts.map(({id, status}) => {
+  const number = attemptNumber(id)
+  const run = runs.find(r => r.contest === id)
+  return {
+   id,
+   number,
+   route: models[number - 1],
+   run,
+   state: stateOf(status, run),
+   recommended: recommendation?.attempt === id,
+   ready: !open && status === 'Awaiting approval'
+  }
+ })
+}
+
+/** How far the attempts of a step are, in a few words. Empty for a step without them. */
+export function contestText({status, contest}: ShownStep): string {
+ if (!contest) return ''
+ const {models, attempts} = contest
+ if (!attempts) return status === 'Planned' ? 'Tries ' + models.length + ' models' : ''
+ const done = attempts.filter(a => !working(a)).length
+ if (status === 'Running') return done === attempts.length ? 'Comparing the attempts' : done + ' of ' + attempts.length + ' attempts done'
+ if (status === 'Awaiting approval') return 'Choose an attempt'
+ if (status === 'Stopped' || status === 'Interrupted') return 'The attempts were ' + status.toLowerCase()
+ return 'No attempt can be merged'
+}
+
+/** What happens next, for the owner who looks at the attempts. Empty once one of them is recommended. */
+export function contestHint({status, contest}: ShownStep): string {
+ if (contest?.recommendation) return ''
+ if (status === 'Awaiting approval') return 'There is no recommendation. Compare the attempts yourself.'
+ if (status !== 'Running') return 'Open an attempt to continue it, or start the step again to let all models try once more.'
+ return contest?.attempts?.some(working)
+  ? 'When all attempts are done, a reviewer compares them and recommends one.'
+  : 'A reviewer compares the attempts. Wait for the recommendation, or choose now.'
+}
+
+/** What follows a pick in a project with this merge mode. */
+export const pickNote = (mode: string) =>
+ (mode === 'verified'
+  ? 'The attempt you choose goes on to the normal check, review and merge.'
+  : mode === 'manual'
+    ? 'Choosing an attempt approves its merge.'
+    : 'The attempt you choose is merged after Git checks.') + ' The others are thrown away.'
+
+/** The step that a run is an attempt of, as long as its attempts are open. */
+export const contestOf = <T extends ShownStep & {id: string}>(tasks: T[], r: ShownRun): T | undefined =>
+ r.contest ? tasks.find(t => t.id === r.task && t.contest?.attempts?.some(a => a.id === r.contest)) : undefined
+
+/** Whether a run stands for its step in the lists of what needs the owner. Open attempts are one entry, whatever each of them did,
+ *  and none while one still works. Undefined for a run that follows the usual rules. */
+export function attemptEntry<R extends ShownRun>(b: {tasks: (ShownStep & {id: string})[]; runs: R[]}, r: R): boolean | undefined {
+ if (r.comparison) return false
+ const t = contestOf(b.tasks, r)
+ return t && !r.dismissed && t.status !== 'Running' && b.runs.find(n => n.contest && n.task === r.task) === r
+}
+
+/** What several attempts cost, said before they start. */
+export const usageText = (attempts: number) => 'Uses about ' + attempts + ' times the usage of one attempt.'
+/** The same for all planned steps that start together. Empty when none is tried with several models. */
+export function startNote(tasks: ShownStep[]): string {
+ const counts = tasks.flatMap(t => (t.status === 'Planned' && t.contest ? [t.contest.models.length] : []))
+ const total = counts.reduce((sum, count) => sum + count, 0)
+ if (counts.length > 1) return counts.length + ' tasks are tried with several models. Together they use about as much as ' + total + ' attempts.'
+ return total ? '1 task is tried with ' + total + ' models. It uses about ' + total + ' times the usage of one attempt.' : ''
+}
+
+const isClaude = (model: string) => isClaudeFamily(model) || isClaudeVersion(model)
+/** The effort itself where a model offers it, otherwise the next higher one, or the highest there is. */
+export const fitEffort = (levels: string[], effort: string) =>
+ levels.includes(effort) ? effort : (levels.find(level => effortRank(level) > effortRank(effort)) ?? levels.at(-1) ?? '')
+
+/** The routes with one more: a model of another provider if possible, then any other model, then another effort of the first one. */
+export function suggestRoutes(offered: Offered[], routes: Route[]): Route[] {
+ const [first] = routes
+ const taken = new Set(routes.map(route => route.model))
+ const others = offered.filter(m => m.levels?.length && !taken.has(m.name))
+ const next = others.find(m => routes.every(route => isClaude(route.model) !== isClaude(m.name))) ?? others[0]
+ if (next?.levels) return [...routes, {model: next.name, effort: fitEffort(next.levels, first.effort)}]
+ const used = routes.filter(route => route.model === first.model).map(route => route.effort)
+ const free = (offered.find(m => m.name === first.model)?.levels ?? []).filter(level => !used.includes(level))
+ return free.length ? [...routes, {model: first.model, effort: fitEffort(free, first.effort)}] : routes
+}

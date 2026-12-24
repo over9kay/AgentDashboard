@@ -174,6 +174,40 @@ test('the collapsed bar leaves out zero counts and keeps the em dash only for un
  assert.equal(barLabel(summarize(undefined), true), 'Activity · loading')
 })
 
+test('the attempts of several models need attention once, when the owner can choose', () => {
+ const attempt = (n: number, status: string, fields: object = {}) => ({
+  id: 'run-' + n,
+  task: 'login',
+  role: 'Builder',
+  profile: 'Frontend',
+  contest: 'login-a' + n,
+  status,
+  ...fields
+ })
+ const board = (status: string, runs: object[], states: string[]) => ({
+  slots: 3,
+  tasks: [{id: 'login', title: 'Fix login', status, contest: {models: [], attempts: states.map((status, i) => ({id: 'login-a' + (i + 1), status}))}}],
+  runs
+ })
+ const count = (value: object) => {
+  const {attention, failures} = summarize(value)
+  return [attention, failures]
+ }
+ // One attempt has failed, but another one still works.
+ const working = [attempt(2, 'Running', {live: true}), attempt(1, 'Failed')]
+ assert.deepEqual(count(board('Running', working, ['Failed', 'Running'])), [0, 0])
+ // A permission is needed at once, whoever asks for it.
+ const asking = [attempt(2, 'Running', {live: true, approvals: [{id: 'a'}]}), attempt(1, 'Failed')]
+ assert.deepEqual(count(board('Running', asking, ['Failed', 'Running'])), [1, 0])
+ const comparison = {id: 'compare', task: 'login', role: 'Reviewer', comparison: true, status: 'Failed'}
+ const done = [comparison, attempt(2, 'Awaiting approval'), attempt(1, 'Failed')]
+ assert.deepEqual(count(board('Awaiting approval', done, ['Failed', 'Awaiting approval'])), [1, 0])
+ assert.deepEqual(
+  buildRunRows(board('Running', working, ['Failed', 'Running'])).map(row => row.profile),
+  ['Attempt 2 · Frontend', 'Attempt 1 · Frontend']
+ )
+})
+
 test('worker slots count each run once and never add reviewer children to their builder', () => {
  const board = {
   slots: 3,

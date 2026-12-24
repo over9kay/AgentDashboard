@@ -8,6 +8,7 @@ import {
  CircleCheck,
  CircleDashed,
  Clock3,
+ Columns3,
  Copy,
  FileDiff,
  FileText,
@@ -27,11 +28,13 @@ import {
 } from 'lucide-react'
 import {Heading, useOrbit} from '../../app/client'
 import {studio} from '../../../integrations/remote/studio'
+import {contestOf, workerOf} from '../../shared/contest.ts'
+import {ChooseAttempt} from './Contest'
 import './review.css'
 
 const needsReview = (r: any) => ['Awaiting approval', 'Needs review'].includes(r.status)
 const short = (sha?: string) => sha?.slice(0, 10)
-export const titleOf = (b: any, r: any) => b.tasks.find((t: any) => t.id === r.task)?.title || (r.role === 'Coordinator' ? 'Project plan' : r.profile || r.role)
+export const titleOf = (b: any, r: any) => b.tasks.find((t: any) => t.id === r.task)?.title || (r.role === 'Coordinator' ? 'Project plan' : workerOf(r))
 const tone = (s: string) =>
  ['Succeeded', 'passed', 'Merged'].includes(s)
   ? 'mint'
@@ -287,7 +290,7 @@ export function Review() {
        <span className="rv-text">
         <strong>{titleOf(b, r)}</strong>
         <small>
-         {r.profile || r.role} · {time(merged ? r.finished || r.time : r.time)}
+         {workerOf(r)} · {time(merged ? r.finished || r.time : r.time)}
          {files ? ' · ' + files + ' file' + (files > 1 ? 's' : '') : ''}
         </small>
         {!!checks.length && <small>{checks.join(' · ')}</small>}
@@ -645,7 +648,7 @@ function Checks({r}: {r: any}) {
 }
 
 function Detail({summary: s, close}: {summary: any; close: () => void}) {
- const {b, openRun, send, notify, setView, select} = useOrbit()
+ const {b, openRun, openContest, send, notify, setView, select} = useOrbit()
  const task = b.tasks.find((t: any) => t.id === s.task)
  const builder = s.role === 'Builder'
  const [tab, setTab] = useState(builder && needsReview(s) ? 'Changes' : 'Overview')
@@ -697,10 +700,14 @@ function Detail({summary: s, close}: {summary: any; close: () => void}) {
  }
  const enabled = builder && !r.live && !r.cleaned && !r.merge && !!r.dir && !!task && needsReview(r)
  const ready = enabled && r.mode === 'manual' && r.status === 'Awaiting approval' && !!r.candidate
+ // The attempts of several models are chosen between, not approved or declined one by one.
+ const contest = contestOf<{id: string; status: string}>(b.tasks, r)
  const canSteer = r.live && !r.stop && ['Implementing', 'Inspecting', 'Planning'].includes(r.phase) && r.backend !== 'cli' && !r.model?.startsWith('claude-')
  const canResume = !!task && !r.live && !r.parentRun && !r.merge && !r.cleaned && r.role !== 'Coordinator'
  const canMessage = canSteer || canResume
  const matching = info?.withDiff && evidence?.candidate === r.candidate && evidence?.attempt === r.attempt && evidence?.finished === r.finished
+ // Whether the change that would be merged is on screen.
+ const readable = !loading && matching && !!info?.patch?.startsWith('diff --git ')
  const tabs = builder ? ['Overview', 'Changes', 'Checks', 'Activity'] : ['Overview', 'Activity']
  const elapsed = Math.max(0, Math.floor(((r.finished || Date.now()) - r.time) / 1000))
  const tabIcons = [FileText, FileDiff, ListChecks, Terminal]
@@ -736,7 +743,7 @@ function Detail({summary: s, close}: {summary: any; close: () => void}) {
    <header className="stack">
     <div className="row spread">
      <span className="row">
-      <strong>{r.profile || r.role}</strong>
+      <strong>{workerOf(r)}</strong>
       <State run={r} />
      </span>
      <button className="ghost icon" aria-label="Close run" onClick={close}>
@@ -859,10 +866,21 @@ function Detail({summary: s, close}: {summary: any; close: () => void}) {
      )}
      {enabled && (
       <div className="row rv-wrap">
-       <button className="danger" disabled={busy} onClick={() => action('decline')}>
-        <X />
-        Decline
-       </button>
+       {contest ? (
+        <button
+         onClick={() => {
+          close()
+          openContest(contest.id)
+         }}>
+         <Columns3 />
+         Compare attempts
+        </button>
+       ) : (
+        <button className="danger" disabled={busy} onClick={() => action('decline')}>
+         <X />
+         Decline
+        </button>
+       )}
        <span className="space" />
        <button disabled={busy} onClick={() => action('retryMerge')}>
         <RefreshCw />
@@ -870,10 +888,24 @@ function Detail({summary: s, close}: {summary: any; close: () => void}) {
        </button>
        {ready &&
         (onDiff ? (
-         <button className="primary" disabled={busy || loading || !matching || !info?.patch?.startsWith('diff --git ')} onClick={() => action('approve')}>
-          <Check />
-          Approve and merge
-         </button>
+         contest ? (
+          <ChooseAttempt
+           id={contest.id}
+           attempt={r.contest}
+           candidate={r.candidate}
+           primary
+           disabled={busy || !readable}
+           done={() => {
+            close()
+            openContest('')
+           }}
+          />
+         ) : (
+          <button className="primary" disabled={busy || !readable} onClick={() => action('approve')}>
+           <Check />
+           Approve and merge
+          </button>
+         )
         ) : (
          <button className="primary" onClick={() => setTab('Changes')}>
           <FileDiff />

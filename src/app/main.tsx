@@ -12,6 +12,7 @@ import {
  CircleCheck,
  CirclePlus,
  CircuitBoard,
+ Columns3,
  FileText,
  FolderGit2,
  Layers,
@@ -28,13 +29,30 @@ import {
  Archive,
  Pin
 } from 'lucide-react'
-import {Extras, Provider, useOrbit, claude, disclosure, modelName, effortName, useWorkerModel, planningHelp, verificationHint, ModelOptions} from './client'
+import {
+ Extras,
+ Provider,
+ useOrbit,
+ useCompatibility,
+ claude,
+ disclosure,
+ modelName,
+ effortName,
+ useWorkerModel,
+ planningHelp,
+ verificationHint,
+ ModelOptions
+} from './client'
+import {contestText, parseRoutes, startNote, usageText, workerOf} from '../shared/contest.ts'
+import {supports} from '../shared/contract.ts'
+import type {Route} from '../shared/effort-route.ts'
 import {choiceNote} from '../shared/model-choice.ts'
 import {studio, hosted, toggleStudio} from '../../integrations/remote/studio'
 import {desktop, startDesktop, tellStudio} from '../../integrations/remote/desktop'
 import MonitorStrip from '../components/MonitorStrip'
 import {ProjectChoices, LocalProjectForm, type ProjectChoice} from '../features/projects/AddProject'
 import MissionMap, {tone} from '../features/mission-map/Map'
+import {SeveralModels} from '../features/mission-map/SeveralModels'
 import '@xyflow/react/dist/style.css'
 // Design tokens (spacing, density, focus) load once here, before the app styles that use them.
 import '../styles/design-system.css'
@@ -197,12 +215,21 @@ function policy(b: any) {
 // Worker profiles of the selected project's effective team.
 const workerProfiles = (team: any) => team.profiles.filter((p: any) => p.role !== 'Coordinator')
 
-function workerLabel(team: any, task: any, profile: any) {
+// The model one worker uses for a task, and where that choice comes from.
+function workerRoute(team: any, task: any, profile: any): {route: Route; source: string} {
  const pinned = !!profile?.model
  const chosen = !pinned && !!task?.model && task.profile === profile?.name
  const {model, effort} = pinned ? profile : chosen ? task : team
  const source = pinned ? 'profile override' : chosen ? 'chosen for this task' : team.coordinator?.mixed ? 'team default · Mixed may choose' : 'team default'
- return modelName(model) + ' · ' + effortName(model, effort) + ' · ' + source
+ return {route: {model, effort}, source}
+}
+const routeLabel = ({model, effort}: Route) => modelName(model) + ' · ' + effortName(model, effort)
+function workerLabel(team: any, task: any, profile: any) {
+ // A finished task tells which model it was assigned to, not what was tried on the way.
+ const several: Route[] | undefined = profile?.role === 'Builder' && task?.status !== 'Succeeded' ? task?.contest?.models : undefined
+ if (several) return several.map(routeLabel).join(', ') + '. ' + usageText(several.length)
+ const {route, source} = workerRoute(team, task, profile)
+ return routeLabel(route) + ' · ' + source
 }
 
 type Routing = {model: string; effort: string; mixed: boolean}
@@ -572,7 +599,8 @@ function MapBar() {
  // Planned work only starts after this explicit confirmation. Chat messages never start it.
  async function queue(parallel: boolean) {
   const question = (parallel ? 'Run independent tasks in parallel' : 'Run planned tasks in order') + ' in ' + b.name + '? ' + policy(b)
-  if (await ask({title: 'Start planned tasks?', body: question, confirmLabel: 'Start tasks'})) send('queue', {parallel})
+  const body = [question, startNote(b.tasks)].filter(Boolean).join('\n\n')
+  if (await ask({title: 'Start planned tasks?', body, confirmLabel: 'Start tasks'})) send('queue', {parallel})
  }
  return (
   <>
@@ -899,6 +927,20 @@ function Editor({draft, close}: {draft: EditState; close: () => void}) {
  // A task assigned to a profile that is no longer in the effective team must be reassigned explicitly.
  const assigned = task.profile || 'Developer'
  const missing = !workerProfiles(team).some((p: any) => p.name === assigned)
+ const [profileName, setProfileName] = useState(assigned)
+ const profile = workerProfiles(team).find((p: any) => p.name === profileName)
+ const {route: own} = workerRoute(team, task, profile)
+ // Several models are chosen on This PC, for a task whose worker changes files.
+ const offersModels = supports(useCompatibility(), 'contest') && !studio && !special && profile?.role === 'Builder'
+ const savedModels: Route[] = task.contest?.models ?? []
+ const [models, setModels] = useState(savedModels)
+ const [modelsError, setModelsError] = useState('')
+ // Claude gets to see a project only with the owner's consent. A team that already uses it has that.
+ async function claudeAllowed(wanted: Route[]) {
+  if (!wanted.some(route => claude(route.model)) || team.coordinator?.mixed) return true
+  if ([own, team, ...savedModels].some(route => claude(route.model))) return true
+  return ask({title: 'Try this task with Claude?', body: disclosure, confirmLabel: 'Save task'})
+ }
  async function save(e: FormEvent<HTMLFormElement>) {
   e.preventDefault()
   const form = new FormData(e.currentTarget)
@@ -907,6 +949,9 @@ function Editor({draft, close}: {draft: EditState; close: () => void}) {
    return
   }
   setProfileError('')
+  const wanted = parseRoutes(offersModels ? models : [])
+  setModelsError(wanted.ok ? '' : wanted.reason)
+  if (!wanted.ok || !(await claudeAllowed(wanted.models))) return
   setBusy(true)
   const values: any = {...Object.fromEntries(form), depends: form.getAll('depends')}
   const graph = special || task.due || values.due || draft.position || draft.insert || draft.before || (draft.id && studio) || task.kind
@@ -920,11 +965,13 @@ function Editor({draft, close}: {draft: EditState; close: () => void}) {
    }
   }
   const result = graph ? await send('graph', {action: 'save', ...values}) : await send(draft.id ? 'edit' : 'add', {...values, id: draft.id})
+  const id = result && (draft.id || result.id)
+  if (id && JSON.stringify(wanted.models) !== JSON.stringify(savedModels)) await send('contest', {id, models: wanted.models})
   setBusy(false)
   if (result) {
    close()
    if (view !== 'chat') setView('map')
-   select(draft.id || result.id || null)
+   select(id || null)
   }
  }
  return (
@@ -972,7 +1019,10 @@ function Editor({draft, close}: {draft: EditState; close: () => void}) {
          required
          aria-invalid={profileError ? true : undefined}
          aria-describedby={missing || profileError ? 'editor-profile-hint' : undefined}
-         onChange={() => setProfileError('')}>
+         onChange={e => {
+          setProfileError('')
+          setProfileName(e.target.value)
+         }}>
          {missing && (
           <option value="" disabled>
            {task.profile ? task.profile + ' · not in ' + team.name + ', choose another' : 'Choose a profile'}
@@ -998,6 +1048,7 @@ function Editor({draft, close}: {draft: EditState; close: () => void}) {
           : 'Choose a profile to save this task.')}
        </small>
       )}
+      {offersModels && <SeveralModels own={own} routes={models} change={setModels} error={modelsError} />}
       <label>
        File scope
        <input name="scope" defaultValue={task.scope} placeholder="Relative files or folders, separated by commas" />
@@ -1144,7 +1195,7 @@ function RunRow({run: r}: {run: any}) {
    <button className="run" onClick={() => inspectRun(r)} title={r.action || 'Open report'}>
     <span className="row">
      <Bot size={16} />
-     <b className="truncate">{r.profile || r.role}</b>
+     <b className="truncate">{workerOf(r)}</b>
      {r.model && (
       <small className="muted truncate" title={modelName(r.model) + ' · ' + effortName(r.model, r.effort)}>
        {modelName(r.model).replace(/^gpt-[\d.]+-astra$/, 'Astra')} · {effortName(r.model, r.effort)}
@@ -1161,15 +1212,15 @@ function RunRow({run: r}: {run: any}) {
     <span className="truncate muted">{b.tasks.find((t: any) => t.id === r.task)?.title || r.model}</span>
    </button>
    {r.live && (
-    <Tooltip content={'Stop ' + (r.profile || r.role)} align="end">
+    <Tooltip content={'Stop ' + workerOf(r)} align="end">
      <button
       className="icon danger"
-      aria-label={'Stop ' + (r.profile || r.role)}
+      aria-label={'Stop ' + workerOf(r)}
       onClick={async () => {
        if (
         await ask({
          title: 'Stop this run?',
-         body: (r.profile || r.role) + ' stops working on ' + (b.tasks.find((t: any) => t.id === r.task)?.title || 'this task') + '.',
+         body: workerOf(r) + ' stops working on ' + (b.tasks.find((t: any) => t.id === r.task)?.title || 'this task') + '.',
          confirmLabel: 'Stop run',
          danger: true
         })
@@ -1185,7 +1236,7 @@ function RunRow({run: r}: {run: any}) {
 }
 
 function Details({task: t, edit, deploy}: {task: any; edit: (draft: EditState) => void; deploy: (d: DeployState) => void}) {
- const {b, team, select, send, showFile} = useOrbit()
+ const {b, team, select, send, showFile, openContest} = useOrbit()
  const tasks = b.tasks
  const index = tasks.indexOf(t)
  const runs = b.runs.filter((r: any) => r.task === t.id)
@@ -1272,6 +1323,17 @@ function Details({task: t, edit, deploy}: {task: any; edit: (draft: EditState) =
     <button disabled={running || planningOnly(b)} onClick={() => action('run', {id: t.id})}>
      Run verification
     </button>
+   )}
+   {contestText(t) && (
+    <div className="row spread">
+     <b>{contestText(t)}</b>
+     {t.contest.attempts && (
+      <button onClick={() => openContest(t.id)}>
+       <Columns3 />
+       Compare attempts
+      </button>
+     )}
+    </div>
    )}
    {executable(t) && (
     <div className="assignment stack">
@@ -1433,7 +1495,7 @@ function Shell() {
  const {reducedMotion} = useAppearance()
  const [draft, edit] = useState<EditState | null>(null)
  const [deployment, deploy] = useState<DeployState | null>(null)
- const {send, notify, showHistory, select, setView, mission} = useOrbit()
+ const {send, notify, showHistory, openContest, select, setView, mission} = useOrbit()
  const [dialog, open] = useState<any>()
  const [suggestion, suggest] = useState('')
  const act = async (action: string, info: any = {}) => {
@@ -1514,6 +1576,10 @@ function Shell() {
     showHistory(t ? 'tasks' : 'conversations', t?.id)
     return
    case 'changes': {
+    if (t?.contest?.attempts) {
+     openContest(t.id)
+     return
+    }
     const run = b.runs.find((r: RunInfo) => r.task === info.id && r.role === 'Builder' && (r.merge || r.commit || r.files))
     if (run) showHistory('changes', run.id)
     else showHistory('changes', '', t?.title?.slice(0, 200))

@@ -1,6 +1,7 @@
 import React, {createContext, useContext, useState, useRef, useEffect, lazy, Suspense} from 'react'
 import {createPortal} from 'react-dom'
 import {AlertCircle, ArrowRight, CheckCircle2, Play, Pause, Plus, ChevronRight, Save, Bell} from 'lucide-react'
+import {Contest} from '../features/review/Contest'
 import {Review, RunDetail} from '../features/review/Review'
 import '../styles/extras.css'
 import {Fold} from '../components/Fold'
@@ -12,6 +13,7 @@ import {Profiles, Settings, Verification, Publishing, TeamPresets, TeamSummary, 
 import {studio, hosted, watchStudio, studioAction, toggleStudio} from '../../integrations/remote/studio'
 import {monitorRequest, tellStudio} from '../../integrations/remote/desktop'
 import {claudeLabel} from '../shared/claude-models.ts'
+import {attemptEntry, contestHint, contestOf, contestText, workerOf, type ShownContest} from '../shared/contest.ts'
 import {compatibilityStatus, describeLocal, type CompatibilityStatus} from '../shared/contract.ts'
 import {choiceNote, modelGroups, remoteRefusal} from '../shared/model-choice.ts'
 import {startProject} from '../shared/start-project.ts'
@@ -43,11 +45,22 @@ export const useOrbit = () => useContext(Orbit)
 // Engine payload shapes, limited to the fields this file reads. They arrive as JSON from the engine on
 // This PC or from the paired relay on Remote.
 type Board = {name: string}
-type Task = {id: string; title: string; status: string; profile: string; priority: number; scope: string; depends: string[]; retryAt?: number | null}
+type Task = {
+ id: string
+ title: string
+ status: string
+ profile: string
+ priority: number
+ scope: string
+ depends: string[]
+ retryAt?: number | null
+ contest?: ShownContest
+}
 type Approval = {id: string; text: string}
 type Run = {
  id: string
  task?: string
+ contest?: string
  role?: string
  profile?: string
  status: string
@@ -270,11 +283,12 @@ const CloudHealth = lazyView(() => import('../features/deployment/CloudHealth'))
 const Connections = lazyView(() => import('../features/settings/Connections'))
 const Backups = lazyView(() => import('../features/settings/Backups').then(m => ({default: m.Backups})))
 const stamp = (time: number) => new Date(time).toLocaleString()
-const friendly = (r: any) => r.profile || r.role
-const titleOf = (b: any, r: any) => b.tasks.find((t: Task) => t.id === r.task)?.title || friendly(r)
+const titleOf = (b: any, r: any) => b.tasks.find((t: Task) => t.id === r.task)?.title || workerOf(r)
 export function issues(b: any) {
  return b.runs.filter((r: Run, i: number) => {
   if (r.approvals?.length || r.approvalCount) return true
+  const attempt = attemptEntry(b, r)
+  if (attempt !== undefined) return attempt
   if (r.dismissed || !['Needs review', 'Blocked', 'Failed', 'Interrupted', 'Awaiting approval', 'Stopped'].includes(r.status)) return false
   if (r.parentRun) return false
   if (r.task && !b.tasks.some((t: Task) => t.id === r.task && t.status !== 'Succeeded')) return false
@@ -313,6 +327,8 @@ export function Provider({children}: {children: React.ReactNode}) {
  const [waiting, notice] = useState('Connecting to Nexus…')
  const relay = useRef<ReturnType<typeof watchStudio>>(null)
  const [run, openRun] = useState(''),
+  // The step whose attempts are compared.
+  [contest, openContest] = useState(''),
   [toast, setToast] = useState('')
  const socket = useRef<WebSocket>(null),
   pendingCalls = useRef(new Map()),
@@ -429,6 +445,7 @@ export function Provider({children}: {children: React.ReactNode}) {
     setProject(data.name)
     select(null)
     openRun('')
+    openContest('')
     setView('map')
     return {}
    }
@@ -547,6 +564,7 @@ export function Provider({children}: {children: React.ReactNode}) {
     online,
     notify,
     openRun,
+    openContest,
     pending,
     importOpen,
     setImportOpen,
@@ -562,6 +580,8 @@ export function Provider({children}: {children: React.ReactNode}) {
    {children}
    {compat.level === 'incompatible' && <CompatibilityNotice key={compat.title + '·' + compat.engineVersion} status={compat} />}
    {run && (studio ? <StudioRun key={run} id={run} close={() => openRun('')} /> : <RunModal key={run} id={run} close={() => openRun('')} />)}
+   {/* Behind an open run: messages appear in the first open dialog. */}
+   {contest && <Contest key={contest} id={contest} close={() => openContest('')} />}
    {toast &&
     createPortal(
      <button role="alert" className="toast2" onClick={() => setToast('')}>
@@ -586,7 +606,7 @@ function StudioRun({id, close}: {id: string; close: () => void}) {
   <dialog ref={ref} id="run-detail" className="orbit-modal" onCancel={close}>
    <div className="row spread modal-bar">
     <h2>
-     {r?.profile || 'Run'} · {r?.status || 'Archived'}
+     {r ? workerOf(r) : 'Run'} · {r?.status || 'Archived'}
     </h2>
     <button onClick={close}>Close</button>
    </div>
@@ -877,7 +897,7 @@ export function Heading({children, caption}: {children: any; caption: string}) {
 const hue = (status: string) =>
  status === 'Succeeded' ? 'green' : status === 'Planned' ? 'blue' : status === 'Running' || status === 'Retrying' ? 'gold' : 'red'
 function Tasks() {
- const {b, setView, select, inspectRun, send, showHistory, notify, mission} = useOrbit()
+ const {b, setView, select, inspectRun, openContest, send, showHistory, notify, mission} = useOrbit()
  const [search, query] = useState(mission.current.boardQuery || '')
  useEffect(() => {
   mission.current.boardQuery = search
@@ -934,15 +954,22 @@ function Tasks() {
            }}>
            {t.title}
           </button>
+          {contestText(t) && <p>{contestText(t)}</p>}
           {blockers.length > 0 && <p>Waiting for {blockers.map((x: Task) => x.title).join(', ')}</p>}
           {t.status === 'Retrying' && <small>Next attempt {stamp(Number(t.retryAt))}</small>}
           {t.scope && <code>{t.scope}</code>}
           <div className="row spread">
            <span className="muted">{t.profile}</span>
-           {run && (
-            <button onClick={() => inspectRun(run)}>
-             Run <ChevronRight />
+           {t.contest?.attempts ? (
+            <button onClick={() => openContest(t.id)}>
+             Compare attempts <ChevronRight />
             </button>
+           ) : (
+            run && (
+             <button onClick={() => inspectRun(run)}>
+              Run <ChevronRight />
+             </button>
+            )
            )}
           </div>
          </div>
@@ -957,7 +984,7 @@ function Tasks() {
  )
 }
 function Attention() {
- const {b, openRun, setView, send, notify} = useOrbit()
+ const {b, openRun, openContest, setView, send, notify} = useOrbit()
  const list = issues(b)
  const [alerts, toggle] = useState(saved('alerts') === 'yes')
  return (
@@ -990,41 +1017,45 @@ function Attention() {
      </button>
     )}
     <BrowserQuestion />
-    {list.map((r: Run) => (
-     <div key={r.id} className="panel stack">
-      <div className="row spread">
-       <h2>{titleOf(b, r)}</h2>
-       <span className="gold">{r.approvals?.length || r.approvalCount ? 'Permission requested' : r.status}</span>
-      </div>
-      <p>
-       {friendly(r)} · {stamp(r.finished || r.time)}
-      </p>
-      {studio && (r.approvalCount ?? 0) > 0 && <p>Open Nexus on the paired PC to review the requested permission.</p>}
-      {!studio &&
-       r.approvals?.map((req: Approval) => (
-        <div key={req.id} className="stack">
-         <pre>{req.text}</pre>
-         <div className="row">
-          <button onClick={() => send('permit', {id: r.id, key: req.id, allow: false})}>Deny</button>
-          <button
-           className="danger"
-           onClick={() =>
-            confirm('Allow this one sandbox exception? Review the exact command and scope first.') && send('permit', {id: r.id, key: req.id, allow: true})
-           }>
-           Allow once
-          </button>
+    {list.map((r: Run) => {
+     // A finished attempt stands for its step with all its attempts.
+     const step = r.live ? undefined : contestOf<Task>(b.tasks, r)
+     return (
+      <div key={r.id} className="panel stack">
+       <div className="row spread">
+        <h2>{titleOf(b, r)}</h2>
+        <span className="gold">{r.approvals?.length || r.approvalCount ? 'Permission requested' : step ? contestText(step) : r.status}</span>
+       </div>
+       <p>
+        {step ? step.profile : workerOf(r)} · {stamp(r.finished || r.time)}
+       </p>
+       {studio && (r.approvalCount ?? 0) > 0 && <p>Open Nexus on the paired PC to review the requested permission.</p>}
+       {!studio &&
+        r.approvals?.map((req: Approval) => (
+         <div key={req.id} className="stack">
+          <pre>{req.text}</pre>
+          <div className="row">
+           <button onClick={() => send('permit', {id: r.id, key: req.id, allow: false})}>Deny</button>
+           <button
+            className="danger"
+            onClick={() =>
+             confirm('Allow this one sandbox exception? Review the exact command and scope first.') && send('permit', {id: r.id, key: req.id, allow: true})
+            }>
+            Allow once
+           </button>
+          </div>
          </div>
-        </div>
-       ))}
-      <p>{r.warning || r.lastError || r.result?.slice(-250)}</p>
-      <div className="row">
-       <button className="primary" onClick={() => openRun(r.id)}>
-        Inspect run <ArrowRight />
-       </button>
-       {!studio && !r.live && r.status !== 'Awaiting approval' && <button onClick={() => send('dismiss', {id: r.id})}>Dismiss</button>}
+        ))}
+       <p>{step ? step.contest?.recommendation?.reasons || contestHint(step) : r.warning || r.lastError || r.result?.slice(-250)}</p>
+       <div className="row">
+        <button className="primary" onClick={() => (step ? openContest(step.id) : openRun(r.id))}>
+         {step ? 'Compare attempts' : 'Inspect run'} <ArrowRight />
+        </button>
+        {!studio && !r.live && (step ?? r).status !== 'Awaiting approval' && <button onClick={() => send('dismiss', {id: r.id})}>Dismiss</button>}
+       </div>
       </div>
-     </div>
-    ))}
+     )
+    })}
     {!list.length && (
      <div className="panel row">
       <CheckCircle2 className="green" />

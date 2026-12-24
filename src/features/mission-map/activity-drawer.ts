@@ -3,6 +3,7 @@
 // allow-list of fields (titles, profiles, statuses, counts) so no local file path reaches Studio Remote.
 // The 3.8 delivery fields are optional: only their validated ids and numbers are read, and missing data adds nothing.
 
+import {attemptEntry, workerOf} from '../../shared/contest.ts'
 import {STAGES, currentStage, readRoute, readTimings, readWait} from '../../shared/delivery.ts'
 import {describeRoute} from '../../shared/effort-route.ts'
 import {boardOutlook, formatOutlook, runOutlook} from '../../shared/estimate.ts'
@@ -70,8 +71,9 @@ export function scrub(value: any, max = 400) {
 // ---------------------------------------------------------------------------------------------
 // Summary
 
-// Mirrors client.tsx:81 `issues(b)`: runs with pending approvals, plus the newest unresolved
+// Mirrors `issues(b)` in client.tsx: runs with pending approvals, plus the newest unresolved
 // Needs review / Blocked / Failed / Interrupted / Awaiting approval / Stopped run per task and role.
+// The attempts of a step that is tried with several models are one entry.
 const ATTENTION = ['Needs review', 'Blocked', 'Failed', 'Interrupted', 'Awaiting approval', 'Stopped']
 const pendingApprovals = (r: any) => (Array.isArray(r.approvals) ? r.approvals.length : 0) || num(r.approvalCount) || 0
 export function attentionRuns(board: any): any[] {
@@ -79,6 +81,8 @@ export function attentionRuns(board: any): any[] {
  const tasks = records(board?.tasks) || []
  return runs.filter((r, i) => {
   if (pendingApprovals(r)) return true
+  const attempt = attemptEntry({tasks, runs}, r)
+  if (attempt !== undefined) return attempt
   if (r.dismissed || !ATTENTION.includes(r.status)) return false
   if (r.parentRun) return false
   if (r.task && !tasks.some(t => t.id === r.task && t.status !== 'Succeeded')) return false
@@ -341,7 +345,7 @@ export function buildRunRows(board: any, now = Date.now()): RunRow[] {
   const phase = scrub(r.phase, 80)
   const f = r.failure && typeof r.failure === 'object' ? r.failure : null
   const failure = f && (str(f.kind) || str(f.summary)) ? {kind: scrub(f.kind, 40) || 'Failure', summary: scrub(f.summary, 400)} : null
-  const profile = scrub(r.profile || r.role, 80)
+  const profile = scrub(workerOf(r), 80)
   const role = scrub(r.role, 40)
   const model = scrub(r.model, 80),
    effort = scrub(r.effort, 24)

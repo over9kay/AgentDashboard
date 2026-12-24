@@ -1,0 +1,5 @@
+.sm-field{gap:var(--ds-space-2);padding:var(--ds-space-3);border:var(--ds-border);border-radius:var(--ds-radius-md)}
+.sm-model{display:grid;grid-template-columns:minmax(0,1fr) 112px;grid-auto-columns:max-content;align-items:end;gap:var(--ds-space-2)}
+.sm-model>.ds-button{grid-column:3}
+.sm-end{flex-wrap:wrap}
+.sm-end strong{font-size:13px;font-weight:600}

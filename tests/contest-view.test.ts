@@ -1,0 +1,173 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import {attemptEntry, attemptRows, contestHint, contestOf, contestText, pickNote, startNote, suggestRoutes, usageText, workerOf} from '../src/shared/contest.ts'
+
+const models = [
+ {model: 'claude-opus', effort: 'high'},
+ {model: 'gpt-6.3-astra', effort: 'medium'},
+ {model: 'claude-sonnet', effort: 'high'}
+]
+/** A step whose attempts have these states, as the screens get it. */
+const step = (status: string, ...states: string[]) => ({
+ id: 'login',
+ status,
+ contest: {models, attempts: states.map((status, i) => ({id: 'login-a' + (i + 1), status}))}
+})
+type Fields = {id?: string; status?: string; live?: boolean; phase?: string; checkStatus?: string; browserStatus?: string; dismissed?: boolean}
+const run = (attempt: number, fields: Fields = {}) => ({
+ id: 'run-' + attempt,
+ task: 'login',
+ contest: 'login-a' + attempt,
+ status: 'Awaiting approval',
+ ...fields
+})
+
+test('a step with attempts has one row per attempt, with its model and its newest run', () => {
+ const runs = [run(2, {status: 'Running', live: true, phase: 'Implementing'}), run(1, {id: 'again'}), run(1), {id: 'other', task: 'other', status: 'Succeeded'}]
+ const rows = attemptRows(step('Running', 'Awaiting approval', 'Running', 'Planned'), runs)
+ assert.deepEqual(
+  rows.map(r => [r.id, r.number, r.route, r.run?.id, r.state]),
+  [
+   ['login-a1', 1, models[0], 'again', {label: 'Ready', tone: 'succeeded'}],
+   ['login-a2', 2, models[1], 'run-2', {label: 'Implementing', tone: 'running'}],
+   ['login-a3', 3, models[2], undefined, {label: 'Waiting', tone: 'waiting'}]
+  ]
+ )
+ assert.deepEqual(attemptRows({status: 'Planned', contest: {models}}, runs), [])
+ assert.deepEqual(attemptRows({status: 'Planned'}, runs), [])
+})
+
+test('a row says how its attempt ended', () => {
+ const cases: [string, Fields, string, string][] = [
+  ['Needs review', {status: 'Needs review', checkStatus: 'failed'}, 'Check failed', 'failed'],
+  ['Needs review', {status: 'Needs review', checkStatus: 'passed', browserStatus: 'failed'}, 'Browser tests failed', 'failed'],
+  ['Needs review', {status: 'Needs review'}, 'Needs review', 'failed'],
+  ['Failed', {status: 'Failed'}, 'Failed', 'failed'],
+  ['Succeeded', {status: 'Succeeded'}, 'Nothing changed', 'planned'],
+  ['Stopped', {status: 'Stopped'}, 'Stopped', 'attention'],
+  ['Interrupted', {status: 'Interrupted'}, 'Interrupted', 'attention'],
+  ['Retrying', {status: 'Interrupted'}, 'Waiting', 'waiting'],
+  ['Running', {status: 'Running', live: true}, 'Working', 'running']
+ ]
+ for (const [status, fields, label, tone] of cases) {
+  const [row] = attemptRows(step('Running', status, 'Planned'), [run(1, fields)])
+  assert.deepEqual(row.state, {label, tone})
+ }
+})
+
+test('an attempt can be chosen once none of them works or waits any more', () => {
+ const ready = (...states: string[]) => attemptRows(step('Running', ...states), []).map(row => row.ready)
+ assert.deepEqual(ready('Awaiting approval', 'Needs review', 'Awaiting approval'), [true, false, true])
+ for (const busy of ['Planned', 'Running', 'Retrying']) assert.deepEqual(ready('Awaiting approval', busy), [false, false])
+})
+
+test('the row that the reviewer recommends is marked', () => {
+ const t = step('Awaiting approval', 'Awaiting approval', 'Awaiting approval')
+ const advised = {...t, contest: {...t.contest, recommendation: {attempt: 'login-a2', reasons: 'It covers every case.'}}}
+ assert.deepEqual(
+  attemptRows(advised, []).map(row => row.recommended),
+  [false, true]
+ )
+ assert.deepEqual(
+  attemptRows(t, []).map(row => row.recommended),
+  [false, false]
+ )
+})
+
+test('the lists and the map say how far the attempts are', () => {
+ assert.equal(contestText({status: 'Running'}), '')
+ assert.equal(contestText({status: 'Planned', contest: {models}}), 'Tries 3 models')
+ assert.equal(contestText({status: 'Succeeded', contest: {models}}), '')
+ assert.equal(contestText(step('Running', 'Awaiting approval', 'Running', 'Needs review')), '2 of 3 attempts done')
+ assert.equal(contestText(step('Running', 'Planned', 'Retrying')), '0 of 2 attempts done')
+ assert.equal(contestText(step('Running', 'Awaiting approval', 'Awaiting approval')), 'Comparing the attempts')
+ assert.equal(contestText(step('Awaiting approval', 'Awaiting approval', 'Needs review')), 'Choose an attempt')
+ assert.equal(contestText(step('Failed', 'Needs review', 'Failed')), 'No attempt can be merged')
+ assert.equal(contestText(step('Stopped', 'Stopped', 'Failed')), 'The attempts were stopped')
+ assert.equal(contestText(step('Interrupted', 'Interrupted', 'Failed')), 'The attempts were interrupted')
+})
+
+test('the owner reads what happens next while there is no recommendation', () => {
+ const ready = step('Awaiting approval', 'Awaiting approval', 'Awaiting approval')
+ assert.match(contestHint(step('Running', 'Awaiting approval', 'Running')), /When all attempts are done, a reviewer compares them/)
+ assert.match(contestHint({...ready, status: 'Running'}), /or choose now/)
+ assert.match(contestHint(ready), /no recommendation\. Compare the attempts yourself/)
+ for (const status of ['Failed', 'Stopped', 'Interrupted']) assert.match(contestHint(step(status, 'Failed', status)), /start the step again/)
+ const recommendation = {attempt: 'login-a2', reasons: 'It covers every case.'}
+ assert.equal(contestHint({...ready, contest: {...ready.contest, recommendation}}), '')
+})
+
+test('the pick says honestly what follows in the project', () => {
+ assert.match(pickNote('verified'), /check, review and merge/)
+ assert.match(pickNote('manual'), /approves its merge/)
+ assert.match(pickNote('direct'), /merged after Git checks/)
+ for (const mode of ['verified', 'manual', 'direct']) assert.match(pickNote(mode), /The others are thrown away\.$/)
+})
+
+test('a run of an attempt says which one it is', () => {
+ assert.equal(workerOf({role: 'Builder', profile: 'Developer', contest: 'login-a2'}), 'Attempt 2 · Developer')
+ assert.equal(workerOf({role: 'Builder', profile: 'Developer'}), 'Developer')
+ assert.equal(workerOf({role: 'Coordinator'}), 'Coordinator')
+})
+
+test('a run belongs to a step with attempts only while they are open', () => {
+ const open = step('Running', 'Running', 'Running')
+ assert.equal(contestOf([{id: 'other', status: 'Running'}, open], run(2)), open)
+ assert.equal(contestOf([open], {task: 'login'}), undefined)
+ assert.equal(contestOf([open], run(3)), undefined)
+ assert.equal(contestOf([{...open, contest: {models}}], run(2)), undefined)
+})
+
+test('attempts that need the owner are listed once, by their step', () => {
+ const listed = (t: ReturnType<typeof step>, runs: ReturnType<typeof run>[]) => runs.filter(r => attemptEntry({tasks: [t], runs}, r)).map(r => r.id)
+ const runs = [run(2, {status: 'Succeeded'}), run(1), run(3, {status: 'Needs review'})]
+ assert.deepEqual(listed(step('Awaiting approval', 'Awaiting approval', 'Succeeded', 'Needs review'), runs), ['run-2'])
+ assert.deepEqual(listed(step('Failed', 'Failed', 'Failed', 'Needs review'), runs), ['run-2'])
+ assert.deepEqual(listed(step('Running', 'Running', 'Failed', 'Needs review'), runs), [])
+ assert.deepEqual(listed(step('Failed', 'Failed', 'Failed'), [run(2, {dismissed: true}), run(1)]), [])
+ // Any other run follows the usual rules, except the comparison, whose failure asks nothing of the owner.
+ const t = step('Awaiting approval', 'Awaiting approval')
+ assert.equal(attemptEntry({tasks: [t], runs: []}, {id: 'x', task: 'login', status: 'Failed'}), undefined)
+ assert.equal(attemptEntry({tasks: [], runs: []}, {id: 'x', task: 'login', status: 'Failed', comparison: true}), false)
+})
+
+test('the expected usage is said before the start', () => {
+ assert.equal(usageText(2), 'Uses about 2 times the usage of one attempt.')
+ assert.equal(startNote([{status: 'Planned'}, {status: 'Succeeded', contest: {models}}]), '')
+ assert.equal(
+  startNote([{status: 'Planned', contest: {models}}, {status: 'Planned'}]),
+  '1 task is tried with 3 models. It uses about 3 times the usage of one attempt.'
+ )
+ assert.equal(
+  startNote([
+   {status: 'Planned', contest: {models}},
+   {status: 'Planned', contest: {models: models.slice(1)}}
+  ]),
+  '2 tasks are tried with several models. Together they use about as much as 5 attempts.'
+ )
+})
+
+test('the form begins with the step’s own model and one of another provider', () => {
+ const offered = [
+  {name: 'gpt-6.3-astra', levels: ['low', 'medium', 'high']},
+  {name: 'gpt-6.3-mini', levels: ['low', 'medium']},
+  {name: 'claude-sonnet', levels: ['low', 'high']},
+  {name: 'claude-opus', levels: ['low', 'medium', 'high']}
+ ]
+ const astra = {model: 'gpt-6.3-astra', effort: 'medium'}
+ assert.deepEqual(suggestRoutes(offered, [astra]), [astra, {model: 'claude-sonnet', effort: 'high'}])
+ assert.deepEqual(suggestRoutes(offered, [{model: 'claude-opus', effort: 'high'}]), [
+  {model: 'claude-opus', effort: 'high'},
+  {model: 'gpt-6.3-astra', effort: 'high'}
+ ])
+ // A third one is a model that is not in the list yet.
+ const two = suggestRoutes(offered, [astra])
+ assert.deepEqual(suggestRoutes(offered, two), [...two, {model: 'gpt-6.3-mini', effort: 'medium'}])
+ // With one model only, another effort still makes a different attempt.
+ assert.deepEqual(suggestRoutes(offered.slice(0, 1), [astra]), [astra, {model: 'gpt-6.3-astra', effort: 'high'}])
+ const top = {model: 'gpt-6.3-astra', effort: 'high'}
+ assert.deepEqual(suggestRoutes(offered.slice(0, 1), [top]), [top, {model: 'gpt-6.3-astra', effort: 'medium'}])
+ assert.deepEqual(suggestRoutes([{name: 'solo', levels: ['high']}], [{model: 'solo', effort: 'high'}]), [{model: 'solo', effort: 'high'}])
+ // The step's model may no longer be offered.
+ assert.deepEqual(suggestRoutes(offered, [{model: 'gone', effort: 'high'}]).at(-1), {model: 'claude-sonnet', effort: 'high'})
+})
