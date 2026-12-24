@@ -752,6 +752,24 @@ test('Mixed plans reject unadvertised Fable efforts atomically and pinned worker
  assert.ok(!added[0].model && !added[0].effort)
 })
 
+test('chatStyle rejects other values and counts for every project, from This PC and from Remote', async t => {
+ const {c, db, b, counter} = fixture(t)
+ const saved: {chatStyle?: string} = db
+ const events = b.events.length,
+  flushed = counter.flushes
+ for (const d of [{}, {style: 'Simple'}, {style: ''}, {style: ['simple']}, {style: 'simple', board: b.name}, {style: 'simple', extra: 1}]) {
+  for (const remote of [false, true]) await assert.rejects(c.handle({op: 'chatStyle', ...d}, remote), /Choose Simple or Technical/)
+ }
+ assert.equal(saved.chatStyle, undefined)
+ assert.equal(counter.flushes, flushed)
+ assert.deepEqual(await c.handle({op: 'chatStyle', style: 'technical'}), {})
+ assert.equal(saved.chatStyle, 'technical')
+ assert.deepEqual(await c.handle({op: 'chatStyle', style: 'simple'}, true), {})
+ assert.equal(saved.chatStyle, 'simple')
+ assert.equal(counter.flushes, flushed + 2)
+ assert.equal(b.events.length, events)
+})
+
 test('the last opened project is saved from This PC only and leaves no event', async t => {
  const {c, db, b, send, counter} = fixture(t)
  const saved: {lastOpened?: string} = db

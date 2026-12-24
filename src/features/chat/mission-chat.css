@@ -41,6 +41,14 @@
 .mc-actions .mc-target{display:flex;align-items:center;gap:3px;max-width:36%;background:var(--surface);border:1px solid var(--line);border-radius:8px;padding:0 7px}
 .mc-actions .mc-target svg{color:var(--mint);width:15px}
 .mc-actions .mc-target select{background:var(--surface);height:32px;min-width:0;max-width:100%;padding:3px;font-size:12px;border:0;color:var(--text);margin:0;text-overflow:ellipsis}
+.mc-style{display:flex;flex:none;padding:2px;border:1px solid var(--line);border-radius:8px;background:var(--surface)}
+.mc-style label{position:relative;display:grid;place-items:center;height:28px;padding:0 9px;border-radius:6px}
+.mc-style label:has(:checked){background:color-mix(in srgb,var(--mint) 18%,transparent)}
+.mc-main #chat .mc-style label:has(:checked){color:var(--text)}
+.mc-style label:has(:focus-visible){outline:2px solid var(--mint);outline-offset:1px}
+.mc-style label:has(:disabled){opacity:.5}
+/* The radio button covers its label unseen, so the whole word is the target. */
+.mc-style label>input[type=radio]{position:absolute;inset:0;width:100%;height:100%;margin:0;padding:0;opacity:0;cursor:pointer}
 .mc-actions .primary{border-radius:10px;width:35px;height:35px}
 .mc-actions .primary svg{width:19px;height:19px}
 .mc-foot{margin:10px 3px 0;gap:4px;flex-wrap:wrap}
@@ -86,6 +94,11 @@
  .mc-composer{padding:10px}
  .mc-actions .coord-settings{order:3;max-width:none;flex-basis:100%}
  .mc-actions .mc-target{max-width:62%}
+ /* The recipients give way, so the answer style and the send button stay beside them. */
+ .mc-actions .mc-target:has(+.mc-style){flex:1 1 104px}
+ .mc-actions .mc-style{margin-right:auto}
+ .mc-actions .mc-style+.space{display:none}
+ .mc-style label{padding:0 7px}
  .mc-actions .coord-settings .row{justify-content:space-between}
  .mc-actions .coord-settings label{margin:0}
  .mc-foot{margin:6px 0 0}

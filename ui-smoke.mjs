@@ -1193,7 +1193,7 @@ async function switchProject(name, tasks) {
  * @param {import('playwright-core').Browser} browser
  * @param {(route: import('playwright-core').Route) => unknown} guard
  */
-async function sameProjectChecks(browser, guard) {
+async function keptChoiceChecks(browser, guard) {
  const context = await browser.newContext({viewport: {width: 1440, height: 940}, reducedMotion: 'reduce'})
  try {
   await context.addInitScript(() => {
@@ -1222,10 +1222,19 @@ async function sameProjectChecks(browser, guard) {
    await tab.reload()
    assert.equal(await first(), name)
   }
+  // The answer style counts for every project, so it stays when another one is opened.
+  const technical = tab.getByRole('radio', {name: 'Technical', exact: true})
+  await tab.locator('#tab-chat').click()
+  assert.equal(await technical.isChecked(), false)
+  await Promise.all([tab.waitForResponse(origin + '/api'), technical.check()])
+  await tab.reload()
+  await tab.selectOption('#project', 'Kugelbrause')
+  await tab.locator('#tab-chat').click()
+  assert.ok(await technical.isChecked())
  } finally {
   await context.close()
  }
- console.log('PASS the same project opens after a reload when the browser keeps nothing')
+ console.log('PASS the project and the answer style stay after a reload when the browser keeps nothing')
 }
 const crew = (extra = {}) => ({
  name: 'API crew',
@@ -2168,6 +2177,7 @@ try {
     'memory',
     'move',
     'opened',
+    'chatStyle',
     'profile',
     'project',
     'remove',
@@ -2192,7 +2202,7 @@ try {
  await agentChecks()
  await projectChecks()
  await teamChecks()
- await sameProjectChecks(browser, guard)
+ await keptChoiceChecks(browser, guard)
  await historyChecks()
  await page.goto('about:blank')
  await stop()

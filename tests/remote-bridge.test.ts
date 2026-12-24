@@ -538,6 +538,35 @@ test('invalid input, privileged actions and unknown targets never reach the cont
  assert.deepEqual(calls, [])
 })
 
+test('the chat style is chosen on Remote for every project and nothing else gets through', async () => {
+ const {store, calls, send, peerSend} = seeded()
+ const db: typeof store.db & {chatStyle?: unknown} = store.db
+ const style = async () => (await send({op: 'dashboard'})).dashboard?.chatStyle
+ assert.equal(await style(), 'simple')
+ db.chatStyle = 'technical'
+ assert.equal(await style(), 'technical')
+ db.chatStyle = root
+ assert.equal(await style(), 'simple')
+ // The website's relay counts as a legacy peer and has to be able to pass the choice on.
+ assert.deepEqual(await peerSend({op: 'chatStyle', style: 'technical'}, handshake({op: 'hello'}).status), {ok: true})
+ assert.deepEqual(await send({op: 'chatStyle', style: 'simple'}), {ok: true})
+ const passed = [
+  {op: 'chatStyle', style: 'technical'},
+  {op: 'chatStyle', style: 'simple'}
+ ]
+ assert.deepEqual(calls, passed)
+ for (const other of [{}, {style: 'x'}, {style: 1}, {style: ['simple']}, {style: 'simple', board}, {style: 'simple', text: 'private'}]) {
+  assert.deepEqual(await send({op: 'chatStyle', ...other}), {error: 'invalid'})
+ }
+ assert.deepEqual(calls, passed)
+ const refusing = {
+  async handle() {
+   throw Error('private-reason')
+  }
+ }
+ assert.deepEqual(await remoteRequest(store, refusing, {op: 'chatStyle', style: 'simple'}), {error: 'declined'})
+})
+
 test('real controller updates only in-memory queue state and redacts refusals', async () => {
  const {store, b} = fixture()
  // Zero worker slots keep dispatch inert even when the queue is resumed.
@@ -1029,7 +1058,21 @@ test('redaction output is unchanged for every peer status', async () => {
  assert.deepEqual(engineContract, describeEngine(rest.models))
 })
 
-const DASHBOARD_KEYS = ['board', 'boards', 'team', 'profiles', 'model', 'effort', 'models', 'coordinator', 'imports', 'slots', 'backups', 'resources']
+const DASHBOARD_KEYS = [
+ 'board',
+ 'boards',
+ 'team',
+ 'profiles',
+ 'model',
+ 'effort',
+ 'models',
+ 'coordinator',
+ 'imports',
+ 'slots',
+ 'backups',
+ 'resources',
+ 'chatStyle'
+]
 test('the Remote dashboard carries one redacted engine descriptor built from its own model list', async () => {
  const {store, send} = seeded()
  const offered = [
