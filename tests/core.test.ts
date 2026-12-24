@@ -222,6 +222,20 @@ test('createPlan keeps review and sensitive and an invalid value rejects the who
  assert.deepEqual([strict.review, strict.sensitive], ['max', true])
 })
 
+test('Mixed routing says that a Claude worker can run checks only when the project has approved ones', () => {
+ const db: any = workspace()
+ const b = db.boards[0]
+ presetAction(db, b, {action: 'apply', presetId: 'game-development'}, choices)
+ const prompt = () => promptFor(db, b, {role: 'Coordinator'}, undefined, b.team.profiles[0], 'Plan', choices)
+ const files = /Claude can use project file tools only and cannot execute commands\. Use Codex for shell, builds and test runs\./
+ const checks = /Claude workers can edit files and run the project's approved checks, but no other commands\. Use Codex for other shell work\./
+ assert.match(prompt(), files)
+ assert.doesNotMatch(prompt(), checks)
+ b.commands = [{name: 'lint', command: 'npm.cmd run lint', minutes: 10}]
+ assert.match(prompt(), checks)
+ assert.doesNotMatch(prompt(), files)
+})
+
 test('promptFor names review and sensitive only when adaptive effort is enabled', () => {
  const db: any = workspace()
  const b = db.boards[0]

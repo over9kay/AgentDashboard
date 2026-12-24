@@ -193,6 +193,9 @@ async function install(
  }
 }
 
+/** Whether the packages live outside the worktree, so that a builder's own copy cannot run the project's checks yet. */
+export const needsEnvironment = (b: {setup?: string; verification?: {selected?: string}}) => !b.setup && !!b.verification?.selected?.includes('python')
+
 // Called only for isolated builder, detached test and combined candidate trees.
 // A custom command keeps its original behavior. The built-in offline npm
 // command also covers the two pre-existing, manually configured projects.
@@ -209,7 +212,7 @@ export async function prepareDependencies(
  signal.throwIfAborted()
  const id = b.verification?.selected || ''
  if (b.setup && b.setup !== ci) return {...empty, output: await runner(cwd, b.setup, signal)}
- if (!b.setup && id.includes('python') && !forBuilder) {
+ if (needsEnvironment(b) && !forBuilder) {
   progress('Preparing Python dependencies')
   return {...empty, ...(await preparePython(cwd, runner, signal, id === 'python-pytest'))}
  }
