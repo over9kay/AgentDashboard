@@ -322,6 +322,8 @@ type ControlStore = {
 }
 // Requests come from This PC and from Remote, so every field is checked where it is read.
 type Action = Record<string, unknown>
+// The numbers of requests repeat, so an answer from the website also names the end of the request the owner was reading.
+const stillShown = (request: Approval, d: Action) => d.expiresAt === (request.expiresAt ?? 0)
 
 // runCheck is replaced only by tests. The engine always uses the sandboxed runner.
 export function controller(
@@ -2460,7 +2462,7 @@ export function controller(
    case 'permit': {
     // A slot exists only for a found run, so requiring the run first changes no outcome.
     const request = r?.approvals?.find(a => a.id === d.key)
-    check(r && slot?.agent && request, REFUSALS.requestExpired)
+    check(r && slot?.agent && request && (!remote || stillShown(request, d)), REFUSALS.requestExpired)
     const allow = d.allow === true
     // Nothing may come between this check and the answer, or the worker could be asking for something else by then.
     const from = remote ? ' from ' + answers.answeredBy(r.id, request, allow, d.assertion) : ''
@@ -2472,7 +2474,7 @@ export function controller(
    case 'permitStart': {
     check(remote, 'Only the website confirms with a phone.')
     const request = r?.approvals?.find(a => a.id === d.key)
-    check(r && slot?.agent && request, REFUSALS.requestExpired)
+    check(r && slot?.agent && request && stillShown(request, d), REFUSALS.requestExpired)
     return answers.permitStart(r.id, request)
    }
    case 'pairStart':

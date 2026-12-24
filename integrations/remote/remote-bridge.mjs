@@ -855,13 +855,15 @@ const picked = (value, names) => (isRecord(value) ? Object.fromEntries(names.map
  * @param {Record<string, unknown>} msg
  * @returns {Promise<RemoteReply<unknown>>}
  */
-async function answerRequest(engine, b, {op, id, key, allow, assertion, registration}) {
+async function answerRequest(engine, b, {op, id, key, expiresAt, allow, assertion, registration}) {
  /** @type {EngineRequest} */
  const request = {op, board: b.name}
  if (op === 'pairFinish') request.registration = picked(registration, ['id', 'publicKey', 'alg', 'clientDataJSON', 'label'])
  if (listed(['pairStart', 'pairFinish'], op)) return opened(engine, request)
  if (!b.runs.some(r => r.id === id) || typeof key !== 'string' || !/^[\w-]{1,80}$/.test(key)) return {error: 'invalid'}
- Object.assign(request, {id, key})
+ // Every worker process counts its requests from the start again. The end says which one the owner was reading.
+ if (!Number.isSafeInteger(expiresAt) || Number(expiresAt) < 0) return {error: 'invalid'}
+ Object.assign(request, {id, key, expiresAt})
  if (op === 'permitStart') return opened(engine, request)
  if (typeof allow !== 'boolean') return {error: 'invalid'}
  const {error} = await opened(engine, {...request, allow, assertion: picked(assertion, ['id', 'authenticatorData', 'clientDataJSON', 'signature'])})
