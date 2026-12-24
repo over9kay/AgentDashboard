@@ -15,7 +15,7 @@ export const board = 'wiring'
 export const timeouts = {queueMinutes: 5, reviewMinutes: 30}
 // files lists the working directory of an agent at its start.
 export type Job = {options: RuntimeOptions; files: string[]; finish: (text: string) => void; fail: (message: string) => void}
-export type Runner = (cwd: string, command: string, signal?: AbortSignal, minutes?: number) => Promise<string>
+export type Runner = (cwd: string, command: string, signal?: AbortSignal, minutes?: number, env?: Record<string, string>) => Promise<string>
 type Fixture = {folder?: string; choices?: {name: string; levels: string[]}[]; runner?: Runner}
 export const commitOf = (cwd: string) => execFileSync('git.exe', ['rev-parse', 'HEAD'], {cwd, windowsHide: true, encoding: 'utf8'}).trim()
 

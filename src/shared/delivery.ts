@@ -122,6 +122,7 @@ export const PHASES = {
  reviewSlot: 'Waiting for a review slot',
  staging: 'Preparing combined revision',
  batchTest: 'Testing combined batch',
+ browserTests: 'Running browser tests',
  batchReview: 'Reviewing combined batch',
  rebuilding: 'Rebuilding candidate on a new base',
  splitting: 'Splitting batch',
@@ -146,7 +147,7 @@ const PHASE_GROUPS: readonly (readonly [Stage, readonly string[]])[] = [
   ]
  ],
  ['queue', [PHASES.queued, PHASES.reviewSlot, PHASES.rebuilding, PHASES.splitting]],
- ['test', [PHASES.staging, 'Testing combined revision', PHASES.batchTest, 'Configured check passed']],
+ ['test', [PHASES.staging, 'Testing combined revision', PHASES.batchTest, PHASES.browserTests, 'Configured check passed']],
  ['review', ['Independent review', PHASES.batchReview]],
  ['publish', [PHASES.publishing]]
 ]
