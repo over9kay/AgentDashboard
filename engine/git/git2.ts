@@ -31,7 +31,8 @@ for (const key of ['GIT_DIR', 'GIT_COMMON_DIR', 'GIT_WORK_TREE', 'GIT_INDEX_FILE
 }
 
 // Git writes the record of a new worktree in steps, and a command that looks through all records fails on one that is half
-// written. So the commands that add, remove or look through worktrees take turns in each repository.
+// written. So the commands that add, remove or look through worktrees take turns in each repository. Work inside a turn must
+// not run one of them or take a turn itself, because it would wait for its own end.
 const turns = new Map<string, Promise<void>>()
 async function inTurn<T>(root: string, work: () => Promise<T>): Promise<T> {
  const before = turns.get(root)
@@ -688,7 +689,7 @@ export async function diff(root: string, r: any): Promise<string> {
 
 export async function rollback(root: string, original: any, r: any): Promise<void> {
  const merge = oid(original.merge)
- const info = await target(root)
+ const info = await inTurn(root, () => target(root))
  if (info.branch !== original.target) throw Error('Return to ' + original.target + ' to revert this merge')
  const history = (await git(root, 'rev-list', '--parents', '-1', merge)).split(' ')
  if (history.length !== 3 || history[2] !== original.commit) throw Error('This is not the expected Nexus merge')
