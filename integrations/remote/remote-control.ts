@@ -55,6 +55,10 @@ export function parseRemoteControl(input: unknown, current: RemoteControl): {ok:
  return {ok: true, value: {review, approvals, confirm, waitMinutes, devices: current.devices}}
 }
 
+// Why an approval from the website is refused. The bridge tells these two apart, because the owner's next step differs.
+export const CANDIDATE_CHANGED = 'Candidate changed. Review it again.'
+export const APPROVE_AT_PC = 'Approve this change at the PC.'
+
 // Long enough for a command, its folder and its reason. The text travels with every refresh of the website.
 export const APPROVAL_LIMIT = 8000
 const MAX_APPROVALS = 4

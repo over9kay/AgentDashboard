@@ -9,7 +9,7 @@ import {validWorkspaceAction} from '../../src/shared/orbit-actions.js'
 import {validAction} from '../../engine/verification/verification.ts'
 import {teamFor} from '../../engine/coordinator/team-presets.ts'
 import {nexusRpc} from './nexus-mcp.ts'
-import {remoteApprovals, remoteControlOf} from './remote-control.ts'
+import {APPROVE_AT_PC, CANDIDATE_CHANGED, remoteApprovals, remoteControlOf} from './remote-control.ts'
 import {commitId} from './remote-evidence.ts'
 import {describeLocal, describeEngine, peerStatus, supports} from '../../src/shared/contract.ts'
 import {redactSummary} from '../../engine/coordinator/failure-class.ts'
@@ -267,6 +267,8 @@ import {PHASES, readInstall, readRoute, readTimings, readWait} from '../../src/s
  * @property {number} [priority]
  * @property {string} [title]
  * @property {boolean} [parallel]
+ * @property {boolean} [diff]
+ * @property {unknown} [candidate]
  */
 const endpoint = 'wss://stats.liquidbrain.games/orbit/device'
 const projects = new Map([
@@ -724,6 +726,10 @@ const opFeatures = new Map(
   graph: 'workspace',
   files: 'workspace',
   evidence: 'workspace',
+  approve: 'workspace',
+  decline: 'workspace',
+  retryMerge: 'workspace',
+  resume: 'workspace',
   roadmap: 'workspace',
   archive: 'workspace',
   importGitHub: 'importGitHub',
@@ -808,6 +814,44 @@ export function remoteSession(store, engine) {
    return helloReply(peer)
   },
   contract: () => (peer ? structuredClone(peer) : null)
+ }
+}
+
+/** @type {ReadonlyMap<unknown, string>} */
+const refusedApprovals = new Map([
+ [CANDIDATE_CHANGED, 'candidateChanged'],
+ [APPROVE_AT_PC, 'approveAtPc']
+])
+// What the owner opened with the review switch on This PC. The controller checks the switch and every rule again.
+/**
+ * @param {unknown} engine
+ * @param {SavedBoard} b
+ * @param {Record<string, unknown>} msg
+ * @returns {Promise<RemoteReply<unknown>>}
+ */
+async function reviewRequest(engine, b, {op, id, diff, candidate, text}) {
+ const run = b.runs.find(r => r.id === id)
+ if (!run) return {error: 'invalid'}
+ /** @type {EngineRequest} */
+ const request = {op, board: b.name, id}
+ if (op === 'evidence') {
+  if (typeof diff !== 'boolean') return {error: 'invalid'}
+  request.diff = diff
+ } else if (op === 'approve') {
+  if (!commitId(candidate)) return {error: 'invalid'}
+  request.candidate = candidate
+ } else if (op === 'resume') {
+  if (!field(text, 6000)) return {error: 'invalid'}
+  request.text = text
+ }
+ // Work in manual mode always waits for the owner again. Any other starts only where the website may start work.
+ if (listed(['retryMerge', 'resume'], op) && run.mode !== 'manual' && !canRun(b)) return {error: 'verification'}
+ try {
+  if (!isEngine(engine)) return {error: 'declined'}
+  const data = await engine.handle(request, true)
+  return op === 'evidence' ? {ok: true, data} : {ok: true}
+ } catch (e) {
+  return {error: (isRecord(e) && refusedApprovals.get(e.message)) || 'declined'}
  }
 }
 
@@ -949,17 +993,7 @@ export async function remoteRequest(store, engine, msg, peer) {
   * @returns {value is string}
   */
  const knownTask = value => typeof value === 'string' && b.tasks.some(t => !t.archivedAt && t.id === value)
- const {review} = remoteControlOf(db)
- // The owner opened reviews on This PC. Waiting for approval is what a manual project does, so these need no verified mode.
- if (review && op === 'evidence') {
-  if (!b.runs.some(r => r.id === id) || typeof msg.diff !== 'boolean') return {error: 'invalid'}
-  try {
-   if (!isEngine(engine)) return {error: 'declined'}
-   return {ok: true, data: await engine.handle({op, board: b.name, id, diff: msg.diff}, true)}
-  } catch {
-   return {error: 'declined'}
-  }
- }
+ if (remoteControlOf(db).review && listed(['evidence', 'approve', 'decline', 'retryMerge', 'resume'], op)) return reviewRequest(engine, b, msg)
  // Do not pass incoming objects to the controller. An operation must opt in here.
  if (!listed(['pause', 'stop', 'add', 'importGitHub', 'verification'], op) && !canRun(b)) return {error: 'verification'}
  switch (op) {

@@ -37,7 +37,7 @@ import {committedFiles} from '../verification/verification-detect.ts'
 import {approvedFor, parseCommands, suggestCommands, type ApprovedCommand} from '../verification/commands.ts'
 import {CHECK_LIMIT, checkDesk, requestedChecks, type CheckResult, type SelfCheck} from './worker-checks.ts'
 import {githubStatus} from '../../integrations/github/github.ts'
-import {parseRemoteControl, remoteControlOf, type RemoteControl} from '../../integrations/remote/remote-control.ts'
+import {APPROVE_AT_PC, CANDIDATE_CHANGED, parseRemoteControl, remoteControlOf, type RemoteControl} from '../../integrations/remote/remote-control.ts'
 import {remotePatch, remoteRun} from '../../integrations/remote/remote-evidence.ts'
 import {runAgent, type AgentRun, type RuntimeEvent, type RuntimeOptions} from '../providers/runtime.ts'
 import {archiveAction, autoArchive, historySummary} from '../workspace/archive.ts'
@@ -1830,7 +1830,6 @@ export function controller(
  }
  // What the owner's website may read of a run. The saved record itself never leaves this PC.
  async function remoteEvidence(b: ControlBoard, r: ControlRun, diff: boolean) {
-  check(remoteControlOf(db).review, 'Reviews from the website are switched off on this PC.')
   const {candidate} = r
   const waiting = () => !!candidate && !r.live && r.pending === candidate && r.candidate === candidate
   // Only then does Git answer with the exact change that an approval would merge.
@@ -2135,6 +2134,13 @@ export function controller(
   }
   const slot = r && active.get(r.id)
   const text = () => line(d.text)
+  if (remote && oneOf(['evidence', 'approve', 'decline', 'retryMerge', 'resume'], d.op)) {
+   check(remoteControlOf(db).review, 'Reviews from the website are switched off on this PC.')
+  }
+  // The history tells what the owner decided on the website from what was decided on this PC.
+  const decided = (what: string) => {
+   if (remote) log(b, 'Operator', what + ' from the website', r, 'state')
+  }
   // Takes the selected step so each caller can rely on it afterwards.
   function editable(task: ControlTask | undefined): asserts task {
    check(task, 'Unknown step')
@@ -2408,8 +2414,11 @@ export function controller(
     log(b, 'Operator', d.allow ? 'One-time approval' : 'Permission denied', r, 'state')
     return {}
    }
-   case 'resume':
-    return resume(b, r, text())
+   case 'resume': {
+    const resumed = resume(b, r, text())
+    decided('Sent back')
+    return resumed
+   }
    case 'approve':
    case 'retryMerge':
    case 'decline': {
@@ -2421,11 +2430,19 @@ export function controller(
      const step = subject(b, r)
      check(step, 'No retained builder')
      step.status = 'Stopped'
+     decided('Declined')
      break
     }
     check(oneOf(['Awaiting approval', 'Needs review'], r.status), 'Review this run before merging')
-    if (d.op === 'approve') check(r.mode === 'manual' && r.status === 'Awaiting approval' && d.candidate === r.candidate, 'Candidate changed. Review it again.')
-    return integrateAgain(b, r, d.op === 'approve')
+    const approve = d.op === 'approve'
+    if (approve) {
+     check(r.mode === 'manual' && r.status === 'Awaiting approval' && d.candidate === r.candidate, CANDIDATE_CHANGED)
+     // From the website the owner approves only a change that was shown there completely.
+     check(!remote || r.remoteSeen === r.candidate, APPROVE_AT_PC)
+    }
+    const integrating = integrateAgain(b, r, approve)
+    decided(approve ? 'Approved' : 'Merge retried')
+    return integrating
    }
    case 'rollback': {
     check(r?.merge && !limit(b), 'Select a merged change and free a slot')
