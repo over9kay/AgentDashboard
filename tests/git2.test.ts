@@ -5,6 +5,7 @@ import fs from 'node:fs'
 import {tmpdir} from 'node:os'
 import path from 'node:path'
 import {after, test} from 'node:test'
+import {setTimeout as delay} from 'node:timers/promises'
 import {
  advanceTo,
  assertBuilderUnchanged,
@@ -72,6 +73,17 @@ function fixture() {
  }
  return {root, head, start}
 }
+
+test('worktrees of one repository are made one after another', async () => {
+ const {root, start} = fixture()
+ const hooks = fs.mkdtempSync(path.join(base, 'hooks-'))
+ // Git runs this hook while it makes a worktree. A second one at the same moment finds the folder taken.
+ const hook = '#!/bin/sh\nmkdir "$0.busy" || echo overlap >> "$0.log"\nsleep 0.3\nrmdir "$0.busy"\ntouch "$0.ran"\n'
+ fs.writeFileSync(path.join(hooks, 'post-checkout'), hook, {mode: 0o755})
+ git(root, 'config', 'core.hooksPath', hooks)
+ await Promise.all([start(), start(), start('beta')])
+ assert.deepEqual(fs.readdirSync(hooks).sort(), ['post-checkout', 'post-checkout.ran'])
+})
 
 test('Claude review receives a complete candidate diff or stops before approval', async () => {
  const {root} = fixture()
@@ -145,6 +157,46 @@ test('parallel builders combine in order, conflicting work is preserved and can 
  assert.equal(await integrate(root, c, direct), 'merged')
  assert.equal(read(root, 'beta'), 'second')
  assert.equal(read(root, 'extra'), 'resolution')
+})
+
+test('a builder that starts while a merge is written into the project waits for that merge', async () => {
+ const {root, head, start} = fixture()
+ fs.appendFileSync(path.join(root, '.git', 'info', 'attributes'), 'beta filter=slow\n')
+ const now = () => {
+  try {
+   return read(root, 'alpha')
+  } catch {
+   // Git replaces a file by removing it first.
+   return ''
+  }
+ }
+ const ways: [string, (r: any) => Promise<unknown>][] = [
+  ['single merge', r => integrate(root, r, direct)],
+  [
+   'batch',
+   async r => {
+    const staged = await stageCandidate(root, r)
+    assert.ok(staged.status === 'staged')
+    return advanceTo(root, {branch: 'main', base: staged.base, tip: staged.candidate})
+   }
+  ]
+ ]
+ for (const [name, land] of ways) {
+  const r = await start('alpha', name)
+  write(r.dir, 'beta', name)
+  // Git runs this before it writes beta. So for a second the project holds the new alpha and the old beta.
+  git(root, 'config', 'filter.slow.smudge', 'sleep 1 && cat')
+  let done = false
+  const merged = land(r).finally(() => {
+   done = true
+  })
+  while (!done && now() !== name) await delay(10)
+  const next = fresh()
+  const [dir] = await Promise.all([prepare(root, next), merged])
+  git(root, 'config', '--unset', 'filter.slow.smudge')
+  assert.equal(next.base, head(), name)
+  assert.equal(read(dir, 'beta'), name)
+ }
 })
 
 test('manual approval binds exact changes and current target, rollback retains later work', async () => {

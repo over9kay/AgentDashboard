@@ -13,6 +13,7 @@ import {monitorRequest, tellStudio} from '../../integrations/remote/desktop'
 import {claudeLabel} from '../shared/claude-models.ts'
 import {compatibilityStatus, describeLocal, type CompatibilityStatus} from '../shared/contract.ts'
 import {choiceNote, modelGroups, remoteRefusal} from '../shared/model-choice.ts'
+import {startProject} from '../shared/start-project.ts'
 // Third-party storage can be disabled when the local app runs in Studio.
 function saved(key: string, value?: string) {
  try {
@@ -22,6 +23,18 @@ function saved(key: string, value?: string) {
   return null
  }
 }
+const addressed = () => new URLSearchParams(location.search).get('board')
+// An address opens its project until another one is chosen. Without this, a reload would go back to it.
+function leaveAddress() {
+ if (!addressed()) return
+ const url = new URL(location.href)
+ url.searchParams.delete('board')
+ window.history.replaceState(window.history.state, '', url)
+}
+// Chosen once, from the first answer, because only that says which projects there are.
+const firstProject = (payload: {boards: Board[]; lastOpened?: string}) =>
+ startProject({url: addressed(), stored: saved('board'), remembered: payload.lastOpened ?? null, boards: payload.boards.map(board => board.name)})
+const post = (request: object) => fetch('/api', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(request)})
 
 const Orbit = createContext<any>(null)
 export const useOrbit = () => useContext(Orbit)
@@ -286,7 +299,9 @@ export function Provider({children}: {children: React.ReactNode}) {
   [view, setView] = useState('map'),
   [online, connect] = useState(false)
  const [selected, select] = useState<string | null>(null),
-  [project, setProject] = useState(studio ? new URLSearchParams(location.search).get('board') || '' : saved('board'))
+  [project, setProject] = useState(() => (studio && (addressed() || saved('board'))) || '')
+ // True once the first answer has settled which project opens.
+ const settled = useRef(false)
  const [historyTarget, setHistoryTarget] = useState<HistoryTarget>({tab: 'tasks'})
  const [fileFocus, setFileFocus] = useState('')
  const showHistory = (tab = 'tasks', id = '', q = '') => {
@@ -337,7 +352,19 @@ export function Provider({children}: {children: React.ReactNode}) {
  }, [online, notify])
  useEffect(() => {
   if (!studio) return
-  const channel = watchStudio(project ?? '', value => update(labelRemote(value)), connect, notice)
+  const show = (value: any) => {
+   const name = settled.current ? value.board : firstProject(value)
+   settled.current = true
+   // Another project was open last time. Ask for that one instead of showing this one for a moment.
+   if (name !== value.board) return setProject(name)
+   update(labelRemote(value))
+  }
+  const report = (ready: boolean) => {
+   // The website answers alike for a PC that is off and for a project the PC no longer has, so ask for any project.
+   if (!ready && !settled.current) setProject('')
+   connect(ready)
+  }
+  const channel = watchStudio(project, show, report, notice)
   relay.current = channel
   return () => channel.close()
  }, [project])
@@ -347,7 +374,10 @@ export function Provider({children}: {children: React.ReactNode}) {
   let reconnect: any,
    closed = false
   source.onmessage = e => {
-   update(JSON.parse(e.data))
+   const payload = JSON.parse(e.data)
+   if (!settled.current) setProject(firstProject(payload))
+   settled.current = true
+   update(payload)
    connect(true)
   }
   source.onerror = () => connect(false)
@@ -388,8 +418,11 @@ export function Provider({children}: {children: React.ReactNode}) {
  async function send(op: string, data: any = {}): Promise<any> {
   try {
    if (op === 'switch') {
+    saved('board', data.name)
+    leaveAddress()
     if (studio) connect(false)
-    else saved('board', data.name)
+    // Only a convenience for the next load, so a failure is not worth a message.
+    else void post({op: 'opened', board: data.name}).catch(() => {})
     setHistoryTarget({tab: 'tasks'})
     setFileFocus('')
     setProject(data.name)
@@ -423,7 +456,7 @@ export function Provider({children}: {children: React.ReactNode}) {
      ws.send(JSON.stringify({key, request}))
     })
    }
-   const res = await fetch('/api', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(request)})
+   const res = await post(request)
    const answer = await res.json()
    if (!res.ok) throw Error(answer.error || 'Request failed')
    return answer

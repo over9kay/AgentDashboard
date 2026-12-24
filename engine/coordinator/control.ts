@@ -314,7 +314,13 @@ type Slot = {
  waitingSince?: number
  waitedMs?: number
 }
-type Workspace = {boards: ControlBoard[]; slots: number; backend: RuntimeOptions['backend']; remoteControl?: RemoteControl}
+type Workspace = {
+ boards: ControlBoard[]
+ slots: number
+ backend: RuntimeOptions['backend']
+ remoteControl?: RemoteControl
+ lastOpened?: string
+}
 // The store parameter stays untyped for its callers. These are the members the controller reads from it.
 type ControlStore = {
  db: Workspace
@@ -2195,6 +2201,13 @@ export function controller(
    }
    case 'verification':
     return verification.begin(b, d)
+   // The project the screen shows, kept for a browser that cannot keep it. A choice of view, so it leaves no event.
+   case 'opened':
+    check(!remote, 'The last opened project is kept for This PC mode only.')
+    check(Object.keys(d).length === 2, 'Invalid request')
+    db.lastOpened = b.name
+    flush()
+    return {}
    case 'project':
    case 'connectGitHub':
     check(!remote, 'Local projects require This PC mode.')
