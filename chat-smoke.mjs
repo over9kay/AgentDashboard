@@ -217,7 +217,11 @@ async function check(browser, studio) {
    })
   }
   if (!studio && p === '/events') return route.fulfill({body: store.payload()})
-  if (studio && p === '/orbit/data') return route.fulfill({json: await remoteRequest(store, engine, {op: 'dashboard'})})
+  if (studio && p === '/orbit/data') {
+   // Like the website, which reports a project the PC does not have the same way as a PC that is off.
+   const {dashboard} = await remoteRequest(store, engine, {op: 'dashboard', board: url.searchParams.get('board') || ''})
+   return route.fulfill(dashboard ? {json: {dashboard}} : {status: 503, json: {error: 'PC unavailable'}})
+  }
   if (studio && p === '/orbit/monitor') return route.fulfill({json: {events: []}})
   if (p === (studio ? '/orbit/action' : '/api') && req.method() === 'POST') {
    const msg = req.postDataJSON()
@@ -509,6 +513,41 @@ async function check(browser, studio) {
    await openAgents()
    await model.waitFor()
    assert.equal(await roles.getAttribute('aria-expanded'), 'true')
+   // Remote opens the project it was left on, although another one is first in the list.
+   const second = 'Harbour'
+   const secondRoot = path.resolve('fixture', second)
+   const saved = {boards: [{name: second, root: secondRoot, ownerProject: {name: second, root: secondRoot}, mode: 'verified', check: 'fixture'}]}
+   store.db.boards.push(...restore(JSON.stringify(saved), secondRoot).boards)
+   // The first project a load shows. Showing another one before it would be a visible jump.
+   const first = async () => {
+    const seen = await page.waitForFunction(() => {
+     const list = document.querySelector('#project')
+     return list instanceof HTMLSelectElement && list.value
+    })
+    return seen.jsonValue()
+   }
+   /** @param {string} project */
+   const change = async project => {
+    await page.locator('#project option', {hasText: project}).waitFor({state: 'attached'})
+    await page.selectOption('#project', project)
+    await page.waitForFunction(project => {
+     const list = document.querySelector('#project')
+     return list instanceof HTMLSelectElement && list.value === project
+    }, project)
+   }
+   await change(second)
+   await page.reload()
+   assert.equal(await first(), second)
+   // An address names a project until another one is chosen.
+   await page.goto(origin + '/orbit/app?board=' + name)
+   assert.equal(await first(), name)
+   await change(second)
+   await page.reload()
+   assert.equal(await first(), second)
+   // Once that project is gone from the PC, the first one opens instead of a page that waits for the PC.
+   store.db.boards.pop()
+   await page.reload()
+   assert.equal(await first(), name)
   }
   assert.equal(sent.length, actions.length)
   assert.equal(launches.length, 1)

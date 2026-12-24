@@ -248,7 +248,8 @@ export function migrate(raw: any, base: string) {
   profiles: savedProfiles,
   boards,
   imports: Array.isArray(raw?.imports) ? raw.imports : [],
-  presets: raw?.presets
+  presets: raw?.presets,
+  ...(typeof raw?.lastOpened === 'string' && {lastOpened: String(raw.lastOpened)})
  }
 }
 // Idempotent real-engine team migration. Default captures the current setup only the first

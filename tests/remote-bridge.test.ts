@@ -511,7 +511,7 @@ test('invalid input, privileged actions and unknown targets never reach the cont
  const task = makeTask('Known')
  b.tasks.push(task)
  const requests = [
-  ...['config', 'syncNow', 'permit', 'steer', 'merge', 'history', 'settings', 'profile', 'switch', 'fresh'].map(op => ({op})),
+  ...['config', 'syncNow', 'permit', 'steer', 'merge', 'history', 'settings', 'profile', 'switch', 'fresh', 'opened'].map(op => ({op})),
   {op: 'chat', text: '  '},
   {op: 'chat', text: []},
   {op: 'chat', text: 'x'.repeat(6001)},

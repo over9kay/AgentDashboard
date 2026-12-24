@@ -40,6 +40,18 @@ test('presets, project teams and run snapshots persist and reload unchanged', ()
  assert.equal(serialize(restore(serialize(reloaded), '')), serialize(reloaded))
 })
 
+test('the last opened project survives a restart and reaches This PC', () => {
+ const db: any = workspace()
+ db.lastOpened = 'Beta'
+ const reloaded: any = restore(serialize(db), '')
+ assert.equal(reloaded.lastOpened, 'Beta')
+ assert.equal(JSON.parse(ownerPayload(reloaded, choices, {total: 1})).lastOpened, 'Beta')
+ // A document from before 3.9 has no such field, and a damaged one is not carried on.
+ for (const lastOpened of [undefined, null, 7, ['Beta']]) {
+  assert.equal(Object.hasOwn(restore(JSON.stringify({...JSON.parse(serialize(db)), lastOpened}), ''), 'lastOpened'), false)
+ }
+})
+
 test('a legacy document without teams migrates once and new boards receive Default', () => {
  const legacy = JSON.stringify({
   model: 'claude-opus',

@@ -1187,6 +1187,46 @@ async function switchProject(name, tasks) {
  }, name)
  await status(tasks).waitFor()
 }
+// A browser may block the storage of a page that another site shows, as the stats site does with This PC.
+// The engine then knows which project was open.
+/**
+ * @param {import('playwright-core').Browser} browser
+ * @param {(route: import('playwright-core').Route) => unknown} guard
+ */
+async function sameProjectChecks(browser, guard) {
+ const context = await browser.newContext({viewport: {width: 1440, height: 940}, reducedMotion: 'reduce'})
+ try {
+  await context.addInitScript(() => {
+   Object.defineProperty(window, 'localStorage', {
+    get() {
+     throw new DOMException('Storage is blocked', 'SecurityError')
+    }
+   })
+  })
+  await context.route(origin + '/api', guard)
+  const tab = await context.newPage()
+  tab.setDefaultTimeout(10000)
+  tab.on('pageerror', e => failures.push(e.message))
+  // The first project a load shows. Showing another one before it would be a visible jump.
+  const first = async () => {
+   const seen = await tab.waitForFunction(() => {
+    const list = document.querySelector('#project')
+    return list instanceof HTMLSelectElement && list.value
+   })
+   return seen.jsonValue()
+  }
+  await tab.goto(origin)
+  await first()
+  for (const name of ['Linked', 'Kugelbrause', 'Linked']) {
+   await Promise.all([tab.waitForResponse(origin + '/api'), tab.selectOption('#project', name)])
+   await tab.reload()
+   assert.equal(await first(), name)
+  }
+ } finally {
+  await context.close()
+ }
+ console.log('PASS the same project opens after a reload when the browser keeps nothing')
+}
 const crew = (extra = {}) => ({
  name: 'API crew',
  model: 'gpt-6.3-astra',
@@ -2089,7 +2129,8 @@ try {
   Object.defineProperty(Document.prototype, 'pointerLockElement', {get: () => null})
  })
  // Pass through real calls, but fail closed if a control starts an agent.
- await context.route(origin + '/api', route => {
+ /** @param {import('playwright-core').Route} route */
+ const guard = route => {
   const {op, privateRepo, root, url, name, githubUrl, board, action} = route.request().postDataJSON()
   if (op === 'preset') {
    // Team presets are only managed on the isolated Linked fixture project.
@@ -2126,6 +2167,7 @@ try {
     'history',
     'memory',
     'move',
+    'opened',
     'profile',
     'project',
     'remove',
@@ -2138,7 +2180,8 @@ try {
   }
   failures.push('Unexpected request: ' + op)
   return route.abort()
- })
+ }
+ await context.route(origin + '/api', guard)
  page = await context.newPage()
  openedPage = page
  page.setDefaultTimeout(10000)
@@ -2149,6 +2192,7 @@ try {
  await agentChecks()
  await projectChecks()
  await teamChecks()
+ await sameProjectChecks(browser, guard)
  await historyChecks()
  await page.goto('about:blank')
  await stop()
