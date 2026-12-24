@@ -29,6 +29,7 @@ import {
 } from './core.ts'
 import {presetAction} from './team-presets.ts'
 import * as git from '../git/git2.ts'
+import {changedFiles} from '../git/names.ts'
 import {projectImports} from '../workspace/projects.ts'
 import {localProjects} from '../workspace/local-project.ts'
 import {verificationManager, assertSuite, assertTestResults} from '../verification/verification.ts'
@@ -37,6 +38,7 @@ import {approvedFor, parseCommands, suggestCommands, type ApprovedCommand} from 
 import {CHECK_LIMIT, checkDesk, requestedChecks, type CheckResult, type SelfCheck} from './worker-checks.ts'
 import {githubStatus} from '../../integrations/github/github.ts'
 import {parseRemoteControl, remoteControlOf, type RemoteControl} from '../../integrations/remote/remote-control.ts'
+import {remotePatch, remoteRun} from '../../integrations/remote/remote-evidence.ts'
 import {runAgent, type AgentRun, type RuntimeEvent, type RuntimeOptions} from '../providers/runtime.ts'
 import {archiveAction, autoArchive, historySummary} from '../workspace/archive.ts'
 import {graphAction, runnable, type Board, type Message, type Run, type Task} from '../workspace/graph.ts'
@@ -125,17 +127,6 @@ class ReviewTimeout extends Error {}
 class ReviewUnanswered extends Error {}
 // Thrown instead of starting a review that could not meet its required effort. The code lets merge() tell it from a rejected review.
 const reviewBlocked = (reason: string) => Object.assign(Error(reason), {code: 'REVIEW_ROUTE'})
-
-// The files of a run as Git listed them, one per line. Git quotes names with special characters and writes their bytes as
-// octal escapes, so they are decoded here. Otherwise a configured sensitive path with such a name would never match.
-function changedFiles(files: string | undefined): string[] {
- const decode = (name: string) => {
-  if (!/^".*"$/.test(name)) return name
-  const bytes = name.slice(1, -1).replace(/\\([0-7]{3}|.)/g, (_, code: string) => (code.length === 3 ? String.fromCharCode(Number.parseInt(code, 8)) : code))
-  return Buffer.from(bytes, 'latin1').toString('utf8')
- }
- return (files || '').split(/\r?\n/).filter(Boolean).map(decode)
-}
 
 // Waits for the previous holder of a repository lock and returns whether the lock is now held.
 // With a signal, an abort ends the wait early and returns false.
@@ -241,6 +232,8 @@ interface ControlRun extends Run {
  candidateBase?: string
  pending?: string
  conflicts?: string[]
+ // The candidate whose whole text the owner's website has received. Only that one can be approved from there.
+ remoteSeen?: string
  warning?: string
  backend?: string
  plan?: unknown
@@ -964,6 +957,7 @@ export function controller(
   const members = request.members ?? [parent]
   const tasks = members.map(run => subject(b, run))
   const sensitive = sensitiveAreas({
+   // Decoded, because a configured sensitive path would never match a name Git wrote with escapes.
    paths: members.flatMap(run => changedFiles(run.files)),
    text: tasks
     .flatMap(t => [t?.title, t?.detail])
@@ -1834,6 +1828,22 @@ export function controller(
   check(b.runs.find(a => a.task === r.task && a.main) === r, 'Review the latest assignment for this step')
   check(!b.runs.some(a => a.live && a.task === r.task), 'Task still active')
  }
+ // What the owner's website may read of a run. The saved record itself never leaves this PC.
+ async function remoteEvidence(b: ControlBoard, r: ControlRun, diff: boolean) {
+  check(remoteControlOf(db).review, 'Reviews from the website are switched off on this PC.')
+  const {candidate} = r
+  const waiting = () => !!candidate && !r.live && r.pending === candidate && r.candidate === candidate
+  // Only then does Git answer with the exact change that an approval would merge.
+  const exact = waiting()
+  let patch: string | undefined = ''
+  if (diff && r.role === 'Builder' && r.dir) patch = await git.diff(b.root, r).catch(() => undefined)
+  const shown = patch === undefined ? {patch: '', truncated: true, hidden: []} : remotePatch(patch)
+  if (exact && waiting() && shown.patch && !shown.truncated && !shown.hidden.length && r.remoteSeen !== candidate) {
+   r.remoteSeen = candidate
+   flush()
+  }
+  return {run: remoteRun(r), ...shown}
+ }
  // Integrates retained work without a new agent turn. The merge runs through the same gate as the first one.
  function integrateAgain(b: ControlBoard, r: ControlRun, approve = false) {
   if (r.mode === 'verified') check(b.check, 'Restore a verification command first')
@@ -2458,6 +2468,7 @@ export function controller(
    }
    case 'evidence': {
     check(r, 'Unknown run')
+    if (remote) return remoteEvidence(b, r, d.diff === true)
     let patch = ''
     if (d.diff && r.role === 'Builder' && r.dir) {
      try {

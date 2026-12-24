@@ -47,8 +47,8 @@ export default function RemoteControl() {
    </h2>
    <p>
     Both switches count for every project on this PC. With the first one on, your website can open the full text of a change, its check results and its
-    pictures. With the second one on, it also receives what a worker asks permission for: the command, its folder and the reason. Private files such as .env and
-    passwords that Nexus recognizes stay on this PC.
+    pictures. Files that look private, such as .env, are left out. With the second one on, it also receives what a worker asks permission for: the command, its
+    folder and the reason. Passwords and keys that Nexus recognizes in there are blacked out.
    </p>
    {!offered && <p className="gold">Restart Nexus to use these switches.</p>}
    <div className="nx-clients rc-switches">

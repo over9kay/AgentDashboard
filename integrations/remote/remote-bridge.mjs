@@ -10,6 +10,7 @@ import {validAction} from '../../engine/verification/verification.ts'
 import {teamFor} from '../../engine/coordinator/team-presets.ts'
 import {nexusRpc} from './nexus-mcp.ts'
 import {remoteApprovals, remoteControlOf} from './remote-control.ts'
+import {commitId} from './remote-evidence.ts'
 import {describeLocal, describeEngine, peerStatus, supports} from '../../src/shared/contract.ts'
 import {redactSummary} from '../../engine/coordinator/failure-class.ts'
 import {PHASES, readInstall, readRoute, readTimings, readWait} from '../../src/shared/delivery.ts'
@@ -313,8 +314,6 @@ const teamLabel = team => clean(team?.name, 60).trim() || 'Custom team'
 const num = value => (typeof value === 'number' && Number.isFinite(value) ? value : 0)
 /** @param {unknown} value */
 const shortHash = value => (typeof value === 'string' && /^[a-f0-9]{7,64}$/i.test(value) ? value.slice(0, 12) : '')
-/** @param {unknown} value */
-const commitId = value => (typeof value === 'string' && /^[a-f0-9]{40,64}$/.test(value) ? value : '')
 /** @param {unknown} value */
 const identifier = value => (typeof value === 'string' && /^[\w.-]{1,80}$/.test(value) ? value : '')
 /**
@@ -724,6 +723,7 @@ const opFeatures = new Map(
   cloud: 'workspace',
   graph: 'workspace',
   files: 'workspace',
+  evidence: 'workspace',
   roadmap: 'workspace',
   archive: 'workspace',
   importGitHub: 'importGitHub',
@@ -821,7 +821,8 @@ const taskTexts = ['detail', 'scope', 'criteria']
  * @returns {engine is RemoteEngine<unknown>}
  */
 const isEngine = engine => (typeof engine === 'function' || isRecord(engine)) && 'handle' in engine && typeof engine.handle === 'function'
-// Exclude settings, logs, project memory and patches. Task/chat text remains private owner data.
+// Exclude settings, logs, project memory and patches. Task/chat text remains private owner data. The exceptions are the
+// text of a change and of a permission request, each only while the owner's own switch on This PC is on.
 // peer is the handshake status of the connection, when there is one.
 /**
  * @template R
@@ -948,6 +949,17 @@ export async function remoteRequest(store, engine, msg, peer) {
   * @returns {value is string}
   */
  const knownTask = value => typeof value === 'string' && b.tasks.some(t => !t.archivedAt && t.id === value)
+ const {review} = remoteControlOf(db)
+ // The owner opened reviews on This PC. Waiting for approval is what a manual project does, so these need no verified mode.
+ if (review && op === 'evidence') {
+  if (!b.runs.some(r => r.id === id) || typeof msg.diff !== 'boolean') return {error: 'invalid'}
+  try {
+   if (!isEngine(engine)) return {error: 'declined'}
+   return {ok: true, data: await engine.handle({op, board: b.name, id, diff: msg.diff}, true)}
+  } catch {
+   return {error: 'declined'}
+  }
+ }
  // Do not pass incoming objects to the controller. An operation must opt in here.
  if (!listed(['pause', 'stop', 'add', 'importGitHub', 'verification'], op) && !canRun(b)) return {error: 'verification'}
  switch (op) {

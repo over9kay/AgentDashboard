@@ -64,10 +64,12 @@ export type RemoteApproval = {id: string; expiresAt: number; text: string; compl
 // Control characters, invisible characters, unusual spaces and those that reverse the direction of the text. Written
 // out, a command cannot look different on the phone from what runs on the PC.
 const UNSEEN = /[\p{C}\p{Z}\p{Default_Ignorable_Code_Point}\u2800]/gu
-function writeOut(char: string) {
- if (char === ' ' || char === '\n' || char === '\t') return char
- const code = (char.codePointAt(0) ?? 0).toString(16).padStart(4, '0')
- return code.length > 4 ? '\\u{' + code + '}' : '\\u' + code
+export function writeOut(text: string): string {
+ return text.replace(UNSEEN, char => {
+  if (char === ' ' || char === '\n' || char === '\t') return char
+  const code = (char.codePointAt(0) ?? 0).toString(16).padStart(4, '0')
+  return code.length > 4 ? '\\u{' + code + '}' : '\\u' + code
+ })
 }
 
 type Request = {id: string; expiresAt?: number; text: string}
@@ -75,7 +77,7 @@ type Request = {id: string; expiresAt?: number; text: string}
 export function remoteApproval({id, expiresAt, text}: Request): RemoteApproval {
  const plain = text.replaceAll('\r\n', '\n')
  const safe = redactSecrets(plain)
- const shown = safe.replace(UNSEEN, writeOut)
+ const shown = writeOut(safe)
  return {id, expiresAt: expiresAt ?? 0, text: shown.slice(0, APPROVAL_LIMIT), complete: safe === plain && shown.length <= APPROVAL_LIMIT}
 }
 // The website names a request by its id, so an id outside its pattern could never be answered from there.

@@ -135,12 +135,13 @@ const RUN_ID = /^[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}$/i
 export function redactSecrets(text: string): string {
  return hideOpaque(hideSecrets(String(text ?? '')), RUN_ID)
 }
-// Removes absolute paths, home directories, tokens, keys and e-mail addresses, flattens the text to one
-// line and caps it at SUMMARY_LIMIT characters.
+// Removes absolute paths, home directories, tokens, keys and e-mail addresses. The lines and their number stay.
+export function redactText(text: string): string {
+ return hideOpaque(hidePaths(hideSecrets(String(text ?? ''))))
+}
+// The same for one line of at most SUMMARY_LIMIT characters.
 export function redactSummary(text: string): string {
- const s = hideOpaque(hidePaths(hideSecrets(String(text ?? ''))))
-  .replace(/\s+/g, ' ')
-  .trim()
+ const s = redactText(text).replace(/\s+/g, ' ').trim()
  return s.length > SUMMARY_LIMIT ? s.slice(0, SUMMARY_LIMIT - 1).trimEnd() + '…' : s
 }
 

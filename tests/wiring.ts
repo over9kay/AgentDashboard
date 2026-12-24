@@ -133,5 +133,5 @@ export function fixture(t: TestContext, {folder = '', choices, runner}: Fixture 
  const merged = () => git('log', '--first-parent', '--merges', '--reverse', '--format=%s').split('\n').filter(Boolean)
  const names = (...runs: any[]) => runs.map(run => 'Merge orbit/' + run.id)
  const step = (run: any) => b.tasks.find((s: any) => s.id === run.task)
- return {b, c, git, jobs, logs, send, openMerge, enqueue, build, place, merged, names, step, crash}
+ return {b, c, db, git, jobs, logs, send, openMerge, enqueue, build, place, merged, names, step, crash}
 }
