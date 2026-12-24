@@ -70,7 +70,7 @@
 @media(max-width:770px){
   .workspace-sidebar {border-right:0;border-bottom:1px solid var(--line)}
   .workspace-sidebar .rail-pin {display:none}
-  .workspace-sidebar .rail {display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:2px;padding:4px}
+  .workspace-sidebar .rail {display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:2px;padding:4px}
   .workspace-sidebar .rail button {
     min-width:0;height:46px;flex-direction:column;justify-content:center;gap:3px;padding:0;border-radius:7px;
   }
@@ -144,9 +144,13 @@
 @media(max-width:1130px){
   .section-shell :is(.map-bar,.mc-top,.board-bar) {padding-inline:calc(12px * var(--ds-density-scale,1))}
 }
+/* Sections with six tabs use two rows of three where one row would not fit. */
 @media(max-width:760px){
   .section-switcher .section-tabs:has(#tab-backups){display:grid;grid-template-columns:repeat(3,minmax(0,1fr));width:100%}
   .section-switcher .section-tabs:has(#tab-backups) button{padding-inline:3px}
+}
+@media(max-width:600px){
+  .section-switcher .section-tabs:has(#tab-memory){display:grid;grid-template-columns:repeat(3,minmax(0,1fr));width:100%}
 }
 @media(max-width:600px){
   .section-shell>.section-switcher {padding:calc(6px * var(--ds-density-scale,1)) 10px}

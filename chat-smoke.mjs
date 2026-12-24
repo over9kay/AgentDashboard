@@ -475,6 +475,23 @@ async function check(browser, studio) {
    await planningBar.click()
    assert.equal(await planningBar.getAttribute('aria-expanded'), 'false')
   }
+  // Project shows how many things wait for the owner, here a paused queue, and opens on them. With
+  // nothing waiting it opens where it was left.
+  const project = page.locator('.rail [data-section=project]')
+  const board = store.db.boards[0]
+  board.paused = true
+  await page.reload()
+  await project.locator('.pending-count').waitFor()
+  assert.equal(await project.locator('.pending-count').innerText(), '1')
+  await project.click()
+  await page.locator('#tab-attention[aria-selected="true"]').waitFor()
+  await page.locator('#tab-memory').click()
+  board.paused = false
+  await page.reload()
+  await page.locator('#tab-map').waitFor()
+  assert.equal(await project.locator('.pending-count').count(), 0)
+  await project.click()
+  await page.locator('#tab-memory[aria-selected="true"]').waitFor()
   if (studio) {
    // Remote's Agents page keeps the active team in view. The role settings start folded and stay as they were left.
    const roles = page.getByRole('button', {name: /^Role settings \(\d+\)$/})

@@ -111,10 +111,9 @@ const click = name => button(name).click()
 /** @type {Record<string, string[]>} */
 const groups = {
  mission: ['map', 'tasks', 'chat'],
+ project: ['attention', 'review', 'merged', 'files', 'resources', 'memory'],
  agents: ['agents', 'active'],
- review: ['attention', 'review', 'merged'],
  timeline: ['timeline', 'execution', 'history'],
- project: ['files', 'resources', 'memory'],
  settings: ['settings', 'backups', 'appearance', 'help']
 }
 /** @param {string} section */
@@ -131,7 +130,8 @@ async function view(key) {
 
 async function navigationChecks() {
  await page.locator('#tab-map').waitFor()
- assert.equal(await page.locator('.rail button').count(), 7)
+ const railKeys = await page.locator('.rail button').evaluateAll(/** @param {HTMLElement[]} list */ list => list.map(el => el.dataset.section))
+ assert.deepEqual(railKeys, ['mission', 'project', 'agents', 'timeline', 'search', 'settings'])
  const pin = page.locator('.rail-pin')
  await rail('agents').hover()
  await rail('agents').locator('strong').waitFor()
@@ -943,6 +943,11 @@ async function addProjectChecks() {
 }
 async function projectChecks() {
  await view('review')
+ // One section holds everything about the project. On a phone all six tabs stay on the screen.
+ await page.setViewportSize({width: 360, height: 740})
+ for (const key of groups.project) assert(await inViewport(tab(key)), key + ' reachable at 360px')
+ assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1), 'No page overflow on Project')
+ await page.setViewportSize({width: 1440, height: 940})
  await view('merged')
  await page.fill('[aria-label="Search reviews"]', 'missing')
  assert.equal(await page.locator('.rv-record').count(), 0)

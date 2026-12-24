@@ -1,12 +1,12 @@
 import {Fragment, useEffect, useRef, useState, type KeyboardEvent} from 'react'
-import {Activity, FolderGit2, GitPullRequest, Network, Pin, PinOff, Search, Settings2, Users} from 'lucide-react'
+import {Activity, FolderGit2, Network, Pin, PinOff, Search, Settings2, Users} from 'lucide-react'
 import {useOrbit} from './client'
 import {headerSwitcher, railTarget, rovingIndex, sectionFor, sections, tabStorageKey, type Section, type View} from './sections'
 import '../styles/navigation.css'
 
 // Nexus proposals as the engine reports them. Only their status is read here.
 type Proposal = {status: string}
-const icons = {mission: Network, agents: Users, review: GitPullRequest, timeline: Activity, project: FolderGit2, settings: Settings2}
+const icons = {mission: Network, project: FolderGit2, agents: Users, timeline: Activity, settings: Settings2}
 const pinKey = 'orbit.rail.pinned'
 
 function read(key: string) {
@@ -96,7 +96,7 @@ export function Rail({onSearch}: {onSearch: () => void}) {
    <nav id="workspace-nav" className="rail" aria-label="Workspace" data-pinned={pinned}>
     {sections.map(section => {
      const Icon = icons[section.key]
-     const badge = section.key === 'review' ? pending : section.key === 'settings' ? proposals : 0
+     const badge = section.key === 'project' ? pending : section.key === 'settings' ? proposals : 0
      return (
       <Fragment key={section.key}>
        {section.key === 'settings' && (
