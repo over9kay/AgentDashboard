@@ -11,7 +11,8 @@ const places: [string, string, RegExp][] = [
  ['page title', 'index.html', /<title>\s*Nexus\s+([^\s<]+)\s+•\s+Mission control\s*<\/title>/],
  ['heading line', 'src/app/client.tsx', /<span className="eyebrow">\s*\{b\.name\}\s*\/\s*Nexus\s+([^\s<]+)\s*<\/span>/],
  ['tutorial version label', 'src/features/settings/Tutorial.tsx', /<span className="guide-version">\s*([^\s<]+)\s*<\/span>/],
- ['tutorial welcome heading', 'src/features/settings/Tutorial.tsx', /<h3>\s*Explore Nexus\s+([^\s<]+)\s*<\/h3>/]
+ ['tutorial welcome heading', 'src/features/settings/Tutorial.tsx', /<h3>\s*Explore Nexus\s+([^\s<]+)\s*<\/h3>/],
+ ['README title', 'README.md', /^# Nexus\s+(\S+)\s+Professional Edition/]
 ]
 
 for (const [name, file, pattern] of places)
