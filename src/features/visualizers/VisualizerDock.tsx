@@ -497,7 +497,8 @@ function VisualizerCard({data, expanded = false}: {data: VizData; expanded?: boo
      {live ? live + ' active' : 'No active runs'}
     </small>
    </div>
-   <div className="vdock-body nodrag nowheel" role="tabpanel" id={panelId} aria-labelledby={tabId(win.view)} tabIndex={0}>
+   {/* On the map the wheel zooms the map, also over a chart. At full size it scrolls the chart. */}
+   <div className={'vdock-body nodrag' + (expanded ? ' nowheel' : '')} role="tabpanel" id={panelId} aria-labelledby={tabId(win.view)} tabIndex={0}>
     {allHidden ? (
      <div className="vdock-fallback" role="status">
       <EyeOff />

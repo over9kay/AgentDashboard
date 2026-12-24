@@ -682,6 +682,31 @@ async function verify(browser, remote) {
    await close()
    assert.equal(await node.getAttribute('data-id'), restoredId)
   }
+  // The wheel zooms the map while the pointer is over a docked chart, too. The scope list keeps the
+  // wheel to itself, and so does a window at full size.
+  /**
+   * @param {Locator} target
+   * @param {number} step
+   */
+  const wheelOver = async (target, step) => {
+   const zoom = () => area.locator('.react-flow__viewport').evaluate(el => new DOMMatrixReadOnly(getComputedStyle(el).transform).a)
+   const at = await centre(target)
+   await page.mouse.move(at.x, at.y)
+   const before = await zoom()
+   await page.mouse.wheel(0, step)
+   await settle()
+   return (await zoom()) / before
+  }
+  await fit()
+  const chart = win.locator('.vdock-body')
+  assert((await wheelOver(chart, 120)) < 0.95, 'The wheel over a docked visualizer zooms the map out')
+  assert((await wheelOver(chart, -120)) > 1.05, 'The wheel over a docked visualizer zooms the map in')
+  assert.equal(await wheelOver(scope, 120), 1, 'The wheel over the scope list leaves the map alone')
+  await press('Expand window')
+  await expanded.waitFor()
+  assert.equal(await wheelOver(expanded.locator('.vdock-body'), 120), 1, 'The wheel over a full-size visualizer leaves the map alone')
+  await press('Restore window', expanded)
+  await expanded.waitFor({state: 'hidden'})
   for (const width of [1366, 1024, 930, 770, 360]) {
    await page.setViewportSize({width, height: width === 1366 ? 768 : 842})
    await fit()
