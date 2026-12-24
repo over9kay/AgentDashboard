@@ -62,7 +62,8 @@ function fixture(t: TestContext, now: string, saved?: object) {
   return agent
  }
  const choices = [{name: db.model, levels: ['low', 'medium', 'high', 'xhigh', 'max', 'ultra']}]
- const c = controller({db, choices, flush() {}, log() {}}, launch)
+ const store = {db, choices, maintenance: false, flush() {}, log() {}}
+ const c = controller(store, launch)
  t.after(() => c.shutdown())
  const send = (op: string, fields: object = {}) => c.handle({board: b.name, op, ...fields})
  const save = async (fields: Partial<JobInput> = {}, id?: string) => {
@@ -79,7 +80,7 @@ function fixture(t: TestContext, now: string, saved?: object) {
   c,
   db,
   agents,
-  choices,
+  store,
   send,
   save,
   job,
@@ -283,6 +284,49 @@ test('a task behind a failed one does not keep the job from its next run', async
  assert.deepEqual(history(), [['failed', 'Needs attention: Inspect (Blocked)'], ['started']])
 })
 
+test('a step that waits for a queued task of the owner is still at work', async t => {
+ const {b, agents, clock, save, send, history} = fixture(t, '2027-01-04T08:00:00+01:00')
+ await save()
+ await send('add', {title: 'First', profile: 'Researcher'})
+ await send('add', {title: 'Second', profile: 'Researcher'})
+ await send('queue', {parallel: false})
+ await clock('2027-01-04T09:00:30+01:00')
+ const steps = [{title: 'Report', profile: 'Researcher', depends: [b.tasks[1].id]}]
+ await agents[1].complete(JSON.stringify({reply: 'Planned.', steps}))
+ await clock('2027-01-05T09:00:30+01:00')
+ assert.deepEqual(
+  b.tasks.map(task => task.status),
+  ['Running', 'Planned', 'Planned']
+ )
+ assert.deepEqual(history(), [['started'], ['skipped', 'The previous run is still working.']])
+})
+
+test('a change that waits for approval keeps its run open and holds the next one', async t => {
+ const {b, agents, clock, save, history} = fixture(t, '2027-01-04T08:00:00+01:00')
+ await save()
+ await clock('2027-01-04T09:00:30+01:00')
+ await agents[0].complete(plan('Change it', 'Report'))
+ await agents[2].complete()
+ // A project in manual mode stops here until the owner has looked at the change.
+ b.tasks[0].status = 'Awaiting approval'
+ await clock('2027-01-05T09:00:30+01:00')
+ assert.deepEqual(history(), [['started'], ['skipped', 'The previous run is waiting for you.']])
+ b.tasks[0].status = 'Succeeded'
+ await clock('2027-01-05T09:00:32+01:00')
+ assert.deepEqual(history()[0], ['done'])
+})
+
+test('a run that made no plan forgets the steps of the run before', async t => {
+ const {agents, clock, save, job, history} = fixture(t, '2027-01-04T08:00:00+01:00')
+ await save()
+ await clock('2027-01-04T09:00:30+01:00')
+ await agents[0].complete(plan('Inspect'))
+ await agents[1].complete('No access.\nBLOCKED')
+ await save({prompt: '/guide Researcher Use the new tests.'}, job().id)
+ await clock('2027-01-05T09:00:30+01:00')
+ assert.deepEqual([history().length, job().tasks], [2, undefined])
+})
+
 test('a milestone is no work, so its run is done', async t => {
  const {agents, clock, save, history} = fixture(t, '2027-01-04T08:00:00+01:00')
  await save()
@@ -296,15 +340,15 @@ test('a run whose coordinator fails is recorded as failed with the reason', asyn
  const {agents, clock, save, history} = fixture(t, '2027-01-04T08:00:00+01:00')
  await save()
  await clock('2027-01-04T09:00:30+01:00')
- await agents[0].fail('The usage limit is reached.')
+ await agents[0].fail('The usage limit is reached. See C:\\Users\\owner\\log.txt')
  await clock('2027-01-04T09:01:30+01:00')
- assert.deepEqual(history(), [['failed', 'The usage limit is reached.']])
+ assert.deepEqual(history(), [['failed', 'The usage limit is reached. See [path]']])
 })
 
 test('a run that cannot start is recorded and the next one is still planned', async t => {
- const {agents, choices, clock, save, history, next} = fixture(t, '2027-01-04T08:00:00+01:00')
+ const {agents, store, clock, save, history, next} = fixture(t, '2027-01-04T08:00:00+01:00')
  await save()
- choices.length = 0
+ store.choices.length = 0
  await clock('2027-01-04T09:00:30+01:00')
  assert.equal(agents.length, 0)
  assert.deepEqual(history(), [['failed', 'Unsupported model or effort']])
@@ -323,6 +367,21 @@ test('a busy coordinator delays a due job and is no reason to skip it', async t 
  await clock('2027-01-04T11:01:30+01:00')
  assert.equal(agents.length, 2)
  assert.deepEqual(history(), [['skipped', 'Nexus was busy with this project (3 runs missed).'], ['started']])
+})
+
+test('a job waits while the project is verified or a backup is restored', async t => {
+ const {b, agents, store, clock, save, history} = fixture(t, '2027-01-04T08:00:00+01:00')
+ await save()
+ const check = {id: 'check', role: 'Verification', live: true}
+ b.runs.push(check)
+ await clock('2027-01-04T09:00:30+01:00')
+ check.live = false
+ store.maintenance = true
+ await clock('2027-01-04T09:01:30+01:00')
+ assert.deepEqual([agents.length, history()], [0, []])
+ store.maintenance = false
+ await clock('2027-01-04T09:02:30+01:00')
+ assert.deepEqual([agents.length, history()], [1, [['started']]])
 })
 
 test('two jobs for the same time run one after the other', async t => {
@@ -347,9 +406,13 @@ test('Run now starts a job at any time and leaves its schedule alone', async t =
  await assert.rejects(send('job', {action: 'run', id: job().id}), /The previous run is still working\./)
  assert.deepEqual(history(), [['started'], ['skipped', 'The previous run is still working.']])
  await agents[0].complete(answer)
+ // Pressed before Nexus has looked at the finished run.
+ await send('job', {action: 'run', id: job().id})
+ assert.deepEqual(history(), [['done'], ['skipped', 'The previous run is still working.'], ['started']])
+ await agents[1].complete(answer)
  await send('pause')
  await assert.rejects(send('job', {action: 'run', id: job().id}), /The project is paused\./)
- assert.equal(b.runs.length, 1)
+ assert.equal(b.runs.length, 2)
 })
 
 test('Run now works for a job that is switched off and says when the coordinator is busy', async t => {
@@ -438,6 +501,15 @@ test('a restart during a run closes it and never starts it twice', async t => {
  const {agents, clock, history} = fixture(t, '2027-01-04T09:20:00+01:00', before.db)
  await clock('2027-01-04T09:20:02+01:00')
  assert.deepEqual([agents.length, history()], [0, [['failed', 'Nexus restarted during this run.']]])
+})
+
+test('a one-time job whose time passed before a restore is switched off', async t => {
+ const before = fixture(t, '2027-01-04T08:00:00+01:00')
+ await before.save({schedule: {kind: 'once', at: at('2027-01-04T09:00:00+01:00')}})
+ delete before.job().next
+ const {agents, clock, job} = fixture(t, '2027-01-04T10:00:00+01:00', before.db)
+ await clock('2027-01-04T10:00:02+01:00')
+ assert.deepEqual([agents.length, job().active, job().next], [0, false, undefined])
 })
 
 test('a damaged job in the saved state is left out and the others still run', async t => {

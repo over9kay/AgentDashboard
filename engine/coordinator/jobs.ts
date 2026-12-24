@@ -52,13 +52,13 @@ export function jobRunner<B extends JobBoard>(ports: JobPorts<B>) {
   if (job.schedule.kind === 'once') job.active = false
   plan(job, job.active ? nextRun(job.schedule, now) : undefined)
  }
- // The queued steps that can still start by themselves: whatever they wait for is finished, at work or queued like them.
+ // The queued steps that can still start by themselves: whatever they wait for has succeeded, is at work or is queued like them.
  function startable(b: B) {
   const steps = new Map(b.tasks.map(t => [t.id, t]))
   const ids = new Set(b.auto)
   const ahead = (id: string) => {
    const status = steps.get(id)?.status ?? 'Succeeded'
-   return ids.has(id) || working.includes(status) || status === 'Succeeded' || status === 'Awaiting approval'
+   return ids.has(id) || working.includes(status) || status === 'Succeeded'
   }
   for (let before = -1; before !== ids.size; ) {
    before = ids.size
@@ -122,9 +122,10 @@ export function jobRunner<B extends JobBoard>(ports: JobPorts<B>) {
   if (job.next === undefined || job.next > now) {
    // Follows a corrected clock or a new time zone, and plans a job that a restored backup left without a time.
    const next = nextRun(job.schedule, now)
-   if (next === job.next) return false
-   if (next === undefined) advance(job, now)
-   else plan(job, next)
+   const over = next === undefined && job.schedule.kind === 'once'
+   if (over) job.active = false
+   if (next !== job.next) plan(job, next)
+   else if (!over) return false
    return true
   }
   const missed = missedRun(job.schedule, job.next - 1, now)
@@ -190,10 +191,8 @@ export function jobRunner<B extends JobBoard>(ports: JobPorts<B>) {
   else if (job && d.action === 'remove') b.jobs = b.jobs?.filter(j => j !== job)
   else if (job && d.action === 'toggle') {
    check(typeof d.active === 'boolean', 'Switch the job on or off.')
-   if (d.active !== job.active) {
-    plan(job, d.active ? upcoming(job.schedule, now) : undefined)
-    job.active = d.active === true
-   }
+   plan(job, d.active ? upcoming(job.schedule, now) : undefined)
+   job.active = d.active === true
   } else if (job && d.action === 'run') {
    settle(b, job)
    const reason = blocked(b, job) || (ports.busy(b) ? 'The coordinator is busy.' : '')
