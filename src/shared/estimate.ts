@@ -59,7 +59,7 @@ const DEFAULT_SLOTS = 4
 const MAX_ITEMS = 5000
 const MAX_TEXT = 200
 const MAX_SCOPE = 4000
-const INTEGRATION: readonly Stage[] = ['queue', 'test', 'review', 'publish']
+const INTEGRATION: readonly Stage[] = ['queue', 'test', 'pictures', 'review', 'publish']
 const ATTENTION: readonly string[] = ['Failed', 'Blocked', 'Needs review', 'Interrupted', 'Stopped', 'Awaiting approval']
 const SETTLED: readonly string[] = ['Succeeded', 'Planned', 'Retrying']
 const QUEUED: readonly string[] = ['Planned', 'Retrying']
@@ -80,6 +80,7 @@ const STAGE_LABELS: Readonly<Record<OutlookStage, string>> = {
  install: 'Installing dependencies',
  queue: 'Waiting for integration',
  test: 'Testing the combined revision',
+ pictures: 'Taking pictures',
  review: 'In independent review',
  publish: 'Publishing',
  planned: 'Queued',
@@ -104,6 +105,7 @@ const STAGE_NEXT: ReadonlyMap<string, string> = new Map([
  ['install', 'Work continues after dependencies install'],
  ['queue', 'Integrates when the queue reaches it'],
  ['test', 'Independent review follows a passing check'],
+ ['pictures', 'Independent review follows the pictures'],
  ['review', 'Publishes after an approving review'],
  ['publish', 'Lands when publishing finishes']
 ])
@@ -326,7 +328,15 @@ function quantiles(values: number[]): Quantiles {
 }
 
 function perStage<T>(make: (stage: Stage) => T): Record<Stage, T> {
- return {active: make('active'), install: make('install'), queue: make('queue'), test: make('test'), review: make('review'), publish: make('publish')}
+ return {
+  active: make('active'),
+  install: make('install'),
+  queue: make('queue'),
+  test: make('test'),
+  pictures: make('pictures'),
+  review: make('review'),
+  publish: make('publish')
+ }
 }
 
 function sumStages(totals: Record<Stage, number>): number {

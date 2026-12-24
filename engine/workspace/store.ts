@@ -111,6 +111,7 @@ export function openStore(base: string, backupStatus?: () => any) {
  tick.unref()
  return {
   db,
+  state: base,
   choices,
   log,
   listeners,

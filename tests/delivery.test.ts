@@ -63,10 +63,10 @@ test('stage spans total per stage, count an open span up to now and filter by at
  timings = enterStage(timings, 'queue', 4000, 1)
  timings = enterStage(timings, 'active', 9000, 2)
  assert.deepEqual(currentStage(timings), {stage: 'active', start: 9000, attempt: 2})
- assert.deepEqual(stageTotals(timings, 9600), {active: 2600, install: 1000, queue: 5000, test: 0, review: 0, publish: 0})
- assert.deepEqual(stageTotals(timings, 9600, 1), {active: 2000, install: 1000, queue: 5000, test: 0, review: 0, publish: 0})
- assert.deepEqual(stageTotals(timings, 9600, 2), {active: 600, install: 0, queue: 0, test: 0, review: 0, publish: 0})
- assert.deepEqual(stageTotals(timings, 9600, 3), {active: 0, install: 0, queue: 0, test: 0, review: 0, publish: 0})
+ assert.deepEqual(stageTotals(timings, 9600), {active: 2600, install: 1000, queue: 5000, test: 0, pictures: 0, review: 0, publish: 0})
+ assert.deepEqual(stageTotals(timings, 9600, 1), {active: 2000, install: 1000, queue: 5000, test: 0, pictures: 0, review: 0, publish: 0})
+ assert.deepEqual(stageTotals(timings, 9600, 2), {active: 600, install: 0, queue: 0, test: 0, pictures: 0, review: 0, publish: 0})
+ assert.deepEqual(stageTotals(timings, 9600, 3), {active: 0, install: 0, queue: 0, test: 0, pictures: 0, review: 0, publish: 0})
  assert.equal(stageTotals(timings, 8000, 2).active, 0, 'an open span never counts negative time')
  assert.equal(queueMs(timings, 9600, 1), 5000)
  assert.equal(queueMs(timings, 9600, 2), 0)
@@ -174,6 +174,8 @@ test('stageOfPhase maps every known label and returns null for others', () => {
   ['Configured check passed', 'test'],
   ['Running configured check', 'test'],
   ['Running configured check npm test (2 of 3)', 'test'],
+  ['Running browser tests', 'test'],
+  ['Taking pictures', 'pictures'],
   ['Independent review', 'review'],
   ['Reviewing combined batch', 'review'],
   ['Requesting independent review', 'review'],

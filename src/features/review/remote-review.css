@@ -1,0 +1,43 @@
+/* Reading and deciding on the website. On a phone the run fills the screen, with the decisions under the thumb. */
+.rr-facts {list-style:none;margin:0;padding:0;display:grid;gap:var(--ds-space-2)}
+.rr-facts li {display:grid;grid-template-columns:auto minmax(0,1fr);gap:var(--ds-space-2);align-items:start;overflow-wrap:anywhere}
+.rr-facts svg {margin-top:2px}
+.rr-missing.stack {align-items:start}
+.rr-block {padding:9px 13px;background:#ffb9490e;border-left:3px solid var(--gold);color:var(--gold);font-size:13px;white-space:normal}
+.rr-bar {display:flex;gap:var(--ds-space-2)}
+.rr-bar .primary {margin-left:auto}
+.rr-choice {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:var(--ds-space-2);max-width:440px}
+.rr-choice button {min-height:44px;white-space:normal}
+
+.rq-card {display:grid;gap:var(--ds-space-3);padding:var(--ds-space-4);border:1px solid color-mix(in srgb,var(--gold) 45%,var(--line));border-radius:var(--ds-radius-lg);background:var(--bg)}
+.rq-head {display:grid;grid-template-columns:auto minmax(0,1fr) auto;gap:var(--ds-space-2);align-items:start}
+.rq-head svg {margin-top:2px;color:var(--gold)}
+/* The whole request is on the page. A box that scrolls could hide the part that matters. */
+.views .rq-card pre {max-height:none;margin:0;border-radius:var(--ds-radius-md);background:var(--panel);color:var(--text);font:13px/1.6 var(--mono)}
+.views .rq-card time {margin:0;font:var(--ds-weight-strong) 13px/20px var(--mono);color:var(--gold);white-space:nowrap}
+.rq-code {white-space:nowrap;font:var(--ds-weight-strong) 15px var(--mono);color:var(--text)}
+
+@media(max-width:700px),(pointer:coarse){
+  .rr-dialog :is(button,select),.rr-dialog .rv-files .file-shortcut,.rq-card button,.alert-list>.panel>.row>button {min-height:48px}
+  .rr-dialog .icon {min-width:48px}
+  .rr-dialog .rv-content summary {padding-block:14px}
+  .rr-dialog .rv-files .stack {max-height:none;gap:0;margin:0}
+}
+@media(max-width:700px){
+  dialog.review-dialog.rr-dialog {width:100vw;max-width:none;height:100dvh;max-height:none;margin:0;border:0;border-radius:0}
+  .rr-dialog .rv-detail {height:100%;max-height:none}
+  .rr-dialog .rv-detail>header {padding:4px 4px 10px 14px;gap:0}
+  /* An open keyboard takes half the screen. The text gives way then, not the buttons. */
+  .rr-dialog .rv-content.stack {min-height:0;padding:14px}
+  .rr-dialog .rv-tabs button {flex:1;font-size:13px}
+  .rr-dialog .rv-detail>footer {padding:10px}
+  .rr-dialog .rv-patch select {flex-basis:100%}
+  /* One number for each line leaves the room to the code. */
+  .rr-dialog .rv-line .rv-gutter {grid-template-columns:32px}
+  .rr-dialog .rv-gutter span:empty,.rr-dialog .rv-context .rv-gutter span:first-child {display:none}
+  .rr-bar button {flex-direction:column;gap:3px;min-width:66px;min-height:58px;padding:6px;line-height:15px}
+  .rr-dialog .rr-bar .primary {flex:1;margin:0;font-size:13px}
+  .rr-dialog .toast2 {inset:auto 10px 88px;max-width:none}
+  .rr-choice {max-width:none}
+  .rq-card {padding:var(--ds-space-3)}
+}

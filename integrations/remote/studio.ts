@@ -83,7 +83,16 @@ export async function studioAction(request: any) {
    'workerModel',
    'importGitHub',
    'verification',
-   'publishing'
+   'publishing',
+   'evidence',
+   'approve',
+   'decline',
+   'retryMerge',
+   'resume',
+   'pairStart',
+   'pairFinish',
+   'permitStart',
+   'permit'
   ].includes(request.op)
  )
   throw Error('This action is available on the PC only.')

@@ -36,7 +36,15 @@ type ActiveRun = {
 }
 
 const MINUTE = 60_000
-const stageNames: Record<Stage, string> = {active: 'Work', install: 'Install', queue: 'Queue', test: 'Test', review: 'Review', publish: 'Publish'}
+const stageNames: Record<Stage, string> = {
+ active: 'Work',
+ install: 'Install',
+ queue: 'Queue',
+ test: 'Test',
+ pictures: 'Pictures',
+ review: 'Review',
+ publish: 'Publish'
+}
 function shortTime(ms: number) {
  const minutes = Math.floor(ms / MINUTE)
  if (minutes < 1) return '<1m'

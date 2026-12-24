@@ -1,15 +1,27 @@
 // Run after npm run build and node studio-build.mjs --worker. Checks what the owner's website and phone may do with this PC.
-// Every request ends in Playwright and the agents are simulated, so no live engine, website, credentials or agents take part.
-// Pictures go to .state-remote-*.png, which Git ignores.
+// Every request ends in Playwright, this PC's own code answers it, and only the workers are simulated. No live engine,
+// website, credentials or agents take part. Pictures go to .state-remote-*.png, which Git ignores.
+import test, {after} from 'node:test'
 import assert from 'node:assert/strict'
-import {readFileSync} from 'node:fs'
+import fs, {readFileSync} from 'node:fs'
 import path from 'node:path'
+import {pathToFileURL} from 'node:url'
+import {gunzipSync} from 'node:zlib'
 import {chromium} from 'playwright-core'
 import {controller} from './engine/coordinator/control.ts'
 import {ownerPayload, restore} from './engine/workspace/store.ts'
+import {remoteRequest} from './integrations/remote/remote-bridge.mjs'
 import {remoteControlOf} from './integrations/remote/remote-control.ts'
+import {assets, html} from './.state-cloud/orbit-bundle.js'
+import {asking} from './tests/asking.ts'
+import {phone as softwarePhone} from './tests/phone.ts'
+import {website} from './tests/website.ts'
+import {until, windows} from './tests/wiring.ts'
 
-/** @import {Browser, Page} from 'playwright-core' */
+/** @import {Locator, Page} from 'playwright-core' */
+/** @import {RemoteEngine, RemoteStore} from './integrations/remote/remote-bridge.mjs' */
+/** @typedef {{store: RemoteStore, c: RemoteEngine<unknown>}} PairedPc */
+/** @typedef {Record<string, unknown> & {op: string}} Sent */
 /**
  * The page globals the local fixture replaces. fixtureUpdate exists once the client subscribes.
  * @typedef {{EventSource: new (url: string) => {close(): void}, fixtureUpdate?: () => Promise<void>}} FixtureWindow
@@ -17,9 +29,22 @@ import {remoteControlOf} from './integrations/remote/remote-control.ts'
 
 const dist = path.resolve(import.meta.dirname, process.env.ORBIT_TEST_DIST || 'dist')
 const local = 'https://nexus-local.invalid'
+// The address counts here, because a phone's key belongs to it.
+const site = 'https://stats.liquidbrain.games'
 const name = 'Northstar'
 const desktop = {width: 1440, height: 900}
 const phone = {width: 360, height: 800}
+const browser = await chromium.launch({channel: 'msedge', headless: true})
+after(async () => {
+ // Only a failed test leaves its page open.
+ const [failed] = browser.contexts().flatMap(context => context.pages())
+ await failed?.screenshot({path: '.state-remote-failure.png'})
+ await browser.close()
+})
+// With NEXUS_WEBSITE naming a checkout of liquidbrain-start, every request also has to pass the website's own rules.
+const folder = process.env.NEXUS_WEBSITE
+/** @type {{studioAction?: (sent: Sent) => unknown}} */
+const {studioAction} = folder ? await import(pathToFileURL(path.resolve(folder, 'orbit.js')).href) : {}
 
 function fixture() {
  const root = path.resolve('fixture', name)
@@ -31,14 +56,13 @@ function fixture() {
 }
 
 /**
- * Fails on anything the page asks for that the check did not expect.
- * @param {Browser} browser
  * @param {string[]} errors
  * @param {{width: number, height: number}} viewport
  */
-async function open(browser, errors, viewport) {
+async function open(errors, viewport) {
  const page = await browser.newPage({viewport, serviceWorkers: 'block', reducedMotion: 'reduce'})
- page.setDefaultTimeout(7500)
+ // Git is real here, and a busy PC takes its time.
+ page.setDefaultTimeout(60_000)
  page.on('pageerror', err => errors.push(err.message))
  return page
 }
@@ -46,15 +70,14 @@ async function open(browser, errors, viewport) {
 /** @param {Page} page */
 const overflow = page => page.evaluate(() => document.documentElement.scrollWidth - innerWidth)
 
-/** @param {Browser} browser */
-async function settings(browser) {
+test('the owner opens this PC to the website and allows a phone in Settings', async () => {
  const {db, store, engine} = fixture()
  /** @type {string[]} */
  const errors = []
  /** @type {string[]} */
  const questions = []
  let accept = false
- const page = await open(browser, errors, desktop)
+ const page = await open(errors, desktop)
  page.on('dialog', async dialog => {
   questions.push(dialog.message())
   if (accept) await dialog.accept()
@@ -141,6 +164,40 @@ async function settings(browser) {
    assert.ok((await overflow(page)) <= 0, 'settings fit at ' + viewport.width)
    await panel.screenshot({path: '.state-remote-settings-' + label + '.png', animations: 'disabled'})
   }
+  // A phone that paired itself waits here until the owner has compared its number.
+  const pixel = softwarePhone('Pixel 9')
+  const started = await engine.handle({op: 'pairStart', board: name}, true)
+  assert(typeof started === 'object' && started !== null && 'challenge' in started && typeof started.challenge === 'string')
+  await engine.handle({op: 'pairFinish', board: name, registration: pixel.register(started.challenge)}, true)
+  await page.evaluate(() => {
+   /** @type {FixtureWindow} */
+   const fixtureWindow = window
+   return fixtureWindow.fixtureUpdate?.()
+  })
+  const phones = page.locator('#devices')
+  const {code} = remoteControlOf(db).devices[0]
+  await phones.getByText('Pixel 9').waitFor()
+  assert.ok((await phones.innerText()).includes(code.slice(0, 3) + ' ' + code.slice(3)))
+  for (const [label, viewport] of /** @type {const} */ ([
+   ['desktop', desktop],
+   ['phone', phone]
+  ])) {
+   await page.setViewportSize(viewport)
+   assert.ok((await overflow(page)) <= 0, 'phones fit at ' + viewport.width)
+   await phones.screenshot({path: '.state-remote-phones-' + label + '.png', animations: 'disabled'})
+  }
+  accept = false
+  await phones.getByRole('button', {name: 'Allow Pixel 9'}).click()
+  assert.ok(questions.at(-1)?.includes(code.slice(0, 3) + ' ' + code.slice(3)), 'the question repeats the number')
+  assert.equal(remoteControlOf(db).devices[0].allowed, false)
+  accept = true
+  await phones.getByRole('button', {name: 'Allow Pixel 9'}).click()
+  await phones.getByText('Can confirm').waitFor()
+  assert.equal(remoteControlOf(db).devices[0].allowed, true)
+  assert.equal(await phones.getByRole('button', {name: 'Allow Pixel 9'}).count(), 0)
+  await phones.getByRole('button', {name: 'Remove Pixel 9'}).click()
+  await phones.getByText('Pixel 9').waitFor({state: 'detached'})
+  assert.deepEqual(remoteControlOf(db).devices, [])
   // Switching off asks nothing.
   const asked = questions.length
   await answers.click()
@@ -152,12 +209,418 @@ async function settings(browser) {
   engine.shutdown()
   await page.close()
  }
+})
+
+/**
+ * Nexus as the owner's website serves it. The bridge of this PC answers every request.
+ * @param {PairedPc} pc
+ * @param {{width: number, height: number}} viewport
+ */
+async function visit({store, c}, viewport) {
+ /** @type {string[]} */
+ const errors = []
+ /** @type {string[]} */
+ const questions = []
+ /** @type {Sent[]} */
+ const requests = []
+ const page = await open(errors, viewport)
+ page.on('dialog', async dialog => {
+  questions.push(dialog.message())
+  await dialog.accept()
+ })
+ // Notes every use of the fingerprint without changing it.
+ await page.addInitScript(() => {
+  const {create, get} = CredentialsContainer.prototype
+  /** @type {[string, unknown][]} */
+  const uses = []
+  Object.assign(window, {uses})
+  CredentialsContainer.prototype.create = function (options) {
+   uses.push(['create', options?.publicKey])
+   return create.call(this, options)
+  }
+  CredentialsContainer.prototype.get = function (options) {
+   uses.push(['get', options?.publicKey])
+   return get.call(this, options)
+  }
+ })
+ await page.routeWebSocket('**/*', () => {})
+ await page.route('**/*', async route => {
+  const req = route.request(),
+   url = new URL(req.url()),
+   file = url.pathname
+  if (url.origin === site && file === '/orbit/app') return route.fulfill({contentType: 'text/html', body: html})
+  if (url.origin === site && Object.hasOwn(assets, file))
+   return route.fulfill({contentType: file.endsWith('.css') ? 'text/css' : 'text/javascript', body: gunzipSync(Buffer.from(assets[file], 'base64'))})
+  if (url.origin === site && file === '/orbit/data') {
+   const {dashboard} = await remoteRequest(store, c, {op: 'dashboard', board: url.searchParams.get('board') || ''})
+   return route.fulfill(dashboard ? {json: {dashboard}} : {status: 503, json: {error: 'PC unavailable'}})
+  }
+  if (url.origin === site && file === '/orbit/monitor') return route.fulfill({json: {events: []}})
+  if (url.origin === site && file === '/orbit/action' && req.method() === 'POST') {
+   /** @type {Sent} */
+   const sent = req.postDataJSON()
+   requests.push(sent)
+   if (studioAction) assert.deepEqual(studioAction(sent), sent, 'the website passes this on unchanged')
+   const {error, ...answer} = await remoteRequest(store, c, sent)
+   return route.fulfill(error ? {status: 409, json: {error}} : {json: answer})
+  }
+  errors.push('Unexpected request ' + url.origin + file)
+  return route.abort()
+ })
+ /** @param {string} op */
+ const sent = op => requests.filter(request => request.op === op)
+ /** @param {'project' | 'settings'} section @param {string} tab */
+ const go = async (section, tab) => {
+  await page.locator('.rail [data-section=' + section + ']').click()
+  await page.locator('#tab-' + tab).click()
+ }
+ const uses = () => page.evaluate(() => JSON.parse(JSON.stringify(Reflect.get(window, 'uses'))))
+ const done = async () => {
+  await page.close()
+  assert.deepEqual(errors, [])
+ }
+ await page.goto(site + '/orbit/app')
+ return {page, questions, sent, go, uses, done}
 }
 
-const browser = await chromium.launch({channel: 'msedge', headless: true})
-try {
- await settings(browser)
- console.log('✓ Remote control settings on This PC')
-} finally {
- await browser.close()
+/**
+ * Both looks of Nexus at both sizes. Nexus has no light theme.
+ * @param {Page} page
+ * @param {string} label
+ * @param {Locator} [subject] what the picture is about
+ */
+async function pictures(page, label, subject) {
+ for (const theme of ['orbit', 'contrast']) {
+  await page.evaluate(theme => {
+   document.documentElement.dataset.orbitTheme = theme
+  }, theme)
+  for (const [size, viewport] of /** @type {const} */ ([
+   ['desktop', desktop],
+   ['phone', phone]
+  ])) {
+   await page.setViewportSize(viewport)
+   assert.ok((await overflow(page)) <= 0, label + ' fits at ' + viewport.width)
+   await subject?.evaluate(element => element.scrollIntoView({block: 'end'}))
+   await page.screenshot({path: '.state-remote-' + label + '-' + size + (theme === 'orbit' ? '' : '-' + theme) + '.png', animations: 'disabled'})
+  }
+ }
+ await page.evaluate(() => {
+  document.documentElement.dataset.orbitTheme = 'orbit'
+ })
 }
+
+/**
+ * The controls a thumb could miss.
+ * @param {Locator} area
+ */
+const small = area =>
+ area.evaluate(root =>
+  [...root.querySelectorAll('button, select, textarea, summary, a')]
+   .filter(control => control.checkVisibility() && control.getBoundingClientRect().height < 47.9)
+   .map(control => control.textContent?.trim() || control.getAttribute('aria-label'))
+ )
+/** @param {Locator} area */
+const labels = area => area.getByRole('button').allInnerTexts()
+
+test('the owner reads a change on the phone and decides about it', windows, async t => {
+ const pc = await website(t)
+ const long = '// ' + 'Every level names the file it came from. '.repeat(6).trim()
+ const change = await pc.change({
+  'src/levels/loader.ts': [long, ...Array.from({length: 40}, (_, i) => 'export const level' + i + ' = load(' + i + ')'), 'if (admin\u202e) open()', ''].join(
+   '\n'
+  ),
+  'docs/levels.md': 'Levels\n\nEvery level is one file.\n'
+ })
+ const cut = await pc.change({'data/heights.csv': '1234567890\n'.repeat(45_000)})
+ const secret = await pc.change({'config/.env': 'PASSWORD=hunter2\n', 'src/mail.ts': 'export const from = "game"\n'})
+ const rules = await pc.change({'docs/rules.md': 'Three lives.\n'})
+ pc.step(change).title = 'Load levels from one folder'
+ pc.step(cut).title = 'Add the height map'
+ pc.step(secret).title = 'Send mail to players'
+ pc.step(rules).title = 'Write down the rules'
+ change.result = 'Levels now load from one folder.\n\nEvery level names the file it came from, and a missing file no longer stops the game.'
+ change.selfChecks = [{name: 'lint', ok: true, seconds: 12, at: 1}]
+ const {page, questions, sent, go, done} = await visit(pc, phone)
+ const detail = page.locator('#run-detail')
+ const bar = detail.locator('footer')
+ const read = bar.getByRole('button', {name: 'Read the change', exact: true})
+ const approve = bar.getByRole('button', {name: 'Approve', exact: true})
+ /** @param {string} title */
+ const inspect = async title => {
+  await page.locator('.alert-list > .panel').filter({hasText: title}).getByRole('button', {name: 'Inspect run'}).click()
+  await read.waitFor()
+ }
+ const close = () => detail.getByRole('button', {name: 'Close run'}).click()
+ await go('project', 'attention')
+ assert.deepEqual(await small(page.locator('.alert-list')), [])
+
+ // The facts come first. Approving needs the change itself.
+ await inspect('Load levels from one folder')
+ await detail.getByText('a missing file no longer stops the game').waitFor()
+ await detail.getByText('lint').waitFor()
+ assert.deepEqual(await labels(bar), ['Decline', 'Send back', 'Read the change'])
+ assert.deepEqual(sent('evidence'), [{op: 'evidence', board: pc.b.name, id: change.id, diff: false}])
+ assert.equal(change.remoteSeen, undefined)
+ assert.deepEqual(await small(detail), [])
+ await pictures(page, 'overview')
+ await page.setViewportSize(phone)
+
+ // One file at a time, wide lines scroll inside their own block, and the bar stays in reach.
+ await read.click()
+ await detail.locator('.rv-code').waitFor()
+ assert.deepEqual(await labels(bar), ['Decline', 'Send back', 'Approve'])
+ assert.equal(await approve.isEnabled(), true)
+ assert.equal(change.remoteSeen, change.candidate)
+ assert.equal(await detail.locator('.rv-code').count(), 1)
+ const files = detail.getByRole('combobox', {name: 'File to review'})
+ const shown = () => files.evaluate(el => (el instanceof HTMLSelectElement ? el.selectedOptions[0].text : ''))
+ const names = [await shown()]
+ for (let i = 0; i < 2; i++) {
+  await detail.getByRole('button', {name: 'Next file'}).click()
+  names.push(await shown())
+ }
+ assert.equal(await detail.getByRole('button', {name: 'Next file'}).count(), 0)
+ assert.deepEqual(
+  names.map(text => text.slice(0, 5)),
+  ['1 / 3', '2 / 3', '3 / 3']
+ )
+ await files.selectOption({label: names.find(text => text.endsWith('loader.ts')) ?? ''})
+ assert.ok((await detail.locator('.rv-code').innerText()).includes('admin\\u202e'), 'hidden characters are written out')
+ const layout = await detail.evaluate(dialog => {
+  const box = dialog.getBoundingClientRect(),
+   code = dialog.querySelector('.rv-code'),
+   foot = dialog.querySelector('footer')?.getBoundingClientRect()
+  return {
+   fills: box.left === 0 && box.top === 0 && box.width === innerWidth && box.height === innerHeight,
+   bottom: Math.abs((foot?.bottom ?? 0) - innerHeight) < 1,
+   scrolls: !!code && code.scrollWidth > code.clientWidth + 100
+  }
+ })
+ assert.deepEqual(layout, {fills: true, bottom: true, scrolls: true})
+ assert.deepEqual(await small(detail), [])
+ await pictures(page, 'change')
+ await page.setViewportSize(phone)
+
+ // The project moved on while the owner was reading, so the PC prepares the change again and it has to be read once more.
+ const {candidate} = change
+ pc.git('commit', '--allow-empty', '-qm', 'Meanwhile')
+ await approve.click()
+ await detail.getByText('newer than the one you opened').waitFor()
+ assert.deepEqual(sent('approve'), [{op: 'approve', board: pc.b.name, id: change.id, candidate}])
+ assert.notEqual(change.candidate, candidate)
+ assert.equal(change.merge, undefined)
+ await approve.click()
+ await detail.locator('.rv-state').getByText('Merged').waitFor()
+ assert.deepEqual(sent('approve')[1], {op: 'approve', board: pc.b.name, id: change.id, candidate: change.candidate})
+ assert.equal(change.status, 'Succeeded')
+ assert.equal(questions.filter(text => text.startsWith('Approve this change?')).length, 2)
+ assert.equal(await bar.count(), 0)
+ await close()
+
+ // Too long for the phone, so only the PC may approve it. Declining works from here.
+ await inspect('Add the height map')
+ await read.click()
+ await detail.getByText('This change must be approved at the PC').waitFor()
+ await detail.getByText('cannot show it here completely').waitFor()
+ assert.equal(await approve.isDisabled(), true)
+ await pictures(page, 'cut')
+ await page.setViewportSize(phone)
+ await bar.getByRole('button', {name: 'Decline', exact: true}).click()
+ await detail.locator('.rv-state').getByText('Declined').waitFor()
+ assert.deepEqual(sent('decline'), [{op: 'decline', board: pc.b.name, id: cut.id}])
+ await close()
+
+ // A private file stays on the PC, and its name says why. The worker gets the change back with a note.
+ await inspect('Send mail to players')
+ await read.click()
+ await detail.getByText('config/.env').waitFor()
+ assert.equal(await approve.isDisabled(), true)
+ assert.equal((await detail.innerText()).includes('hunter2'), false)
+ await bar.getByRole('button', {name: 'Send back', exact: true}).click()
+ const note = bar.getByRole('textbox')
+ assert.equal(await note.evaluate(el => el === document.activeElement), true)
+ assert.equal(await bar.getByRole('button', {name: 'Send back', exact: true}).isDisabled(), true)
+ await note.fill('Keep the password out of the project.')
+ assert.deepEqual(await small(detail), [])
+ await pictures(page, 'note')
+ // An open keyboard leaves about this much of a phone. Writing and sending both stay in reach.
+ await page.setViewportSize({width: phone.width, height: 400})
+ await page.screenshot({path: '.state-remote-keyboard.png', animations: 'disabled'})
+ assert.deepEqual(
+  await bar.evaluate(footer => {
+   const {top, bottom} = footer.getBoundingClientRect()
+   return {top: top >= 0, bottom: bottom <= innerHeight, all: footer.scrollHeight <= footer.clientHeight}
+  }),
+  {top: true, bottom: true, all: true}
+ )
+ await page.setViewportSize(phone)
+ await bar.getByRole('button', {name: 'Send back', exact: true}).click()
+ await detail.getByRole('button', {name: 'Stop run'}).waitFor()
+ assert.deepEqual(sent('resume'), [{op: 'resume', board: pc.b.name, id: secret.id, text: 'Keep the password out of the project.'}])
+ assert.equal(await page.getByRole('button', {name: /background alerts/}).count(), 0)
+ assert.equal(secret.live, true)
+ await close()
+
+ // The project got its own version of the same file in the meantime. Once that is settled, the merge can be tried again.
+ await inspect('Write down the rules')
+ await read.click()
+ fs.writeFileSync(path.join(pc.b.root, 'docs', 'rules.md'), 'Five lives.\n')
+ pc.git('add', 'docs/rules.md')
+ pc.git('commit', '-qm', 'Rules')
+ await approve.click()
+ await detail.getByText('Merge conflicts in docs/rules.md').waitFor()
+ assert.deepEqual(await labels(bar), ['Decline', 'Send back', 'Retry merge'])
+ await pictures(page, 'conflict')
+ await page.setViewportSize(phone)
+ pc.git('rm', '-q', 'docs/rules.md')
+ pc.git('commit', '-qm', 'Leave the rules to the worker')
+ await bar.getByRole('button', {name: 'Retry merge'}).click()
+ await approve.waitFor()
+ assert.deepEqual(sent('retryMerge'), [{op: 'retryMerge', board: pc.b.name, id: rules.id}])
+ assert.equal(rules.status, 'Awaiting approval')
+ await close()
+
+ // With the switch off, the website shows what it showed before, and says where the switch is.
+ await pc.allow({review: false})
+ await page.reload()
+ await go('project', 'attention')
+ const before = sent('evidence').length
+ await page.locator('.alert-list').waitFor()
+ await go('project', 'review')
+ await page.getByRole('button', {name: /Send mail to players/}).click()
+ await detail.getByText('Review and approve changes from the website').waitFor()
+ assert.equal(sent('evidence').length, before)
+ assert.equal(await read.count(), 0)
+ await done()
+})
+
+test('the owner answers permission requests on the phone', async t => {
+ const pc = await asking(t, {confirm: 'signin'})
+ pc.b.tasks[0].title = 'Install the sound library'
+ const minutes = 60_000
+ const command =
+  'Allow a one-time sandbox exception for this command?\nThe sound library is not installed yet.\nC:\\Games\\Northstar\nnpm install howler --save-exact'
+ const {page, sent, go, uses, done} = await visit(pc, phone)
+ const card = page.locator('.rq-card')
+ const allow = card.getByRole('button', {name: 'Allow once'})
+ const deny = card.getByRole('button', {name: 'Deny'})
+ /** @param {number} count */
+ const answered = count => until(() => pc.answers.length === count, 'answer ' + count)
+ const ends = Date.now() + 29 * minutes + 41_000
+ pc.ask(command, {expiresAt: ends})
+ await go('project', 'attention')
+
+ // The website sign-in is enough here, so the phone is never asked for a fingerprint.
+ await card.getByText('npm install howler --save-exact').waitFor()
+ await card.getByText('Confirmed by your website sign-in').waitFor()
+ const clock = card.locator('time')
+ const first = await clock.innerText()
+ assert.match(first, /^29:[34]\d left$/)
+ await page.waitForFunction(text => document.querySelector('.rq-card time')?.textContent !== text, first)
+ assert.deepEqual(await small(card), [])
+ await pictures(page, 'request', card)
+ await page.setViewportSize(phone)
+ await deny.click()
+ await answered(1)
+ const request = {op: 'permit', board: pc.b.name, id: pc.run.id, key: '1'}
+ assert.deepEqual(sent('permit'), [{...request, expiresAt: ends, allow: false}])
+ await card.waitFor({state: 'detached'})
+ pc.ask(command, {expiresAt: ends + 1})
+ await allow.click()
+ await answered(2)
+ assert.deepEqual(sent('permit')[1], {...request, expiresAt: ends + 1, allow: true})
+ assert.deepEqual(pc.answers, [
+  ['1', false],
+  ['1', true]
+ ])
+ assert.deepEqual(await uses(), [])
+ await card.waitFor({state: 'detached'})
+
+ // What cannot be shown completely can only be denied here. More than four requests continue on the PC.
+ pc.ask('Allow a one-time sandbox exception for this command?\ncurl -H "Authorization: Bearer ' + 'a1B2'.repeat(12) + '" https://example.invalid')
+ await card.getByText('Answer this one at your PC').waitFor()
+ assert.deepEqual([await allow.count(), await deny.count()], [0, 1])
+ await deny.click()
+ await answered(3)
+ await card.waitFor({state: 'detached'})
+ for (const id of ['1', '2', '3', '4', '5']) pc.ask('Allow a one-time sandbox exception for this command?\nnpm run step' + id, {id})
+ await page.getByText('1 more request waits at your PC').waitFor()
+ assert.equal(await card.count(), 4)
+ for (const id of ['1', '2', '3', '4', '5']) await pc.pc('permit', {id: pc.run.id, key: id, allow: false})
+ await card.first().waitFor({state: 'detached'})
+
+ // With a fingerprint for every yes, this phone first pairs itself and then waits for the PC.
+ const cdp = await page.context().newCDPSession(page)
+ await cdp.send('WebAuthn.enable')
+ const {authenticatorId} = await cdp.send('WebAuthn.addVirtualAuthenticator', {
+  options: {protocol: 'ctap2', transport: 'internal', hasUserVerification: true, isUserVerified: true, automaticPresenceSimulation: true}
+ })
+ await pc.allow({confirm: 'passkey'})
+ pc.ask(command, {expiresAt: ends + 2})
+ const pair = card.getByRole('button', {name: 'Pair this device'})
+ await pair.waitFor()
+ assert.deepEqual([await allow.count(), await deny.count()], [0, 1])
+ assert.deepEqual(await small(card), [])
+ await pictures(page, 'pair', card)
+ await page.setViewportSize(phone)
+ await pair.click()
+ await until(() => pc.db.remoteControl.devices.length === 1, 'the phone to be known')
+ const [device] = pc.db.remoteControl.devices
+ const number = device.code.slice(0, 3) + ' ' + device.code.slice(3)
+ await card.getByText(number).waitFor()
+ assert.equal(await allow.count(), 0)
+ await pictures(page, 'waiting', card)
+ await page.setViewportSize(phone)
+ const [[, options]] = await uses()
+ assert.deepEqual(options.pubKeyCredParams, [{type: 'public-key', alg: -7}])
+ assert.deepEqual(options.authenticatorSelection, {authenticatorAttachment: 'platform', residentKey: 'discouraged', userVerification: 'required'})
+ assert.deepEqual([options.attestation, options.rp.id], ['none', 'stats.liquidbrain.games'])
+
+ // Settings shows the same number, also after a reload.
+ await go('settings', 'connections')
+ const devices = page.locator('#devices')
+ await devices.getByText(number).waitFor()
+ await page.reload()
+ await go('settings', 'connections')
+ await devices.getByText(number).waitFor()
+ assert.deepEqual(await small(devices), [])
+ await devices.screenshot({path: '.state-remote-device-waiting.png', animations: 'disabled'})
+ await pc.pc('device', {id: device.id, action: 'allow'})
+ await devices.getByText('This device can confirm').waitFor()
+ assert.equal(await devices.getByRole('button', {name: 'Pair this device'}).count(), 0)
+
+ // A finger the phone does not know changes nothing. The right one allows this one request.
+ await go('project', 'attention')
+ await allow.waitFor()
+ await cdp.send('WebAuthn.setUserVerified', {authenticatorId, isUserVerified: false})
+ await allow.click()
+ await page.getByText('cancelled or took too long').waitFor()
+ assert.equal(pc.answers.length, 8)
+ await cdp.send('WebAuthn.setUserVerified', {authenticatorId, isUserVerified: true})
+ await allow.click()
+ await answered(9)
+ const last = sent('permit').at(-1)
+ assert.deepEqual(Object.keys(last?.assertion ?? {}).sort(), ['authenticatorData', 'clientDataJSON', 'id', 'signature'])
+ assert.deepEqual({...last, assertion: undefined}, {...request, expiresAt: ends + 2, allow: true, assertion: undefined})
+ assert.deepEqual(pc.answers.at(-1), ['1', true])
+ assert.ok(
+  pc.logs.some(line => line === 'Operator · One-time approval from ' + device.label),
+  pc.logs.join('\n')
+ )
+ const asked = (await uses()).at(-1)[1]
+ assert.deepEqual([asked.userVerification, asked.allowCredentials.length, asked.allowCredentials[0].transports], ['required', 1, ['internal']])
+
+ // Removed at the PC, the phone has to pair again. Its old key is of no use, so a new one is made.
+ await pc.pc('device', {id: device.id, action: 'remove'})
+ await go('settings', 'connections')
+ await devices.getByRole('button', {name: 'Pair this device'}).click()
+ await until(() => pc.db.remoteControl.devices.length === 1, 'the phone to be known again')
+ assert.notEqual(pc.db.remoteControl.devices[0].id, device.id)
+ await devices.getByText('Allow').first().waitFor()
+ // The panel is there under either setting, and gone while the switch is off.
+ await pc.allow({confirm: 'signin'})
+ await devices.waitFor()
+ await pc.allow({review: true, approvals: false})
+ await devices.waitFor({state: 'detached'})
+ await done()
+})
