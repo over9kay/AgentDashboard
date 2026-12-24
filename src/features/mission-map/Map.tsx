@@ -11,6 +11,7 @@ import {
  getBezierPath,
  useReactFlow,
  useViewport,
+ useViewportStore,
  type Edge,
  type EdgeProps,
  type Node,
@@ -110,6 +111,7 @@ import {
  type Relation
 } from './mapGraph'
 import {resolveScope} from '../visualizers/visualizer-scope'
+import {MAX_ZOOM, MIN_ZOOM, detailFor, hubScale, mapDetail} from './zoom'
 // Tokens and density variables only. It styles ds- classes, never map elements.
 import '../../styles/design-system.css'
 import './map.css'
@@ -223,8 +225,10 @@ function Hub({data}: NodeProps<Item>) {
  // Workload comes only from observed live runs: planning or active workers.
  const planning = data.description === 'Planning'
  const load = planning ? 'planning' : data.count ? 'busy' : undefined
+ // Set on this node alone, so a growing globe restyles nothing else on the map.
+ const scale = useViewportStore(s => Math.round(hubScale(s.transform[2]) * 100) / 100)
  return (
-  <div className={'map-coordinator' + (data.reduced ? ' motion-off' : '')} data-load={load}>
+  <div className={'map-coordinator' + (data.reduced ? ' motion-off' : '')} data-load={load} style={{'--map-hub-scale': scale} as CSSProperties}>
    <button className="hub" onClick={data.open}>
     <Orb planning={planning} workers={data.count || 0} reduced={!!data.reduced} />
     <b>Coordinator</b>
@@ -442,7 +446,7 @@ function Thread(props: EdgeProps<ThreadEdge>) {
 }
 const nodeTypes = {hub: Hub, step: Step, action: Action, visualizer: VisualizerNode}
 const edgeTypes = {thread: Thread, observe: Observation}
-const fit = {padding: {x: '4%', y: 55}, maxZoom: 1.15, minZoom: 0.12} as const
+const fit = {padding: {x: '4%', y: 55}, maxZoom: 1.15, minZoom: MIN_ZOOM} as const
 type FitOptions = ReturnType<typeof fitFor>
 // Measured at call time. An expanded Activity drawer overlays the bottom of
 // the map, so fitting leaves that strip free. Every node, including
@@ -457,7 +461,7 @@ function fitFor(panel: HTMLElement | null) {
   height = area.height
   covered = Math.max(0, Math.min(area.bottom, over.bottom) - Math.max(area.top, over.top))
  }
- return {...fit, padding: fitPadding(covered, height)}
+ return {...fit, padding: fitPadding(covered, height, panel?.clientWidth)}
 }
 // Shared by every flow node, so unchanged nodes keep equal props.
 const passThrough = {pointerEvents: 'all'} as const
@@ -519,21 +523,17 @@ function Controls({
  )
 }
 
-// Below this zoom, cards show only their title and status, drawn larger so
-// they stay legible down to the minimum zoom. Card footprints never change.
-const DETAIL_ZOOM = 0.5
-// Writes the level of detail onto the map element in buckets, so panning and
-// small zoom steps never re-render the cards.
+// Writes the level of detail onto the map element in steps (see zoom.ts), so panning and
+// small zoom changes never re-render the cards. Card footprints never change.
 function ZoomDetail({panel}: {panel: {current: HTMLDivElement | null}}) {
- const {zoom} = useViewport()
- const low = Number.isFinite(zoom) && zoom > 0 && zoom < DETAIL_ZOOM
- const scale = low ? Math.min(2.3, Math.max(1.2, Math.round((0.62 / zoom) * 10) / 10)) : 1
+ const detail = useViewportStore(s => detailFor(s.transform[2]))
+ const scale = useViewportStore(s => mapDetail(s.transform[2]))
  useEffect(() => {
   const el = panel.current
   if (!el) return
-  el.dataset.detail = low ? 'low' : 'full'
+  el.dataset.detail = detail
   el.style.setProperty('--map-detail', String(scale))
- }, [low, scale, panel])
+ }, [detail, scale, panel])
  return null
 }
 
@@ -1138,7 +1138,7 @@ function Canvas({onChat, onNew, onDeploy, onSettings, onAction}: Controller) {
  function revealVisualizer(id: string) {
   requestAnimationFrame(() =>
    requestAnimationFrame(() => {
-    void fitView({nodes: [{id: hub}, {id}], padding: {x: '4%', y: 55}, maxZoom: 1.08, minZoom: 0.12})
+    void fitView({nodes: [{id: hub}, {id}], padding: {x: '4%', y: 55}, maxZoom: 1.08, minZoom: MIN_ZOOM})
     panel.current?.querySelector<HTMLElement>('.react-flow [data-vdock-window="' + CSS.escape(id) + '"]')?.focus({preventScroll: true})
    })
   )
@@ -1579,8 +1579,8 @@ function Canvas({onChat, onNew, onDeploy, onSettings, onAction}: Controller) {
     }}
     fitView={!viewport}
     fitViewOptions={fit}
-    minZoom={0.12}
-    maxZoom={2.25}
+    minZoom={MIN_ZOOM}
+    maxZoom={MAX_ZOOM}
     className="dark">
     <Background variant={BackgroundVariant.Dots} gap={gridGap} size={1.35} color="#2a373f" />
     <Controls {...actions} menu={mapMenu} hasNodes={!!tasks.length} fitOptions={fitOptions} />

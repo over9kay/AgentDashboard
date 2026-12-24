@@ -144,7 +144,7 @@ export async function deliverGuidance(
     (w.agent && w.agent !== slot.agent)
    )
     return receipt('failed', stale)
-   if (r.approvals?.length) return receipt('failed', 'Resolve the permission request in Review before sending guidance.')
+   if (r.approvals?.length) return receipt('failed', 'Resolve the permission request in Project → Attention before sending guidance.')
    const starting = typeof r.phase === 'string' && preparing.has(r.phase)
    if (!starting && r.phase !== (r.role === 'Builder' ? 'Implementing' : 'Inspecting')) return receipt('failed', stale)
    if (starting || r.backend === 'claude' || r.backend === 'cli' || r.model?.startsWith('claude-')) {

@@ -216,7 +216,7 @@ test('a run waiting at position 2 of 5 reports its place in the integration queu
  )
  assert.equal(asking.blocking, 'approval')
  assert.equal(asking.remaining, null)
- assert.equal(asking.next, 'Approve or decline the request in Review')
+ assert.equal(asking.next, 'Approve or decline the request in Project → Attention')
 })
 
 test('a paused queue, an exhausted budget and missing history give no estimate with the right label', () => {
@@ -325,7 +325,7 @@ test('a failure blocks its dependents and removes them from the makespan', () =>
  assert.equal(pending.blocking, 'approval')
  assert.equal(pending.blockingLabel, 'Waiting for approval')
  assert.equal(pending.remaining, null)
- assert.equal(pending.next, 'Approve or decline the request in Review')
+ assert.equal(pending.next, 'Approve or decline the request in Project → Attention')
  assert.equal(must(taskOutlook(asking, 'H', NOW)).blocking, 'prerequisite')
  const stuck = boardOutlook(asking, NOW)
  assert.equal(stuck.blocked, 2)

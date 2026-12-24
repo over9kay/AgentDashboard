@@ -20,10 +20,12 @@ import {
  Users,
  X
 } from 'lucide-react'
-import {useOrbit, verificationHint} from '../../app/client'
+import {useCompatibility, useOrbit, verificationHint} from '../../app/client'
 import {studio} from '../../../integrations/remote/studio'
 import {ConversationFeed} from './ConversationFeed'
 import {chatRequest} from '../../shared/chat-request'
+import {chatStyleOf, type ChatStyle} from '../../shared/chat-style'
+import {supports} from '../../shared/contract'
 import Orb from '../../components/Globe'
 import {useAppearance} from '../settings/Appearance'
 import {ViewSwitcher} from '../../app/Navigation'
@@ -152,6 +154,39 @@ function WorkList({show, focus}: {show: (id: string) => void; focus: (r?: Run) =
       <StateBlock kind="empty" className="mc-state" title="No tasks yet" detail="Ask for a plan to see its steps here." />
      ))}
    </div>
+  </div>
+ )
+}
+
+const answerStyles: [ChatStyle, string][] = [
+ ['simple', 'Simple'],
+ ['technical', 'Technical']
+]
+// How the coordinator words its answers. One choice for every project, kept by the engine.
+function AnswerStyle() {
+ const {db, online, send} = useOrbit()
+ const status = useCompatibility()
+ const saved = chatStyleOf(db.chatStyle)
+ // A new choice shows at once. It gives way when the engine reports a change or refuses it.
+ const [shown, show] = useState({saved, style: saved})
+ if (shown.saved !== saved) show({saved, style: saved})
+ if (!supports(status, 'chatStyle')) return null
+ async function save(style: ChatStyle) {
+  show({saved, style})
+  if (!(await send('chatStyle', {style}))) show({saved, style: saved})
+ }
+ return (
+  <div
+   role="radiogroup"
+   className="mc-style"
+   aria-label="Answer style"
+   title="How the coordinator writes its answers in every project. Simple uses everyday words. Technical names files and commands.">
+   {answerStyles.map(([style, label]) => (
+    <label key={style}>
+     <input type="radio" name="answer-style" checked={shown.style === style} disabled={!online} onChange={() => save(style)} />
+     {label}
+    </label>
+   ))}
   </div>
  )
 }
@@ -310,11 +345,11 @@ export default function MissionChat({
   <div className="mc-shell" data-panel={panel}>
    <div className="mc-main">
     <div className="mc-top row">
+     <ViewSwitcher />
      <span className="mc-logo">
       <Orbit />
      </span>
      <h1 className="truncate">Coordinator</h1>
-     <ViewSwitcher />
      <div className="space" />
      <Tooltip content="Search conversation" side="bottom">
       <button
@@ -448,6 +483,7 @@ export default function MissionChat({
          {unavailable && <option value={target}>Run finished</option>}
         </select>
        </label>
+       {!target && <AnswerStyle />}
        <div className="space" />
        {!target && <Settings locked={busy || locked || !!chat} onPending={setSaving} />}
        {target && <small>{unavailable ? 'Choose another recipient.' : 'Guidance only'}</small>}

@@ -9,6 +9,7 @@ import {validWorkspaceAction} from '../../src/shared/orbit-actions.js'
 import {validAction} from '../../engine/verification/verification.ts'
 import {teamFor} from '../../engine/coordinator/team-presets.ts'
 import {nexusRpc} from './nexus-mcp.ts'
+import {chatStyleOf, isChatStyle} from '../../src/shared/chat-style.ts'
 import {describeLocal, describeEngine, peerStatus, supports} from '../../src/shared/contract.ts'
 import {redactSummary} from '../../engine/coordinator/failure-class.ts'
 import {PHASES, readInstall, readRoute, readTimings, readWait} from '../../src/shared/delivery.ts'
@@ -94,7 +95,7 @@ import {PHASES, readInstall, readRoute, readTimings, readWait} from '../../src/s
 /** @typedef {{issue(binding?: string): string, consume(token: unknown, binding?: string): boolean}} Tickets */
 /**
  * @typedef {object} RemoteStore
- * @property {{boards: SavedBoard[], imports?: {id: string, name: string, status: string, error: string}[], slots?: number}} db
+ * @property {{boards: SavedBoard[], imports?: {id: string, name: string, status: string, error: string}[], slots?: number, chatStyle?: unknown}} db
  * @property {() => string} payload
  * @property {boolean} [maintenance]
  * @property {{challenges: Tickets, grants: Tickets}} [desktop]
@@ -689,6 +690,7 @@ function dashboard(store, allowed, selected) {
   slots: num(db.slots),
   backups: store.backups?.remote(),
   resources: {...sample(s), total: num(s.total), history: s.history.slice(-31).map(sample)},
+  chatStyle: chatStyleOf(db.chatStyle),
   // The engine's descriptor, built only from the redacted model list above, so the Remote bundle can
   // check compatibility without the relay hello. Versions, model ids, efforts and feature names only.
   engineContract: describeEngine(models)
@@ -708,6 +710,7 @@ const opFeatures = new Map(
   resumeQueue: 'tasks',
   stop: 'tasks',
   chat: 'chat',
+  chatStyle: 'chat',
   coordinator: 'modelRouting',
   workerModel: 'modelRouting',
   verification: 'verification',
@@ -861,6 +864,17 @@ export async function remoteRequest(store, engine, msg, peer) {
    return {rpc: await nexusRpc(store, engine, msg.client, msg.rpc, allowed, typeof msg.connectionId === 'string' ? msg.connectionId : undefined)}
   } catch {
    return {error: 'invalid'}
+  }
+ }
+ // One choice for every project, so the request names none.
+ if (op === 'chatStyle') {
+  if (!isChatStyle(msg.style) || Object.keys(msg).length !== 2) return {error: 'invalid'}
+  try {
+   if (!isEngine(engine)) return {error: 'declined'}
+   await engine.handle({op, style: msg.style})
+   return {ok: true}
+  } catch {
+   return {error: 'declined'}
   }
  }
  const b = (op === 'state' || op === 'dashboard') && !board ? allowed[0] : allowed.find(a => a.name === board)

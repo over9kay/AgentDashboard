@@ -2,13 +2,14 @@
 .mc-main{--chat-width:840px;--chat-gutter:clamp(14px,3vw,34px);display:flex;flex-direction:column;flex:1;min-width:0;container:chat / inline-size}
 .mc-shell #inspector{width:clamp(320px,26vw,422px);height:auto;flex:none}
 /* Spacing follows html[data-density]; at the default scale of 1 every value matches the original layout. */
-.mc-top,.mc-side-title,.mc-find{flex:none;padding:calc(10px * var(--ds-density-scale,1)) 19px;min-height:calc(60px * var(--ds-density-scale,1));border-bottom:1px solid var(--line);gap:7px}
+/* navigation.css places .mc-top: it is one of the three bars that carry the view switcher. */
+.mc-top{gap:7px}
+.mc-side-title,.mc-find{flex:none;padding:calc(10px * var(--ds-density-scale,1)) 19px;min-height:var(--view-bar-height);border-bottom:1px solid var(--line);gap:7px}
 .mc-top button,.mc-side-title button{font-size:12px;padding:6px 9px}
 .mc-top h1,.mc-side-title h2{font-size:16px}
 .mc-top h1{flex:0 1 auto}
-.mc-top .view-switcher{margin-left:6px}
 .mc-side-title h2 svg,.mc-logo,.mc-workers h3 svg{color:var(--mint)}
-.mc-logo{display:flex;align-items:center;margin-right:3px}
+.mc-logo{display:flex;align-items:center;margin:0 3px 0 9px}
 .mc-logo svg.lucide{width:23px;height:23px}
 .mc-toggle[aria-expanded=true]{background:color-mix(in srgb,var(--mint) 9%,transparent);color:var(--mint);border-color:color-mix(in srgb,var(--mint) 20%,transparent)}
 .mc-find{min-height:46px;padding-block:6px}
@@ -40,6 +41,14 @@
 .mc-actions .mc-target{display:flex;align-items:center;gap:3px;max-width:36%;background:var(--surface);border:1px solid var(--line);border-radius:8px;padding:0 7px}
 .mc-actions .mc-target svg{color:var(--mint);width:15px}
 .mc-actions .mc-target select{background:var(--surface);height:32px;min-width:0;max-width:100%;padding:3px;font-size:12px;border:0;color:var(--text);margin:0;text-overflow:ellipsis}
+.mc-style{display:flex;flex:none;padding:2px;border:1px solid var(--line);border-radius:8px;background:var(--surface)}
+.mc-style label{position:relative;display:grid;place-items:center;height:28px;padding:0 9px;border-radius:6px}
+.mc-style label:has(:checked){background:color-mix(in srgb,var(--mint) 18%,transparent)}
+.mc-main #chat .mc-style label:has(:checked){color:var(--text)}
+.mc-style label:has(:focus-visible){outline:2px solid var(--mint);outline-offset:1px}
+.mc-style label:has(:disabled){opacity:.5}
+/* The radio button covers its label unseen, so the whole word is the target. */
+.mc-style label>input[type=radio]{position:absolute;inset:0;width:100%;height:100%;margin:0;padding:0;opacity:0;cursor:pointer}
 .mc-actions .primary{border-radius:10px;width:35px;height:35px}
 .mc-actions .primary svg{width:19px;height:19px}
 .mc-foot{margin:10px 3px 0;gap:4px;flex-wrap:wrap}
@@ -74,12 +83,9 @@
 .mc-list .mc-state p{padding:0}
 .mc-list .mc-state .ds-state-title{color:var(--text)}
 @container chat (max-width:670px){
- .mc-top{padding:calc(6px * var(--ds-density-scale,1)) 10px;gap:3px;min-height:calc(48px * var(--ds-density-scale,1));flex-wrap:wrap}
+ .mc-top{gap:3px}
  .mc-top button span{display:none}
  .mc-top button{padding:6px}
- /* The view switcher takes its own full-width row so the header never scrolls sideways. */
- .mc-top .view-switcher{order:10;flex:1 1 100%;width:100%;margin:3px 0 0}
- .mc-top .view-switcher button{flex:1 1 0;min-width:0;padding:4px}
  .mc-intro>div{max-width:340px}
  .mc-starters{display:grid;margin-top:16px}
  .mc-starters button{justify-content:flex-start;padding:8px 14px}
@@ -88,6 +94,11 @@
  .mc-composer{padding:10px}
  .mc-actions .coord-settings{order:3;max-width:none;flex-basis:100%}
  .mc-actions .mc-target{max-width:62%}
+ /* The recipients give way, so the answer style and the send button stay beside them. */
+ .mc-actions .mc-target:has(+.mc-style){flex:1 1 104px}
+ .mc-actions .mc-style{margin-right:auto}
+ .mc-actions .mc-style+.space{display:none}
+ .mc-style label{padding:0 7px}
  .mc-actions .coord-settings .row{justify-content:space-between}
  .mc-actions .coord-settings label{margin:0}
  .mc-foot{margin:6px 0 0}
