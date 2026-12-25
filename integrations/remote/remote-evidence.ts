@@ -98,6 +98,8 @@ export type RemoteRun = {
  checkTail: string
  selfChecks: RemoteCheck[]
  pictures: RemotePicture[]
+ /** How many changes the pictures show, when they were tested together. */
+ together?: number
 }
 // A saved run, read field by field. An older run lacks some of these, and a damaged one still gets an answer.
 type Fact = 'task' | 'status' | 'mode' | 'role' | 'model' | 'checkStatus' | 'reviewStatus' | 'browserStatus' | 'candidate'

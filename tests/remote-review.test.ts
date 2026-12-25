@@ -104,4 +104,18 @@ test('the owner reads changes on the website', windows, async t => {
   assert.equal((await picture('after-0.jpg')).ok, undefined)
   await allow()
  })
+
+ await t.test('the report says when its pictures show more than this one change', async () => {
+  const together = async () => (await web('evidence', {id: run.id, diff: false})).data.run.together
+  assert.equal(await together(), undefined)
+  const batch = {id: 'batch-1', base: '', tip: '', runs: [run.id, 'b', 'c'], mode: 'tip', status: 'advanced', created: 1}
+  b.batches = [batch]
+  run.batch = batch.id
+  assert.equal(await together(), 3)
+  // Here every change was tested alone, one after the other.
+  batch.mode = 'each'
+  assert.equal(await together(), undefined)
+  delete run.batch
+  delete b.batches
+ })
 })

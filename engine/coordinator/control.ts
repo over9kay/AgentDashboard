@@ -1982,7 +1982,9 @@ export function controller(
    r.remoteSeen = candidate
    flush()
   }
-  return {run: remoteRun(r), ...shown}
+  const batch = b.batches?.find(a => a.id === r.batch)
+  const together = batch?.mode === 'tip' && batch.runs.length > 1 ? {together: batch.runs.length} : {}
+  return {run: {...remoteRun(r), ...together}, ...shown}
  }
  // One picture of a change, or nothing when it is not kept any more. Even as text it stays below what the website accepts.
  function remotePicture(r: ControlRun, file: unknown) {

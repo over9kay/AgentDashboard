@@ -471,7 +471,7 @@ export function Provider({children}: {children: React.ReactNode}) {
    const status = e instanceof Error && 'status' in e ? e.status : 0
    const message = remoteRefusal(op, data.model, status) || (e instanceof Error ? e.message : String(e))
    // These callers show the reason next to the control that failed.
-   if (['importGitHub', 'project', 'connectGitHub', 'preset', 'backup'].includes(op)) return {error: message}
+   if (['importGitHub', 'project', 'connectGitHub', 'preset', 'backup', 'picture'].includes(op)) return {error: message}
    notify(message)
    return null
   }

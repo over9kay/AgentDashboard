@@ -877,8 +877,7 @@ const helpPlaces = {
   // How a yes is confirmed can be chosen only while the website may answer requests.
   const answers = page.getByRole('switch', {name: 'Answer permission requests from the website'})
   if ((await answers.getAttribute('aria-checked')) === 'false') {
-   page.once('dialog', dialog => dialog.accept())
-   await answers.click()
+   await act('remoteControl', () => confirmAction(/permission requests/, () => answers.click()))
    await page.locator('#devices').waitFor()
   }
   return page.locator('body')
@@ -2683,6 +2682,7 @@ try {
     'chatStyle',
     'profile',
     'project',
+    'remoteControl',
     'remove',
     'reset',
     'resetBudget',

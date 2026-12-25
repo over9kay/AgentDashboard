@@ -1,7 +1,9 @@
 import {useEffect, useId, useRef, useState} from 'react'
-import {ArrowRight, Check, CircleCheck, CircleDashed, CircleX, FileDiff, RefreshCw, Square, Undo2, X} from 'lucide-react'
+import {ArrowRight, Camera, Check, CircleCheck, CircleDashed, CircleX, FileDiff, RefreshCw, Square, Undo2, X} from 'lucide-react'
 import {modelName, useOrbit, verificationHint} from '../../app/client'
 import type {RemoteRun} from '../../../integrations/remote/remote-evidence.ts'
+import {Pictures} from './Pictures'
+import {viewsNote} from './picture-view.ts'
 import {approvalBlock, type BoardRun, checkFacts, decisionsFor} from './remote-review.ts'
 import {keyed, Patch, State, time, titleOf, Trace} from './Review'
 import './remote-review.css'
@@ -19,7 +21,8 @@ type Run = BoardRun & {
  finished?: number
 }
 type Evidence = {run: RemoteRun; patch: string; truncated: boolean; hidden: string[]}
-type Tab = 'Overview' | 'Changes' | 'Activity'
+const TABS = ['Overview', 'Pictures', 'Changes', 'Activity'] as const
+type Tab = (typeof TABS)[number]
 
 // A short loss of the connection closes every window of Nexus. What the owner typed for a worker is still here afterwards.
 const notes = new Map<string, string>()
@@ -52,15 +55,25 @@ function useEvidence(run: Run, diff: boolean) {
  return {evidence: current?.evidence, report: (current ?? answer)?.evidence?.run, loading: missing, reload: () => setRound(n => n + 1)}
 }
 
-function Report({run, report, open}: {run: Run; report: RemoteRun; open: (file: string) => void}) {
+function Report({run, report, look, open}: {run: Run; report: RemoteRun; look: () => void; open: (file: string) => void}) {
  const facts = checkFacts(report)
- const {files} = report
+ const {files, pictures} = report
  return (
   <div className="rv-overview stack">
    <section className="stack">
     <h3>{run.live ? 'Working on it' : 'Report'}</h3>
     <p>{run.live ? run.phase : report.result || 'No report recorded.'}</p>
    </section>
+   {!!pictures.length && (
+    <section className="stack">
+     <h3>Pictures</h3>
+     <button type="button" className="rr-look" onClick={look}>
+      <Camera />
+      {viewsNote(pictures)}
+      <ArrowRight />
+     </button>
+    </section>
+   )}
    {(facts.length > 0 || run.role === 'Builder') && (
     <section className="stack">
      <h3>Checks</h3>
@@ -117,15 +130,18 @@ export function RemoteReview({id, close}: {id: string; close: () => void}) {
  const {b, send, notify, setView} = useOrbit()
  const run: Run = b.runs.find((r: Run) => r.id === id)
  const decisions = decisionsFor(run, b)
- const [tab, setTab] = useState<Tab>('Overview')
+ const [chosen, setTab] = useState<Tab>('Overview')
  const [file, setFile] = useState('')
  const [note, setNote] = useState(notes.has(id))
  const [opened] = useState(run.candidate)
  const [sending, setSending] = useState(false)
  const [decided, setDecided] = useState('')
  const blockId = useId()
- const onDiff = tab === 'Changes'
+ const onDiff = chosen === 'Changes'
  const {evidence, report, loading, reload} = useEvidence(run, onDiff)
+ const pictured = !!report?.pictures.length
+ // A new attempt starts without pictures.
+ const tab = chosen === 'Pictures' && !pictured ? 'Overview' : chosen
  const state = stateOf(run)
  // A decision holds the buttons until the board shows what came of it.
  const busy = sending || decided === state
@@ -188,7 +204,7 @@ export function RemoteReview({id, close}: {id: string; close: () => void}) {
     </small>
    </header>
    <div className="row rv-tabs">
-    {(run.role === 'Builder' ? (['Overview', 'Changes', 'Activity'] as const) : (['Overview', 'Activity'] as const)).map(name => (
+    {TABS.filter(name => (name === 'Pictures' ? pictured : name !== 'Changes' || run.role === 'Builder')).map(name => (
      <button type="button" key={name} aria-pressed={name === tab} onClick={() => setTab(name)}>
       {name}
      </button>
@@ -223,12 +239,14 @@ export function RemoteReview({id, close}: {id: string; close: () => void}) {
      <Report
       run={run}
       report={report}
+      look={() => setTab('Pictures')}
       open={path => {
        setFile(path)
        setTab('Changes')
       }}
      />
     )}
+    {tab === 'Pictures' && report && <Pictures run={report} />}
     {onDiff && !decisions.approve && partial && <p className="rv-warning">Part of this change is missing here. {block}</p>}
     {onDiff && evidence !== null && <Patch first={file} patch={evidence?.patch ?? ''} loading={loading} refresh={reload} close={close} />}
     {tab === 'Activity' && <Trace id={id} />}
