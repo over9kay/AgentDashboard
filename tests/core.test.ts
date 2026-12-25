@@ -341,6 +341,13 @@ test('a damaged contest of a saved step is dropped at the start, and a sound one
  )
 })
 
+test('a damaged job of a saved project is dropped at the start, and a sound one stays', () => {
+ const job = {id: 'job', name: 'Tidy up', prompt: 'Look for leftovers.', schedule: {kind: 'manual'}, active: true, start: 'propose', created: 1, history: []}
+ const load = (fields: object): any => migrate({boards: [{name: 'Board', root: 'C:/board', chat: [], runs: [], auto: [], tasks: [], ...fields}]}, '').boards[0]
+ assert.deepEqual(load({jobs: [job, {...job, prompt: 7}, null]}).jobs, [job])
+ assert.equal('jobs' in load({}), false)
+})
+
 test('readyTask keeps the 3.7 order without a schedule section or with unlockFirst off', () => {
  const {db, b, leaf, shared} = queue()
  // A section that does not parse counts as missing.

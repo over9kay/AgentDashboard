@@ -1628,7 +1628,9 @@ function contested(mode: string, settings: Partial<RemoteControl> = {review: tru
 }
 
 test('the Remote dashboard shows several models at their step, without file names', async () => {
- const {send} = contested('manual')
+ const {send, b} = contested('manual')
+ // Only what the dashboard shows of a model leaves the PC, whatever else a saved record holds.
+ for (const t of b.tasks) if (t.contest) t.contest.models = routes.map(route => ({...route, note: 'src/private/notes.md'}))
  const {dashboard} = await send({op: 'dashboard'})
  assert.ok(dashboard)
  const [shown] = dashboard.boards

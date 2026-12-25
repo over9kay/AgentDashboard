@@ -289,22 +289,16 @@ test('a restore starts no waiting attempt of several models', async t => {
 test('restored jobs lose their next time, so none starts before its next regular one', async t => {
  const {base, stage, header} = await fixture(t, ({saved, folder}) => {
   Object.assign(saved.boards[0], {
-   jobs: [
-    {id: 'daily', active: true, next: 1000, history: [{at: 1, status: 'done'}]},
-    {id: 'off', active: false, history: []}
-   ]
+   jobs: [{id: 'daily', active: true, next: 1000, history: [{at: 1, status: 'done'}]}, {id: 'off', active: false, history: []}, null]
   })
-  saved.boards.push(Object.assign({name: 'Damaged', root: folder('Damaged'), chat: [], tasks: [], runs: [], auto: []}, {jobs: 'none'}))
+  saved.boards.push(Object.assign({name: 'Damaged', root: folder('Damaged'), chat: [], tasks: [], runs: [], auto: []}, {jobs: {none: true}}))
  })
  applyRestore(base, stage, header)
  const conn = db(base)
  try {
   const [b, damaged] = workspace(conn).boards
-  assert.deepEqual(b.jobs, [
-   {id: 'daily', active: true, history: [{at: 1, status: 'done'}]},
-   {id: 'off', active: false, history: []}
-  ])
-  assert.equal(damaged.jobs, 'none')
+  assert.deepEqual(b.jobs, [{id: 'daily', active: true, history: [{at: 1, status: 'done'}]}, {id: 'off', active: false, history: []}, null])
+  assert.deepEqual(damaged.jobs, {none: true})
  } finally {
   conn.close()
  }
