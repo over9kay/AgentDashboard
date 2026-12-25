@@ -54,13 +54,15 @@ export default function RemoteControl() {
    <div className="nx-clients rc-switches">
     <Switch
      title="Review and approve changes from the website"
-     note="Read a finished change, then approve it, decline it or send it back."
+     note="Read a finished change, then approve it, decline it or send it back. This asks for no fingerprint, so anyone who gets into your website account could do it too."
      on={saved.review}
      locked={locked}
      change={review =>
       apply(
        {review},
-       review ? 'Let your website show the full text of changes and approve them?\n\nApproving a change merges it into the project on this PC.' : ''
+       review
+        ? 'Let your website show the full text of changes and approve them?\n\nApproving a change merges it into the project on this PC. Your website sign-in is enough for that, so anyone who gets into your website account could do it too.'
+        : ''
       )
      }
     />

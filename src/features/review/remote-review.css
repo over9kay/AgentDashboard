@@ -40,6 +40,9 @@
   .rr-dialog .rv-detail>footer {padding:10px}
   .rr-dialog .rv-patch select {flex-basis:100%}
   .rr-look {width:100%}
+  /* What stands far to the right would be easy to miss here, so a line wraps. */
+  .rr-dialog .rv-line {width:auto;white-space:pre-wrap;overflow-wrap:anywhere}
+  .rr-dialog .rv-line code {min-width:0}
   /* One number for each line leaves the room to the code. */
   .rr-dialog .rv-line .rv-gutter {grid-template-columns:32px}
   .rr-dialog .rv-gutter span:empty,.rr-dialog .rv-context .rv-gutter span:first-child {display:none}

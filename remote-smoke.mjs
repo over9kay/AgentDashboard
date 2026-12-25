@@ -167,6 +167,9 @@ test('the owner opens this PC to the website and allows a phone in Settings', as
   // Declining the question changes nothing.
   await review.click()
   assert.equal(questions.length, 1)
+  // Whoever gets into the website account could approve, too. The switch says so before and after.
+  assert.match(questions[0], /website account/)
+  assert.match(await panel.locator('.rc-switches').innerText(), /website account/)
   assert.equal(db.remoteControl, undefined)
   owner.accepts = true
   await review.click()
@@ -418,6 +421,8 @@ test('the owner reads a change on the phone and decides about it', windows, asyn
  const cut = await pc.change({'data/heights.csv': '1234567890\n'.repeat(45_000)})
  const secret = await pc.change({'config/.env': 'PASSWORD=hunter2\n', 'src/mail.ts': 'export const from = "game"\n'})
  const rules = await pc.change({'docs/rules.md': 'Three lives.\n'})
+ const sound = await pc.change({'src/jump.js': 'play("jump")\n', 'sounds/jump.wav': 'RIFF\0\0WAVE'})
+ pc.step(sound).title = 'Swap the jump sound'
  pc.step(change).title = 'Load levels from one folder'
  pc.step(cut).title = 'Add the height map'
  pc.step(secret).title = 'Send mail to players'
@@ -449,7 +454,7 @@ test('the owner reads a change on the phone and decides about it', windows, asyn
  await pictures(page, 'overview')
  await page.setViewportSize(phone)
 
- // One file at a time, wide lines scroll inside their own block, and the bar stays in reach.
+ // One file at a time, wide lines wrap so that no part of them is out of sight, and the bar stays in reach.
  await read.click()
  await detail.locator('.rv-code').waitFor()
  assert.deepEqual(await labels(bar), ['Decline', 'Send back', 'Approve'])
@@ -477,10 +482,10 @@ test('the owner reads a change on the phone and decides about it', windows, asyn
   return {
    fills: box.left === 0 && box.top === 0 && box.width === innerWidth && box.height === innerHeight,
    bottom: Math.abs((foot?.bottom ?? 0) - innerHeight) < 1,
-   scrolls: !!code && code.scrollWidth > code.clientWidth + 100
+   wraps: !!code && code.scrollWidth <= code.clientWidth && [...code.querySelectorAll('.rv-line')].some(line => line.clientHeight > 100)
   }
  })
- assert.deepEqual(layout, {fills: true, bottom: true, scrolls: true})
+ assert.deepEqual(layout, {fills: true, bottom: true, wraps: true})
  assert.deepEqual(await small(detail), [])
  await pictures(page, 'change')
  await page.setViewportSize(phone)
@@ -512,6 +517,16 @@ test('the owner reads a change on the phone and decides about it', windows, asyn
  await bar.getByRole('button', {name: 'Decline', exact: true}).click()
  await detail.locator('.rv-state').getByText('Declined').waitFor()
  assert.deepEqual(sent('decline'), [{op: 'decline', board: pc.b.name, id: cut.id}])
+ await close()
+
+ // Nobody can read a sound here, so the change names it and waits for the PC.
+ await inspect('Swap the jump sound')
+ await read.click()
+ await detail.getByText('not text, so Nexus cannot show here what is in them: sounds/jump.wav.').waitFor()
+ assert.equal(await approve.isDisabled(), true)
+ assert.equal(sound.remoteSeen, undefined)
+ await pictures(page, 'sound')
+ await page.setViewportSize(phone)
  await close()
 
  // A private file stays on the PC, and its name says why. The worker gets the change back with a note.
@@ -850,6 +865,13 @@ test('the owner answers permission requests on the phone', async t => {
  await pc.pc('device', {id: device.id, action: 'allow'})
  await devices.getByText('This device can confirm').waitFor()
  assert.equal(await devices.getByRole('button', {name: 'Pair this device'}).count(), 0)
+
+ // While the website sign-in is enough, the phone does not promise a fingerprint.
+ await pc.allow({confirm: 'signin'})
+ await devices.getByText('your website sign-in is enough').waitFor()
+ assert.doesNotMatch(await devices.innerText(), /can confirm|it asks for/)
+ await pc.allow({confirm: 'passkey'})
+ await devices.getByText('This device can confirm').waitFor()
 
  // A finger the phone does not know changes nothing. The right one allows this one request.
  await go('project', 'attention')
