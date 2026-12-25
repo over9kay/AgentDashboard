@@ -76,8 +76,9 @@ export function refusalCode(error: unknown): string | undefined {
 export const APPROVAL_LIMIT = 8000
 const MAX_APPROVALS = 4
 // What a worker asks for: a command, or with patch the list of its file changes, whose names are in files. The reason is
-// the worker's own text and proves nothing.
-export type Request = {id: string; expiresAt?: number; patch: boolean; reason: string; folder: string; action: string; files?: string[]}
+// the worker's own text and proves nothing. text is all of it in one piece and only for a page of This PC that was open
+// before these parts existed. Without it, such a page would ask for a yes to an empty card.
+export type Request = {id: string; expiresAt?: number; patch: boolean; reason: string; folder: string; action: string; files?: string[]; text?: string}
 // complete is false when something in the request was hidden or cut. It can then be denied from the website, never allowed.
 export type RemoteApproval = {id: string; expiresAt: number; patch: boolean; reason: string; folder: string; action: string; complete: boolean}
 

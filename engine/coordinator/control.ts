@@ -847,7 +847,7 @@ export function controller(
    if (type === 'approval') {
     check(data && r.approvals, 'Invalid approval event')
     const {id, expiresAt, patch, reason, folder, action, files} = data
-    r.approvals.push({id, expiresAt, patch, reason, folder, action, ...(files ? {files} : {})})
+    r.approvals.push({id, expiresAt, patch, reason, folder, action, ...(files ? {files} : {}), text})
     if (slot && answersFromWebsite) slot.waitingSince ??= r.last
    }
    if (type === 'resolved') {

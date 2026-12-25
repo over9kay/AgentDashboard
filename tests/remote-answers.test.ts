@@ -101,9 +101,15 @@ test('on This PC, too, an answer reaches only the request that was read there', 
  ask('npm publish', {expiresAt: read + 5000})
  for (const allow of [true, false]) await assert.rejects(pc('permit', {id: run.id, key: '1', expiresAt: read, allow}), /expired/)
  assert.deepEqual(answers, [['1', false]])
- // A page that was open before an update sends no end.
+})
+
+test('a page that was open before an update still shows what it allows', async t => {
+ const {pc, run, answers, ask} = await asking(t)
+ ask('npm test')
+ // It reads the whole request from one text, and its answer names no end.
+ assert.equal(run.approvals[0].text, 'npm test')
  await pc('permit', {id: run.id, key: '1', allow: true})
- assert.deepEqual(answers.at(-1), ['1', true])
+ assert.deepEqual(answers, [['1', true]])
 })
 
 test("with confirm 'signin' an allow without an assertion passes and a sent assertion is not read", async t => {
