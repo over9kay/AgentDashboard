@@ -458,15 +458,20 @@ test('an older run of the step cannot get ahead of its attempts', windows, async
  await assert.rejects(f.send('retryMerge', {id: old}), /attempts/)
  await assert.rejects(f.send('decline', {id: old}), /attempts/)
  await assert.rejects(f.send('resume', {id: old, text: 'Go on'}), /attempts/)
- // After a restart both the old run and the attempts count as interrupted. Only the attempts go on by themselves.
- const next = await f.crash(saved => {
-  for (const r of saved.runs) Object.assign(r, {status: 'Interrupted', failure: undefined})
-  for (const s of saved.tasks) s.status = 'Interrupted'
- })
- const [step, ...attempts] = next.b.tasks
- assert.equal(step.retryRun ?? null, null)
- assert.equal(attempts.length, 2)
- for (const a of attempts) assert.match(a.status, /Retrying|Running/)
+ // After a restart both the old run and the attempts count as interrupted. Only the attempts go on by themselves, and the old run
+ // stays where it is even when they have used up their tries and wait for the owner.
+ for (const [tries, state] of [
+  [5, /Interrupted/],
+  [1, /Retrying|Running/]
+ ] as const) {
+  const next = await f.crash(saved => {
+   for (const r of saved.runs) Object.assign(r, {status: 'Interrupted', failure: undefined})
+   for (const s of saved.tasks) Object.assign(s, {status: 'Interrupted'}, s.kind === 'attempt' ? {attempts: tries} : {})
+  })
+  const [step, ...attempts] = next.b.tasks
+  assert.deepEqual([step.retryRun ?? null, next.b.auto.includes(step.id), attempts.length], [null, false, 2])
+  for (const a of attempts) assert.match(a.status, state)
+ }
 })
 
 test('after a restart the finished attempt can be picked and the interrupted one continued', windows, async t => {
