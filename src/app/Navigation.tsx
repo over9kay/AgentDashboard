@@ -1,7 +1,7 @@
 import {Fragment, useEffect, useRef, useState, type KeyboardEvent} from 'react'
 import {Activity, FolderGit2, Network, Pin, PinOff, Search, Settings2, Users} from 'lucide-react'
 import {useOrbit} from './client'
-import {headerSwitcher, railTarget, rovingIndex, sectionFor, sections, tabStorageKey, type Section, type View} from './sections'
+import {headerSwitcher, railTarget, remembersTab, rovingIndex, sectionFor, sections, tabStorageKey, type Section, type View} from './sections'
 import '../styles/navigation.css'
 
 // Nexus proposals as the engine reports them. Only their status is read here.
@@ -66,7 +66,7 @@ export function Rail({onSearch}: {onSearch: () => void}) {
 
  useEffect(() => {
   // A project switch initially shows the map, without changing its remembered mission tab.
-  if (board.current === b.name || view !== 'map') save(tabStorageKey(b.name, current), view)
+  if (remembersTab(view) && (board.current === b.name || view !== 'map')) save(tabStorageKey(b.name, current), view)
   board.current = b.name
  }, [b.name, current, view])
 

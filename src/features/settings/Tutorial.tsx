@@ -612,7 +612,7 @@ const zoomFar: Lesson = {
  caption: 'Far out, each task is one block in the color of its status. The large globe is the coordinator.',
  steps: [
   <>
-   Scroll, pinch or choose <b>Zoom out</b> to see more of the map, down to 3%. <b>Fit map</b> brings the whole project into view, however large it is.
+   Scroll, pinch or choose <b>Zoom out</b> to see more of the map, down to 3%. <b>Fit map</b> brings the whole project into view.
   </>,
   <>
    Below 50%, cards show only their title and status. Below 15%, a task is a plain colored block. Blocks that are running, in review or need attention are
@@ -860,7 +860,7 @@ const profilesFolded: Lesson = {
    </Line>
    <Line>
     <ChevronDown />
-    <b>Role settings (8)</b>
+    <b>Role settings (9)</b>
     <small>Open</small>
    </Line>
    <Line>
@@ -2094,7 +2094,7 @@ function FarMap() {
     {FAR_ROWS.flatMap(({y, tasks}) =>
      tasks.map((status, i) => {
       const x = 112 + 46 * i
-      return <rect key={x + ' ' + y} x={x} y={y - 7} width="30" height="14" rx="3" stroke={FAR_TONES[status]} fill={farFill(status)} />
+      return <rect key={x + ' ' + y} x={x} y={y - 7} width="30" height="14" rx="3" fill={farFill(status)} />
      })
     )}
     <circle cx="44" cy="62" r="30" fill="#0b141b" stroke={ROLE.mint} strokeWidth="2" />
@@ -2105,11 +2105,11 @@ function FarMap() {
     </g>
    </svg>
    <div style={keyRow}>
-    <Swatch fill={farFill('done')} border={'1px solid ' + FAR_TONES.done} label="Done" />
+    <Swatch fill={farFill('done')} label="Done" />
     <Swatch fill={farFill('running')} label="Running" />
     <Swatch fill={farFill('review')} label="In review" />
     <Swatch fill={farFill('attention')} label="Needs attention" />
-    <Swatch fill={farFill('planned')} border={'1px solid ' + FAR_TONES.planned} label="Planned" />
+    <Swatch fill={farFill('planned')} label="Planned" />
    </div>
   </div>
  )

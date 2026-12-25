@@ -160,9 +160,9 @@ test('parallel builders combine in order, conflicting work is preserved and can 
  assert.equal(read(root, 'extra'), 'resolution')
 })
 
-test('a builder that starts while a merge is written into the project waits for that merge', async () => {
- const {root, head, start} = fixture()
- fs.appendFileSync(path.join(root, '.git', 'info', 'attributes'), 'beta filter=slow\n')
+// Runs work while a merge is half written. Git runs the filter before it writes beta, so for a second the project folder holds
+// the new alpha and the old beta.
+async function duringMerge<T>(root: string, value: string, land: () => Promise<unknown>, work: () => Promise<T>): Promise<T> {
  const now = () => {
   try {
    return read(root, 'alpha')
@@ -171,6 +171,20 @@ test('a builder that starts while a merge is written into the project waits for 
    return ''
   }
  }
+ fs.writeFileSync(path.join(root, '.git', 'info', 'attributes'), 'beta filter=slow\n')
+ git(root, 'config', 'filter.slow.smudge', 'sleep 1 && cat')
+ let done = false
+ const merged = land().finally(() => {
+  done = true
+ })
+ while (!done && now() !== value) await delay(10)
+ const [result] = await Promise.all([work(), merged])
+ git(root, 'config', '--unset', 'filter.slow.smudge')
+ return result
+}
+
+test('a builder that starts while a merge is written into the project waits for that merge', async () => {
+ const {root, head, start} = fixture()
  const ways: [string, (r: any) => Promise<unknown>][] = [
   ['single merge', r => integrate(root, r, direct)],
   [
@@ -185,19 +199,34 @@ test('a builder that starts while a merge is written into the project waits for 
  for (const [name, land] of ways) {
   const r = await start('alpha', name)
   write(r.dir, 'beta', name)
-  // Git runs this before it writes beta. So for a second the project holds the new alpha and the old beta.
-  git(root, 'config', 'filter.slow.smudge', 'sleep 1 && cat')
-  let done = false
-  const merged = land(r).finally(() => {
-   done = true
-  })
-  while (!done && now() !== name) await delay(10)
   const next = fresh()
-  const [dir] = await Promise.all([prepare(root, next), merged])
-  git(root, 'config', '--unset', 'filter.slow.smudge')
+  const dir = await duringMerge(
+   root,
+   name,
+   () => land(r),
+   () => prepare(root, next)
+  )
   assert.equal(next.base, head(), name)
   assert.equal(read(dir, 'beta'), name)
  }
+})
+
+test('a revert that starts while a merge is written into the project waits for that merge', async () => {
+ const {root, head, start} = fixture()
+ const old = await start('gamma', 'added')
+ await integrate(root, old, direct)
+ const r = await start('alpha', 'later')
+ write(r.dir, 'beta', 'later')
+ const undo = fresh()
+ await duringMerge(
+  root,
+  'later',
+  () => integrate(root, r, direct),
+  () => rollback(root, old, undo)
+ )
+ assert.equal(undo.base, head())
+ assert.equal(read(undo.dir, 'beta'), 'later')
+ assert.equal(fs.existsSync(path.join(undo.dir, 'gamma')), false)
 })
 
 test('manual approval binds exact changes and current target, rollback retains later work', async () => {
