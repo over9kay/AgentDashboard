@@ -558,12 +558,16 @@ test('a model that is no longer offered stops the queue instead of being replace
 })
 
 test('from the website only an attempt that was shown completely can be picked', windows, async t => {
- const f = await contest(t, {board: {mode: 'manual'}})
+ const f = await contest(t, {count: 3, board: {mode: 'manual'}})
  f.b.ownerProject = {name, root: f.b.root}
  const store = {db: f.db, payload: () => '{}', log() {}, flush() {}}
  const web = (op: string, fields: object = {}): Promise<any> => remoteRequest(store, f.c, {op, board: name, ...fields})
  const pick = (n: number, fields: object = {}) => web('choose', {id: f.id, attempt: f.id + '-a' + n, candidate: f.runOf(n).candidate, ...fields})
- await f.ready()
+ await f.run()
+ // One zero byte, and Git says only that this file differs.
+ fs.writeFileSync(f.runOf(3).dir + '/start.js', 'start() /* \0 */\n')
+ for (const n of [1, 2, 3]) await f.finish(n)
+ await f.judge()
  const run = f.runOf(2)
  await assert.rejects(f.c.handle({op: 'choose', board: name, id: f.id, attempt: f.id + '-a2', candidate: run.candidate}, true), /switched off/)
  await f.send('remoteControl', {review: true, approvals: false, confirm: 'signin', waitMinutes: 30})
@@ -574,6 +578,10 @@ test('from the website only an attempt that was shown completely can be picked',
  const {data} = await web('evidence', {id: run.id, diff: true})
  assert.deepEqual([data.run.task, data.run.candidate, data.truncated, data.hidden], [f.id, run.candidate, false, []])
  assert.deepEqual(await pick(2, {candidate: 'f'.repeat(40)}), {error: 'candidateChanged'})
+ // An attempt with content that cannot be shown here is left to the PC, however often it is read.
+ const odd = await web('evidence', {id: f.runOf(3).id, diff: true})
+ assert.deepEqual(odd.data.unreadable, ['start.js'])
+ assert.deepEqual(await pick(3), {error: 'approveAtPc'})
  // The two attempts are approved only by a pick at their step.
  assert.deepEqual(await web('approve', {id: run.id, candidate: run.candidate}), {error: 'declined'})
  assert.equal(f.step().status, 'Awaiting approval')

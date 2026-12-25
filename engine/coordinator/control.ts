@@ -187,7 +187,6 @@ type ReviewRequest = {
 }
 // What an adaptive review run must meet, with the sensitive areas that were found.
 type ReviewNeed = {floor?: string; sensitive: SensitiveArea[]; batch: boolean}
-// files names what a patch would change. A command has none.
 type Verification = {taskId?: string; selected?: string; status?: string; message?: string; options?: unknown[]}
 // Saved coordinator records extend the shared workspace types. Fields that older records can lack stay optional.
 export interface ControlTask extends Task {
