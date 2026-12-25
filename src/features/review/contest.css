@@ -29,6 +29,10 @@
  .ct-attempt+.ct-attempt{border-top:0;border-left:var(--ds-border)}
  .ct-actions>.ds-button{flex:none}
 }
+@media(max-width:700px),(pointer:coarse){
+ .ct-window .ds-button{min-height:48px}
+ .ct-view>header .ds-button{min-width:48px}
+}
 @media(forced-colors:active){
  .ct-tag{border:1px solid CanvasText}
  .ct-attempt[data-recommended]{outline:2px solid Highlight;outline-offset:-2px}

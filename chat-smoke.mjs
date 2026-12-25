@@ -9,6 +9,7 @@ import {beginContest, closeContest} from './engine/coordinator/contest.ts'
 import {makeTask} from './engine/coordinator/core.ts'
 import {restore, ownerPayload} from './engine/workspace/store.ts'
 import {remoteRequest} from './integrations/remote/remote-bridge.mjs'
+import {remoteDefaults} from './integrations/remote/remote-control.ts'
 import {assets, html} from './.state-cloud/orbit-bundle.js'
 
 /** @import {Browser, Locator} from 'playwright-core' */
@@ -32,6 +33,7 @@ import {assets, html} from './.state-cloud/orbit-bundle.js'
 /** @typedef {{op: 'job', board: string, action: string, id?: string, active?: boolean, job?: Partial<Job>}} JobRequest */
 /** @typedef {{op: 'chatStyle', style: string}} StyleRequest */
 /** @typedef {{op: 'choose', board: string, id: string, attempt: string, candidate: string}} ChooseRequest */
+/** @typedef {{op: 'decline', board: string, id: string}} DeclineRequest */
 /** @typedef {{op: 'evidence', board: string, id: string, diff: boolean}} EvidenceRequest */
 /**
  * The page globals the local fixture replaces. fixtureUpdate exists once the client subscribes.
@@ -137,7 +139,7 @@ function fixture() {
  const launches = []
  /** @type {JobRequest[]} */
  const jobCalls = []
- /** @type {ChooseRequest[]} */
+ /** @type {(ChooseRequest | DeclineRequest)[]} */
  const picks = []
  b.jobs = [
   {
@@ -162,19 +164,19 @@ function fixture() {
   */
  const push = (who, text, extra = {}) => b.chat.push({who, text, time: Date.now(), ...extra})
  const engine = {
-  /** @param {ChatRequest | QueueRequest | JobRequest | StyleRequest | ChooseRequest | EvidenceRequest} msg */
+  /** @param {ChatRequest | QueueRequest | JobRequest | StyleRequest | ChooseRequest | DeclineRequest | EvidenceRequest} msg */
   handle: async msg => {
    if (msg.op === 'evidence') {
     const [shown] = JSON.parse(store.payload()).boards
     const patch = 'diff --git a/src/prices.ts b/src/prices.ts\n--- a/src/prices.ts\n+++ b/src/prices.ts\n@@ -1 +1 @@\n-const old = 1\n+const next = 2\n'
     return {run: shown.runs.find((/** @type {FixtureRun} */ r) => r.id === msg.id), patch}
    }
-   if (msg.op === 'choose') {
+   if (msg.op === 'choose' || msg.op === 'decline') {
     picks.push(msg)
     const step = b.tasks.find(t => t.id === msg.id)
-    const picked = b.runs.find(r => r.task === msg.attempt)
+    const picked = msg.op === 'choose' ? b.runs.find(r => r.task === msg.attempt) : undefined
     closeContest(b, msg.id, ['prices-a1', 'prices-a2', 'prices-a3'], picked)
-    for (const entry of [step, picked]) Object.assign(entry ?? {}, {status: 'Running'})
+    for (const entry of [step, picked]) Object.assign(entry ?? {}, {status: picked ? 'Running' : 'Stopped'})
     return {}
    }
    if (msg.op === 'job') {
@@ -353,7 +355,7 @@ async function check(browser, studio) {
     return route.fulfill({json: studio ? {ok: true} : {}})
    }
    const styled = msg.op === 'chatStyle' && Object.keys(msg).length === 2
-   const allowed = ['chat', 'job', 'choose', 'evidence'].includes(msg.op) || (msg.op === 'queue' && confirmed && msg.parallel === true)
+   const allowed = ['chat', 'job', 'choose', 'decline', 'evidence'].includes(msg.op) || (msg.op === 'queue' && confirmed && msg.parallel === true)
    if (styled || (msg.board === name && allowed)) {
     if (msg.op === 'queue') confirmed = false
     const json = studio ? await remoteRequest(store, engine, msg) : await engine.handle(msg)
@@ -449,10 +451,23 @@ async function check(browser, studio) {
   await layout('#contest,#contest *')
   await snap('contest-phone')
   const choose = dialog.getByRole('button', {name: /^Choose attempt/})
+  const none = dialog.getByRole('button', {name: 'Choose none', exact: true})
   if (studio) {
-   // Remote shows the whole change first, so the choice is made there.
+   // The website reads and decides only while the owner's switch is on, and then the whole change comes before the choice.
+   await dialog.getByText('switch on “Review and approve changes from the website”').waitFor()
+   assert.deepEqual([await choose.count(), await none.count()], [0, 0])
+   store.db.remoteControl = {...remoteDefaults, review: true}
+   await page.reload()
+   await page.locator('#tab-tasks').click()
+   await card.locator(compare).click()
+   await dialog.getByText('View the change of an attempt to choose it.').waitFor()
    assert.equal(await choose.count(), 0)
-   await dialog.getByRole('button', {name: 'Close', exact: true}).click()
+   await none.click()
+   await page.locator('dialog.ds-dialog[open]').getByRole('button', {name: 'Choose none', exact: true}).click()
+   await dialog.waitFor({state: 'detached'})
+   assert.deepEqual(picks, [{op: 'decline', board: name, id: 'prices'}])
+   await card.locator(compare).waitFor({state: 'detached'})
+   delete store.db.remoteControl
   } else {
    assert.deepEqual(await choose.allInnerTexts(), ['Choose attempt 1', 'Choose attempt 2'])
    await choose.last().click()

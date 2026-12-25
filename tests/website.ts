@@ -3,11 +3,11 @@ import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import path from 'node:path'
 import {remoteRequest} from '../integrations/remote/remote-bridge.mjs'
-import {board, fixture, until} from './wiring.ts'
+import {board, fixture, until, type Fixture} from './wiring.ts'
 
 // The owner's website asks through the bridge, the controller answers, and Git is real. Only the workers are simulated.
-export async function website(t: TestContext) {
- const made = fixture(t)
+export async function website(t: TestContext, options?: Fixture) {
+ const made = fixture(t, options)
  const {b, c, db, build, send} = made
  b.mode = 'manual'
  b.ownerProject = {name: b.name, root: b.root}

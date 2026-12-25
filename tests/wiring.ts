@@ -18,7 +18,7 @@ export const timeouts = {queueMinutes: 5, reviewMinutes: 30}
 // files lists the working directory of an agent at its start.
 export type Job = {options: RuntimeOptions; files: string[]; finish: (text: string) => void; fail: (message: string) => void}
 export type Runner = (cwd: string, command: string, signal?: AbortSignal, minutes?: number, options?: CheckOptions) => Promise<string>
-type Fixture = {folder?: string; choices?: {name: string; levels: string[]}[]; runner?: Runner; camera?: typeof takePictures}
+export type Fixture = {folder?: string; choices?: {name: string; levels: string[]}[]; runner?: Runner; camera?: typeof takePictures}
 export const commitOf = (cwd: string) => execFileSync('git.exe', ['rev-parse', 'HEAD'], {cwd, windowsHide: true, encoding: 'utf8'}).trim()
 
 export async function until(ready: () => unknown, what: string) {

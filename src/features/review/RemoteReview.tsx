@@ -1,7 +1,8 @@
 import {useEffect, useId, useRef, useState} from 'react'
-import {ArrowRight, Check, CircleCheck, CircleDashed, CircleX, FileDiff, RefreshCw, Square, Undo2, X} from 'lucide-react'
+import {ArrowRight, Check, CircleCheck, CircleDashed, CircleX, Columns3, FileDiff, RefreshCw, Square, Undo2, X} from 'lucide-react'
 import {modelName, useOrbit, verificationHint} from '../../app/client'
 import type {RemoteRun} from '../../../integrations/remote/remote-evidence.ts'
+import {attemptNumber, contestOf, pickNote, workerOf} from '../../shared/contest.ts'
 import {approvalBlock, type BoardRun, checkFacts, decisionsFor} from './remote-review.ts'
 import {keyed, Patch, State, time, titleOf, Trace} from './Review'
 import './remote-review.css'
@@ -114,9 +115,13 @@ function Report({run, report, open}: {run: Run; report: RemoteRun; open: (file: 
 
 /** A run as the owner reads it and decides about it on the website. Folders, prompts and raw logs stay on the PC. */
 export function RemoteReview({id, close}: {id: string; close: () => void}) {
- const {b, send, notify, setView} = useOrbit()
+ const {b, send, notify, setView, openContest} = useOrbit()
  const run: Run = b.runs.find((r: Run) => r.id === id)
  const decisions = decisionsFor(run, b)
+ // The step whose attempts the owner chooses between, when this run is one of them.
+ const step = contestOf<{id: string; status: string}>(b.tasks, run)
+ const pick = 'Choose attempt ' + attemptNumber(run.contest ?? '')
+ const accept = decisions.approve || decisions.choose
  const [tab, setTab] = useState<Tab>('Overview')
  const [file, setFile] = useState('')
  const [note, setNote] = useState(notes.has(id))
@@ -129,11 +134,11 @@ export function RemoteReview({id, close}: {id: string; close: () => void}) {
  const state = stateOf(run)
  // A decision holds the buttons until the board shows what came of it.
  const busy = sending || decided === state
- const waiting = decisions.approve || decisions.decline
+ const waiting = accept || decisions.decline
  const newer = waiting && !!opened && !!run.candidate && run.candidate !== opened
  const block = onDiff && evidence ? approvalBlock(evidence) : ''
  const partial = evidence && (evidence.truncated || evidence.hidden.length > 0)
- const ready = decisions.approve && onDiff && !!evidence && evidence.run.candidate === run.candidate && !block
+ const ready = accept && onDiff && !!evidence && evidence.run.candidate === run.candidate && !block
  const locked = b.canRun === false && run.mode !== 'manual'
  const content = useRef<HTMLDivElement>(null)
  // Each tab opens at its top.
@@ -156,6 +161,12 @@ export function RemoteReview({id, close}: {id: string; close: () => void}) {
   if (confirm('Approve this change?\n\nNexus checks it and merges it into the project on your PC.'))
    void decide('approve', 'Approved. Nexus is merging the change.', {candidate: run.candidate})
  }
+ async function choose() {
+  if (!confirm(pick + '?\n\n' + pickNote(b.mode))) return
+  const chosen = await decide('choose', 'Your choice is on its way.', {id: step?.id, attempt: run.contest, candidate: run.candidate})
+  // The comparison behind this window is over.
+  if (chosen) openContest('')
+ }
  function decline() {
   if (confirm('Decline this change?\n\nIt is not merged. Nexus keeps what the worker made.')) void decide('decline', 'Declined. Nothing was merged.')
  }
@@ -174,7 +185,7 @@ export function RemoteReview({id, close}: {id: string; close: () => void}) {
    <header className="stack">
     <div className="row spread">
      <span className="row">
-      <strong>{run.profile || run.role}</strong>
+      <strong>{workerOf(run)}</strong>
       <State run={run} />
      </span>
      <button type="button" className="ghost icon" aria-label="Close run" onClick={close}>
@@ -195,7 +206,7 @@ export function RemoteReview({id, close}: {id: string; close: () => void}) {
     ))}
    </div>
    <div className="rv-content stack" ref={content}>
-    {newer && <p className="rv-warning">This change is newer than the one you opened. Read it again before you approve it.</p>}
+    {newer && <p className="rv-warning">This change is newer than the one you opened. Read it again before you {step ? 'choose' : 'approve'} it.</p>}
     {!!report?.conflicts.length && <p className="rv-warning">Merge conflicts in {report.conflicts.join(', ')}. The worker’s version is kept.</p>}
     {report?.warning && <p className="rv-warning">{report.warning}</p>}
     {!!run.approvalCount && (
@@ -229,15 +240,15 @@ export function RemoteReview({id, close}: {id: string; close: () => void}) {
       }}
      />
     )}
-    {onDiff && !decisions.approve && partial && <p className="rv-warning">Part of this change is missing here. {block}</p>}
+    {onDiff && !accept && partial && <p className="rv-warning">Part of this change is missing here. {block}</p>}
     {onDiff && evidence !== null && <Patch first={file} patch={evidence?.patch ?? ''} loading={loading} refresh={reload} close={close} />}
     {tab === 'Activity' && <Trace id={id} />}
    </div>
    {footer && (
     <footer className="stack">
-     {decisions.approve && block && !note && (
+     {accept && block && !note && (
       <p className="rr-block" id={blockId}>
-       <b>This change must be approved at the PC.</b> {block}
+       <b>This {step ? 'attempt must be chosen' : 'change must be approved'} at the PC.</b> {block}
       </p>
      )}
      {!run.live && locked && <p className="gold">{verificationHint(b)}</p>}
@@ -259,6 +270,17 @@ export function RemoteReview({id, close}: {id: string; close: () => void}) {
       <Note id={id} busy={busy} send={sendBack} cancel={() => setNote(false)} />
      ) : (
       <div className="rr-bar">
+       {step && (
+        <button
+         type="button"
+         onClick={() => {
+          close()
+          openContest(step.id)
+         }}>
+         <Columns3 />
+         Compare attempts
+        </button>
+       )}
        {decisions.decline && (
         <button type="button" className="danger" disabled={busy} onClick={decline}>
          <X />
@@ -281,10 +303,15 @@ export function RemoteReview({id, close}: {id: string; close: () => void}) {
          Read the change
         </button>
        )}
-       {decisions.approve && onDiff && (
-        <button type="button" className="primary" disabled={busy || !ready} aria-describedby={block ? blockId : undefined} onClick={approve}>
+       {accept && onDiff && (
+        <button
+         type="button"
+         className="primary"
+         disabled={busy || !ready}
+         aria-describedby={block ? blockId : undefined}
+         onClick={step ? () => void choose() : approve}>
          <Check />
-         Approve
+         {step ? pick : 'Approve'}
         </button>
        )}
       </div>

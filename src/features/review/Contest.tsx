@@ -1,7 +1,7 @@
 // The attempts of several models at one step, side by side. The owner picks one of them here or in the window of its change.
 import {useEffect, useRef, useState, type ReactNode} from 'react'
 import {Check, FileDiff, Square, X} from 'lucide-react'
-import {effortName, modelName, useOrbit} from '../../app/client'
+import {effortName, modelName, useCompatibility, useOrbit} from '../../app/client'
 import {Button, ConfirmDialog, StatusChip} from '../../components/ui-kit'
 import {studio} from '../../../integrations/remote/studio'
 import {
@@ -15,6 +15,7 @@ import {
  type ChangeSize,
  type ShownContest
 } from '../../shared/contest.ts'
+import {supports} from '../../shared/contract.ts'
 import './contest.css'
 
 type Step = {id: string; title: string; status: string; contest?: ShownContest}
@@ -139,7 +140,7 @@ function Attempt({step, row, most, tested, close}: {step: Step; row: AttemptRow<
    </dl>
    <div className="row ct-actions">
     {run && (
-     <Button icon={<FileDiff />} onClick={() => openRun(run.id)}>
+     <Button variant={studio && ready && recommended ? 'primary' : 'default'} icon={<FileDiff />} onClick={() => openRun(run.id)}>
       View change
      </Button>
     )}
@@ -149,8 +150,14 @@ function Attempt({step, row, most, tested, close}: {step: Step; row: AttemptRow<
  )
 }
 
+const READ_FIRST = 'View the change of an attempt to choose it.'
+const AT_PC =
+ 'You choose an attempt in Nexus on your PC. To choose here, switch on “Review and approve changes from the website” there, in Settings, Connections.'
+
 function Comparison({step, close}: {step: Step & {contest: ShownContest}; close: () => void}) {
- const {b} = useOrbit()
+ const {db, b} = useOrbit()
+ // Whether changes are read and decided on the website, by the owner's switch on This PC.
+ const reads = supports(useCompatibility(), 'remoteReview') && db.remoteControl?.review === true
  const rows: AttemptRow<Run>[] = attemptRows(step, b.runs)
  const {recommendation} = step.contest
  const ready = rows.some(row => row.ready)
@@ -173,8 +180,8 @@ function Comparison({step, close}: {step: Step & {contest: ShownContest}; close:
     ))}
    </ol>
    <div className="row ct-end">
-    {ready && <p>{studio ? 'You choose an attempt in Nexus on your PC.' : pickNote(b.mode)}</p>}
-    {ready && !working && !studio && (
+    {ready && <p>{!studio ? pickNote(b.mode) : reads ? READ_FIRST : AT_PC}</p>}
+    {ready && !working && (!studio || reads) && (
      <Decision
       label="Choose none"
       icon={<X />}

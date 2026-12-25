@@ -2,9 +2,9 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import {approvalBlock, checkFacts, decisionsFor, readable, timeLeft} from '../src/features/review/remote-review.ts'
 
-const none = {approve: false, decline: false, retry: false, resume: false}
+const none = {approve: false, decline: false, choose: false, retry: false, resume: false}
 const waiting = {id: 'run', task: 'step', role: 'Builder', main: true, mode: 'manual', status: 'Awaiting approval'}
-const tasks = [{id: 'step'}]
+const tasks = [{id: 'step', status: 'Awaiting approval'}]
 const offered = (run: object, others: object[] = []) => {
  const shown = {...waiting, ...run}
  return decisionsFor(shown, {tasks, runs: [shown, ...others.map(other => ({...waiting, id: 'other', ...other}))]})
@@ -12,11 +12,10 @@ const offered = (run: object, others: object[] = []) => {
 
 test('a change that waits in manual mode can be approved, declined or sent back', () => {
  // An approval prepares it again by itself when the project has moved on, so there is nothing to retry.
- assert.deepEqual(offered({}), {approve: true, decline: true, retry: false, resume: true})
+ assert.deepEqual(offered({}), {...none, approve: true, decline: true, resume: true})
  // An automatic merge that got stuck has nobody to approve it, because no one read it.
- for (const mode of ['verified', 'direct'])
-  assert.deepEqual(offered({mode, status: 'Needs review'}), {approve: false, decline: true, retry: true, resume: true})
- assert.deepEqual(offered({status: 'Needs review'}), {approve: false, decline: true, retry: true, resume: true})
+ for (const mode of ['verified', 'direct']) assert.deepEqual(offered({mode, status: 'Needs review'}), {...none, decline: true, retry: true, resume: true})
+ assert.deepEqual(offered({status: 'Needs review'}), {...none, decline: true, retry: true, resume: true})
 })
 
 test('a worker that ended without a change can only be sent back', () => {
@@ -43,6 +42,30 @@ test('nothing is offered that the PC would refuse', () => {
  const [older, newer] = [waiting, {...waiting, id: 'newer', status: 'Failed'}]
  assert.deepEqual(decisionsFor(older, {tasks, runs: [newer, older]}), none, 'a newer run of the same step replaced it')
  assert.deepEqual(decisionsFor(older, {tasks, runs: [{...newer, task: 'elsewhere'}, older]}), offered({}))
+})
+
+test('one of several attempts is chosen instead of approved', () => {
+ // The attempts of one step, of which the first is asked about. The board lists the newest run first.
+ const attempt = (run: object, other = 'Failed', newer: object[] = []) => {
+  const shown = {...waiting, main: false, contest: 'step-a1', ...run}
+  const rival = {...waiting, id: 'rival', main: false, contest: 'step-a2', status: other, live: other === 'Running'}
+  const attempts = [shown, rival].map(({contest: id, status}) => ({id, status}))
+  const step = {id: 'step', status: 'Awaiting approval', contest: {models: [], attempts}}
+  return decisionsFor(shown, {tasks: [step], runs: [...newer.map(later => ({...shown, id: 'later', ...later})), rival, shown]})
+ }
+ assert.deepEqual(attempt({}), {...none, choose: true, resume: true})
+ assert.deepEqual(attempt({}, 'Awaiting approval'), {...none, choose: true, resume: true})
+ // The others may still turn out better. A worker can be sent back whatever they do.
+ assert.deepEqual(attempt({}, 'Running'), {...none, resume: true})
+ assert.deepEqual(attempt({status: 'Needs review'}), {...none, retry: true, resume: true})
+ assert.deepEqual(attempt({status: 'Failed'}, 'Awaiting approval'), {...none, resume: true})
+ assert.deepEqual(attempt({status: 'Running', live: true}), none)
+ assert.deepEqual(attempt({}, 'Failed', [{status: 'Failed'}]), none, 'the same attempt was started again')
+ // Once one of them was picked, it is the work of the step and the others are thrown away.
+ const picked = {...waiting, contest: 'step-a1', status: 'Needs review'}
+ const thrown = {...waiting, id: 'thrown', contest: 'step-a2', main: false, status: 'Declined'}
+ const closed = {tasks: [{id: 'step', status: 'Needs review', contest: {models: []}}], runs: [thrown, picked]}
+ assert.deepEqual([decisionsFor(picked, closed), decisionsFor(thrown, closed)], [{...none, decline: true, retry: true, resume: true}, none])
 })
 
 test('an approval is blocked with the reason, unless the whole change was shown', () => {

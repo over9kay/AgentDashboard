@@ -494,6 +494,68 @@ test('the owner reads a change on the phone and decides about it', windows, asyn
  await done()
 })
 
+test('the owner compares the attempts of several models on the phone and picks one', windows, async t => {
+ const models = [
+  {model: 'gpt-6.3-astra', effort: 'low'},
+  {model: 'claude-opus', effort: 'high'}
+ ]
+ const pc = await website(t, {choices: models.map(({model, effort}) => ({name: model, levels: [effort]}))})
+ const {b, jobs, send} = pc
+ const title = 'Print the price list'
+ const {id} = await send('add', {title})
+ await send('contest', {id, models})
+ await send('deploy', {id, profile: 'Developer'})
+ const workers = () => jobs.filter(job => job.options.write)
+ await until(() => workers().length === 2, 'both attempts to start')
+ for (const worker of workers()) worker.finish('DONE')
+ const judge = () => jobs.find(job => !job.options.write)
+ await until(judge, 'the comparison to start')
+ judge()?.finish(JSON.stringify({pick: 2, reasons: 'Attempt 2 prints every price.'}))
+ const picked = pc.b.runs.find((/** @type {{task: string}} */ run) => run.task === id + '-a2')
+ await until(() => pc.step({task: id}).status === 'Awaiting approval', 'the recommendation')
+ const {candidate} = picked
+
+ const {page, questions, sent, go, done} = await visit(pc, phone)
+ const attempts = page.locator('dialog#contest[open]')
+ const detail = page.locator('#run-detail')
+ const bar = detail.locator('footer')
+ const choose = bar.getByRole('button', {name: 'Choose attempt 2', exact: true})
+ await go('project', 'attention')
+ const entry = page.locator('.alert-list > .panel').filter({hasText: title})
+ await entry.getByText('Attempt 2 prints every price.').waitFor()
+ await entry.getByRole('button', {name: 'Compare attempts'}).click()
+ // The choice needs the change itself, as an approval does.
+ await attempts.getByText('View the change of an attempt to choose it.').waitFor()
+ assert.equal(await attempts.getByRole('button', {name: /^Choose attempt/}).count(), 0)
+ assert.deepEqual(await small(attempts), [])
+ await pictures(page, 'attempts')
+ await page.setViewportSize(phone)
+ const view = attempts.locator('.ct-attempt').filter({hasText: 'Recommended'}).getByRole('button', {name: 'View change'})
+ await view.click()
+ await detail.getByText('Attempt 2 · Developer').waitFor()
+ assert.deepEqual(await labels(bar), ['Compare attempts', 'Send back', 'Read the change'])
+ await bar.getByRole('button', {name: 'Compare attempts'}).click()
+ await detail.waitFor({state: 'detached'})
+ await view.click()
+ await bar.getByRole('button', {name: 'Read the change'}).click()
+ await detail.locator('.rv-code').waitFor()
+ assert.deepEqual(await labels(bar), ['Compare attempts', 'Send back', 'Choose attempt 2'])
+ assert.deepEqual(await small(detail), [])
+ await pictures(page, 'attempt')
+ await page.setViewportSize(phone)
+ await choose.click()
+ await detail.locator('.rv-state').getByText('Merged').waitFor()
+ assert.deepEqual(sent('choose'), [{op: 'choose', board: b.name, id, attempt: id + '-a2', candidate}])
+ assert.deepEqual(
+  questions.map(text => text.split('\n')[0]),
+  ['Choose attempt 2?']
+ )
+ // The comparison is over, so nothing of it stays behind the merged change.
+ assert.equal(await attempts.count(), 0)
+ assert.deepEqual([pc.step({task: id}).status, picked.merge], ['Succeeded', candidate])
+ await done()
+})
+
 test('the owner answers permission requests on the phone', async t => {
  const pc = await asking(t, {confirm: 'signin'})
  pc.b.tasks[0].title = 'Install the sound library'

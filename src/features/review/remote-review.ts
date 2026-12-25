@@ -3,6 +3,7 @@
 
 import {writeOut} from '../../../integrations/remote/remote-control.ts'
 import type {RemoteRun} from '../../../integrations/remote/remote-evidence.ts'
+import {attemptRows, contestOf, type ShownContest} from '../../shared/contest.ts'
 
 // Limited to what the rules read. The board lists the newest run first.
 export type BoardRun = {
@@ -15,21 +16,25 @@ export type BoardRun = {
  status: string
  mode?: string
  merge?: string
+ contest?: string
 }
-type Board = {tasks: {id: string}[]; runs: BoardRun[]}
-export type Decisions = {approve: boolean; decline: boolean; retry: boolean; resume: boolean}
+type Board = {tasks: {id: string; status: string; contest?: ShownContest}[]; runs: BoardRun[]}
+export type Decisions = {approve: boolean; decline: boolean; choose: boolean; retry: boolean; resume: boolean}
 
 const WAITING = ['Awaiting approval', 'Needs review']
 const ENDED = [...WAITING, 'Failed', 'Blocked', 'Interrupted', 'Stopped', 'Declined']
 
 export function decisionsFor(run: BoardRun, {tasks, runs}: Board): Decisions {
- const same = runs.filter(other => other.task === run.task)
- const current = !run.live && !run.merge && !run.parentRun && same.find(other => other.main)?.id === run.id && !same.some(other => other.live)
+ // The attempts of several models stand at one step. Each is worked on by itself, and the owner chooses between them.
+ const contest = contestOf(tasks, run)
+ const same = runs.filter(other => (contest ? other.contest === run.contest : other.task === run.task))
+ const current = !run.live && !run.merge && !run.parentRun && same.find(other => contest || other.main)?.id === run.id && !same.some(other => other.live)
  const open = current && tasks.some(task => task.id === run.task)
  const waiting = open && run.role === 'Builder' && WAITING.includes(run.status)
  return {
-  approve: waiting && run.mode === 'manual' && run.status === 'Awaiting approval',
-  decline: waiting,
+  approve: waiting && !contest && run.mode === 'manual' && run.status === 'Awaiting approval',
+  decline: waiting && !contest,
+  choose: waiting && !!contest && attemptRows(contest, runs).some(row => row.run === run && row.ready),
   retry: waiting && run.status === 'Needs review',
   resume: open && run.role !== 'Coordinator' && run.role !== 'Verification' && ENDED.includes(run.status)
  }
