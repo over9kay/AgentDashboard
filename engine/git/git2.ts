@@ -246,7 +246,7 @@ export type CheckOptions = {
  /** A private folder outside the checkout that the command may write to as well. It becomes its TEMP. */
  temp?: string
  env?: Record<string, string>
- /** No internet. Without it the Codex settings of this PC decide, as they always have for the project check and for dependencies. */
+ /** No internet. Without it the Codex settings of this PC decide, as they always have for dependencies. */
  offline?: boolean
 }
 export async function runCheck(cwd: string, command: string, signal?: AbortSignal, minutes = 10, {temp, env, offline}: CheckOptions = {}): Promise<string> {
@@ -310,7 +310,7 @@ async function checkCandidate(cwd: string, r: any, opts: IntegrationOptions) {
  r.checkStatus = 'running'
  opts.log('Running configured check on ' + r.candidate.slice(0, 10))
  try {
-  r.checkOutput = await (opts.executeCheck ?? runCheck)(cwd, opts.check, opts.signal)
+  r.checkOutput = await (opts.executeCheck ?? runCheck)(cwd, opts.check, opts.signal, undefined, {offline: true})
   r.checkStatus = 'passed'
   opts.log('Configured check passed')
  } catch (e: any) {

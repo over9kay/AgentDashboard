@@ -2894,7 +2894,8 @@ const lessons: Chapter[] = [
    </>,
    <>
     Choose <b>Test now</b> on a clean, committed revision. In an isolated worktree, Nexus tries offline setup first, then public npm or Python package sources
-    for supported projects. Private registries, native builds and missing runtimes may need manual setup on the PC.
+    for supported projects. The tests themselves run without internet access. Private registries, native builds and missing runtimes may need manual setup on
+    the PC.
    </>,
    <>Read the result. A passing test run checks the current revision. Verified merges still test the combined changes and require independent review.</>
   ]

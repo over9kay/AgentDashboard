@@ -400,17 +400,22 @@ process.exit(0)`
 })
 
 // Codex opens the internet to its sandbox when the settings of this PC say so. The address is reserved for examples and never answers.
-test('an offline command cannot reach the internet, whatever the Codex settings of this PC say', windowsOnly, async () => {
- const cwd = fs.mkdtempSync(path.join(base, 'offline-'))
- write(
-  cwd,
-  'ask.mjs',
-  `import net from 'node:net'
+const ask = `import net from 'node:net'
 const socket = net.connect({host: '192.0.2.1', port: 80, timeout: 3000})
 const tell = answer => { console.log('answer ' + answer); process.exit(0) }
 socket.once('connect', () => tell('connected')).once('timeout', () => tell('timeout')).once('error', e => tell(e.code))`
- )
+
+test('an offline command cannot reach the internet, whatever the Codex settings of this PC say', windowsOnly, async () => {
+ const cwd = fs.mkdtempSync(path.join(base, 'offline-'))
+ write(cwd, 'ask.mjs', ask)
  assert.match(await runCheck(cwd, 'node ask.mjs', undefined, 1, {offline: true}), /^answer EACCES\r?$/m)
+})
+
+test('the check of a candidate cannot reach the internet either', windowsOnly, async () => {
+ const {root, start} = fixture()
+ const r = await start('ask.mjs', ask)
+ assert.equal(await integrate(root, r, {...verified, check: 'node ask.mjs'}), 'merged')
+ assert.match(r.checkOutput, /^answer EACCES\r?$/m)
 })
 
 test('a sandboxed command keeps its quotes and its exit code', windowsOnly, async () => {
