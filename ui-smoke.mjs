@@ -936,6 +936,13 @@ const helpPlaces = {
 /** @type {Record<string, Record<string, string[]>>} */
 const lessonTargets = {
  'Start here': {chat: ['Start proposed tasks automatically'], map: ['Run parallel', 'Run in order']},
+ 'What’s new in 3.9': {
+  map: ['Map', 'Task Board', 'Chat', 'Project'],
+  chat: ['Technical'],
+  settings: ['Checks workers may run', 'Browser tests', 'Pictures of changes'],
+  scheduled: ['New job'],
+  newTask: ['Try with several models']
+ },
  Navigation: {
   attention: ['Pin sidebar', 'Attention', 'Changes', 'Merged', 'Files', 'Resources', 'Memory', 'Agents', 'Timeline', 'Search and bookmarks'],
   settings: ['General', 'Deployments', 'Backups', 'Connections', 'Appearance', 'Help & Tutorial']

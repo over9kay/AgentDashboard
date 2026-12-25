@@ -133,6 +133,61 @@ type Lesson = {name: string; title: string; picture: ReactNode; caption: string;
 
 type Chapter = Lesson & {label?: string; more?: Lesson[]}
 
+const whatsNew39: Lesson = {
+ name: 'What’s new in 3.9',
+ title: 'What’s new in Nexus 3.9',
+ picture: (
+  <div className="lesson-example">
+   <Line>
+    <strong>Nexus 3.9 in four steps</strong>
+   </Line>
+   <Line>
+    <Network />
+    <b>A calmer screen</b>
+    <small>Always on</small>
+   </Line>
+   <Line>
+    <ListChecks />
+    <b>Workers test their own work</b>
+    <small>Your choice for each project</small>
+   </Line>
+   <Line>
+    <Smartphone />
+    <b>Decide from your phone</b>
+    <small>Off until you allow it</small>
+   </Line>
+   <Line>
+    <CalendarClock />
+    <b>Scheduled jobs and several models</b>
+    <small>When you use them</small>
+   </Line>
+  </div>
+ ),
+ caption: 'Only the first step changes something right away. The others wait until you switch them on or use them.',
+ steps: [
+  <>
+   <b>Map</b>, <b>Task Board</b> and <b>Chat</b> stay in one place at the top left, and you can zoom out until the whole project fits on the map. What waits for
+   you, the changes and the files are together under <b>Project</b>. In the chat, the coordinator uses everyday words unless you choose <b>Technical</b>.
+  </>,
+  <>
+   Workers can test their work before they hand it over. On the PC, open <b>Settings → General</b> and save the commands you trust under{' '}
+   <b>Checks workers may run</b>. With <b>Browser tests</b>, Nexus also tries out the pages of a project. <b>Pictures of changes</b> shows them to you before
+   and after a change.
+  </>,
+  <>
+   You can decide without sitting at the PC. Allow it there once, under <b>Settings → Connections → Approve from your website or phone</b>. Then you can read
+   and approve changes on your phone and answer a worker that asks for permission.
+  </>,
+  <>
+   Nexus can start work at a set time, for example on weekdays at 09:00. Open <b>Timeline → Scheduled</b> and choose <b>New job</b>. For a task that matters,
+   turn on <b>Try with several models</b>. Each model makes its own attempt, a reviewer compares them, and only the one you choose is merged.
+  </>,
+  <>
+   Each part has a lesson of its own. The first page of this tutorial lists them under <b>Explore Nexus 3.9</b>.
+  </>
+ ]
+}
+
 const navigation: Lesson = {
  name: 'Navigation',
  title: 'Find your way around Nexus',
@@ -2784,7 +2839,7 @@ const lessons: Chapter[] = [
  {
   name: 'Start here',
   label: 'First plan',
-  more: [navigation, sameProject, search, appearance, conversations, chatStyle, workerGuidance],
+  more: [whatsNew39, navigation, sameProject, search, appearance, conversations, chatStyle, workerGuidance],
   title: 'Plan your first change',
   picture: (
    <Example label="Chat · your first plan">
@@ -3603,6 +3658,7 @@ function Guide({close, start}: {close: () => void; start: Page}) {
        </p>
        <div className="guide-pages">
         {[
+         whatsNew39,
          navigation,
          zoomFar,
          chatStyle,

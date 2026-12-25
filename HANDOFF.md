@@ -13,7 +13,7 @@ Updated 25 December 2026. Start here after closing a chat. [README.md](README.md
 
 ## 3.9 architecture additions
 
-3.9 comes out in five releases that share contract 3. [docs/LAYOUT.md](docs/LAYOUT.md#modules-added-in-39) lists their new files with their tests.
+3.9 came out in four releases that share contract 3. [docs/LAYOUT.md](docs/LAYOUT.md#modules-added-in-39) lists their new files with their tests.
 
 ### First release: a calmer daily screen
 

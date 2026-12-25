@@ -36,7 +36,7 @@ const FEATURE_HISTORY: readonly (readonly string[])[] = Object.freeze([
  Object.freeze(['capabilityContract']),
  // 2: the 3.8 delivery features. No existing operation requires one of them.
  Object.freeze(['deliverySettings', 'stageTiming', 'parallelReview', 'batchIntegration', 'adaptiveEffort', 'dependencyReuse', 'boundedResume']),
- // 3: Nexus 3.9. Its five releases share this number. The task that ships a feature appends the feature's name, so a
+ // 3: Nexus 3.9. Its four releases share this number. The task that ships a feature appends the feature's name, so a
  // dashboard and an engine from different 3.9 releases can tell what is missing. The dashboard checks these names in
  // the engine's descriptor before it shows a control. No remote operation may require one: see opFeatures in remote-bridge.mjs.
  Object.freeze(['chatStyle', 'pictures', 'remoteReview', 'remoteApprovals', 'devicePairing', 'jobs', 'contest'])

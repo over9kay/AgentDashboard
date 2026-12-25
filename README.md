@@ -4,7 +4,7 @@ Returning to this project after a break or starting a new chat? Read the [projec
 
 ## What's new in 3.9
 
-Nexus 3.9 arrives in five steps. This is the first one, a calmer daily screen. None of it needs a setting.
+Nexus 3.9 came in four steps. The first one is a calmer daily screen. None of it needs a setting.
 
 - **The view switcher stays put** — **Map**, **Task Board** and **Chat** are in the same place at the top left of all three views, so you can click back and forth.
 - **Zoom far out** — The map zooms out to 3%. Far out, each task is a block in the color of its status, and the coordinator's globe stays large enough to find. The mouse wheel also zooms the map while the pointer is over a visualizer.
@@ -14,6 +14,12 @@ Nexus 3.9 arrives in five steps. This is the first one, a calmer daily screen. N
 - **Simple or technical answers** — A switch in **Chat** sets how the coordinator writes to you. **Simple** is the default.
 - **Steadier starts** — A builder no longer fails because another run is being merged into the project folder at that moment.
 - **Help & Tutorial** — Every lesson was compared with the screens and corrected. Four lessons are new.
+
+The second step lets workers test their own work. All of it is off until you set it up for a project under **Settings → General** on This PC.
+
+- **Checks workers may run** — A Claude worker runs the commands you saved, repairs what failed and asks again [before it hands over a change](#checks-workers-may-run).
+- **Browser tests** — Nexus can run the project's own [browser tests](#browser-tests) on every change. A change that breaks them does not merge.
+- **Pictures of changes** — Nexus photographs the pages of a project [before and after a change](#pictures-of-changes), for you and for the reviewer.
 
 The third step brings Nexus to your phone. All of it is off until you switch it on at your PC. [Decide from your phone](#decide-from-your-phone) explains the switches.
 
@@ -379,7 +385,7 @@ The engine reports a small capability descriptor: a contract version, the model 
 - **Settings → General → Version and compatibility** shows the dashboard (browser bundle) contract, the engine contract, the status and any missing features or unrecognized models and efforts.
 - **Dashboard and engine are compatible** means both use the same contract. **Some features are not available** names what is missing when the engine is one contract version behind or lacks a feature. **Engine version not reported** means an older engine, and everything works as before.
 - Only an incompatible engine shows a **Version mismatch** notice outside Settings, with advice such as **Reload this page to get the current dashboard.** or **Update the engine on This PC.** The notice itself can be dismissed with **Hide**, but dismissing it lifts nothing: operations an incompatible peer cannot support are still refused.
-- **Contract 3 in 3.9** is shared by all five 3.9 releases. Each release adds the names of the features it brings, and the number stays 3. A dashboard and an engine from different 3.9 releases work together, and the dashboard names what is missing. **Contract 2 in 3.8** added the names of the delivery features.
+- **Contract 3 in 3.9** is shared by all four 3.9 releases. Each release adds the names of the features it brings, and the number stays 3. A dashboard and an engine from different 3.9 releases work together, and the dashboard names what is missing. **Contract 2 in 3.8** added the names of the delivery features.
 - A browser bundle from an earlier contract sees a newer engine and shows **Version mismatch: This dashboard is older than the engine**. You can hide the notice and keep working, but controls that need a newer engine are missing from that bundle. The notice ends once the bundle is refreshed: run `npm run build` for the local dashboard, [publish the Studio bundle](#publishing-ui-changes-to-studio) for Studio, then reload the page.
 - A peer may be one contract version behind. A local sync pair installed by 3.8 keeps fast-forwarding. A pair installed by 3.7 is two versions behind and becomes inspect-only until local sync is reinstalled. The website's relay sends no descriptor. It counts as a legacy peer and keeps every operation, so new Remote operations never require one of the 3.8 or 3.9 names.
 - Unknown models and efforts are reported by name and never replaced by another model or effort. Local Git sync peers and the Remote relay use the same descriptor checks.
