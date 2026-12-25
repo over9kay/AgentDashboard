@@ -1212,7 +1212,7 @@ export function controller(
    if (!approved) throw new NoPictures('The check ' + build + ', which makes the pages, is not approved any more.')
    const deps = await prepareDependencies(b, cwd, signal, () => {}, runCheck, false, await installOptions(b))
    try {
-    await runCheck(cwd, deps.prefix + approved.command, signal, approved.minutes)
+    await runCheck(cwd, deps.prefix + approved.command, signal, approved.minutes, {offline: true})
    } catch (cause) {
     throw new NoPictures('The approved check ' + build + ' did not finish, so there is no page to photograph.', {cause})
    } finally {
@@ -1727,7 +1727,7 @@ export function controller(
    const prepared = await prefix()
    const known = await git.newFiles(cwd)
    try {
-    output = await runCheck(cwd, prepared + command, slotOf(r).control.signal, minutes)
+    output = await runCheck(cwd, prepared + command, slotOf(r).control.signal, minutes, {offline: true})
    } finally {
     // A report that the check writes would otherwise be merged with the edits of the worker.
     files = await git.removeNew(cwd, known).catch(() => undefined)

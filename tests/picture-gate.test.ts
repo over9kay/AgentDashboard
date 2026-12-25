@@ -141,12 +141,12 @@ test('a picture error does not block the merge', windows, async t => {
 })
 
 test('pages that must be built first come from the approved check, in a copy of their own', windows, async t => {
- const built: {cwd: string; minutes?: number}[] = []
+ const built: {cwd: string; minutes?: number; offline?: boolean}[] = []
  let breaks = false
  const {b, taken, picture, change, checkouts} = await project(t, {
-  runner: async (cwd, command, _signal, minutes) => {
+  runner: async (cwd, command, _signal, minutes, options) => {
    if (command !== 'npm.cmd run pages') return 'fine'
-   built.push({cwd, minutes})
+   built.push({cwd, minutes, offline: options?.offline})
    if (breaks) throw Error('Configured check failed (1)')
    fs.mkdirSync(path.join(cwd, 'dist'))
    fs.writeFileSync(path.join(cwd, 'dist', 'built.html'), 'x')
@@ -165,8 +165,11 @@ test('pages that must be built first come from the approved check, in a copy of 
  // Both versions were built, and neither in the copy that is tested, reviewed and merged.
  assert.equal(built.length, 2)
  assert.deepEqual(
-  built.map(({minutes}) => minutes),
-  [7, 7]
+  built.map(({minutes, offline}) => [minutes, offline]),
+  [
+   [7, true],
+   [7, true]
+  ]
  )
  assert.ok(built.every(({cwd}) => cwd !== first.reviewer?.options.cwd))
  await finish(first)

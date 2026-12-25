@@ -246,8 +246,10 @@ export type CheckOptions = {
  /** A private folder outside the checkout that the command may write to as well. It becomes its TEMP. */
  temp?: string
  env?: Record<string, string>
+ /** No internet. Without it the Codex settings of this PC decide, as they always have for the project check and for dependencies. */
+ offline?: boolean
 }
-export async function runCheck(cwd: string, command: string, signal?: AbortSignal, minutes = 10, {temp, env}: CheckOptions = {}): Promise<string> {
+export async function runCheck(cwd: string, command: string, signal?: AbortSignal, minutes = 10, {temp, env, offline}: CheckOptions = {}): Promise<string> {
  signal?.throwIfAborted()
  if (!command.trim()) throw Error('A command is required')
  if (!windows) throw Error('Configured checks require the Windows Codex sandbox')
@@ -263,6 +265,7 @@ export async function runCheck(cwd: string, command: string, signal?: AbortSigna
    'sandbox_workspace_write.exclude_tmpdir_env_var=true',
    '-c',
    'sandbox_workspace_write.exclude_slash_tmp=true',
+   ...(offline ? ['-c', 'sandbox_workspace_write.network_access=false'] : []),
    ...(temp ? ['-c', 'sandbox_workspace_write.writable_roots=' + JSON.stringify([temp])] : []),
    '--',
    process.execPath,

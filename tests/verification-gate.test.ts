@@ -185,6 +185,7 @@ for (const [path_, settings] of [
   assert.equal(passed.run.checkOutput, 'fine\n[browser tests]\n3 passed')
   assert.equal(calls[0].options, undefined)
   assert.deepEqual(calls[1].options?.env, {CI: '1'})
+  assert.equal(calls[1].options?.offline, true)
   assert.equal(fs.existsSync(calls[1].options?.temp ?? ''), false)
 
   const failed = await change('failed', 'on', {

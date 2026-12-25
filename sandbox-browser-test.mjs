@@ -57,14 +57,14 @@ async function probe() {
  let passed = false
  for (const [index, {flags}] of variants.entries()) {
   const cwd = fs.mkdtempSync(path.join(parent, 'probe-'))
-  // Browser tests get a TEMP of their own, because Playwright keeps the browser profile there.
+  // Like browser tests: no internet, and a TEMP of its own, because Playwright keeps the browser profile there.
   const temp = fs.mkdtempSync(cwd + '-temp-')
   fs.writeFileSync(path.join(cwd, 'probe.mjs'), 'import ' + JSON.stringify(import.meta.url) + '\n')
   const command = 'node probe.mjs --inside ' + index
   const env = {...process.env, TEMP: temp, TMP: temp}
   const run = control
    ? promisify(exec)(command, {cwd, env, windowsHide: true}).then(({stdout}) => stdout)
-   : runCheck(cwd, command, undefined, undefined, {temp})
+   : runCheck(cwd, command, undefined, undefined, {temp, offline: true})
   const answer = (await run.catch(error => 'FAIL sandbox ' + flags + ': ' + String(error))).trim()
   console.log(answer)
   if (answer.startsWith('PASS ')) passed = true

@@ -130,8 +130,8 @@ async function turn(jobs: Job[], run: {dir: string; live: boolean; result: strin
 
 test('a Claude builder gets the result of its check in the next turn, and only the outcome is kept', windows, async t => {
  const calls: unknown[] = []
- const runner: Runner = async (cwd, command, signal, minutes) => {
-  calls.push([cwd, command, minutes, signal?.aborted])
+ const runner: Runner = async (cwd, command, signal, minutes, options) => {
+  calls.push([cwd, command, minutes, signal?.aborted, options])
   if (calls.length > 1) return 'secret-output of a pass'
   throw Object.assign(Error('Configured check failed (1)\ntail'), {output: 'secret-output: line 3 has no semicolon'})
  }
@@ -141,7 +141,7 @@ test('a Claude builder gets the result of its check in the next turn, and only t
  assert.match(job.options.prompt, /approved checks for you: lint\./)
  job.finish('I renamed the helper.\nCHECK lint')
  const second = await turn(jobs, run, 2)
- assert.deepEqual(calls, [[run.dir, 'npm.cmd run lint', 5, false]])
+ assert.deepEqual(calls, [[run.dir, 'npm.cmd run lint', 5, false, {offline: true}]])
  assert.match(second.options.prompt, /"check":"lint","passed":false/)
  assert.match(second.options.prompt, /line 3 has no semicolon\\nConfigured check failed \(1\)"/)
  assert.match(second.options.prompt, /I renamed the helper\./)

@@ -388,20 +388,34 @@ test('a sandboxed command takes everything it started with it', windowsOnly, asy
 import {once} from 'node:events'
 const server = spawn('node serve.mjs', {shell: true})
 const [port] = await once(server.stdout, 'data')
-const page = await (await fetch('http://127.0.0.1:' + port)).text()
 server.kill()
-console.log(page + ' on ' + port)
+console.log('old page on ' + port)
 process.exit(0)`
  )
  const output = await runCheck(cwd, 'node suite.mjs')
  const port = /old page on (\d+)/.exec(output)?.[1]
  assert(port, output)
+ // Asked from outside, because Windows can keep the account of the sandbox away from 127.0.0.1.
  await assert.rejects(fetch('http://127.0.0.1:' + port, {signal: AbortSignal.timeout(3000)}), /fetch failed/)
+})
+
+// Codex opens the internet to its sandbox when the settings of this PC say so. The address is reserved for examples and never answers.
+test('an offline command cannot reach the internet, whatever the Codex settings of this PC say', windowsOnly, async () => {
+ const cwd = fs.mkdtempSync(path.join(base, 'offline-'))
+ write(
+  cwd,
+  'ask.mjs',
+  `import net from 'node:net'
+const socket = net.connect({host: '192.0.2.1', port: 80, timeout: 3000})
+const tell = answer => { console.log('answer ' + answer); process.exit(0) }
+socket.once('connect', () => tell('connected')).once('timeout', () => tell('timeout')).once('error', e => tell(e.code))`
+ )
+ assert.match(await runCheck(cwd, 'node ask.mjs', undefined, 1, {offline: true}), /^answer EACCES\r?$/m)
 })
 
 test('a sandboxed command keeps its quotes and its exit code', windowsOnly, async () => {
  const cwd = fs.mkdtempSync(path.join(base, 'quotes-'))
- assert.match(await runCheck(cwd, 'set "GREETING=two words" && set GREETING'), /^GREETING=two words\s*$/)
+ assert.match(await runCheck(cwd, 'set "GREETING=two words" && set GREETING'), /^GREETING=two words\r?$/m)
  await assert.rejects(runCheck(cwd, 'exit 7'), /failed \(7\)/)
 })
 
