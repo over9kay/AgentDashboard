@@ -157,7 +157,7 @@ test('the attempts of another try get ids of their own, so no earlier run is tak
  const b = {tasks: [t], runs: [] as {id: string; task: string; main?: boolean; status?: string}[], auto: []}
  const ids = () => beginContest(b, t).map(step => step.id)
  const again = (used: string[]) => {
-  b.runs.unshift({id: 'r', task: used[0], main: true, status: 'Failed'})
+  b.runs.unshift(...used.map(task => ({id: 'r', task, main: true, status: 'Failed'})))
   closeContest(b, t.id, used)
   return ids()
  }

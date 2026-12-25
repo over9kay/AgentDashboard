@@ -140,8 +140,7 @@ export const pickNote = (mode: string) =>
     : 'The attempt you choose is merged after Git checks.') + ' The others are thrown away.'
 
 /** The step that a run is an attempt of, as long as its attempts are open. */
-export const contestOf = <T extends ShownStep & {id: string}>(tasks: T[], r: ShownRun): T | undefined =>
- r.contest ? tasks.find(t => t.id === r.task && t.contest?.attempts?.some(a => a.id === r.contest)) : undefined
+export const contestOf = <T extends ShownStep>(tasks: T[], r: ShownRun): T | undefined => tasks.find(t => t.contest?.attempts?.some(a => a.id === r.contest))
 
 /** Whether a run stands for its step in the lists of what needs the owner. Open attempts are one entry, whatever each of them did,
  *  and none while one still works. Undefined for a run that follows the usual rules. */

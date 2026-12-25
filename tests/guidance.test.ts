@@ -240,11 +240,17 @@ test('a late acknowledgement never triggers a second delivery', async t => {
 test('a message to one of several attempts is confirmed at the step they work on', async () => {
  const {b, worker, sent, snap} = fixture()
  worker('login-a1')
+ worker('logout')
  Object.assign(b.tasks[0], {kind: 'attempt', parent: 'login'})
- const receipts = await deliverGuidance(snap(), 'Use blue', [{run: 'login-a1'}])
+ // A step inside a group is no attempt of it.
+ Object.assign(b.tasks[1], {parent: 'account'})
+ const receipts = await deliverGuidance(snap(), 'Use blue', [{run: 'login-a1'}, {run: 'logout'}])
  assert.deepEqual(
   receipts.map(r => [r.run, r.task, r.status]),
-  [['login-a1', 'login', 'sent']]
+  [
+   ['login-a1', 'login', 'sent'],
+   ['logout', 'task-logout', 'sent']
+  ]
  )
- assert.equal(sent.length, 1)
+ assert.equal(sent.length, 2)
 })
