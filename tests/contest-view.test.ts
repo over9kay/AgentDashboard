@@ -181,6 +181,15 @@ test('the form begins with the step’s own model and one of another provider', 
  const top = {model: 'gpt-6.3-astra', effort: 'high'}
  assert.deepEqual(suggestRoutes(offered.slice(0, 1), [top]), [top, {model: 'gpt-6.3-astra', effort: 'medium'}])
  assert.deepEqual(suggestRoutes([{name: 'solo', levels: ['high']}], [{model: 'solo', effort: 'high'}]), [{model: 'solo', effort: 'high'}])
+ // An exact version counts as its provider's model too, and a model without levels cannot be tried.
+ const exact = {model: 'claude-opus-5-6', effort: 'high'}
+ assert.deepEqual(suggestRoutes([{name: exact.model, levels: ['high']}, {name: 'unknown'}, ...offered], [exact]), [
+  exact,
+  {model: 'gpt-6.3-astra', effort: 'high'}
+ ])
+ // Without the step's own effort it is the next higher one, not the highest.
+ const steep = {name: 'claude-opus', levels: ['low', 'high', 'max']}
+ assert.deepEqual(suggestRoutes([steep], [astra]), [astra, {model: 'claude-opus', effort: 'high'}])
  // The step's model may no longer be offered.
  assert.deepEqual(suggestRoutes(offered, [{model: 'gone', effort: 'high'}]).at(-1), {model: 'claude-sonnet', effort: 'high'})
 })

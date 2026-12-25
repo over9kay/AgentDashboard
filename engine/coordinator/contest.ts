@@ -18,12 +18,12 @@ const PATCH_LIMIT = 60000
 const REASONS_LIMIT = 1200
 const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null && !Array.isArray(value)
 
-/** One step per model with the parent's assignment. */
-export function attemptTasks(parent: Step, models: Route[]): Step[] {
+/** One step per model with the parent's assignment. round counts how often several models have tried it. */
+export function attemptTasks(parent: Step, models: Route[], round = 1): Step[] {
  const {title, detail, criteria, scope, depends, profile, priority, sessionId, verificationSetup} = parent
  return models.map(({model, effort}, i) => ({
   ...makeTask(title),
-  id: parent.id + '-a' + (i + 1),
+  id: parent.id + (round > 1 ? '-' + round : '') + '-a' + (i + 1),
   kind: 'attempt',
   parent: parent.id,
   detail,
@@ -47,10 +47,15 @@ export function contestStatus(statuses: string[]): string {
  return ['Interrupted', 'Stopped'].find(status => statuses.includes(status)) ?? 'Failed'
 }
 
+/** Which try of several models the next one at this step is. The runs of earlier ones stay there and still name their attempt. */
+function nextRound(runs: AttemptRun[], {id}: Step): number {
+ const used = runs.flatMap(r => (r.task === id && r.contest ? [Number(/^-(\d+)-a/.exec(r.contest.slice(id.length))?.[1] ?? 1)] : []))
+ return Math.max(0, ...used) + 1
+}
 /** Replaces a step in the queue by its attempts. */
-export function beginContest(b: {tasks: Step[]; auto: string[]}, t: Step): Step[] {
+export function beginContest(b: {tasks: Step[]; runs: AttemptRun[]; auto: string[]}, t: Step): Step[] {
  const models = t.contest?.models ?? []
- const steps = attemptTasks(t, models)
+ const steps = attemptTasks(t, models, nextRound(b.runs, t))
  const attempts = steps.map(step => step.id)
  b.tasks.splice(b.tasks.indexOf(t) + 1, 0, ...steps)
  b.auto = [...b.auto.filter(id => id !== t.id), ...attempts]

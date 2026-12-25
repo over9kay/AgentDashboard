@@ -252,7 +252,11 @@ test('a step fails when no attempt passes, without retries, and a reset lets the
  assert.deepEqual([first.task, first.main, first.contest], [f.id, false, f.id + '-a1'])
  await f.send('queue', {parallel: true})
  await until(() => f.jobs.length === 4, 'new attempts')
- assert.notEqual(f.runOf(1), first)
+ // Seen from outside the new attempts stand at the same step, so the runs of the first try must not be taken for theirs.
+ assert.deepEqual(
+  f.attempts().map((a: {id: string}) => a.id),
+  [f.id + '-2-a1', f.id + '-2-a2']
+ )
 })
 
 test('stopping the step stops its attempts, and a finished one can still be picked', windows, async t => {

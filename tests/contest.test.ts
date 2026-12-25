@@ -152,12 +152,43 @@ test('a failed attempt keeps its own end when the contest closes', () => {
  assert.deepEqual(failed, {id: 'r1', task: 'login', main: false, status: 'Failed', phase: 'Failed', dismissed: true, contest: 'login-a1'})
 })
 
+test('the attempts of another try get ids of their own, so no earlier run is taken for one of them', () => {
+ const t = parent({id: '0f3e1c2d-a1b2-4c3d-a4e5-123456789012'})
+ const b = {tasks: [t], runs: [] as {id: string; task: string; main?: boolean; status?: string}[], auto: []}
+ const ids = () => beginContest(b, t).map(step => step.id)
+ const again = (used: string[]) => {
+  b.runs.unshift({id: 'r', task: used[0], main: true, status: 'Failed'})
+  closeContest(b, t.id, used)
+  return ids()
+ }
+ const first = ids()
+ const second = again(first)
+ const third = again(second)
+ assert.deepEqual(
+  [first, second, third],
+  [
+   [t.id + '-a1', t.id + '-a2'],
+   [t.id + '-2-a1', t.id + '-2-a2'],
+   [t.id + '-3-a1', t.id + '-3-a2']
+  ]
+ )
+ for (const round of [first, second, third]) assert.deepEqual(round.map(attemptNumber), [1, 2])
+ // The tries of another step do not count.
+ const other = parent({id: 'other'})
+ b.tasks.push(other)
+ assert.equal(beginContest(b, other)[0].id, 'other-a1')
+})
+
 const candidate = (attempt: string, patch: string) => ({attempt, check: 'passed', files: 2, added: 10, removed: 3, patch})
 test('the comparison names the attempts by number and never by model', () => {
  const prompt = comparePrompt(parent(), [candidate('login-a1', 'PATCH ONE'), candidate('login-a3', 'PATCH THREE')])
  for (const part of ['Fix the login', 'The button does nothing', 'It signs in', 'Attempt 1', 'Attempt 3', 'PATCH ONE', 'PATCH THREE', '10', 'passed'])
   assert(prompt.includes(part), part)
  assert(!/claude|gpt|login-a\d/.test(prompt), prompt)
+ // A change that only removes lines says so, and one that Git could not count says nothing about lines.
+ const sized = (fields: object) => comparePrompt(parent(), [{...candidate('login-a1', ''), ...fields}])
+ assert.match(sized({added: 0, removed: 4}), /files: 2 · lines added: 0 · lines removed: 4\n/)
+ assert.match(sized({added: undefined, removed: undefined}), /files: 2\n/)
 })
 test('a long patch is cut in the comparison and says so', () => {
  const prompt = comparePrompt(parent(), [candidate('login-a1', 'x'.repeat(60000)), candidate('login-a2', 'y'.repeat(60001))])
@@ -184,7 +215,7 @@ test('outside the engine an attempt is a run of its step', () => {
  const t = parent()
  const other = makeTask('Other')
  const b: any = {name: 'x', tasks: [t, other], runs: [{id: 'r0', task: other.id, main: true}, {id: 'chat'}], auto: ['login', other.id]}
- assert.deepEqual(foldAttempts(b), b)
+ assert.equal(foldAttempts(b), b)
  const [one, two] = beginContest(b, t)
  one.status = 'Running'
  b.runs.unshift({id: 'r1', task: one.id, main: true, live: true})
@@ -206,6 +237,9 @@ test('outside the engine an attempt is a run of its step', () => {
  assert.deepEqual(shown.runs, [{id: 'r1', task: 'login', main: false, live: true, contest: one.id, size: {files: 0}}, b.runs[1], b.runs[2]])
  assert.deepEqual([shown.auto, shown.name], [[other.id], 'x'])
  assert.deepEqual(b, before)
+ // An attempt that is gone can no longer be waited for.
+ b.tasks = b.tasks.filter((a: {id: string}) => a.id !== two.id)
+ assert.deepEqual((foldAttempts(b).tasks[0] as any).contest.attempts[1], {id: two.id, status: 'Failed'})
 })
 
 test('the size of a change counts its files, and its lines when Git could count them', () => {

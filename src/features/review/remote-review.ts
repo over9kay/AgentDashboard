@@ -34,7 +34,7 @@ export function decisionsFor(run: BoardRun, {tasks, runs}: Board): Decisions {
  return {
   approve: waiting && !contest && run.mode === 'manual' && run.status === 'Awaiting approval',
   decline: waiting && !contest,
-  choose: waiting && !!contest && attemptRows(contest, runs).some(row => row.run === run && row.ready),
+  choose: !!contest && attemptRows(contest, runs).some(row => row.run === run && row.ready),
   retry: waiting && run.status === 'Needs review',
   resume: open && run.role !== 'Coordinator' && run.role !== 'Verification' && ENDED.includes(run.status)
  }
