@@ -2686,7 +2686,9 @@ export function controller(
     const text = line(d.text || '', 12000, true)
     const first = start(b, t, p, text, p.role === 'Builder' || (p.name === t.profile && t.status === 'Planned'))
     // A start by hand takes every free slot for the attempts at a step, also while the queue is paused.
-    for (const a of b.tasks.filter(a => a.kind === 'attempt' && a.parent === t.id && a.status === 'Planned')) if (!limit(b)) start(b, a, p, text, true)
+    // A reader sent to the step builds nothing, so the attempts keep waiting for their own start.
+    if (p.role === 'Builder')
+     for (const a of b.tasks.filter(a => a.kind === 'attempt' && a.parent === t.id && a.status === 'Planned')) if (!limit(b)) start(b, a, p, text, true)
     return first
    }
    case 'queue': {

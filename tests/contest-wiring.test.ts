@@ -397,6 +397,20 @@ test('a start by hand gives the text to every attempt and uses the free slots', 
  }
 })
 
+test('a reader sent to a step starts none of its waiting attempts', windows, async t => {
+ const f = await contest(t)
+ await f.send('queue', {parallel: false})
+ await until(() => f.jobOf(1), 'attempt 1')
+ await f.send('deploy', {id: f.id, profile: 'Reviewer'})
+ await until(() => f.judges().length, 'the reader')
+ assert.deepEqual([statuses(f.attempts()), f.b.auto, f.runOf(2), f.judges().length], [['Running', 'Planned'], [f.id + '-a2'], undefined, 1])
+ f.judges()[0].finish('Looks fine')
+ await f.finish(1)
+ // The second model still builds its own attempt.
+ await until(() => f.jobOf(2), 'attempt 2')
+ assert.equal(f.runOf(2).role, 'Builder')
+})
+
 test('the comparison waits while the project is paused, and the owner can pick without it', windows, async t => {
  const f = await contest(t)
  await f.run()
