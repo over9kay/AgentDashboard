@@ -32,6 +32,7 @@ import {assets, html} from './.state-cloud/orbit-bundle.js'
 /** @typedef {{op: 'queue', board: string, parallel: boolean}} QueueRequest */
 /** @typedef {{op: 'job', board: string, action: string, id?: string, active?: boolean, job?: Partial<Job>}} JobRequest */
 /** @typedef {{op: 'chatStyle', style: string}} StyleRequest */
+/** @typedef {({op: 'edit'} | {op: 'graph'}) & {board: string, id: string, title: string}} EditRequest */
 /** @typedef {{op: 'choose', board: string, id: string, attempt: string, candidate: string}} ChooseRequest */
 /** @typedef {{op: 'decline', board: string, id: string}} DeclineRequest */
 /** @typedef {{op: 'evidence', board: string, id: string, diff: boolean}} EvidenceRequest */
@@ -159,6 +160,8 @@ function fixture() {
  const jobCalls = []
  /** @type {(ChooseRequest | DeclineRequest)[]} */
  const picks = []
+ /** @type {EditRequest[]} */
+ const edits = []
  b.jobs = [
   {
    id: 'job-1',
@@ -182,8 +185,13 @@ function fixture() {
   */
  const push = (who, text, extra = {}) => b.chat.push({who, text, time: Date.now(), ...extra})
  const engine = {
-  /** @param {ChatRequest | QueueRequest | JobRequest | StyleRequest | ChooseRequest | DeclineRequest | EvidenceRequest} msg */
+  /** @param {ChatRequest | QueueRequest | JobRequest | StyleRequest | ChooseRequest | DeclineRequest | EvidenceRequest | EditRequest} msg */
   handle: async msg => {
+   if (msg.op === 'edit' || msg.op === 'graph') {
+    edits.push(msg)
+    Object.assign(b.tasks.find(t => t.id === msg.id) ?? {}, {title: msg.title})
+    return {id: msg.id}
+   }
    if (msg.op === 'evidence') {
     const [shown] = JSON.parse(store.payload()).boards
     const patch = 'diff --git a/src/prices.ts b/src/prices.ts\n--- a/src/prices.ts\n+++ b/src/prices.ts\n@@ -1 +1 @@\n-const old = 1\n+const next = 2\n'
@@ -260,7 +268,7 @@ function fixture() {
    return {}
   }
  }
- return {store, engine, board: b, sent, name, launches, jobCalls, picks}
+ return {store, engine, board: b, sent, name, launches, jobCalls, picks, edits}
 }
 
 /**
@@ -268,7 +276,7 @@ function fixture() {
  * @param {boolean} studio
  */
 async function check(browser, studio) {
- const {store, engine, board: shownBoard, sent, name, launches, jobCalls, picks} = fixture()
+ const {store, engine, board: shownBoard, sent, name, launches, jobCalls, picks, edits} = fixture()
  let confirmed = false
  // An engine from before the answer style does not name it among its features.
  let older = false
@@ -374,7 +382,9 @@ async function check(browser, studio) {
     return route.fulfill({json: studio ? {ok: true} : {}})
    }
    const styled = msg.op === 'chatStyle' && Object.keys(msg).length === 2
-   const allowed = ['chat', 'job', 'choose', 'decline', 'evidence'].includes(msg.op) || (msg.op === 'queue' && confirmed && msg.parallel === true)
+   // The form of a task saves with one request. Any other one it sends, such as its models, is unexpected.
+   const allowed =
+    ['chat', 'job', 'choose', 'decline', 'evidence', studio ? 'graph' : 'edit'].includes(msg.op) || (msg.op === 'queue' && confirmed && msg.parallel === true)
    if (styled || (msg.board === name && allowed)) {
     if (msg.op === 'queue') confirmed = false
     const json = studio ? await remoteRequest(store, engine, msg) : await engine.handle(msg)
@@ -554,6 +564,26 @@ async function check(browser, studio) {
    await run.getByRole('button', {name: 'Close run'}).click()
    await page.locator('[data-section="mission"]').click()
   }
+  // A task that will be tried with several models can be edited everywhere. Its models are chosen on This PC only, so a
+  // form that cannot show them leaves them as they are, and nothing is refused.
+  const planned = {...makeTask('Sort the price list'), id: 'prices-sorted', profile: 'Developer', contest: {models: decided.models.slice(0, 2)}}
+  shownBoard.tasks.push(planned)
+  await page.reload()
+  await page.locator('#tab-map').click()
+  await page.getByRole('button', {name: 'Actions for ' + planned.title, exact: true}).click()
+  await page.getByRole('menuitem', {name: 'Edit node', exact: true}).click()
+  const editor = page.locator('#editor')
+  assert.equal(await editor.getByText('Try with several models').count(), studio ? 0 : 1)
+  await editor.locator('[name=title]').fill('Sort the price list by name')
+  await editor.getByRole('button', {name: 'Save and replan', exact: true}).click()
+  await editor.waitFor({state: 'detached'})
+  await steps.filter({hasText: 'Sort the price list by name'}).waitFor()
+  assert.deepEqual(
+   edits.map(edit => [edit.op, edit.id, edit.title]),
+   [[studio ? 'graph' : 'edit', planned.id, 'Sort the price list by name']]
+  )
+  assert.deepEqual(await page.locator('.toast2').allInnerTexts(), [])
+  assert.deepEqual(planned.contest.models, decided.models.slice(0, 2))
   // The later checks count the steps and what needs attention.
   shownBoard.tasks = shownBoard.tasks.filter(t => !t.id.startsWith('prices'))
   shownBoard.runs = shownBoard.runs.filter(r => !r.task.startsWith('prices'))

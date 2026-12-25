@@ -4,6 +4,7 @@ import {
  attemptEntry,
  attemptRows,
  comparedViews,
+ contestChange,
  contestHint,
  contestOf,
  contestPaused,
@@ -133,6 +134,27 @@ test('attempts that wait for a paused queue say so, and how to go on', () => {
   assert.deepEqual([contestText(shown, paused), contestHint(shown, paused)], [contestText(shown), contestHint(shown)])
  }
  assert.equal(contestPaused({status: 'Running'}, true), false)
+})
+
+test('a task form sends its models only where they can be chosen, and only when they changed', () => {
+ const [one, two] = models
+ const saved = [one, two]
+ // On Remote, or with a Nexus that knows no attempts, the form has no say: the task keeps the models it has.
+ assert.equal(contestChange(saved, [], false), undefined)
+ assert.equal(contestChange([], [], false), undefined)
+ // On This PC the form sends a new choice, and takes the models from a task that no longer gets any.
+ assert.deepEqual(contestChange(saved, [two, one], true), [two, one])
+ assert.deepEqual(contestChange([], saved, true), saved)
+ assert.deepEqual(contestChange(saved, [], true), [])
+ assert.equal(
+  contestChange(
+   saved,
+   saved.map(route => ({...route})),
+   true
+  ),
+  undefined
+ )
+ assert.equal(contestChange([], [], true), undefined)
 })
 
 test('the pick says honestly what follows in the project', () => {

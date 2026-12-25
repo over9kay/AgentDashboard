@@ -43,7 +43,7 @@ import {
  verificationHint,
  ModelOptions
 } from './client'
-import {contestText, notPicked, parseRoutes, startNote, usageText, workerOf} from '../shared/contest.ts'
+import {contestChange, contestText, notPicked, parseRoutes, startNote, usageText, workerOf} from '../shared/contest.ts'
 import {supports} from '../shared/contract.ts'
 import type {Route} from '../shared/effort-route.ts'
 import {choiceNote} from '../shared/model-choice.ts'
@@ -933,7 +933,8 @@ function Editor({draft, close}: {draft: EditState; close: () => void}) {
  const profile = workerProfiles(team).find((p: any) => p.name === profileName)
  const {route: own} = workerRoute(team, task, profile)
  // Several models are chosen on This PC, for a task whose worker changes files.
- const offersModels = supports(useCompatibility(), 'contest') && !studio && !special && profile?.role === 'Builder'
+ const choosesModels = supports(useCompatibility(), 'contest') && !studio
+ const offersModels = choosesModels && !special && profile?.role === 'Builder'
  const savedModels: Route[] = task.contest?.models ?? []
  const [models, setModels] = useState(savedModels)
  const [modelsError, setModelsError] = useState('')
@@ -968,7 +969,8 @@ function Editor({draft, close}: {draft: EditState; close: () => void}) {
   }
   const result = graph ? await send('graph', {action: 'save', ...values}) : await send(draft.id ? 'edit' : 'add', {...values, id: draft.id})
   const id = result && (draft.id || result.id)
-  if (id && JSON.stringify(wanted.models) !== JSON.stringify(savedModels)) await send('contest', {id, models: wanted.models})
+  const changed = contestChange(savedModels, wanted.models, choosesModels)
+  if (id && changed) await send('contest', {id, models: changed})
   setBusy(false)
   if (result) {
    close()

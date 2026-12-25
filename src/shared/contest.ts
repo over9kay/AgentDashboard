@@ -146,6 +146,11 @@ export function contestHint(step: ShownStep, paused?: boolean): string {
   : 'A reviewer compares the attempts. Wait for the recommendation, or choose now.'
 }
 
+/** What a task form has to send about several models: the new list, or nothing. A place where models cannot be chosen, such as
+ *  Remote, has no say, so the task keeps the ones it has. Where they can be chosen, a task that no longer gets any loses them. */
+export const contestChange = (saved: Route[], wanted: Route[], chooses: boolean): Route[] | undefined =>
+ chooses && JSON.stringify(wanted) !== JSON.stringify(saved) ? wanted : undefined
+
 /** What follows a pick in a project with this merge mode. */
 export const pickNote = (mode: string) =>
  (mode === 'verified'
