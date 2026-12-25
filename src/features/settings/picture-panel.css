@@ -1,0 +1,2 @@
+#change-pictures .picture-views{flex-wrap:wrap;gap:var(--ds-space-2) var(--ds-space-4)}
+#change-pictures textarea{font-family:var(--mono);resize:vertical}

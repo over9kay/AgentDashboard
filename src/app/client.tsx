@@ -4,6 +4,7 @@ import {AlertCircle, ArrowRight, CheckCircle2, Play, Pause, Plus, ChevronRight, 
 import {Requests} from '../features/review/Requests'
 import {RemoteReview} from '../features/review/RemoteReview'
 import {Review, RunDetail} from '../features/review/Review'
+import {PictureBadge} from '../features/review/Pictures'
 import '../styles/extras.css'
 import {Fold} from '../components/Fold'
 import {StateBlock} from '../components/ui-kit'
@@ -948,11 +949,14 @@ function Tasks() {
           {t.scope && <code>{t.scope}</code>}
           <div className="row spread">
            <span className="muted">{t.profile}</span>
-           {run && (
-            <button onClick={() => inspectRun(run)}>
-             Run <ChevronRight />
-            </button>
-           )}
+           <span className="row">
+            <PictureBadge task={t.id} />
+            {run && (
+             <button onClick={() => inspectRun(run)}>
+              Run <ChevronRight />
+             </button>
+            )}
+           </span>
           </div>
          </div>
         )

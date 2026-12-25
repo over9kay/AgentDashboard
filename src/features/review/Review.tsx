@@ -2,6 +2,7 @@ import {useEffect, useMemo, useRef, useState} from 'react'
 import {
  Activity,
  ArrowRight,
+ Camera,
  Check,
  ChevronRight,
  Circle,
@@ -27,6 +28,7 @@ import {
 } from 'lucide-react'
 import {Heading, useOrbit} from '../../app/client'
 import {studio} from '../../../integrations/remote/studio'
+import {Pictures} from './Pictures'
 import {readable} from './remote-review.ts'
 import './review.css'
 
@@ -656,11 +658,16 @@ function Checks({r}: {r: any}) {
  )
 }
 
+const tabIcons = {Pictures: Camera, Overview: FileText, Changes: FileDiff, Checks: ListChecks, Activity: Terminal}
+type Tab = keyof typeof tabIcons
 function Detail({summary: s, close}: {summary: any; close: () => void}) {
  const {b, openRun, send, notify, setView, select} = useOrbit()
  const task = b.tasks.find((t: any) => t.id === s.task)
  const builder = s.role === 'Builder'
- const [tab, setTab] = useState(builder && needsReview(s) ? 'Changes' : 'Overview')
+ const pictured = !!s.pictures?.length
+ const [chosen, setTab] = useState<Tab>(pictured ? 'Pictures' : builder && needsReview(s) ? 'Changes' : 'Overview')
+ // A new attempt starts without pictures.
+ const tab = chosen === 'Pictures' && !pictured ? 'Overview' : chosen
  const [info, setInfo] = useState<any>(null)
  const [busy, setBusy] = useState(false)
  const [loading, setLoading] = useState(false)
@@ -713,9 +720,9 @@ function Detail({summary: s, close}: {summary: any; close: () => void}) {
  const canResume = !!task && !r.live && !r.parentRun && !r.merge && !r.cleaned && r.role !== 'Coordinator'
  const canMessage = canSteer || canResume
  const matching = info?.withDiff && evidence?.candidate === r.candidate && evidence?.attempt === r.attempt && evidence?.finished === r.finished
- const tabs = builder ? ['Overview', 'Changes', 'Checks', 'Activity'] : ['Overview', 'Activity']
+ const tabs: Tab[] = builder ? ['Overview', 'Changes', 'Checks', 'Activity'] : ['Overview', 'Activity']
+ if (pictured) tabs.unshift('Pictures')
  const elapsed = Math.max(0, Math.floor(((r.finished || Date.now()) - r.time) / 1000))
- const tabIcons = [FileText, FileDiff, ListChecks, Terminal]
  async function action(op: string) {
   if (busy) return
   if (op === 'stop' && !confirm('Stop this run and retain its worktree?')) return
@@ -787,7 +794,7 @@ function Detail({summary: s, close}: {summary: any; close: () => void}) {
    </header>
    <div className="row rv-tabs">
     {tabs.map(name => {
-     const Icon = tabIcons[['Overview', 'Changes', 'Checks', 'Activity'].indexOf(name)]
+     const Icon = tabIcons[name]
      return (
       <button key={name} onClick={() => setTab(name)} aria-pressed={name === tab}>
        <Icon />
@@ -812,6 +819,7 @@ function Detail({summary: s, close}: {summary: any; close: () => void}) {
       <ArrowRight />
      </button>
     )}
+    {tab === 'Pictures' && <Pictures run={r} />}
     {tab === 'Overview' && <RunOverview r={r} task={task} close={close} />}
     {onDiff && (
      <Patch

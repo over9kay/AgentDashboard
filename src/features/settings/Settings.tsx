@@ -6,6 +6,7 @@ import {GitHub} from '../projects/GitHub.tsx'
 import TeamPresets from '../agents/TeamPresets'
 import {BrowserSwitch} from './BrowserTests'
 import Commands from './Commands'
+import {PicturePanel} from './PicturePanel'
 import DeliverySettings from './DeliverySettings'
 import {Fold} from '../../components/Fold'
 export {TeamPresets}
@@ -681,6 +682,7 @@ export function Settings() {
      </form>
      <Commands key={b.name} />
      <BrowserSwitch key={'browser ' + b.name} />
+     <PicturePanel key={'pictures ' + b.name} />
     </div>
     <div className="stack">
      <DeliverySettings key={b.name} />

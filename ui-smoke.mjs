@@ -3,6 +3,7 @@ import {copyEngine} from './tests/copy-engine.mjs'
 // credentials are copied. The fixture and its SQLite database stay in TEMP.
 import assert from 'node:assert/strict'
 import {ChildProcess, execFileSync, spawn} from 'node:child_process'
+import {randomUUID} from 'node:crypto'
 import {once} from 'node:events'
 import fs from 'node:fs'
 import os from 'node:os'
@@ -973,9 +974,12 @@ const lessonTargets = {
  'Exact Claude version': {map: ['Claude · follows Claude Code', 'Claude · exact version']},
  'Effort by risk': {settings: ['Adaptive effort']},
  'Tests & setup': {settings: ['Project verification', 'Detect tests', 'Test now']},
+ 'Approved checks': {settings: ['Checks workers may run', 'Add a check', 'Save checks']},
+ 'Browser tests': {attention: ['Attention'], settings: ['Browser tests', 'Run them on every change']},
  'First tests': {settings: ['Project verification']},
  'Run the plan': {map: ['Run parallel', 'Run in order'], tasks: ['Task Board'], settings: ['Scheduling', 'Time limits']},
  'Review & merge': {settings: ['Verified automatic', 'Direct automatic', 'Manual approval']},
+ 'Pictures of changes': {settings: ['Pictures of changes', 'Made by', 'Take pictures of every change']},
  'Faster delivery': {settings: ['Faster verified delivery', 'Verified automatic', 'Parallel reviews', 'Batch integration']},
  'Trace & recovery': {map: ['Activity'], execution: ['Execution']},
  'Failures & recovery': {settings: ['Maximum retries', 'Return failed checks to the builder for repair']},
@@ -1254,14 +1258,63 @@ async function browserTests() {
  await view('settings')
  console.log('PASS browser tests: asked once, answered and switched in Settings')
 }
+// Pictures of changes: the pages Nexus found, the engine's reason for a refusal, the switch and what stays saved.
+async function pictureSettings() {
+ const panel = page.locator('#change-pictures')
+ /** @param {string} name */
+ const box = name => panel.getByRole('checkbox', {name, exact: true})
+ /** @param {string} name */
+ const field = name => panel.locator('[name=' + name + ']')
+ const save = () => panel.getByRole('button', {name: 'Save', exact: true})
+ const toggle = box('Take pictures of every change')
+ const entries = async () => [
+  await field('folder').inputValue(),
+  await field('build').inputValue(),
+  await field('pages').inputValue(),
+  ...(await Promise.all(['Phone, 390 px', 'Desktop, 1280 px', 'Day', 'Night'].map(name => box(name).isChecked())))
+ ]
+ // The committed page loads its own sources, so a build has to make the finished one, and its style knows the night.
+ await toggle.waitFor()
+ assert.deepEqual(await entries(), ['dist', 'build', '/', true, true, true, true])
+ assert(await save().isDisabled())
+ await panel.getByText('Approve the check build above first.').waitFor()
+ await act('pictures', () => toggle.click(), /Approve the check build first/)
+ await panel.getByRole('alert').filter({hasText: 'Could not save'}).waitFor()
+ assert.equal(await toggle.isChecked(), false)
+ await field('build').selectOption('check')
+ await box('Desktop, 1280 px').click()
+ // The switch takes along what the fields show.
+ await act('pictures', () => toggle.click())
+ await page.getByText('Nexus takes pictures of every change', {exact: true}).waitFor()
+ assert(await toggle.isChecked())
+ await field('pages').fill('/\nabout.html')
+ await act('pictures', () => save().click(), /Each starts with a slash/)
+ await field('pages').fill('/\n\n /about.html ')
+ await act('pictures', () => save().click())
+ await page.getByText('Picture settings saved', {exact: true}).waitFor()
+ for (const width of [360, 900, 1440]) {
+  await page.setViewportSize({width, height: 940})
+  assert(await panel.evaluate(el => el.scrollWidth <= el.clientWidth + 1 && el.getBoundingClientRect().right <= innerWidth), 'Picture settings fit at ' + width)
+ }
+ await page.reload()
+ await view('settings')
+ await toggle.waitFor()
+ assert.deepEqual(await entries(), ['dist', 'check', '/\n/about.html', true, false, true, true])
+ await act('pictures', () => toggle.click())
+ await page.getByText('Pictures are off', {exact: true}).waitFor()
+ assert.equal(await toggle.isChecked(), false)
+ console.log('PASS pictures of changes: suggestion, refusal, switch and saved settings')
+}
 async function projectChecks() {
  // Suggestions come from what is committed, so the scripts below reach Settings only through this commit.
  fs.writeFileSync(
   path.join(repo, 'package.json'),
   JSON.stringify({scripts: {lint: 'node --version', check: 'node --version', pretend: 'node --version', 'test:e2e': 'node --version'}})
  )
- git(repo, 'add', 'package.json')
- git(repo, 'commit', '-m', 'Add scripts')
+ fs.writeFileSync(path.join(repo, 'index.html'), '<link rel="stylesheet" href="/style.css"><script type="module" src="/src/main.js"></script>')
+ fs.writeFileSync(path.join(repo, 'style.css'), '@media (prefers-color-scheme: dark) {body {background: #000}}')
+ git(repo, 'add', '.')
+ git(repo, 'commit', '-m', 'Add scripts and a page')
  await view('review')
  // One section holds everything about the project. On a phone all six tabs stay on the screen.
  await page.setViewportSize({width: 360, height: 740})
@@ -1313,6 +1366,7 @@ async function projectChecks() {
  await act('config', () => confirmAction(/Trust these/, () => click('Save execution settings')))
  await approvedChecks()
  await browserTests()
+ await pictureSettings()
  await act('github', () => click('Detect GitHub origin'))
  await page.locator('a[href="https://github.com/orbit-smoke/example"]').waitFor()
  console.log('PASS resources, review and attention, settings and origin detection')
@@ -2450,6 +2504,129 @@ async function historyChecks() {
  console.log('PASS timeline checkpoints, playback, live view, filtering and pagination request')
 }
 
+// The pictures of a merged change, saved the way the engine saves them. No agent runs for this fixture.
+async function pictureChecks() {
+ await page.goto('about:blank')
+ await stop()
+ const id = randomUUID()
+ const folder = path.join(app, '.state-pictures', id)
+ fs.mkdirSync(folder, {recursive: true})
+ const camera = await present(browser, 'Browser').newPage()
+ for (const {name, width, color} of [
+  {name: 'before-0', width: 390, color: 'teal'},
+  {name: 'after-0', width: 390, color: 'teal'},
+  {name: 'before-1', width: 1280, color: 'navy'},
+  {name: 'after-1', width: 1280, color: 'purple'}
+ ]) {
+  await camera.setViewportSize({width, height: 844})
+  await camera.setContent('<body style="background:' + color + '">')
+  await camera.screenshot({type: 'jpeg', path: path.join(folder, name + '.jpg')})
+ }
+ await camera.close()
+ const pictures = [
+  {page: '/', width: 390, scheme: 'light', before: 'before-0.jpg', after: 'after-0.jpg', changed: false},
+  {page: '/gone', width: 390, scheme: 'light', before: 'before-9.jpg', after: 'after-9.jpg', changed: false},
+  {page: '/', width: 1280, scheme: 'dark', before: 'before-1.jpg', after: 'after-1.jpg', changed: true}
+ ]
+ const sql = new DatabaseSync(path.join(app, '.state-orbit.sqlite'))
+ try {
+  const row = sql.prepare('SELECT doc FROM workspace WHERE id=1').get()
+  assert(typeof row?.doc === 'string', 'Saved workspace')
+  /** @type {Workspace} */
+  const db = JSON.parse(row.doc)
+  const board = present(
+   db.boards.find(b => b.name === 'Kugelbrause'),
+   'Kugelbrause'
+  )
+  const built = present(
+   board.tasks.find(t => t.title === 'Build interface'),
+   'The task Build interface'
+  )
+  const run = {
+   id,
+   task: built.id,
+   role: 'Builder',
+   profile: 'Developer',
+   model: 'claude-sonnet',
+   effort: 'low',
+   teamId: board.team.id,
+   main: true,
+   live: false,
+   status: 'Succeeded',
+   result: 'Done.',
+   time: Date.now() - 60000,
+   finished: Date.now(),
+   cleaned: true,
+   pictures
+  }
+  board.runs.unshift(run)
+  sql.prepare('UPDATE workspace SET doc=? WHERE id=1').run(JSON.stringify(db))
+ } finally {
+  sql.close()
+ }
+ await start()
+ await page.goto(origin)
+ await page.selectOption('#project', 'Kugelbrause')
+ await view('tasks')
+ // The camera on the card opens the pictures, and what changed comes first.
+ await page.locator('.kanban .panel').filter({hasText: 'Build interface'}).getByRole('button', {name: 'Show pictures', exact: true}).click()
+ const detail = page.locator('#run-detail')
+ const first = detail.locator('.rv-tabs button').first()
+ assert.deepEqual([await first.innerText(), await first.getAttribute('aria-pressed')], ['Pictures', 'true'])
+ const views = detail.locator('figure')
+ const captions = await views.locator('figcaption').allInnerTexts()
+ assert.deepEqual(
+  captions.map(text => text.split('\n')),
+  [
+   ['/ · 1280 px · night', 'Changed'],
+   ['/ · 390 px · day', 'Same'],
+   ['/gone · 390 px · day', 'Same']
+  ]
+ )
+ /** @param {Locator} list */
+ const shown = list =>
+  list.evaluateAll(
+   /** @param {HTMLImageElement[]} images */ images =>
+    Promise.all(
+     images.map(async image => {
+      await image.decode()
+      const {x, y, width} = image.getBoundingClientRect()
+      return {path: new URL(image.src).pathname, x, y, width, natural: image.naturalWidth}
+     })
+    )
+  )
+ for (const size of [
+  {width: 1440, height: 940},
+  {width: 360, height: 800}
+ ]) {
+  await page.setViewportSize(size)
+  const [before, after] = await shown(views.first().locator('img'))
+  assert.deepEqual([before.path, before.natural], ['/pictures/' + id + '/before-1.jpg', 1280])
+  assert.deepEqual([after.path, after.natural], ['/pictures/' + id + '/after-1.jpg', 1280])
+  if (size.width > 700) assert(before.y === after.y && before.x + before.width < after.x, 'Side by side: ' + JSON.stringify([before, after]))
+  else assert(before.x === after.x && before.y < after.y, 'Below each other: ' + JSON.stringify([before, after]))
+  assert(await detail.locator('.rv-content').evaluate(el => el.scrollWidth <= el.clientWidth + 1), 'Pictures fit at ' + size.width)
+ }
+ assert.equal(await views.nth(2).getByText('This picture is no longer kept.', {exact: true}).count(), 2)
+ // One click shows a picture in its real size, where Before and After take turns in the same place.
+ const full = page.locator('.pic-dialog')
+ await views.first().getByRole('button').last().click()
+ for (const [name, file] of [
+  ['After', 'after-1.jpg'],
+  ['Before', 'before-1.jpg']
+ ]) {
+  const choice = full.getByRole('button', {name, exact: true})
+  if (name === 'Before') await choice.click()
+  assert.equal(await choice.getAttribute('aria-pressed'), 'true')
+  const [image] = await shown(full.locator('img:visible'))
+  assert.deepEqual([image.path, image.width], ['/pictures/' + id + '/' + file, 1280])
+ }
+ await page.keyboard.press('Escape')
+ await full.waitFor({state: 'detached'})
+ assert(await detail.isVisible(), 'The change stays open behind a closed picture')
+ console.log('PASS pictures: camera on the card, first tab, order, both layouts, full size and a removed picture')
+}
+
 try {
  await start()
  browser = await chromium.launch({channel: 'msedge', headless: true})
@@ -2492,6 +2669,8 @@ try {
     'assign',
     'commands',
     'browser',
+    'pictures',
+    'evidence',
     'config',
     'coordinator',
     'done',
@@ -2659,6 +2838,7 @@ try {
   sql.close()
  }
  await engineChecks()
+ await pictureChecks()
  assert.deepEqual(failures, [])
  console.log('PASS restart persistence and zero agent runs')
 } catch (error) {

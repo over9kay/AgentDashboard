@@ -56,7 +56,9 @@ import {
  CircleAlert,
  Clock3,
  EyeOff,
- SlidersHorizontal
+ SlidersHorizontal,
+ AppWindow,
+ Camera
 } from 'lucide-react'
 import {studio} from '../../../integrations/remote/studio'
 import {Heading} from '../../app/client'
@@ -1651,6 +1653,153 @@ function ReviewTrain() {
  )
 }
 
+const approvedChecks: Lesson = {
+ name: 'Approved checks',
+ title: 'Let workers test their own work',
+ picture: (
+  <Example label="Checks workers may run">
+   <Line>
+    <ListChecks />
+    <b>lint</b>
+    <small>npm.cmd run lint</small>
+   </Line>
+   <Line>
+    <Bot />
+    <b>Developer asks for lint</b>
+    <Chip tone="warning">Failed</Chip>
+   </Line>
+   <Line>
+    <FileCode2 />
+    <b>Repairs its work and asks again</b>
+    <Chip tone="active">
+     <Check />
+     Passed
+    </Chip>
+   </Line>
+  </Example>
+ ),
+ caption: 'A worker asks for a check by its name. Nexus runs the command you saved under that name and nothing else.',
+ steps: [
+  <>
+   On the PC, open <b>Settings → General</b> and find <b>Checks workers may run</b>. Choose one of the commands found in this project, or choose{' '}
+   <b>Add a check</b> and enter a name, a command and a time limit in minutes.
+  </>,
+  <>
+   Choose <b>Save checks</b> and confirm that you trust the commands. You do this once for each project. The project’s own test command is always available as{' '}
+   <b>check</b>.
+  </>,
+  <>
+   Claude workers have no command line. They ask Nexus for these checks, read the results, repair what failed and ask again before they hand over a change. A
+   run has 12 checks. Its <b>Activity</b> tab lists each one with its result.
+  </>,
+  <>
+   A check runs in the task’s own copy, in the Windows sandbox and without internet access. A verified merge still needs the project check and an independent
+   review.
+  </>
+ ]
+}
+
+const browserTests: Lesson = {
+ name: 'Browser tests',
+ title: 'Try the pages out before a change merges',
+ picture: (
+  <Example label="Project · Attention">
+   <Line>
+    <AppWindow />
+    <b>Run the browser tests on every change?</b>
+   </Line>
+   <Line>
+    <Chip tone="active">Run them</Chip>
+    <Chip>Leave them off</Chip>
+   </Line>
+   <Line>
+    <Chip>Check</Chip>
+    <ArrowRight />
+    <Chip tone="active">Browser tests</Chip>
+    <ArrowRight />
+    <Chip>Review</Chip>
+   </Line>
+  </Example>
+ ),
+ caption: 'Nexus asks once for each project that has browser tests of its own.',
+ steps: [
+  <>
+   When a project comes with browser tests, <b>Project → Attention</b> on the PC asks whether to run them on every change. Choose <b>Run them</b> or{' '}
+   <b>Leave them off</b>. Nothing changes until you answer.
+  </>,
+  <>
+   When they are on, they run after the project check and before the independent review. A change that breaks them does not merge. With automatic repair on, the
+   builder gets the output and fixes the cause.
+  </>,
+  <>
+   The tests run in the Windows sandbox with the Edge installed on this PC. They have to open it with <b>channel: 'msedge'</b>. Nexus never downloads a browser.
+  </>,
+  <>
+   To change your answer, open <b>Settings → General</b> on the PC and use <b>Run them on every change</b> under <b>Browser tests</b>.
+  </>
+ ]
+}
+
+// The same small page twice. The change gave its button another size and color.
+function BeforeAfter() {
+ return (
+  <div className="lesson-road">
+   <Line>
+    <Camera />
+    <strong>Recipe page on a phone</strong>
+    <small>EXAMPLE</small>
+   </Line>
+   <svg viewBox="0 0 360 136" aria-hidden="true">
+    {[
+     {label: 'Before', x: 0, button: '#4f7fd6', width: 54},
+     {label: 'After', x: 190, button: '#1f9d7f', width: 104}
+    ].map(({label, x, button, width}) => (
+     <g key={label} transform={'translate(' + x + ' 0)'}>
+      <text y="14">{label}</text>
+      <rect y="24" width="170" height="110" rx="6" fill="#f3f6f8" />
+      <rect x="14" y="40" width="70" height="10" rx="2" fill="#2c3a47" />
+      <rect x="14" y="62" width="142" height="5" rx="2" fill="#aab6c1" />
+      <rect x="14" y="74" width="116" height="5" rx="2" fill="#aab6c1" />
+      <rect x="14" y="96" width={width} height="24" rx="6" fill={button} />
+     </g>
+    ))}
+   </svg>
+   <div style={keyRow}>
+    <Chip tone="warning">Changed</Chip>
+   </div>
+  </div>
+ )
+}
+
+const pictures: Lesson = {
+ name: 'Pictures of changes',
+ title: 'See what a change does to the pages',
+ picture: <BeforeAfter />,
+ caption: 'Nexus photographs the pages of a project before and after each change. The pictures never stop a change.',
+ steps: [
+  <>
+   On the PC, open <b>Settings → General</b> and find <b>Pictures of changes</b>. Nexus suggests the folder and the pages. If the project has to be built first,
+   choose the approved check that makes the pages under <b>Made by</b>. Then turn on <b>Take pictures of every change</b>.
+  </>,
+  <>
+   A small camera on a task card shows that there are pictures. Choose it to open them. The views that changed come first, and each one says which page it
+   shows, how wide the screen is and whether it is day or night.
+  </>,
+  <>
+   Choose a picture to see it in full size. Switch between <b>Before</b> and <b>After</b> there to spot what moved. The independent reviewer gets the pictures
+   that changed as well.
+  </>,
+  <>
+   <b>Moves by itself</b> marks a page that never stands still, such as a game, so its pictures always differ. <b>Not compared</b> means that one of the two
+   pictures is missing, for example because the page is new.
+  </>,
+  <>
+   Pictures stay on this PC for 30 days and are not part of backups. The pages have no internet access while they are photographed, so whatever they load from
+   other sites is missing.
+  </>
+ ]
+}
+
 const fasterDelivery: Lesson = {
  name: 'Faster delivery',
  title: 'Integrate faster without skipping a gate',
@@ -2748,8 +2897,8 @@ const lessons: Chapter[] = [
     worker under <b>Agents → Profiles → Role settings</b> to keep its choice fixed.
    </>,
    <>
-    Claude or Mixed can send project files, instructions and conversation context to Anthropic. Keep secrets out of the project and prompts. Use Codex for
-    command-line work or live guidance.
+    Claude or Mixed can send project files, instructions and conversation context to Anthropic. Keep secrets out of the project and prompts. Claude workers run
+    only the checks you approved. Use Codex for other command-line work or live guidance.
    </>
   ]
  },
@@ -2806,6 +2955,8 @@ const lessons: Chapter[] = [
  effortByRisk,
  {
   name: 'Tests & setup',
+  label: 'Project check',
+  more: [approvedChecks, browserTests],
   title: 'Check a project before running it',
   picture: (
    <Example label="Project verification">
@@ -2937,6 +3088,8 @@ const lessons: Chapter[] = [
  },
  {
   name: 'Review & merge',
+  label: 'Merging',
+  more: [pictures],
   title: 'Decide what reaches the branch',
   picture: (
    <Example label="Verified automatic">
@@ -3339,6 +3492,9 @@ function Guide({close, start}: {close: () => void; start: Page}) {
          navigation,
          zoomFar,
          chatStyle,
+         approvedChecks,
+         browserTests,
+         pictures,
          profilesFolded,
          sameProject,
          activityDrawer,
