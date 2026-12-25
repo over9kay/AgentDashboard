@@ -2010,6 +2010,8 @@ export function controller(
  }
  function resume(b: ControlBoard, r: ControlRun | undefined, input: string) {
   check(r && !r.live && !r.parentRun && !r.merge && !r.cleaned && r.role !== 'Coordinator', 'This run cannot be resumed')
+  // The step went on with another attempt. A change made here now could be neither merged nor declined.
+  check(!notPicked(r), 'This attempt was not chosen, so it cannot be continued.')
   check(!examining.has(r.id), 'Nexus is still comparing this run with Git. Try again in a moment.')
   check(!exhausted(b), 'Project token limit reached')
   const t = subject(b, r)

@@ -173,6 +173,27 @@ test('a reader sent to the step after the pick reads the picked change', windows
  await f.settled()
 })
 
+test('an attempt nobody picked cannot be continued, also when its folder was kept', windows, async t => {
+ const f = await contest(t, {board: {mode: 'manual'}, step: {scope: 'src'}})
+ await f.run()
+ await f.finish(1)
+ const failed = f.runOf(2)
+ f.jobOf(2)?.fail('The model gave up')
+ await until(() => !failed.live && f.step().status === 'Awaiting approval', 'the choice')
+ await f.choose(1)
+ await until(() => f.step().status === 'Succeeded', 'the merge')
+ await f.settled()
+ // The failed attempt left unsaved work behind, so Nexus keeps its folder.
+ assert.deepEqual([failed.main, failed.status, !!failed.cleaned, fs.existsSync(failed.dir)], [false, 'Failed', false, true])
+ const count = f.jobs.length
+ await assert.rejects(f.send('resume', {id: failed.id, text: 'Go on'}), /was not chosen/)
+ assert.deepEqual([!!failed.live, failed.status, f.jobs.length], [false, 'Failed', count])
+ // Nothing of it stands in the way of other work on the same files.
+ const {id: later} = await f.send('add', {title: 'Same files', scope: 'src'})
+ await f.send('deploy', {id: later, profile: 'Developer'})
+ await until(() => f.jobs.length > count, 'the other step')
+})
+
 test('in a project with manual merges the pick is the approval', windows, async t => {
  const f = await contest(t, {board: {mode: 'manual'}})
  await f.ready()

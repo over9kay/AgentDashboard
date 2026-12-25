@@ -514,6 +514,16 @@ async function check(browser, studio) {
    await card.getByRole('button', {name: 'Run', exact: true}).click()
    await run.getByText('Attempt 2 · Developer').waitFor()
    await run.getByRole('button', {name: 'Close run'}).click()
+   // An attempt nobody picked is over. Its record stays to read, and nothing offers to continue or decide it.
+   await page.locator('.rail [data-section=project]').click()
+   await page.locator('#tab-review').click()
+   await page.locator('.rv-record').filter({hasText: 'Attempt 3 · Developer'}).click()
+   await run.getByText('Attempt 3 · Developer').first().waitFor()
+   assert.deepEqual(await run.getByRole('button', {name: /^(Resume|Decline|Refresh candidate|Retry integration|Approve and merge)$/}).allInnerTexts(), [])
+   assert.equal(await run.getByLabel('Guidance for this run').count(), 0)
+   await run.getByText('This attempt was not chosen.').waitFor()
+   await run.getByRole('button', {name: 'Close run'}).click()
+   await page.locator('[data-section="mission"]').click()
   }
   // The later checks count the steps and what needs attention.
   shownBoard.tasks = shownBoard.tasks.filter(t => !t.id.startsWith('prices'))

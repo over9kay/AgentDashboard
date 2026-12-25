@@ -29,7 +29,7 @@ import {
 } from 'lucide-react'
 import {Heading, useOrbit} from '../../app/client'
 import {studio} from '../../../integrations/remote/studio'
-import {contestOf, workerOf} from '../../shared/contest.ts'
+import {contestOf, discarded, workerOf} from '../../shared/contest.ts'
 import {ChooseAttempt} from './Contest'
 import {Pictures} from './Pictures'
 import {readable} from './remote-review.ts'
@@ -717,12 +717,14 @@ function Detail({summary: s, close}: {summary: any; close: () => void}) {
   result: evidence?.finished === s.finished ? evidence?.result || s.result : s.result,
   checkOutput: evidence?.checkStatus === s.checkStatus ? evidence?.checkOutput : ''
  }
- const enabled = builder && !r.live && !r.cleaned && !r.merge && !!r.dir && !!task && needsReview(r)
+ // An attempt that its step went on without stays as a record. Nexus would refuse to continue or merge it.
+ const over = discarded(b.tasks, r)
+ const enabled = builder && !over && !r.live && !r.cleaned && !r.merge && !!r.dir && !!task && needsReview(r)
  const ready = enabled && r.mode === 'manual' && r.status === 'Awaiting approval' && !!r.candidate
  // The attempts of several models are chosen between, not approved or declined one by one.
  const contest = contestOf<{id: string; status: string}>(b.tasks, r)
  const canSteer = r.live && !r.stop && ['Implementing', 'Inspecting', 'Planning'].includes(r.phase) && r.backend !== 'cli' && !r.model?.startsWith('claude-')
- const canResume = !!task && !r.live && !r.parentRun && !r.merge && !r.cleaned && r.role !== 'Coordinator'
+ const canResume = !!task && !over && !r.live && !r.parentRun && !r.merge && !r.cleaned && r.role !== 'Coordinator'
  const canMessage = canSteer || canResume
  const matching = info?.withDiff && evidence?.candidate === r.candidate && evidence?.attempt === r.attempt && evidence?.finished === r.finished
  // Whether the change that would be merged is on screen.
@@ -840,8 +842,9 @@ function Detail({summary: s, close}: {summary: any; close: () => void}) {
     {tab === 'Checks' && <Checks r={r} />}
     {tab === 'Activity' && <Trace id={r.id} />}
    </div>
-   {(canMessage || enabled || r.live || r.merge) && (
+   {(canMessage || enabled || r.live || r.merge || over) && (
     <footer className="stack">
+     {over && <small>This attempt was not chosen. You can read it here, but it cannot be continued or merged.</small>}
      {canMessage && (
       <form
        className="stack"
