@@ -51,15 +51,17 @@ export default function Connections() {
  return (
   <div className="nx-connections">
    <Heading caption="Connect your assistants to this project. The paired PC must be online.">Connections</Heading>
-   <ProjectConnections key={b.name} />
-   {studio ? (
-    <ThisDevice />
-   ) : (
-    <>
-     <RemoteControl />
-     <KnownDevices />
-    </>
-   )}
+   <div className="nx-stack">
+    <ProjectConnections key={b.name} />
+    {studio ? (
+     <ThisDevice />
+    ) : (
+     <>
+      <RemoteControl />
+      <KnownDevices />
+     </>
+    )}
+   </div>
   </div>
  )
 }
@@ -89,7 +91,7 @@ function ProjectConnections() {
   }
  }
  return (
-  <div className="nx-stack">
+  <>
    {studio ? (
     <section className="panel stack">
      <h2 className="row">
@@ -249,6 +251,6 @@ function ProjectConnections() {
      </details>
     </section>
    )}
-  </div>
+  </>
  )
 }

@@ -72,6 +72,12 @@ async function open(errors, viewport) {
 
 /** @param {Page} page */
 const overflow = page => page.evaluate(() => document.documentElement.scrollWidth - innerWidth)
+/** The space between the boxes of Settings, Connections, from top to bottom. @param {Page} page */
+const spaces = page =>
+ page.evaluate(() => {
+  const boxes = [...document.querySelectorAll('.nx-connections section.panel')].map(box => box.getBoundingClientRect())
+  return boxes.slice(1).map((box, i) => Math.round(box.top - boxes[i].bottom))
+ })
 
 /**
  * Nexus as this PC shows it. Its own code answers every request.
@@ -212,6 +218,7 @@ test('the owner opens this PC to the website and allows a phone in Settings', as
   ])) {
    await page.setViewportSize(viewport)
    assert.ok((await overflow(page)) <= 0, 'phones fit at ' + viewport.width)
+   assert.deepEqual(await spaces(page), [12, 12, 12, 12, 12], 'boxes at ' + viewport.width)
    await phones.screenshot({path: '.state-remote-phones-' + label + '.png', animations: 'disabled'})
   }
   owner.accepts = false
@@ -924,6 +931,7 @@ test('the owner answers permission requests on the phone', async t => {
  await devices.getByText(number).waitFor()
  assert.deepEqual(await small(devices), [])
  await devices.screenshot({path: '.state-remote-device-waiting.png', animations: 'disabled'})
+ assert.deepEqual([...new Set(await spaces(page))], [12])
  await pc.pc('device', {id: device.id, action: 'allow'})
  await devices.getByText('This device can confirm').waitFor()
  assert.equal(await devices.getByRole('button', {name: 'Pair this device'}).count(), 0)
