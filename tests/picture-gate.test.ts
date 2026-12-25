@@ -44,6 +44,17 @@ async function project(t: TestContext, {runner = async () => 'fine', shoot = () 
  return {...f, taken, picture, change, checkouts}
 }
 
+test('suggested picture settings come from the committed files and change nothing', windows, async t => {
+ const {b, git, send} = await project(t)
+ const suggestion = {on: false, root: 'site', pages: ['/'], widths: [390, 1280], schemes: ['light']}
+ fs.writeFileSync(path.join(b.root, 'site', 'night.css'), '@media (prefers-color-scheme: dark) {}')
+ assert.deepEqual(await send('pictures', {action: 'suggest'}), {suggestion})
+ git('add', '-A')
+ git('commit', '-qm', 'Add a night look')
+ assert.deepEqual(await send('pictures', {action: 'suggest'}), {suggestion: {...suggestion, schemes: ['light', 'dark']}})
+ assert.deepEqual(b.pictures, {on: true, root: 'site', pages: ['/'], widths: [390], schemes: ['light']})
+})
+
 // Both merge paths: one candidate at a time, and the train of projects that review in parallel.
 for (const [way, delivery] of [
  ['one at a time', {}],
@@ -98,6 +109,30 @@ for (const [way, delivery] of [
   assert.equal(checkouts(), 0)
  })
 
+for (const [way, delivery] of [
+ ['one at a time', {}],
+ ['with parallel reviews', {review: {parallel: 2}}]
+] satisfies [string, object][])
+ test('files that only a check leaves behind are on neither picture, merging ' + way, windows, async t => {
+  const {b, send, picture, change, checkouts, git} = await project(t, {
+   runner: async cwd => {
+    fs.writeFileSync(path.join(cwd, 'site', 'made.css'), 'x')
+    return 'fine'
+   }
+  })
+  fs.writeFileSync(path.join(b.root, '.gitignore'), 'made.css\n')
+  git('add', '-A')
+  git('commit', '-qm', 'Ignore what the check makes')
+  await send('delivery', {settings: delivery})
+  const {run, reviewer} = await change('unseen')
+  assert.equal(picture(run, 'before-0.jpg'), 'index.html')
+  assert.equal(picture(run, 'after-0.jpg'), [run.id + '.txt', 'index.html'].sort().join(' '))
+  reviewer?.finish('Checked\nAPPROVE')
+  await until(() => !run.live, 'the change to end')
+  assert.equal(run.status, 'Succeeded', run.result)
+  assert.equal(checkouts(), 0)
+ })
+
 test('a picture error does not block the merge', windows, async t => {
  const {change, checkouts, logs} = await project(t, {
   shoot: () => {
@@ -117,12 +152,12 @@ test('a picture error does not block the merge', windows, async t => {
 })
 
 test('pages that must be built first come from the approved check, in a copy of their own', windows, async t => {
- const built: {cwd: string; minutes?: number}[] = []
+ const built: {cwd: string; minutes?: number; offline?: boolean}[] = []
  let breaks = false
  const {b, taken, picture, change, checkouts} = await project(t, {
-  runner: async (cwd, command, _signal, minutes) => {
+  runner: async (cwd, command, _signal, minutes, options) => {
    if (command !== 'npm.cmd run pages') return 'fine'
-   built.push({cwd, minutes})
+   built.push({cwd, minutes, offline: options?.offline})
    if (breaks) throw Error('Configured check failed (1)')
    fs.mkdirSync(path.join(cwd, 'dist'))
    fs.writeFileSync(path.join(cwd, 'dist', 'built.html'), 'x')
@@ -141,8 +176,11 @@ test('pages that must be built first come from the approved check, in a copy of 
  // Both versions were built, and neither in the copy that is tested, reviewed and merged.
  assert.equal(built.length, 2)
  assert.deepEqual(
-  built.map(({minutes}) => minutes),
-  [7, 7]
+  built.map(({minutes, offline}) => [minutes, offline]),
+  [
+   [7, true],
+   [7, true]
+  ]
  )
  assert.ok(built.every(({cwd}) => cwd !== first.reviewer?.options.cwd))
  await finish(first)

@@ -1,9 +1,12 @@
 import {useId, useState} from 'react'
 import {AppWindow} from 'lucide-react'
 import {useOrbit} from '../../app/client'
+import {browserHint} from './browser-hint'
 
 // What the owner agrees to, in the question and in Settings alike.
 function About({command}: {command: string}) {
+ const {b} = useOrbit()
+ const hint = browserHint(b)
  return (
   <>
    <p>
@@ -12,6 +15,7 @@ function About({command}: {command: string}) {
    <small>
     They use the Edge installed on this PC and have to open it with <code>channel: &apos;msedge&apos;</code>. Nexus never downloads a browser.
    </small>
+   {hint && <small className="gold">{hint}</small>}
   </>
  )
 }

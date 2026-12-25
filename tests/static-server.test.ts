@@ -5,6 +5,7 @@ import net from 'node:net'
 import os from 'node:os'
 import path from 'node:path'
 import test, {type TestContext} from 'node:test'
+import {setTimeout as delay} from 'node:timers/promises'
 import {serveFolder} from '../engine/verification/static-server.ts'
 
 async function fixture(t: TestContext, files: Record<string, string>) {
@@ -109,6 +110,29 @@ test('gives no listing for a folder without index.html', async t => {
  const folder = await request('/docs?day=1')
  assert.deepEqual([folder.status, folder.headers.location], [301, '/docs/'])
  assert.equal((await request('/docs/')).text, 'docs')
+})
+
+test('a file that the browser stops loading is closed', async t => {
+ const {root, server} = await fixture(t, {'index.html': 'page'})
+ fs.writeFileSync(path.join(root, 'film.mp4'), Buffer.alloc(30_000_000))
+ // A new file gets the lowest free number, so files that stay open push it up.
+ const number = () => {
+  const fd = fs.openSync(path.join(root, 'index.html'), 'r')
+  fs.closeSync(fd)
+  return fd
+ }
+ const start = number()
+ const leave = () =>
+  new Promise<void>(resolve => {
+   const call = http.get({host: '127.0.0.1', port: server.port, path: '/film.mp4'}, response => {
+    response.on('error', () => {}).on('close', resolve)
+    call.destroy()
+   })
+   call.on('error', () => {})
+  })
+ for (let i = 0; i < 10; i++) await leave()
+ for (let i = 0; i < 100 && number() > start; i++) await delay(20)
+ assert.equal(number(), start)
 })
 
 test('closing ends connections that are still open', async t => {

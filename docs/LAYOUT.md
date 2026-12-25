@@ -85,6 +85,7 @@ The staged snapshot recorded in [FOUNDATIONS.md](FOUNDATIONS.md) left `tsconfig.
 | --- | --- | --- |
 | [`engine/verification/commands.ts`](../engine/verification/commands.ts) | The approved checks of a project: strict parser, suggestions and what a worker may call | [`tests/commands.test.ts`](../tests/commands.test.ts) |
 | [`engine/coordinator/worker-checks.ts`](../engine/coordinator/worker-checks.ts) | Reads the `CHECK <name>` lines of a Claude worker and hands back the results | [`tests/worker-checks.test.ts`](../tests/worker-checks.test.ts) |
+| [`engine/git/job.mjs`](../engine/git/job.mjs) | Ends everything a sandboxed command started | [`tests/git2.test.ts`](../tests/git2.test.ts) |
 | [`engine/git/start-gate.ts`](../engine/git/start-gate.ts) | Lets starts through one after another | [`tests/start-gate.test.ts`](../tests/start-gate.test.ts) |
 | [`engine/verification/browser-tests.ts`](../engine/verification/browser-tests.ts) | Finds and runs a project's own browser tests | [`tests/browser-tests.test.ts`](../tests/browser-tests.test.ts) and [`tests/verification-gate.test.ts`](../tests/verification-gate.test.ts) |
 | [`engine/verification/static-server.ts`](../engine/verification/static-server.ts) | Serves the finished pages to the camera | [`tests/static-server.test.ts`](../tests/static-server.test.ts) |
@@ -95,6 +96,7 @@ The staged snapshot recorded in [FOUNDATIONS.md](FOUNDATIONS.md) left `tsconfig.
 | [`src/features/review/pictures.css`](../src/features/review/pictures.css) | Styles of the pictures | None |
 | [`src/features/settings/Commands.tsx`](../src/features/settings/Commands.tsx) | The panel **Checks workers may run** | `ui-smoke.mjs` |
 | [`src/features/settings/BrowserTests.tsx`](../src/features/settings/BrowserTests.tsx) | The question about browser tests and its switch | `ui-smoke.mjs` |
+| [`src/features/settings/browser-hint.ts`](../src/features/settings/browser-hint.ts) | Says why browser tests that are on cannot run | [`tests/browser-hint.test.ts`](../tests/browser-hint.test.ts) |
 | [`src/features/settings/PicturePanel.tsx`](../src/features/settings/PicturePanel.tsx) | The panel **Pictures of changes** | `ui-smoke.mjs` |
 | [`src/features/settings/commands.css`](../src/features/settings/commands.css), [`src/features/settings/picture-panel.css`](../src/features/settings/picture-panel.css) | Styles of the two panels | None |
 | [`sandbox-browser-test.mjs`](../sandbox-browser-test.mjs) | Tells whether Edge can run inside the Windows sandbox, and with which arguments | It is a test itself |

@@ -94,7 +94,7 @@ All script rows are **confirmed by the operator**. `package.json:23-25` declares
 
 ## 2. Root test entry files that must stay
 
-`control.test.ts`, `github.test.ts` and `runtime.test.ts` must stay root entry files. Nexus verified checks call them by these root paths. That configuration lives in Nexus, not in this repository.
+`control.test.ts`, `github.test.ts` and `runtime.test.ts` must stay root entry files. Nexus verified checks call them by these root paths. That configuration lives in Nexus, not in this repository. The checks run inside the sandbox, which rules out some tests. [HANDOFF.md](../HANDOFF.md#file-ownership-conventions) says which.
 
 **Recommended:** keep all three as real test files at the root, and change only their imports so they point at the moved modules.
 

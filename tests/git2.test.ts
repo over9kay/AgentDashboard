@@ -373,6 +373,57 @@ test('sandboxed commands that begin together in new folders can all write there'
  for (const cwd of folders) assert.equal(read(cwd, 'inside.txt'), 'allowed')
 })
 
+// A page server that is started through a shell loses its parent and used to stay, so the next tests looked at old pages.
+test('a sandboxed command takes everything it started with it', windowsOnly, async () => {
+ const cwd = fs.mkdtempSync(path.join(base, 'leftover-'))
+ write(
+  cwd,
+  'serve.mjs',
+  "import http from 'node:http'\nconst s = http.createServer((_, r) => r.end('old page'))\ns.listen(0, '127.0.0.1', () => console.log(s.address().port))"
+ )
+ write(
+  cwd,
+  'suite.mjs',
+  `import {spawn} from 'node:child_process'
+import {once} from 'node:events'
+const server = spawn('node serve.mjs', {shell: true})
+const [port] = await once(server.stdout, 'data')
+server.kill()
+console.log('old page on ' + port)
+process.exit(0)`
+ )
+ const output = await runCheck(cwd, 'node suite.mjs')
+ const port = /old page on (\d+)/.exec(output)?.[1]
+ assert(port, output)
+ // Asked from outside, because Windows can keep the account of the sandbox away from 127.0.0.1.
+ await assert.rejects(fetch('http://127.0.0.1:' + port, {signal: AbortSignal.timeout(3000)}), /fetch failed/)
+})
+
+// Codex opens the internet to its sandbox when the settings of this PC say so. The address is reserved for examples and never answers.
+const ask = `import net from 'node:net'
+const socket = net.connect({host: '192.0.2.1', port: 80, timeout: 3000})
+const tell = answer => { console.log('answer ' + answer); process.exit(0) }
+socket.once('connect', () => tell('connected')).once('timeout', () => tell('timeout')).once('error', e => tell(e.code))`
+
+test('an offline command cannot reach the internet, whatever the Codex settings of this PC say', windowsOnly, async () => {
+ const cwd = fs.mkdtempSync(path.join(base, 'offline-'))
+ write(cwd, 'ask.mjs', ask)
+ assert.match(await runCheck(cwd, 'node ask.mjs', undefined, 1, {offline: true}), /^answer EACCES\r?$/m)
+})
+
+test('the check of a candidate cannot reach the internet either', windowsOnly, async () => {
+ const {root, start} = fixture()
+ const r = await start('ask.mjs', ask)
+ assert.equal(await integrate(root, r, {...verified, check: 'node ask.mjs'}), 'merged')
+ assert.match(r.checkOutput, /^answer EACCES\r?$/m)
+})
+
+test('a sandboxed command keeps its quotes and its exit code', windowsOnly, async () => {
+ const cwd = fs.mkdtempSync(path.join(base, 'quotes-'))
+ assert.match(await runCheck(cwd, 'set "GREETING=two words" && set GREETING'), /^GREETING=two words\r?$/m)
+ await assert.rejects(runCheck(cwd, 'exit 7'), /failed \(7\)/)
+})
+
 test('guardrails reject dirty roots, wrong branches, whitespace errors and cancelled approvals', async () => {
  const {root, head, start} = fixture()
  const r = await start('alpha', 'bad   ')

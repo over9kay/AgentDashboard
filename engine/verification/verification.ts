@@ -71,9 +71,9 @@ export function assertTestResults(b: any, output: string) {
 }
 
 type GateOptions = {prefix: string; signal?: AbortSignal; run: typeof runCheck; browser: (status: 'running' | BrowserStatus) => void}
-/** What a candidate has to pass before its review: the project check and then, once the owner switched them on, the browser tests. */
+/** What a candidate has to pass before its review: the project check and then, once the owner switched them on, the browser tests. Neither has internet access. */
 export async function runGate(b: any, cwd: string, {prefix, signal, run, browser}: GateOptions): Promise<string> {
- const output = await run(cwd, prefix + b.check, signal)
+ const output = await run(cwd, prefix + b.check, signal, undefined, {offline: true})
  assertTestResults(b, output)
  const suite = readBrowser(b.browser)
  if (suite?.state !== 'on') {

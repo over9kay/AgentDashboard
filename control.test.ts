@@ -1345,6 +1345,22 @@ test('the commands request stores the approved checks of a project and an empty 
  assert.equal('commands' in b, false)
 })
 
+test("the owner can approve nothing but the project's own test command", async t => {
+ const {c, b, send} = fixture(t)
+ b.check = ''
+ await assert.rejects(send('commands', {action: 'check'}), {message: 'Save a project test command first.'})
+ b.check = 'node --test'
+ await assert.rejects(c.handle({board: b.name, op: 'commands', action: 'check'}, true), {message: 'Approved checks require This PC mode.'})
+ b.runs.unshift({id: 'checks', role: 'Verification', live: true})
+ await assert.rejects(send('commands', {action: 'check'}), {message: 'Finish active work before updating approved checks'})
+ b.runs.shift()
+ assert.equal('commands' in b, false)
+ await send('commands', {action: 'check'})
+ assert.deepEqual(b.commands, [])
+ await send('commands', {list: []})
+ assert.equal('commands' in b, false)
+})
+
 test('approved checks change only on This PC and while the project is idle', async t => {
  const {c, b, jobs, send, add} = fixture(t)
  const list = [{name: 'lint', command: 'npm.cmd run lint', minutes: 5}]
@@ -1361,18 +1377,6 @@ test('approved checks change only on This PC and while the project is idle', asy
  assert.equal('commands' in b, false)
  await send('commands', {list})
  assert.deepEqual(b.commands, list)
-})
-
-test('suggested checks are read from the committed package.json, also while work is running, and approve nothing', async t => {
- const {b, send, add} = fixture(t)
- const id = await add('inspect')
- await send('deploy', {id, profile: 'Researcher'})
- // The board of this fixture is this repository.
- const {suggestions} = await send('commands', {action: 'suggest'})
- assert.ok(suggestions.some((s: any) => s.name === 'test' && s.command === 'npm.cmd run test'))
- assert.equal('commands' in b, false)
- b.root = path.join(tmpdir(), randomUUID())
- assert.deepEqual(await send('commands', {action: 'suggest'}), {suggestions: []})
 })
 
 test('op browser is refused from Remote', async t => {
@@ -1414,10 +1418,6 @@ test('the pictures request stores its own copy of the settings, and the build na
  await send('commands', {list: [{name: 'pages', command: 'npm.cmd run pages'}]})
  await send('pictures', {settings: {...settings, build: 'pages'}})
  assert.equal(b.pictures.build, 'pages')
- // This repository keeps its page as a template that its build finishes. A suggestion changes nothing.
- const {suggestion} = await send('pictures', {action: 'suggest'})
- assert.deepEqual([suggestion.on, suggestion.root, suggestion.build, suggestion.pages], [false, 'dist', 'build', ['/']])
- assert.equal(b.pictures.root, 'site')
 })
 
 test('a delivery change is flushed with its request', async t => {

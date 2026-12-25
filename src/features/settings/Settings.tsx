@@ -653,7 +653,9 @@ export function Settings() {
        Combined test command
        <input name="check" key={'check:' + b.check} defaultValue={b.check} required={mode === 'verified'} placeholder="Example · npm test" />
       </label>
-      <small>Use trusted, noninteractive, sandbox-compatible commands. Never start a desktop game. Setup runs per worktree.</small>
+      <small>
+       Use trusted, noninteractive, sandbox-compatible commands. Never start a desktop game. Setup runs per worktree. The test command has no internet access.
+      </small>
       <h2>Scheduling</h2>
       <div className="pair">
        {field('Project slots', 'slots', b.slots, 1, 16)}

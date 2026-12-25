@@ -35,7 +35,7 @@ import {localProjects} from '../workspace/local-project.ts'
 import {verificationManager, assertSuite, assertTestResults, runGate} from '../verification/verification.ts'
 import {findBrowserTests, readBrowser, type BrowserStatus, type BrowserTests} from '../verification/browser-tests.ts'
 import {committedFiles} from '../verification/verification-detect.ts'
-import {approvedFor, parseCommands, suggestCommands, type ApprovedCommand} from '../verification/commands.ts'
+import {approvedFor, parseCommands, suggestCommands, workerChecks, type ApprovedCommand} from '../verification/commands.ts'
 import {parsePictures, suggestPictures, takePictures, type Picture, type PictureSettings} from '../verification/pictures.ts'
 import {comparePictures, NoPictures, openPictures, pictureDir, readPicture, type PicturePair} from '../verification/picture-store.ts'
 import {CHECK_LIMIT, checkDesk, requestedChecks, type CheckResult, type SelfCheck} from './worker-checks.ts'
@@ -289,7 +289,8 @@ interface ControlBoard extends Board {
  verification?: Verification
  // Validated settings from the delivery request. A missing field or section means exact 3.7 behaviour.
  delivery?: DeliverySettings
- // The checks workers may run by name, besides the project's own test command. Read them only through approvedFor.
+ // The checks workers may run by name, besides the project's own test command. A missing list means that they run none, as in 3.8.
+ // Read it only through approvedFor and workerChecks.
  commands?: ApprovedCommand[]
  browser?: BrowserTests
  pictures?: PictureSettings
@@ -1217,15 +1218,9 @@ export function controller(
   return runGate(b, cwd, {prefix, signal, run: runCheck, browser})
  }
  // Photographs the pages of a project before and after a candidate, for every run it contains. Pictures inform the reviewer and the
- // owner and never decide, so whatever goes wrong is told in their place. ready is a checkout of the candidate, and alone runs work
- // that needs the repository for itself.
- async function photograph(
-  b: ControlBoard,
-  runs: ControlRun[],
-  ready: string,
-  signal: AbortSignal,
-  alone?: (work: () => Promise<unknown>) => Promise<unknown>
- ) {
+ // owner and never decide, so whatever goes wrong is told in their place. Both versions are opened in the same way, because files
+ // that only a check left behind would otherwise look like a change. alone runs work that needs the repository for itself.
+ async function photograph(b: ControlBoard, runs: ControlRun[], signal: AbortSignal, alone?: (work: () => Promise<unknown>) => Promise<unknown>) {
   // The saved settings are parsed again, so a damaged or edited workspace opens no page.
   const saved = parsePictures(b.pictures)
   const [before, after] = [runs[0].candidateBase, runs[runs.length - 1].candidate]
@@ -1239,7 +1234,7 @@ export function controller(
    if (!approved) throw new NoPictures('The check ' + build + ', which makes the pages, is not approved any more.')
    const deps = await prepareDependencies(b, cwd, signal, () => {}, runCheck, false, await installOptions(b))
    try {
-    await runCheck(cwd, deps.prefix + approved.command, signal, approved.minutes)
+    await runCheck(cwd, deps.prefix + approved.command, signal, approved.minutes, {offline: true})
    } catch (cause) {
     throw new NoPictures('The approved check ' + build + ' did not finish, so there is no page to photograph.', {cause})
    } finally {
@@ -1253,7 +1248,6 @@ export function controller(
     runs: runs.map(r => r.id),
     before,
     after,
-    dir: build ? '' : ready,
     settings,
     signal,
     checkout: (commit, use) => git.inScratch(b.root, commit, signal, cwd => made(cwd, use), keepWarning(runs), alone),
@@ -1314,7 +1308,7 @@ export function controller(
      each(r => {
       r.checkOutput = output
      })
-     await photograph(b, runs, cwd, signal, work => locked(b.root, work))
+     await photograph(b, runs, signal, work => locked(b.root, work))
     },
     keepWarning(runs),
     work => locked(b.root, work)
@@ -1626,7 +1620,7 @@ export function controller(
     executeCheck: async cwd => {
      const output = await gate(b, [r], cwd, deps?.prefix ?? '', signal)
      // An owner who approves by hand has seen the pictures before.
-     if (r.mode === 'verified') await photograph(b, [r], cwd, signal)
+     if (r.mode === 'verified') await photograph(b, [r], signal)
      return output
     },
     onCandidate: async cwd => {
@@ -1645,7 +1639,7 @@ export function controller(
     }
    })
    if (status === 'pending') {
-    await photograph(b, [r], '', signal)
+    await photograph(b, [r], signal)
     assertLive(r)
    }
    if (status === 'merged') {
@@ -1749,9 +1743,17 @@ export function controller(
   }
   report('Running approved check ' + name)
   let ok = true,
-   output = ''
+   output = '',
+   files: {removed: string[]; left: string[]} | undefined
   try {
-   output = await runCheck(cwd, (await prefix()) + command, slotOf(r).control.signal, minutes)
+   const prepared = await prefix()
+   const known = await git.newFiles(cwd)
+   try {
+    output = await runCheck(cwd, prepared + command, slotOf(r).control.signal, minutes, {offline: true})
+   } finally {
+    // A report that the check writes would otherwise be merged with the edits of the worker.
+    files = await git.removeNew(cwd, known).catch(() => undefined)
+   }
    if (name === 'check') assertTestResults(b, output)
   } catch (e) {
    ok = false
@@ -1763,7 +1765,10 @@ export function controller(
   const seconds = Math.round((Date.now() - started) / 1000)
   r.selfChecks = appendBounded(r.selfChecks, {name, ok, seconds, at: Date.now()}, 50)
   report('Approved check ' + name + (ok ? ' passed' : ' failed') + ' after ' + seconds + ' s')
-  return {ok, output, seconds}
+  const count = (list: string[]) => list.length + ' new file' + (list.length === 1 ? '' : 's')
+  if (files?.removed.length) report('Removed ' + count(files.removed) + ' that approved check ' + name + ' left behind')
+  if (files?.left.length) report('Approved check ' + name + ' left ' + count(files.left) + ' behind that could not be removed')
+  return {ok, output, seconds, ...files}
  }
  async function execute(b: ControlBoard, r: ControlRun, p: Profile, input: string, autoplan = false) {
   const t = subject(b, r)
@@ -1807,7 +1812,7 @@ export function controller(
    }
    // Runs are recorded with a confirmed model. A run without one is still refused by ask before anything launches.
    const claude = !!r.model?.startsWith('claude-')
-   const approved = claude && r.role === 'Builder' ? approvedFor(b) : []
+   const approved = claude && r.role === 'Builder' ? workerChecks(b) : []
    // Packages outside the worktree are prepared for the first check and removed with the last turn.
    let environment: Environment | undefined
    const prefix = async () => {
@@ -2397,8 +2402,13 @@ export function controller(
      const [manifest] = await committedFiles(b.root, name => name === 'package.json')
      return {suggestions: suggestCommands(manifest?.text ?? '')}
     }
-    check(d.action === undefined)
+    check(d.action === undefined || d.action === 'check')
     check(!b.runs.some(r => r.live) && !verification.active.has(b), 'Finish active work before updating approved checks')
+    if (d.action === 'check') {
+     check(b.check?.trim(), 'Save a project test command first.')
+     b.commands = []
+     break
+    }
     const parsed = parseCommands(d.list)
     if (!parsed.ok) throw Error(parsed.reason)
     if (parsed.list.length) b.commands = parsed.list

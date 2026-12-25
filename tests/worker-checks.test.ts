@@ -49,6 +49,29 @@ test('the rules name the approved checks and nothing of their commands', () => {
  assert.doesNotMatch(rules, /npm/)
 })
 
+test('suggested checks are read from the committed package.json, also while work is running, and approve nothing', windows, async t => {
+ const {b, git, send, build} = fixture(t)
+ const {root} = b
+ const save = (scripts: object) => fs.writeFileSync(path.join(root, 'package.json'), JSON.stringify({scripts}))
+ b.root = path.join(root, 'missing')
+ assert.deepEqual(await send('commands', {action: 'suggest'}), {suggestions: []})
+ b.root = root
+ save({lint: 'x', test: 'x'})
+ git('add', 'package.json')
+ git('commit', '-qm', 'Add scripts')
+ await build('first')
+ save({build: 'x'})
+ const {suggestions} = await send('commands', {action: 'suggest'})
+ assert.deepEqual(
+  suggestions.map((s: ApprovedCommand) => [s.name, s.command]),
+  [
+   ['lint', 'npm.cmd run lint'],
+   ['test', 'npm.cmd run test']
+  ]
+ )
+ assert.equal('commands' in b, false)
+})
+
 test('requested checks run one after another and their results are for the next turn', async () => {
  const events: string[] = []
  const desk = checkDesk(approved, async ({name, command, minutes}) => {
@@ -130,8 +153,8 @@ async function turn(jobs: Job[], run: {dir: string; live: boolean; result: strin
 
 test('a Claude builder gets the result of its check in the next turn, and only the outcome is kept', windows, async t => {
  const calls: unknown[] = []
- const runner: Runner = async (cwd, command, signal, minutes) => {
-  calls.push([cwd, command, minutes, signal?.aborted])
+ const runner: Runner = async (cwd, command, signal, minutes, options) => {
+  calls.push([cwd, command, minutes, signal?.aborted, options])
   if (calls.length > 1) return 'secret-output of a pass'
   throw Object.assign(Error('Configured check failed (1)\ntail'), {output: 'secret-output: line 3 has no semicolon'})
  }
@@ -141,7 +164,7 @@ test('a Claude builder gets the result of its check in the next turn, and only t
  assert.match(job.options.prompt, /approved checks for you: lint\./)
  job.finish('I renamed the helper.\nCHECK lint')
  const second = await turn(jobs, run, 2)
- assert.deepEqual(calls, [[run.dir, 'npm.cmd run lint', 5, false]])
+ assert.deepEqual(calls, [[run.dir, 'npm.cmd run lint', 5, false, {offline: true}]])
  assert.match(second.options.prompt, /"check":"lint","passed":false/)
  assert.match(second.options.prompt, /line 3 has no semicolon\\nConfigured check failed \(1\)"/)
  assert.match(second.options.prompt, /I renamed the helper\./)
@@ -161,6 +184,38 @@ test('a Claude builder gets the result of its check in the next turn, and only t
   ]
  )
  assert.doesNotMatch(JSON.stringify(b) + logs.join('\n'), /secret-output/)
+})
+
+test('new files that a check leaves behind are removed and named, and nothing outside the worktree is touched', windows, async t => {
+ let outside = ''
+ const runner: Runner = async cwd => {
+  outside = path.join(path.dirname(cwd), 'outside')
+  fs.mkdirSync(outside)
+  fs.writeFileSync(path.join(outside, 'keep.txt'), 'mine')
+  fs.symlinkSync(outside, path.join(cwd, 'linked'), 'junction')
+  fs.mkdirSync(path.join(cwd, 'coverage'))
+  fs.writeFileSync(path.join(cwd, 'coverage', 'report page.html'), 'x')
+  fs.writeFileSync(path.join(cwd, 'item.txt'), 'formatted\n')
+  return 'fine'
+ }
+ const {b, git, jobs, logs, build} = await claudeProject(t, runner)
+ b.commands = [lint]
+ const {run, job} = await build('first')
+ const own = run.id + '.txt'
+ job.finish('CHECK lint')
+ const second = await turn(jobs, run, 2)
+ assert.match(second.options.prompt, /"passed":true/)
+ assert.match(second.options.prompt, /"removedFiles":\["coverage\/report page\.html"\]/)
+ assert.equal(fs.existsSync(path.join(run.dir, 'coverage', 'report page.html')), false)
+ assert.equal(fs.readFileSync(path.join(outside, 'keep.txt'), 'utf8'), 'mine')
+ assert.equal(fs.readFileSync(path.join(run.dir, own), 'utf8'), 'change\n')
+ assert.ok(logs.some(text => /Removed 1 new file that approved check lint left behind/.test(text)))
+ assert.doesNotMatch(logs.join('\n'), /report page/)
+ fs.rmdirSync(path.join(run.dir, 'linked'))
+ second.finish('DONE')
+ await until(() => !run.live, 'the run to end')
+ assert.equal(run.status, 'Succeeded', run.result)
+ assert.deepEqual(git('ls-tree', '-r', '--name-only', 'HEAD').split('\n').sort(), [own, 'item.txt'].sort())
 })
 
 test('a check line from anyone but a Claude builder runs nothing', windows, async t => {
@@ -221,9 +276,23 @@ test('a worker that asks on after its last check ends as blocked, with the reaso
  assert.match(run.result, /Nexus ran no further check, because this run has used all 12\.$/)
 })
 
+test('before the owner has saved a list a Claude builder works as in 3.8, also with a test command', windows, async t => {
+ const {b, jobs, build} = await claudeProject(t, async () => assert.fail('nothing may run'))
+ b.check = 'node --test'
+ const {run, job} = await build('first')
+ assert.match(job.options.prompt, /You cannot run commands\. Nexus handles configured checks and Git\./)
+ assert.doesNotMatch(job.options.prompt, /CHECK/)
+ job.finish('CHECK check')
+ await until(() => !run.live, 'the run to end')
+ assert.equal(run.status, 'Blocked')
+ assert.equal(turnsOf(jobs, run).length, 1)
+ assert.equal('selfChecks' in run, false)
+})
+
 test('the project test command counts as passed only with a passing test', windows, async t => {
  const {b, jobs, build} = await claudeProject(t, async () => 'ℹ pass 0')
  b.check = 'node --test'
+ b.commands = []
  b.verification = {selected: 'node-test'}
  const {run, job} = await build('first')
  assert.match(job.options.prompt, /approved checks for you: check\./)
