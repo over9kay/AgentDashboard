@@ -25,7 +25,7 @@ import {studio} from '../../../integrations/remote/studio'
 import {ConversationFeed} from './ConversationFeed'
 import {chatRequest} from '../../shared/chat-request'
 import {chatStyleOf, type ChatStyle} from '../../shared/chat-style'
-import {contestText, workerOf, type ShownContest} from '../../shared/contest'
+import {contestPaused, contestText, workerOf, type ShownContest} from '../../shared/contest'
 import {supports} from '../../shared/contract'
 import Orb from '../../components/Globe'
 import {useAppearance} from '../settings/Appearance'
@@ -69,6 +69,8 @@ const recipient = (r: Run) => ({run: r.id, attempt: r.attempt || 1})
 const targetKey = (r: Run) => r.id + '@' + (r.attempt || 1)
 const stage = (task: Task, b: Board) => (task.contest?.attempts ? contestText(task, b.paused) : b.auto.includes(task.id) ? 'Queued' : task.status)
 const review = (task: Task) => ['Needs review', 'Blocked', 'Failed', 'Awaiting approval', 'Interrupted'].includes(task.status)
+// A step whose attempts stand still in a paused queue waits there, whatever its stored status says.
+const atWork = (task: Task, b: Board) => task.status === 'Running' && !contestPaused(task, b.paused)
 
 function WorkList({show, focus}: {show: (id: string) => void; focus: (r?: Run) => void}) {
  const orbit = useOrbit()
@@ -81,7 +83,7 @@ function WorkList({show, focus}: {show: (id: string) => void; focus: (r?: Run) =
  const todo = tasks.filter(t => t.status === 'Planned' && !b.auto.includes(t.id)).length
  const ordered = [...b.tasks].reverse().sort((a, c) => rank(a) - rank(c))
  function rank(t: Task) {
-  return t.status === 'Running' ? 0 : review(t) ? 1 : b.auto.includes(t.id) ? 2 : t.status === 'Planned' ? 3 : 4
+  return atWork(t, b) ? 0 : review(t) ? 1 : b.auto.includes(t.id) ? 2 : t.status === 'Planned' ? 3 : 4
  }
  const visible = ordered.filter(t => (t.title + ' ' + t.profile).toLowerCase().includes(filter.toLowerCase()))
  return (
@@ -95,13 +97,13 @@ function WorkList({show, focus}: {show: (id: string) => void; focus: (r?: Run) =
     </div>
     <div className="mc-track" aria-hidden="true">
      {tasks.map(t => (
-      <i key={t.id} data-tone={t.status === 'Succeeded' ? 'done' : t.status === 'Running' ? 'active' : review(t) ? 'attention' : ''} />
+      <i key={t.id} data-tone={t.status === 'Succeeded' ? 'done' : atWork(t, b) ? 'active' : review(t) ? 'attention' : ''} />
      ))}
     </div>
     <div className="row">
      <span>{todo} planned</span>
      <span>{b.auto.length} queued</span>
-     <span>{tasks.filter(t => t.status === 'Running').length} running</span>
+     <span>{tasks.filter(t => atWork(t, b)).length} running</span>
      {tasks.some(review) && (
       <button className="gold ghost" onClick={() => setView('attention')}>
        Needs review
@@ -141,7 +143,7 @@ function WorkList({show, focus}: {show: (id: string) => void; focus: (r?: Run) =
      <button type="button" className="ghost" key={t.id} onClick={() => show(t.id)}>
       {t.status === 'Succeeded' ? (
        <CheckCircle2 className="green" />
-      ) : t.status === 'Running' ? (
+      ) : atWork(t, b) ? (
        <Activity className="blue" />
       ) : (
        <CircleDashed className={review(t) ? 'gold' : ''} />
