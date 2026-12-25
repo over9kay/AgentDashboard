@@ -63,9 +63,13 @@ export function suggestCommands(packageJson: string): ApprovedCommand[] {
  return SUGGESTED.filter(([script]) => offered(script)).map(([script, name]) => ({name, command: 'npm.cmd run ' + script, minutes: DEFAULT_MINUTES}))
 }
 
-/** What a worker may call. The saved list is parsed again, so a damaged or edited workspace approves nothing by itself. */
+/** Every approved command of a project, with its own test command first. The saved list is parsed again, so a damaged or edited workspace approves nothing by itself. */
 export function approvedFor(b: {check?: string; commands?: ApprovedCommand[]}): ApprovedCommand[] {
  const saved = parseCommands(b.commands ?? [])
  const own = b.check?.trim() ? [{name: PROJECT_CHECK, command: b.check, minutes: DEFAULT_MINUTES}] : []
  return [...own, ...(saved.ok ? saved.list : [])]
+}
+/** What a worker may ask for: nothing until the owner has saved a list for the project. An empty one stands for the test command alone. */
+export function workerChecks(b: {check?: string; commands?: ApprovedCommand[]}): ApprovedCommand[] {
+ return Array.isArray(b.commands) ? approvedFor(b) : []
 }

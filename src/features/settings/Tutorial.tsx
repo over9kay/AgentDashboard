@@ -1789,8 +1789,8 @@ const approvedChecks: Lesson = {
    <b>Add a check</b> and enter a name, a command and a time limit in minutes.
   </>,
   <>
-   Choose <b>Save checks</b> and confirm that you trust the commands. You do this once for each project. The project’s own test command is always available as{' '}
-   <b>check</b>.
+   Choose <b>Save checks</b> and confirm that you trust the commands. You do this once for each project. Every saved list includes the project’s own test
+   command as <b>check</b>. Before you save one, workers run no checks.
   </>,
   <>
    Claude workers have no command line. They ask Nexus for these checks, read the results, repair what failed and ask again before they hand over a change. A
@@ -3003,7 +3003,8 @@ const lessons: Chapter[] = [
    </>,
    <>
     Choose <b>Test now</b> on a clean, committed revision. In an isolated worktree, Nexus tries offline setup first, then public npm or Python package sources
-    for supported projects. Private registries, native builds and missing runtimes may need manual setup on the PC.
+    for supported projects. The tests themselves run without internet access. Private registries, native builds and missing runtimes may need manual setup on
+    the PC.
    </>,
    <>Read the result. A passing test run checks the current revision. Verified merges still test the combined changes and require independent review.</>
   ]

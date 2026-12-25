@@ -53,7 +53,7 @@ export async function runBrowserTests(cwd: string, suite: BrowserSuite, {prefix,
   // the checkout, so that tests which make repositories there do not find themselves inside another one.
   temp = await mkdtemp(cwd + '-temp-')
   // CI tells the usual test tools to start their own server instead of using one that already runs on this PC.
-  output = await run(cwd, prefix + suite.command, signal, MINUTES, {temp, env: {CI: '1'}})
+  output = await run(cwd, prefix + suite.command, signal, MINUTES, {temp, env: {CI: '1'}, offline: true})
   const files = (await dirty(cwd)).split('\n').filter(Boolean)
   if (files.length) {
    const names = files.slice(0, 5).map(line => line.trim().replace(/^\S+\s+/, ''))

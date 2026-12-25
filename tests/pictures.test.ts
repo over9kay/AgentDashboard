@@ -4,7 +4,7 @@ import os from 'node:os'
 import path from 'node:path'
 import test, {type TestContext} from 'node:test'
 import type {BrowserContextOptions, LaunchOptions, PageScreenshotOptions} from 'playwright-core'
-import {parsePictures, suggestPictures, takePictures, type Camera, type PictureSettings} from '../engine/verification/pictures.ts'
+import {parsePictures, suggestPictures, takePictures, type Camera, type Launcher, type PictureSettings} from '../engine/verification/pictures.ts'
 
 const settings: PictureSettings = {on: true, root: 'site', pages: ['/'], widths: [390], schemes: ['light']}
 type Route = Parameters<Parameters<Awaited<ReturnType<Camera['newContext']>>['route']>[1]>[0]
@@ -218,6 +218,55 @@ test('after three minutes the pictures that are left say so', async t => {
   Array(3).fill('There was no time left for this picture.')
  )
  assert.equal(seen.urls.length, 9)
+})
+
+// A frozen Edge neither answers nor closes. Changes that wait for their turn must not wait for it.
+const never = () => new Promise<never>(() => {})
+const frozen: Record<string, (closed: () => void) => Launcher> = {
+ 'while it starts': () => never,
+ 'later on': closed => async () => ({
+  newContext: never,
+  close() {
+   closed()
+   return never()
+  }
+ })
+}
+for (const [when, launcher] of Object.entries(frozen)) {
+ test('a browser that freezes ' + when + ' is given up after three minutes', async t => {
+  t.mock.timers.enable({apis: ['Date', 'setTimeout'], now: Date.now()})
+  const {dir, out} = fixture(t)
+  let closed = 0
+  const job = {dir, settings: {...settings, widths: [390, 1280]}, out, prefix: 'after' as const, signal: new AbortController().signal}
+  const taken = takePictures({...job, launch: launcher(() => closed++)})
+  const clock = setInterval(() => t.mock.timers.tick(10_000), 5)
+  t.after(() => clearInterval(clock))
+  const pictures = await taken
+  assert.ok(pictures.every(({file, error}) => !file && error))
+  assert.equal(closed, when === 'later on' ? 1 : 0)
+ })
+ test('a stop does not wait for a browser that freezes ' + when, async t => {
+  const {dir, out} = fixture(t)
+  const stop = new AbortController()
+  const taken = takePictures({dir, settings, out, prefix: 'after', signal: stop.signal, launch: launcher(() => {})})
+  const timer = setTimeout(() => stop.abort(Error('Stopped by operator')), 50)
+  t.after(() => clearTimeout(timer))
+  const started = Date.now()
+  await assert.rejects(taken, {message: 'Stopped by operator'})
+  assert.ok(Date.now() - started < 8000)
+ })
+}
+
+test('a browser that starts after it was given up is closed', async t => {
+ const {dir, out} = fixture(t)
+ const stop = new AbortController()
+ const late = Promise.withResolvers<Camera>()
+ const taken = takePictures({dir, settings, out, prefix: 'after', signal: stop.signal, launch: () => late.promise})
+ setTimeout(() => stop.abort(Error('Stopped by operator')), 20)
+ await assert.rejects(taken, {message: 'Stopped by operator'})
+ const closed = Promise.withResolvers<void>()
+ late.resolve({newContext: never, close: async () => closed.resolve()})
+ await closed.promise
 })
 
 test('a picture that cannot be saved says so and the rest continue', async t => {

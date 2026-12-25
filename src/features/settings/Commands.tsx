@@ -10,20 +10,26 @@ type Row = {id: string; name: string; command: string; minutes: string}
 const toRow = ({name, command, minutes}: ApprovedCommand): Row => ({id: crypto.randomUUID(), name, command, minutes: String(minutes)})
 const toCommand = ({name, command, minutes}: Row): ApprovedCommand => ({name, command, minutes: Number(minutes)})
 
-function Checks({saved, offers}: {saved: ApprovedCommand[]; offers: ApprovedCommand[]}) {
+function Checks({approved, offers}: {approved: ApprovedCommand[] | undefined; offers: ApprovedCommand[]}) {
  const {b, send, notify} = useOrbit()
+ const saved = approved ?? []
  const [rows, setRows] = useState(() => saved.map(toRow))
+ // The project's own test command. It is part of every list and can also be the only check.
+ const test = b.check?.trim() ? b.check : ''
+ const trusted = !!approved && !!test
+ const [picked, setPicked] = useState(trusted)
+ const own = !!test && (picked || rows.length > 0)
  const [busy, setBusy] = useState(false)
  const [error, setError] = useState('')
  const headingId = useId()
  const list = rows.map(toCommand)
- const changed = JSON.stringify(list) !== JSON.stringify(saved)
+ const changed = JSON.stringify(list) !== JSON.stringify(saved) || own !== trusted
  const suggestions = offers.filter(offer => !list.some(({name, command}) => name === offer.name || command === offer.command))
  const edit = (id: string, field: Partial<Row>) => setRows(rows.map(row => (row.id === id ? {...row, ...field} : row)))
  async function save(e: FormEvent<HTMLFormElement>) {
   e.preventDefault()
   if (busy) return
-  const added = list.filter(({command}) => !saved.some(known => known.command === command))
+  const added = [...(own && !trusted ? [{name: 'check', command: test}] : []), ...list.filter(({command}) => !saved.some(known => known.command === command))]
   if (
    added.length &&
    !window.confirm(
@@ -37,7 +43,7 @@ function Checks({saved, offers}: {saved: ApprovedCommand[]; offers: ApprovedComm
    return
   setBusy(true)
   setError('')
-  const result = await send('commands', {list})
+  const result = await send('commands', own && !list.length ? {action: 'check'} : {list})
   setBusy(false)
   if (result) notify('Checks saved')
   else setError('Could not save the checks. Read the notification, correct the entry, then save again.')
@@ -52,7 +58,8 @@ function Checks({saved, offers}: {saved: ApprovedCommand[]; offers: ApprovedComm
     Claude workers run these by name before they hand over a change, and no other command. Each one runs in the task's own copy, in the Windows sandbox and
     without internet access.
    </p>
-   {(b.check?.trim() || rows.length > 0) && (
+   {!trusted && !saved.length && <small>Workers run no checks yet. Add the ones you trust, then save.</small>}
+   {(own || rows.length > 0) && (
     <table aria-labelledby={headingId}>
      <thead>
       <tr>
@@ -63,14 +70,20 @@ function Checks({saved, offers}: {saved: ApprovedCommand[]; offers: ApprovedComm
       </tr>
      </thead>
      <tbody>
-      {b.check?.trim() && (
+      {own && (
        <tr>
         <td>check</td>
         <td>
-         <code>{b.check}</code>
+         <code>{test}</code>
         </td>
         <td>10</td>
-        <td />
+        <td>
+         {!rows.length && (
+          <button type="button" className="icon" aria-label="Remove check" title="Remove check" onClick={() => setPicked(false)}>
+           <X />
+          </button>
+         )}
+        </td>
        </tr>
       )}
       {rows.map(row => (
@@ -117,9 +130,15 @@ function Checks({saved, offers}: {saved: ApprovedCommand[]; offers: ApprovedComm
      </tbody>
     </table>
    )}
-   {suggestions.length > 0 && (
+   {(suggestions.length > 0 || (test && !own)) && (
     <div className="row check-offers" role="group" aria-label="Found in this project">
      <small>Found in this project</small>
+     {test && !own && (
+      <button type="button" title={test} aria-label="Add check" onClick={() => setPicked(true)}>
+       <Plus />
+       check
+      </button>
+     )}
      {suggestions.map(offer => (
       <button type="button" key={offer.name} title={offer.command} aria-label={'Add ' + offer.name} onClick={() => setRows([...rows, toRow(offer)])}>
        <Plus />
@@ -166,7 +185,7 @@ export default function Commands() {
  }, [])
  // Commands are approved on this computer only.
  if (studio) return null
- const saved: ApprovedCommand[] = b.commands ?? []
+ const approved: ApprovedCommand[] | undefined = b.commands
  // The rows start again from what is saved whenever that changes.
- return <Checks key={JSON.stringify(saved)} saved={saved} offers={offers} />
+ return <Checks key={JSON.stringify(approved ?? null)} approved={approved} offers={offers} />
 }

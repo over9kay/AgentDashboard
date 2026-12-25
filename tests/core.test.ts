@@ -231,6 +231,8 @@ test('Mixed routing says that a Claude worker can run checks only when the proje
  const files = /Claude can use project file tools only and cannot execute commands\. Use Codex for shell, builds and test runs\./
  const checks = /Claude workers can edit files and run the project's approved checks, but no other commands\. Use Codex for other shell work\./
  assert.match(prompt(), files)
+ b.check = 'npm.cmd test'
+ assert.match(prompt(), files)
  assert.doesNotMatch(prompt(), checks)
  b.commands = [{name: 'lint', command: 'npm.cmd run lint', minutes: 10}]
  assert.match(prompt(), checks)

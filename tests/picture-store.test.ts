@@ -28,8 +28,8 @@ function fixture(t: TestContext, versions: Record<string, Look[]>) {
   })
  }
  const checkout = (commit: string, use: (dir: string) => Promise<Picture[]>) => use(path.join('scratch', commit))
- const compare = (before: string, after: string, {runs = [randomUUID()], signal = new AbortController().signal, change = {}, dir = ''} = {}) =>
-  comparePictures({state, runs, before, after, dir, settings: {...settings, ...change}, signal, checkout, take})
+ const compare = (before: string, after: string, {runs = [randomUUID()], signal = new AbortController().signal, change = {}} = {}) =>
+  comparePictures({state, runs, before, after, settings: {...settings, ...change}, signal, checkout, take})
  const text = (run: string, id = '') => readPicture(state, run, id)?.toString()
  return {state, seen, compare, text}
 }
@@ -51,8 +51,7 @@ test('before-pictures are reused for the same base, and the pictures of a change
  const {state, seen, compare, text} = fixture(t, {[base]: looks, [tip]: [{text: 'home 2'}, {text: 'about'}], [next]: looks})
  await compare(base, tip)
  const run = randomUUID()
- // The candidate itself is photographed where it was tested.
- const pairs = await compare(base, next, {runs: [run], dir: path.join('candidate', next)})
+ const pairs = await compare(base, next, {runs: [run]})
  assert.deepEqual(
   pairs.map(pair => pair.changed),
   [false, false]
@@ -60,7 +59,7 @@ test('before-pictures are reused for the same base, and the pictures of a change
  assert.equal(text(run, 'before-0.jpg'), 'home')
  await compare(tip, next, {runs: [run]})
  assert.equal(text(run, 'before-0.jpg'), 'home 2')
- assert.deepEqual(seen, [path.join('scratch', tip), path.join('scratch', base), path.join('candidate', next)])
+ assert.deepEqual(seen, [path.join('scratch', tip), path.join('scratch', base), path.join('scratch', next)])
  // Other pages or a lost file need new pictures.
  await compare(base, next, {change: {pages: ['/about.html', '/']}})
  assert.equal(seen.length, 5)
@@ -99,7 +98,7 @@ test('a page that never stands still is marked in its pair', async t => {
 test('a version that cannot be prepared leaves the other one, and only a stop is thrown', async t => {
  const {state, compare} = fixture(t, {[tip]: [{text: 'home'}, {text: 'about'}]})
  const failing = (error: Error) => (commit: string, use: (dir: string) => Promise<Picture[]>) => (commit === base ? Promise.reject(error) : use(commit))
- const options = {state, runs: [randomUUID()], before: base, after: tip, dir: '', settings, signal: new AbortController().signal}
+ const options = {state, runs: [randomUUID()], before: base, after: tip, settings, signal: new AbortController().signal}
  const take: typeof takePictures = async ({out, prefix}) => {
   fs.mkdirSync(out, {recursive: true})
   return [0, 1].map(index => {

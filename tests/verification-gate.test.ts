@@ -149,7 +149,7 @@ for (const [path_, settings] of [
      assert.deepEqual(fs.readdirSync(options.temp), [])
      fs.writeFileSync(path.join(options.temp, 'profile.txt'), 'x')
     }
-    if (hangs && options) await new Promise((_resolve, reject) => signal?.addEventListener('abort', () => reject(signal.reason)))
+    if (hangs && options?.temp) await new Promise((_resolve, reject) => signal?.addEventListener('abort', () => reject(signal.reason)))
     return (answers[command] ?? (() => 'fine'))()
    }
   })
@@ -183,8 +183,9 @@ for (const [path_, settings] of [
   assert.deepEqual(passed.commands, both)
   assert.deepEqual([passed.run.checkStatus, passed.run.browserStatus], ['passed', 'passed'])
   assert.equal(passed.run.checkOutput, 'fine\n[browser tests]\n3 passed')
-  assert.equal(calls[0].options, undefined)
+  assert.deepEqual(calls[0].options, {offline: true})
   assert.deepEqual(calls[1].options?.env, {CI: '1'})
+  assert.equal(calls[1].options?.offline, true)
   assert.equal(fs.existsSync(calls[1].options?.temp ?? ''), false)
 
   const failed = await change('failed', 'on', {
@@ -274,10 +275,12 @@ test('the owner is asked once about browser tests, and only while Nexus could ru
 
 test('testing the current commit includes the browser tests that are on', windows, async t => {
  const commands: string[] = []
+ const online: string[] = []
  let fails = ''
  const {b, c, send} = fixture(t, {
-  runner: async (_cwd, command) => {
+  runner: async (_cwd, command, _signal, _minutes, options) => {
    commands.push(command)
+   if (!options?.offline) online.push(command)
    if (command === fails) throw failure('broken')
    return 'fine'
   }
@@ -298,4 +301,5 @@ test('testing the current commit includes the browser tests that are on', window
  )
  b.browser.state = 'off'
  assert.deepEqual(await now(), ['passed', [b.check]])
+ assert.deepEqual(online, [])
 })
