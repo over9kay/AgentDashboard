@@ -269,10 +269,24 @@ async function visit({store, c}, viewport) {
  })
  /** @param {string} op */
  const sent = op => requests.filter(request => request.op === op)
- /** @param {'project' | 'settings'} section @param {string} tab */
+ /** @param {'project' | 'agents' | 'settings'} section @param {string} tab */
  const go = async (section, tab) => {
   await page.locator('.rail [data-section=' + section + ']').click()
   await page.locator('#tab-' + tab).click()
+ }
+ /** What a help lesson says here. @param {string} name */
+ const lesson = async name => {
+  await go('settings', 'help')
+  await page
+   .locator('.help-list button')
+   .filter({has: page.getByText(name, {exact: true})})
+   .click()
+  const guide = page.locator('dialog#orbit-tutorial')
+  const text = (await guide.locator('article').innerText()).replace(/\s+/g, ' ')
+  await page.screenshot({path: '.state-remote-help-' + name.toLowerCase().replaceAll(' ', '-') + '.png', animations: 'disabled'})
+  await guide.press('Escape')
+  await guide.waitFor({state: 'detached'})
+  return text
  }
  const uses = () => page.evaluate(() => JSON.parse(JSON.stringify(Reflect.get(window, 'uses'))))
  const done = async () => {
@@ -280,7 +294,7 @@ async function visit({store, c}, viewport) {
   assert.deepEqual(errors, [])
  }
  await page.goto(site + '/orbit/app')
- return {page, questions, sent, go, uses, done}
+ return {page, questions, sent, go, lesson, uses, done}
 }
 
 /**
@@ -340,7 +354,7 @@ test('the owner reads a change on the phone and decides about it', windows, asyn
  pc.step(rules).title = 'Write down the rules'
  change.result = 'Levels now load from one folder.\n\nEvery level names the file it came from, and a missing file no longer stops the game.'
  change.selfChecks = [{name: 'lint', ok: true, seconds: 12, at: 1}]
- const {page, questions, sent, go, done} = await visit(pc, phone)
+ const {page, questions, sent, go, lesson, done} = await visit(pc, phone)
  const detail = page.locator('#run-detail')
  const bar = detail.locator('footer')
  const read = bar.getByRole('button', {name: 'Read the change', exact: true})
@@ -491,6 +505,11 @@ test('the owner reads a change on the phone and decides about it', windows, asyn
  await detail.getByText('Review and approve changes from the website').waitFor()
  assert.equal(sent('evidence').length, before)
  assert.equal(await read.count(), 0)
+ await detail.getByRole('button', {name: 'Close', exact: true}).click()
+
+ // The help names the controls as they are on the screens above.
+ const text = await lesson('Review anywhere')
+ for (const name of ['Read the change', 'Approve', 'Decline', 'Send back', 'Retry merge']) assert.ok(text.includes(name), name)
  await done()
 })
 
@@ -500,7 +519,7 @@ test('the owner answers permission requests on the phone', async t => {
  const minutes = 60_000
  const command =
   'Allow a one-time sandbox exception for this command?\nThe sound library is not installed yet.\nC:\\Games\\Northstar\nnpm install howler --save-exact'
- const {page, sent, go, uses, done} = await visit(pc, phone)
+ const {page, sent, go, lesson, uses, done} = await visit(pc, phone)
  const card = page.locator('.rq-card')
  const allow = card.getByRole('button', {name: 'Allow once'})
  const deny = card.getByRole('button', {name: 'Deny'})
@@ -520,6 +539,9 @@ test('the owner answers permission requests on the phone', async t => {
  assert.deepEqual(await small(card), [])
  await pictures(page, 'request', card)
  await page.setViewportSize(phone)
+ // The list of active runs leads here, too.
+ await go('agents', 'active')
+ await page.getByRole('button', {name: 'Review permission'}).click()
  await deny.click()
  await answered(1)
  const request = {op: 'permit', board: pc.b.name, id: pc.run.id, key: '1'}
@@ -622,5 +644,10 @@ test('the owner answers permission requests on the phone', async t => {
  await devices.waitFor()
  await pc.allow({review: true, approvals: false})
  await devices.waitFor({state: 'detached'})
+
+ // The help names the controls as they are on the screens above.
+ const answering = await lesson('Review anywhere')
+ for (const name of ['Allow once', 'Deny']) assert.ok(answering.includes(name), name)
+ assert.ok((await lesson('Pair your phone')).includes('Pair this device'))
  await done()
 })

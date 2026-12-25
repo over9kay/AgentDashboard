@@ -19,6 +19,8 @@ import {
  ChevronRight,
  CircleHelp,
  FileCode2,
+ FileDiff,
+ FingerprintPattern,
  FolderGit2,
  GitBranch,
  GitMerge,
@@ -30,6 +32,7 @@ import {
  Play,
  Settings2,
  ShieldCheck,
+ Smartphone,
  Square,
  Terminal,
  Users,
@@ -2381,6 +2384,100 @@ const modelUsed: Lesson = {
  ]
 }
 
+const reviewAnywhere: Lesson = {
+ name: 'Review anywhere',
+ title: 'Decide from your phone',
+ picture: (
+  <Example label="Nexus on your phone">
+   <Line>
+    <FileDiff />
+    <b>Add recipe filter</b>
+    <Chip>Decline</Chip>
+    <Chip tone="active">Approve</Chip>
+   </Line>
+   <Line>
+    <ShieldCheck />
+    <b>npm install howler</b>
+    <Chip>Deny</Chip>
+    <Chip tone="active">Allow once</Chip>
+   </Line>
+   <Line>
+    <Settings2 />
+    <b>Switches for this</b>
+    <small>Only on your PC</small>
+   </Line>
+  </Example>
+ ),
+ caption: 'Both switches are off until you turn them on at your PC. The website can never change them.',
+ steps: [
+  <>
+   On your PC, open <b>Settings → Connections → Approve from your website or phone</b>. <b>Review and approve changes from the website</b> is for finished
+   changes. <b>Answer permission requests from the website</b> is for a worker that waits for your yes. Both count for all projects.
+  </>,
+  <>
+   On your phone, open Nexus on your website and look under <b>Project → Attention</b>. Choose <b>Inspect run</b>, then <b>Read the change</b>. <b>Approve</b>{' '}
+   works once the whole change has arrived on your phone. If a part is private or too long to show, approve the change at your PC.
+  </>,
+  <>
+   <b>Decline</b> merges nothing and keeps the work. <b>Send back</b> asks what the worker should change and lets it continue. <b>Retry merge</b> appears when a
+   merge did not go through.
+  </>,
+  <>
+   For a permission request, read the command, then choose <b>Allow once</b> or <b>Deny</b>. The clock shows how long the worker still waits. After that, the
+   request counts as denied. Set that time on your PC under <b>How long a worker waits for your answer</b>.
+  </>,
+  <>
+   A no always counts. What a yes needs is your choice on the PC. <b>Confirm each yes with a fingerprint on a paired device</b> is recommended. With{' '}
+   <b>The website sign-in is enough</b>, anyone who gets into your website account could let a command run on your PC.
+  </>
+ ]
+}
+
+const pairDevice: Lesson = {
+ name: 'Pair your phone',
+ title: 'Say yes with your fingerprint',
+ picture: (
+  <Example label="The same number on both screens">
+   <Line>
+    <Smartphone />
+    <b>Your phone</b>
+    <Chip tone="active">482 913</Chip>
+   </Line>
+   <Line>
+    <Monitor />
+    <b>Your PC</b>
+    <Chip tone="active">482 913</Chip>
+   </Line>
+   <Line>
+    <FingerprintPattern />
+    <b>From then on</b>
+    <small>Fingerprint, face or PIN</small>
+   </Line>
+  </Example>
+ ),
+ caption: 'Your fingerprint never leaves the phone. Your PC receives a signature that fits one request and works once.',
+ steps: [
+  <>
+   On your PC, open <b>Settings → Connections</b> and switch on <b>Answer permission requests from the website</b>.
+  </>,
+  <>
+   On your phone, open Nexus on your website in Chrome, go to <b>Settings → Connections</b> and tap <b>Pair this device</b>. Confirm with your fingerprint, face
+   or PIN. The phone then shows a number with six digits.
+  </>,
+  <>
+   On your PC, the phone now stands under <b>Paired devices</b>. Compare the number there with the one on the phone. If they are the same, choose <b>Allow</b>.
+   If not, choose <b>Remove</b>, because that is not your phone.
+  </>,
+  <>
+   From then on, <b>Allow once</b> asks for your fingerprint, face or PIN, and <b>Deny</b> works without it. Approving a finished change never asks for it. For
+   that, your website sign-in is enough.
+  </>,
+  <>
+   If you lose the phone, choose <b>Remove</b> beside it on your PC. It can no longer allow anything.
+  </>
+ ]
+}
+
 const compatibility: Lesson = {
  name: 'Compatibility',
  title: 'Check that the dashboard and engine match',
@@ -2876,7 +2973,7 @@ const lessons: Chapter[] = [
    </>,
    <>
     For <b>Manual approval</b>, open <b>Project → Changes</b> on the PC and inspect the diff. Choose <b>Approve and merge</b> or <b>Decline</b>. Review again if
-    the candidate changes.
+    the candidate changes. <b>Review anywhere</b> shows how to do this on your phone.
    </>,
    <>
     Open <b>Project → Attention</b> for blocked work and permission requests. Read the command and its scope before allowing any one-time exception.
@@ -3027,7 +3124,7 @@ const lessons: Chapter[] = [
  {
   name: 'Studio & the PC',
   label: 'Studio',
-  more: [compatibility],
+  more: [reviewAnywhere, pairDevice, compatibility],
   title: 'Work from the owner dashboard',
   picture: (
    <Example label="Studio">
@@ -3044,7 +3141,7 @@ const lessons: Chapter[] = [
     <Line>
      <ShieldCheck />
      <b>On the PC</b>
-     <small>Commands &amp; diffs</small>
+     <small>Folders &amp; commands</small>
     </Line>
    </Example>
   ),
@@ -3057,7 +3154,10 @@ const lessons: Chapter[] = [
     Add tasks before setup is finished. When chat or deployment is disabled, open <b>Settings → General</b> and configure verified merges. Use the approved test
     choices there.
    </>,
-   <>Use the PC for local folders, custom commands, detailed patches, permission decisions and manual approvals. Studio shows a limited activity summary.</>
+   <>
+    Use the PC for local folders, custom commands, complete logs and project settings. Studio shows a limited activity summary. Once you allow it on the PC, you
+    can also read and approve changes in Studio and answer permission requests there. <b>Review anywhere</b> shows how.
+   </>
   ]
  },
  {
@@ -3246,6 +3346,8 @@ function Guide({close, start}: {close: () => void; start: Page}) {
          failures,
          modelUsed,
          workerGuidance,
+         reviewAnywhere,
+         pairDevice,
          compatibility,
          openActivity,
          builtIns,
