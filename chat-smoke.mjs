@@ -495,7 +495,8 @@ async function check(browser, studio) {
   if (await all.count()) await all.click()
   const work = page.locator('#inspector .mc-work')
   await work.getByText('Queue paused, 2 of 3 attempts done · Developer', {exact: true}).waitFor()
-  assert.deepEqual((await work.locator('.mc-progress .row').last().locator('span').allInnerTexts()).slice(1), [queue.length + 1 + ' queued', '0 running'])
+  const busy = shownBoard.tasks.filter(t => t.status === 'Running' && t.id !== owner.id).length
+  assert.deepEqual((await work.locator('.mc-progress .row').last().locator('span').allInnerTexts()).slice(1), [queue.length + 1 + ' queued', busy + ' running'])
   await layout('#inspector,#inspector *')
   await page.getByRole('button', {name: 'Close task details', exact: true}).click()
   await page.setViewportSize({width: 1440, height: 1040})
