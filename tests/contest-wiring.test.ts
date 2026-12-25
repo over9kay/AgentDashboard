@@ -5,6 +5,7 @@ import test, {type TestContext} from 'node:test'
 import {foldAttempts} from '../engine/coordinator/contest.ts'
 import {remoteRequest} from '../integrations/remote/remote-bridge.mjs'
 import {attentionRuns} from '../src/features/mission-map/activity-drawer.ts'
+import {contestHint, contestText} from '../src/shared/contest.ts'
 import {board as name, fixture, until, windows, type Job, type Runner} from './wiring.ts'
 
 const routes = [
@@ -601,6 +602,27 @@ test('after a restart the finished attempt can be picked and the interrupted one
  await until(() => !runs[1].live, 'the attempt to end')
  await send('choose', {id: f.id, attempt: f.id + '-a1', candidate: runs[0].candidate})
  await until(() => step.status === 'Succeeded', 'the merge')
+})
+
+test('after a restart the step of an attempt that still waits is in the paused queue, and Resume starts it', windows, async t => {
+ const f = await contest(t, {board: {slots: 1}})
+ await f.send('queue', {parallel: false})
+ await until(() => f.jobOf(1), 'attempt 1')
+ await f.send('pause')
+ await f.finish(1)
+ const {b, c} = await f.crash()
+ c.monitor()
+ // What the screens get: the step is one entry in the queue, and its text says why nothing moves.
+ const shown = () => foldAttempts(b)
+ const step = () => shown().tasks.find((s: any) => s.id === f.id)
+ assert.deepEqual([b.paused, step().status, shown().auto], [true, 'Running', [f.id]])
+ assert.deepEqual(
+  [contestText(step(), b.paused), contestHint(step(), b.paused)],
+  ['Queue paused, 1 of 2 attempts done', 'Resume the queue to let the waiting attempt start.']
+ )
+ await c.handle({board: b.name, op: 'resumeQueue'})
+ await until(() => f.jobs.filter(j => j.options.write).length === 2, 'attempt 2')
+ assert.deepEqual([shown().auto, contestText(step(), b.paused)], [[], '1 of 2 attempts done'])
 })
 
 test('a comparison that a restart cut off is asked again', windows, async t => {

@@ -438,19 +438,48 @@ async function check(browser, studio) {
  }
  // Several models at one step. It is one entry everywhere, its attempts stand side by side, and the pick is sent once.
  const contest = async () => {
-  const {title} = tryModels(shownBoard, store.db.model)
+  const owner = tryModels(shownBoard, store.db.model)
+  const {title, contest: decided} = owner
   const steps = page.locator('.step-body')
   const step = steps.filter({hasText: title})
   const dialog = page.locator('dialog#contest[open]')
   const attempts = dialog.locator('.ct-attempt')
   const compare = page.getByRole('button', {name: 'Compare attempts'})
+  const card = page.locator('.lane .panel').filter({hasText: title})
   await page.setViewportSize({width: 1440, height: 1040})
+  // The queue is paused, as after a restart, while the last attempt has not started. The step says why nothing moves,
+  // and the queue it waits in can be resumed.
+  const last = shownBoard.tasks.find(t => t.id === 'prices-a3')
+  assert.ok(last)
+  const open = Object.fromEntries(Object.entries(decided).filter(([key]) => key !== 'recommendation' && key !== 'compared'))
+  const queue = shownBoard.auto
+  const [unstarted] = shownBoard.runs.splice(0, 1)
+  assert.equal(unstarted.id, 'try-3')
+  Object.assign(owner, {status: 'Running', contest: open})
+  last.status = 'Planned'
+  Object.assign(shownBoard, {auto: [...queue, last.id], paused: true})
+  await page.reload()
+  await step.getByText('Waiting', {exact: true}).waitFor()
+  await step.getByText('Queue paused, 2 of 3 attempts done', {exact: true}).waitFor()
+  await page.getByRole('button', {name: 'Resume queue (' + (queue.length + 1) + ')', exact: true}).waitFor()
+  await page.locator('#tab-tasks').click()
+  await card.getByText('Queue paused, 2 of 3 attempts done', {exact: true}).waitFor()
+  await card.locator(compare).click()
+  await dialog.getByText('Resume the queue to let the waiting attempt start.').waitFor()
+  await dialog.getByRole('button', {name: 'Close', exact: true}).click()
+  await page.locator('.rail [data-section=project]').click()
+  await page.getByRole('button', {name: 'Queue paused · Resume ' + (queue.length + 1) + ' waiting tasks', exact: true}).waitFor()
+  await page.locator('[data-section="mission"]').click()
+  await page.locator('#tab-map').click()
+  Object.assign(owner, {status: 'Awaiting approval', contest: decided})
+  last.status = 'Needs review'
+  shownBoard.runs.unshift(unstarted)
+  Object.assign(shownBoard, {auto: queue, paused: false})
   await page.reload()
   await step.getByText('Choose an attempt', {exact: true}).waitFor()
   assert.equal(await steps.count(), 4, 'The attempts are steps on the map')
   assert.equal(await page.locator('.rail [data-section=project] .pending-count').innerText(), '1')
   await page.locator('#tab-tasks').click()
-  const card = page.locator('.lane .panel').filter({hasText: title})
   await card.getByText('Choose an attempt', {exact: true}).waitFor()
   assert.equal(await card.count(), 1, 'The attempts are cards on the board')
   await card.locator(compare).click()

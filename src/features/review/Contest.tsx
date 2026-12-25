@@ -191,7 +191,7 @@ function Comparison({step, close}: {step: Step & {contest: ShownContest}; close:
      <p>{recommendation.reasons}</p>
     </section>
    ) : (
-    <p>{contestHint(step)}</p>
+    <p>{contestHint(step, b.paused)}</p>
    )}
    <ol className="ct-attempts" data-pictured={pictured || undefined}>
     {rows.map((row, i) => (
@@ -244,7 +244,7 @@ export function Contest({id, close}: {id: string; close: () => void}) {
     <header className="row spread">
      <div>
       <h2 id="contest-title">{step?.title ?? 'Attempts'}</h2>
-      {step && <p>{contestText(step)}</p>}
+      {step && <p>{contestText(step, b.paused)}</p>}
      </div>
      <Button variant="icon" label="Close" icon={<X />} onClick={close} />
     </header>

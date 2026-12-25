@@ -116,7 +116,7 @@ import {MAX_ZOOM, MIN_ZOOM, detailFor, hubScale, mapDetail} from './zoom'
 import '../../styles/design-system.css'
 import './map.css'
 import './task-card.css'
-import {contestText} from '../../shared/contest'
+import {contestPaused, contestText} from '../../shared/contest'
 import {taskInk} from '../../shared/task-ink'
 
 // Keep chart rendering independent of dragging and camera changes.
@@ -180,6 +180,8 @@ type NodeData = {
  pinned?: boolean
  board?: any
  reduced?: boolean
+ /** How far the attempts of several models are, for a step that has them. */
+ progress?: string
 }
 // Every map card type has a footprint in sizes.
 type Item = Node<NodeData, 'hub' | 'step' | 'action'>
@@ -321,7 +323,7 @@ function Step({data: d, selected}: NodeProps<Item>) {
       : t.kind === 'group'
         ? (d.count || 0) + ' direct members'
         : d.description
- const detail = contestText(t) || (files ? files + (files === 1 ? ' file' : ' files') : phase !== label ? phase : '')
+ const detail = d.progress || (files ? files + (files === 1 ? ' file' : ' files') : phase !== label ? phase : '')
  return (
   <div
    style={style(activity ? taskInk(profile) : d.tone)}
@@ -378,7 +380,7 @@ function Step({data: d, selected}: NodeProps<Item>) {
      {detail && (
       <>
        <span className="muted">·</span>
-       <span className="truncate step-detail" title={contestText(t) || phase || detail}>
+       <span className="truncate step-detail" title={d.progress || phase || detail}>
         {detail}
        </span>
       </>
@@ -782,12 +784,15 @@ function Canvas({onChat, onNew, onDeploy, onSettings, onAction}: Controller) {
  const {children} = derived
  const pins = useMemo(() => new Set((b.pins || []).filter((p: BoardPin) => p.kind === 'task').map((p: BoardPin) => p.id)), [b.pins])
  const pinned = (id: string) => pins.has(id)
+ // A step whose attempts stand still in a paused queue is not at work, whatever its stored status says.
  const label = (t: TaskState) =>
-  t.status === 'Running' && derived.reviewing.has(t.id)
-   ? 'Reviewing'
-   : t.status === 'Planned' && t.depends?.some(id => lookup.get(id)?.status !== 'Succeeded')
-     ? 'Waiting'
-     : t.status
+  contestPaused(t, b.paused)
+   ? 'Waiting'
+   : t.status === 'Running' && derived.reviewing.has(t.id)
+     ? 'Reviewing'
+     : t.status === 'Planned' && t.depends?.some(id => lookup.get(id)?.status !== 'Succeeded')
+       ? 'Waiting'
+       : t.status
  const center = lookup.get(focus)
  const visible = tasks.filter(t => {
   if (center && t.id !== focus && t.parent !== focus && t.id !== center.parent && !center.depends?.includes(t.id) && !t.depends?.includes(focus)) return false
@@ -984,6 +989,7 @@ function Canvas({onChat, onNew, onDeploy, onSettings, onAction}: Controller) {
     pinned: pinned(id),
     // Only the activity feed and tasks: cards and strips read nothing else.
     board: shared,
+    progress: contestText(task, b.paused),
     reduced: reducedMotion,
     tone: executable(task) || live.length || task.status === 'Succeeded' ? tone(description) : kindOf(task.kind)?.color || tone(description),
     count: children.get(id),

@@ -958,7 +958,7 @@ function Tasks() {
            }}>
            {t.title}
           </button>
-          {contestText(t) && <p>{contestText(t)}</p>}
+          {contestText(t, b.paused) && <p>{contestText(t, b.paused)}</p>}
           {blockers.length > 0 && <p>Waiting for {blockers.map((x: Task) => x.title).join(', ')}</p>}
           {t.status === 'Retrying' && <small>Next attempt {stamp(Number(t.retryAt))}</small>}
           {t.scope && <code>{t.scope}</code>}

@@ -52,6 +52,7 @@ type Board = Omit<FeedBoard, 'runs' | 'tasks'> & {
  runs: Run[]
  canRun?: boolean
  mode?: string
+ paused?: boolean
  publishing?: {enabled?: boolean; deploy?: boolean}
 }
 // Whether the task details panel is open, remembered per project. Only explicit toggles are saved.
@@ -66,7 +67,7 @@ const starters = [
 const worker = (r: Run) => r.live && !r.parentRun && r.task && ['Builder', 'Researcher', 'Reviewer'].includes(r.role)
 const recipient = (r: Run) => ({run: r.id, attempt: r.attempt || 1})
 const targetKey = (r: Run) => r.id + '@' + (r.attempt || 1)
-const stage = (task: Task, b: Board) => (task.contest?.attempts ? contestText(task) : b.auto.includes(task.id) ? 'Queued' : task.status)
+const stage = (task: Task, b: Board) => (task.contest?.attempts ? contestText(task, b.paused) : b.auto.includes(task.id) ? 'Queued' : task.status)
 const review = (task: Task) => ['Needs review', 'Blocked', 'Failed', 'Awaiting approval', 'Interrupted'].includes(task.status)
 
 function WorkList({show, focus}: {show: (id: string) => void; focus: (r?: Run) => void}) {

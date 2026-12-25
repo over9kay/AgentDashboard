@@ -6,6 +6,7 @@ import {
  comparedViews,
  contestHint,
  contestOf,
+ contestPaused,
  contestText,
  discarded,
  notPicked,
@@ -109,6 +110,29 @@ test('the owner reads what happens next while there is no recommendation', () =>
  for (const status of ['Failed', 'Stopped', 'Interrupted']) assert.match(contestHint(step(status, 'Failed', status)), /start the step again/)
  const recommendation = {attempt: 'login-a2', reasons: 'It covers every case.'}
  assert.equal(contestHint({...ready, contest: {...ready.contest, recommendation}}), '')
+})
+
+test('attempts that wait for a paused queue say so, and how to go on', () => {
+ const waiting = step('Running', 'Awaiting approval', 'Planned')
+ assert.equal(contestPaused(waiting, true), true)
+ assert.equal(contestText(waiting, true), 'Queue paused, 1 of 2 attempts done')
+ assert.equal(contestHint(waiting, true), 'Resume the queue to let the waiting attempt start.')
+ const two = step('Running', 'Interrupted', 'Retrying', 'Planned')
+ assert.equal(contestText(two, true), 'Queue paused, 1 of 3 attempts done')
+ assert.equal(contestHint(two, true), 'Resume the queue to let the 2 waiting attempts start.')
+ // An attempt that works goes on during a pause. Without a pause the others start by themselves, and attempts that are all done wait for nothing.
+ const moving: [ReturnType<typeof step>, boolean | undefined][] = [
+  [step('Running', 'Running', 'Planned'), true],
+  [waiting, false],
+  [waiting, undefined],
+  [step('Running', 'Awaiting approval', 'Awaiting approval'), true],
+  [step('Awaiting approval', 'Awaiting approval', 'Failed'), true]
+ ]
+ for (const [shown, paused] of moving) {
+  assert.equal(contestPaused(shown, paused), false)
+  assert.deepEqual([contestText(shown, paused), contestHint(shown, paused)], [contestText(shown), contestHint(shown)])
+ }
+ assert.equal(contestPaused({status: 'Running'}, true), false)
 })
 
 test('the pick says honestly what follows in the project', () => {

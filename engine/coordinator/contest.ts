@@ -91,6 +91,11 @@ export function changeSize({files, fileStats = []}: Counted): ChangeSize {
  return {files: count, added: sum('added'), removed: sum('removed')}
 }
 
+// What an entry of the queue is for everyone outside. A step waits there as long as one of its attempts does, so the queue can be
+// seen, paused and resumed. An attempt that has started or ended waits for nothing.
+const queued = (attempt: Pick<Task, 'parent' | 'status'> | undefined, id: string) =>
+ !attempt ? [id] : attempt.parent && ['Planned', 'Retrying'].includes(attempt.status) ? [attempt.parent] : []
+
 /** The project as everyone outside the engine sees it: an attempt is no step of its own but a run at the step it was made for. */
 export function foldAttempts<B extends Pick<Board, 'tasks' | 'runs' | 'auto'>>(b: B): B {
  const attempts = new Map(b.tasks.filter(t => t.kind === 'attempt').map(t => [t.id, t]))
@@ -107,7 +112,7 @@ export function foldAttempts<B extends Pick<Board, 'tasks' | 'runs' | 'auto'>>(b
    const attempt = attempts.get(r.task ?? '')
    return attempt ? {...r, task: attempt.parent, main: false, contest: attempt.id, size: changeSize(r)} : r
   }),
-  auto: b.auto?.filter(id => !attempts.has(id))
+  auto: b.auto && [...new Set(b.auto.flatMap(id => queued(attempts.get(id), id)))]
  }
 }
 

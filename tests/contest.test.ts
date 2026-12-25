@@ -235,11 +235,34 @@ test('outside the engine an attempt is a run of its step', () => {
   other
  ])
  assert.deepEqual(shown.runs, [{id: 'r1', task: 'login', main: false, live: true, contest: one.id, size: {files: 0}}, b.runs[1], b.runs[2]])
- assert.deepEqual([shown.auto, shown.name], [[other.id], 'x'])
+ // The second attempt still waits in the queue, so its step does.
+ assert.deepEqual([b.auto, shown.auto, shown.name], [[other.id, one.id, two.id], [other.id, 'login'], 'x'])
  assert.deepEqual(b, before)
  // An attempt that is gone can no longer be waited for.
  b.tasks = b.tasks.filter((a: {id: string}) => a.id !== two.id)
  assert.deepEqual((foldAttempts(b).tasks[0] as any).contest.attempts[1], {id: two.id, status: 'Failed'})
+})
+
+test('a step is in the queue for everyone else as long as one of its attempts waits there', () => {
+ const t = parent()
+ const other = makeTask('Other')
+ const b: any = {tasks: [t, other], runs: [], auto: ['login', other.id]}
+ const [one, two] = beginContest(b, t)
+ const queue = (...ids: string[]) => foldAttempts({...b, auto: ids}).auto
+ // It is named once, at the place of its first attempt, however many of them wait.
+ assert.deepEqual(queue(one.id, other.id, two.id), ['login', other.id])
+ assert.deepEqual(queue(other.id, two.id), [other.id, 'login'])
+ assert.deepEqual(queue(other.id), [other.id])
+ two.status = 'Retrying'
+ assert.deepEqual(queue(two.id), ['login'])
+ // An attempt that has started or ended waits for nothing, whatever the queue still holds of it.
+ for (const status of ['Running', 'Awaiting approval', 'Failed', 'Interrupted']) {
+  two.status = status
+  assert.deepEqual(queue(other.id, two.id), [other.id], status)
+ }
+ // An attempt without a step stands for nothing.
+ one.parent = ''
+ assert.deepEqual(queue(one.id, other.id), [other.id])
 })
 
 test('the size of a change counts its files, and its lines when Git could count them', () => {

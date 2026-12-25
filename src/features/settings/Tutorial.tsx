@@ -1801,15 +1801,15 @@ const severalModels: Lesson = {
   <>Three attempts use about three times the usage of one. The form says so, and Nexus says it again before the task starts.</>,
   <>
    Start the task as usual. The attempts work at the same time if enough worker slots are free. Each one gets the same checks, and the same pictures, as any
-   other task.
+   other task. An attempt that has not started waits while the queue is paused. The task then says <b>Queue paused</b>, and <b>Resume queue</b> starts it.
   </>,
   <>
    When all of them are done, a reviewer compares them and recommends one with its reasons. The task then waits under <b>Project → Attention</b>. Choose{' '}
    <b>Compare attempts</b> to see them side by side.
   </>,
   <>
-   <b>Choose attempt</b> sends one of them on to the normal check, review and merge. The others are thrown away. <b>Choose none</b> throws all of them away and
-   stops the task. You can start it again.
+   <b>Choose attempt</b> sends one of them on to the normal check, review and merge. The others are thrown away: you can still read them under{' '}
+   <b>Project → Changes</b>, but no longer continue them. <b>Choose none</b> throws all of them away and stops the task. You can start it again.
   </>,
   <>
    To choose on your phone, switch on <b>Review and approve changes from the website</b> on the PC in <b>Settings → Connections</b>. You read the change there

@@ -1326,9 +1326,9 @@ function Details({task: t, edit, deploy}: {task: any; edit: (draft: EditState) =
      Run verification
     </button>
    )}
-   {contestText(t) && (
+   {contestText(t, b.paused) && (
     <div className="row spread">
-     <b>{contestText(t)}</b>
+     <b>{contestText(t, b.paused)}</b>
      {t.contest.attempts && (
       <button onClick={() => openContest(t.id)}>
        <Columns3 />

@@ -69,10 +69,12 @@ export type AttemptRow<R> = {
 }
 
 const working = ({status}: {status: string}) => ['Planned', 'Running', 'Retrying'].includes(status)
+/** An attempt that has not started, or waits for its next try. The queue starts it. */
+const waiting = ({status}: {status: string}) => status === 'Planned' || status === 'Retrying'
 
 function stateOf(status: string, run?: AttemptRun): AttemptState {
  if (status === 'Running') return {label: run?.phase || 'Working', tone: 'running'}
- if (status === 'Planned' || status === 'Retrying') return {label: 'Waiting', tone: 'waiting'}
+ if (waiting({status})) return {label: 'Waiting', tone: 'waiting'}
  if (status === 'Awaiting approval') return {label: 'Ready', tone: 'succeeded'}
  if (status === 'Succeeded') return {label: 'Nothing changed', tone: 'planned'}
  if (status === 'Stopped' || status === 'Interrupted') return {label: status, tone: 'attention'}
@@ -109,21 +111,34 @@ export function comparedViews<P extends View>(attempts: P[][]): (P | undefined)[
  return attempts.map(pairs => pairs.find(pair => best.includes(pair)))
 }
 
-/** How far the attempts of a step are, in a few words. Empty for a step without them. */
-export function contestText({status, contest}: ShownStep): string {
+/** Whether the attempts of a step stand still because the queue of the project is paused: one waits for its start and none
+ *  works. An attempt that works goes on during a pause, so the step is at work until it ends. */
+export const contestPaused = ({status, contest}: ShownStep, paused: boolean | undefined): boolean =>
+ !!paused && status === 'Running' && !!contest?.attempts?.some(waiting) && !contest.attempts.some(a => a.status === 'Running')
+
+/** How far the attempts of a step are, in a few words. Empty for a step without them. `paused` is the state of the project's queue. */
+export function contestText(step: ShownStep, paused?: boolean): string {
+ const {status, contest} = step
  if (!contest) return ''
  const {models, attempts} = contest
  if (!attempts) return status === 'Planned' ? 'Tries ' + models.length + ' models' : ''
  const done = attempts.filter(a => !working(a)).length
- if (status === 'Running') return done === attempts.length ? 'Comparing the attempts' : done + ' of ' + attempts.length + ' attempts done'
+ const progress = done + ' of ' + attempts.length + ' attempts done'
+ if (contestPaused(step, paused)) return 'Queue paused, ' + progress
+ if (status === 'Running') return done === attempts.length ? 'Comparing the attempts' : progress
  if (status === 'Awaiting approval') return 'Choose an attempt'
  if (status === 'Stopped' || status === 'Interrupted') return 'The attempts were ' + status.toLowerCase()
  return 'No attempt can be merged'
 }
 
 /** What happens next, for the owner who looks at the attempts. Empty once one of them is recommended. */
-export function contestHint({status, contest}: ShownStep): string {
+export function contestHint(step: ShownStep, paused?: boolean): string {
+ const {status, contest} = step
  if (contest?.recommendation) return ''
+ if (contestPaused(step, paused)) {
+  const count = contest?.attempts?.filter(waiting).length
+  return 'Resume the queue to let the ' + (count === 1 ? 'waiting attempt' : count + ' waiting attempts') + ' start.'
+ }
  if (status === 'Awaiting approval') return 'There is no recommendation. Compare the attempts yourself.'
  if (status !== 'Running') return 'Open an attempt to continue it, or start the step again to let all models try once more.'
  return contest?.attempts?.some(working)

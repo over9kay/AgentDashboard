@@ -1653,7 +1653,13 @@ test('the Remote dashboard shows several models at their step, without file name
    ['other', undefined]
   ]
  )
+ // An attempt that is done waits for nothing. One that has not started keeps its step in the queue, under the step's own id.
  assert.deepEqual(shown.auto, ['other'])
+ const waiting = b.tasks.find(t => t.id === 'login-a2')
+ assert.ok(waiting)
+ waiting.status = 'Planned'
+ assert.deepEqual((await send({op: 'dashboard'})).dashboard?.boards[0].auto, ['login', 'other'])
+ waiting.status = 'Awaiting approval'
  assert.deepEqual(
   shown.runs.map(r => [r.id, r.task, r.main, r.contest, r.browserStatus, r.size, r.comparison]),
   [
