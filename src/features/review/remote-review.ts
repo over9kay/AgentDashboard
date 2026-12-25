@@ -1,7 +1,7 @@
 // What the owner may decide about a run on the website, and how its change reads there. The PC checks every decision
 // again and has the last word. These rules only keep away controls that it would refuse.
 
-import {writeOut} from '../../../integrations/remote/remote-control.ts'
+import {writeOut, type RemoteApproval} from '../../../integrations/remote/remote-control.ts'
 import type {RemoteRun} from '../../../integrations/remote/remote-evidence.ts'
 import {attemptRows, contestOf, type ShownContest} from '../../shared/contest.ts'
 
@@ -61,11 +61,24 @@ export function checkFacts({checkStatus, browserStatus, reviewStatus, selfChecks
  ]
 }
 
+const some = (files: string[]) => files.slice(0, 3).join(', ') + (files.length > 3 ? ' and others.' : '.')
 /** Why the change that was read cannot be approved from here, or nothing when it can. */
-export function approvalBlock({patch, truncated, hidden}: {patch: string; truncated: boolean; hidden: string[]}): string {
- if (hidden.length) return 'Nexus does not send files that look private: ' + hidden.slice(0, 3).join(', ') + (hidden.length > 3 ? ' and others.' : '.')
+export function approvalBlock({patch, truncated, hidden, unreadable}: {patch: string; truncated: boolean; hidden: string[]; unreadable: string[]}): string {
+ if (hidden.length) return 'Nexus does not send files that look private: ' + some(hidden)
+ if (unreadable.length) return 'Some files in it are not text, so Nexus cannot show here what is in them: ' + some(unreadable)
  if (truncated) return 'Nexus cannot show it here completely. It is too long, or Nexus could not read all of it.'
  return patch ? '' : 'There are no file changes to show here.'
+}
+
+const MAX_REPEATED = 300
+/** The question before a yes to a worker's request. It repeats the command, because the cards can move under a finger. */
+export function allowQuestion({patch, action, folder}: Pick<RemoteApproval, 'patch' | 'action' | 'folder'>): string {
+ const more = action.length - MAX_REPEATED
+ return [
+  patch ? 'Let the worker make these file changes once?' : 'Let the worker run this command once?',
+  action.slice(0, MAX_REPEATED) + (more > 0 ? ' … and ' + more + ' more characters' : ''),
+  ...(folder ? ['Folder: ' + folder] : [])
+ ].join('\n\n')
 }
 
 /** The time until a request ends. The PC decides when it is over, because the two clocks may differ. */

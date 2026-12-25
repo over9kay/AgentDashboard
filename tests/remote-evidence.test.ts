@@ -9,15 +9,15 @@ const candidate = 'c'.repeat(40)
 
 test('a complete patch goes out unchanged, with nothing cut and nothing hidden', () => {
  const patch = section('src/app.ts') + section('README.md')
- assert.deepEqual(remotePatch(patch), {patch, truncated: false, hidden: []})
- assert.deepEqual(remotePatch(''), {patch: '', truncated: false, hidden: []})
+ assert.deepEqual(remotePatch(patch), {patch, truncated: false, hidden: [], unreadable: []})
+ assert.deepEqual(remotePatch(''), {patch: '', truncated: false, hidden: [], unreadable: []})
 })
 
 test('remotePatch hides a .env section and lists its path', () => {
  const shown = section('src/app.ts')
  const secret = section('config/.env.local', '+PASSWORD=hunter2\n')
  const result = remotePatch(shown + secret + section('README.md'))
- assert.deepEqual(result, {patch: shown + section('README.md'), truncated: false, hidden: ['config/.env.local']})
+ assert.deepEqual(result, {patch: shown + section('README.md'), truncated: false, hidden: ['config/.env.local'], unreadable: []})
  assert.doesNotMatch(JSON.stringify(result), /hunter2/)
 })
 
@@ -53,34 +53,85 @@ test('a private file stays hidden in every form Git writes its name', () => {
  }
 })
 
+test('a file whose content Git does not print as text is named, because nobody can read it there', () => {
+ const shown = section('src/app.ts')
+ const [one, two] = ['a'.repeat(40), 'b'.repeat(40)]
+ const forms: [string, string][] = [
+  // One zero byte in a script, or one line in .gitattributes, is enough for that.
+  ['diff --git a/src/start.js b/src/start.js\nindex 5626abf..814f4a4 100644\nBinary files a/src/start.js and b/src/start.js differ\n', 'src/start.js'],
+  ['diff --git a/logo.png b/logo.png\nnew file mode 100644\nindex 0000000..8352675\nBinary files /dev/null and b/logo.png differ\n', 'logo.png'],
+  ['diff --git a/logo.png b/logo.png\ndeleted file mode 100644\nindex 8352675..0000000\nBinary files a/logo.png and /dev/null differ\n', 'logo.png'],
+  [
+   'diff --git a/a.bin b/b.bin\nsimilarity index 90%\nrename from a.bin\nrename to b.bin\nindex 5626abf..814f4a4 100644\nBinary files a/a.bin and b/b.bin differ\n',
+   'b.bin'
+  ],
+  ['diff --git a/a.bin b/a.bin\nindex ' + one + '..' + two + ' 100644\nGIT binary patch\nliteral 3\nKcmZ\n\nliteral 0\nHcmV?d00001\n\n', 'a.bin'],
+  // Whatever else Git may say about a file instead of its text.
+  ['diff --git a/a.dat b/a.dat\nindex 5626abf..814f4a4 100644\n', 'a.dat'],
+  ['diff --git a/a.dat b/a.dat\nindex 5626abf..814f4a4 100644\nFiles a/a.dat and b/a.dat are different\n', 'a.dat'],
+  // Another repository inside this one. Only the name of its version is in the change.
+  ['diff --git a/lib b/lib\nnew file mode 160000\nindex 0000000..aaaaaaa\n--- /dev/null\n+++ b/lib\n@@ -0,0 +1 @@\n+Subproject commit ' + one + '\n', 'lib'],
+  [
+   'diff --git a/lib b/lib\nindex aaaaaaa..bbbbbbb 160000\n--- a/lib\n+++ b/lib\n@@ -1 +1 @@\n-Subproject commit ' + one + '\n+Subproject commit ' + two + '\n',
+   'lib'
+  ],
+  // A large file of Git LFS. The change holds only its number and its size.
+  [
+   section('model.glb').replace(
+    ' one\n+two\n',
+    ' version https://git-lfs.github.com/spec/v1\n-oid sha256:' + 'c'.repeat(64) + '\n-size 5\n+oid sha256:' + 'd'.repeat(64) + '\n+size 6\n'
+   ),
+   'model.glb'
+  ]
+ ]
+ for (const [text, name] of forms) {
+  assert.deepEqual(remotePatch(shown + text), {patch: shown + text, truncated: false, hidden: [], unreadable: [name]}, text)
+ }
+ const many = Array.from({length: 60}, (_, i) => forms[1][0].replaceAll('logo', 'logo' + i)).join('')
+ assert.equal(remotePatch(many).unreadable.length, 50)
+})
+
+test('a change without any lines is still complete when there is nothing more to it', () => {
+ for (const text of [
+  'diff --git a/run.sh b/run.sh\nold mode 100644\nnew mode 100755\n',
+  'diff --git a/a.txt b/b.txt\nsimilarity index 100%\nrename from a.txt\nrename to b.txt\n',
+  'diff --git a/a.txt b/b.txt\nold mode 100644\nnew mode 100755\nsimilarity index 100%\ncopy from a.txt\ncopy to b.txt\n',
+  'diff --git a/empty b/empty\nnew file mode 100644\nindex 0000000..e69de29\n',
+  'diff --git a/empty b/empty\ndeleted file mode 100644\nindex e69de29bb2d1d6434b8b29ae775ad8c2e48c5391..0000000000000000000000000000000000000000\n',
+  // The same words inside a text are only text.
+  section('notes.md', '+Binary files a/x and b/x differ\n+GIT binary patch\n+Subproject commit ' + 'a'.repeat(40) + '\n+index 5626abf..814f4a4 160000\n')
+ ])
+  assert.deepEqual(remotePatch(text), {patch: text, truncated: false, hidden: [], unreadable: []}, text)
+})
+
 test('text inside a file cannot start a new section', () => {
  // Only a line feed ends a line in Git. Other line breaks belong to the content.
  for (const end of ['\r', '\u2028', '\u2029']) {
   const trick = section('.env', '+x' + end + 'diff --git a/open.txt b/open.txt\n+PASSWORD=hunter2\n')
-  assert.deepEqual(remotePatch(trick), {patch: '', truncated: false, hidden: ['.env']})
+  assert.deepEqual(remotePatch(trick), {patch: '', truncated: false, hidden: ['.env'], unreadable: []})
  }
  // Content always starts with a sign or a space, so a header inside a file is no header.
  const quoted = section('notes.md', '+diff --git a/.env b/.env\n')
- assert.deepEqual(remotePatch(quoted), {patch: quoted, truncated: false, hidden: []})
+ assert.deepEqual(remotePatch(quoted), {patch: quoted, truncated: false, hidden: [], unreadable: []})
 })
 
 test('a patch above the limit ends at a file boundary, and private files after the cut are still listed', () => {
  const half = section('a.ts', '+' + 'x'.repeat(PATCH_LIMIT / 2) + '\n')
  const result = remotePatch(half + half.replaceAll('a.ts', 'b.ts') + section('c.ts') + section('.env'))
- assert.deepEqual(result, {patch: half, truncated: true, hidden: ['.env']})
+ assert.deepEqual(result, {patch: half, truncated: true, hidden: ['.env'], unreadable: []})
  // The largest patch that still fits is complete.
  const head = section('a.ts', '+\n')
  const fits = section('a.ts', '+' + 'x'.repeat(PATCH_LIMIT - head.length) + '\n')
  assert.equal(fits.length, PATCH_LIMIT)
- assert.deepEqual(remotePatch(fits), {patch: fits, truncated: false, hidden: []})
+ assert.deepEqual(remotePatch(fits), {patch: fits, truncated: false, hidden: [], unreadable: []})
 })
 
 test('a patch Git itself cut, or one with text no file claims, is never complete', () => {
  const patch = section('a.ts')
  const marker = '\n[Diff truncated. Inspect the remaining files in Git.]\n'
- assert.deepEqual(remotePatch(patch + marker), {patch, truncated: true, hidden: []})
- assert.deepEqual(remotePatch('* Unmerged path .env\n' + patch), {patch, truncated: true, hidden: []})
- assert.deepEqual(remotePatch('diff --cc .env\n++hunter2\n'), {patch: '', truncated: true, hidden: []})
+ assert.deepEqual(remotePatch(patch + marker), {patch, truncated: true, hidden: [], unreadable: []})
+ assert.deepEqual(remotePatch('* Unmerged path .env\n' + patch), {patch, truncated: true, hidden: [], unreadable: []})
+ assert.deepEqual(remotePatch('diff --cc .env\n++hunter2\n'), {patch: '', truncated: true, hidden: [], unreadable: []})
 })
 
 test('a run shows the facts of its result and nothing of where or how it ran', () => {

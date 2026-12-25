@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import {approvalBlock, checkFacts, decisionsFor, readable, timeLeft} from '../src/features/review/remote-review.ts'
+import {allowQuestion, approvalBlock, checkFacts, decisionsFor, readable, timeLeft} from '../src/features/review/remote-review.ts'
 
 const none = {approve: false, decline: false, choose: false, retry: false, resume: false}
 const waiting = {id: 'run', task: 'step', role: 'Builder', main: true, mode: 'manual', status: 'Awaiting approval'}
@@ -69,7 +69,7 @@ test('one of several attempts is chosen instead of approved', () => {
 })
 
 test('an approval is blocked with the reason, unless the whole change was shown', () => {
- const whole = {patch: 'diff --git a/a.txt b/a.txt\n', truncated: false, hidden: []}
+ const whole = {patch: 'diff --git a/a.txt b/a.txt\n', truncated: false, hidden: [], unreadable: []}
  assert.equal(approvalBlock(whole), '')
  assert.match(approvalBlock({...whole, truncated: true}), /cannot show it here completely/)
  assert.match(approvalBlock({...whole, hidden: ['.env']}), /look private: \.env\./)
@@ -77,7 +77,20 @@ test('an approval is blocked with the reason, unless the whole change was shown'
  assert.match(approvalBlock({...whole, hidden: ['.env', 'a.pem', 'b.pem', 'c.pem']}), /: \.env, a\.pem, b\.pem and others\./)
  assert.match(approvalBlock({...whole, patch: ''}), /no file changes/)
  // Private files explain more than the cut that comes with them.
- assert.match(approvalBlock({patch: '', truncated: true, hidden: ['.env']}), /look private/)
+ assert.match(approvalBlock({...whole, patch: '', truncated: true, hidden: ['.env'], unreadable: ['logo.png']}), /look private/)
+ // Pictures, sounds and other files without a text.
+ assert.match(approvalBlock({...whole, unreadable: ['logo.png']}), /not text.*: logo\.png\./)
+ assert.match(approvalBlock({...whole, truncated: true, unreadable: ['a.png', 'b.png', 'c.png', 'd.png']}), /not text.*: a\.png, b\.png, c\.png and others\./)
+})
+
+test('the question before a yes repeats what is allowed, because the cards can move under a finger', () => {
+ const asked = {patch: false, action: 'npm install howler\nnpm test', folder: 'C:\\Games\\Northstar'}
+ assert.equal(allowQuestion(asked), 'Let the worker run this command once?\n\nnpm install howler\nnpm test\n\nFolder: C:\\Games\\Northstar')
+ assert.equal(allowQuestion({...asked, patch: true, action: '[]', folder: ''}), 'Let the worker make these file changes once?\n\n[]')
+ // A small window shows only so much. What is missing is counted, so a long command cannot pass for a short one.
+ const long = allowQuestion({...asked, action: 'x'.repeat(301) + '\n; npm publish', folder: ''})
+ assert.equal(long, 'Let the worker run this command once?\n\n' + 'x'.repeat(300) + ' … and 15 more characters')
+ assert(!allowQuestion({...asked, action: 'x'.repeat(300)}).includes('…'))
 })
 
 test('the time left reads like a clock', () => {

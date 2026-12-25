@@ -47,7 +47,7 @@ const groupOf = (name: string): Group => (name === '.git' ? 'git' : dependencies
 const unsafe = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}\\/:]/u
 // One part of a path that usually holds secrets.
 const privateName =
- /(?:^|[_. -])(?:secrets?|credentials?|passwords?|passwd|tokens?|api[-_]?keys?|private(?:[-_]?keys?)?|auth\.json|keyfiles?|kubeconfig|id_(?:rsa|dsa|ecdsa|ed25519)|service[-_]?account)(?:[_. -]|$)|\.(?:env|pem|pfx|p12|key|keystore|jks|kdbx)(?:\.|$)|(?:github_pat_|gh[pousr]_|sk-[a-zA-Z0-9_-]{16,}|AKIA[A-Z0-9]{16})/i
+ /(?:^|[_. -])(?:secrets?|credentials?|passwords?|passwd|tokens?|api[-_]?keys?|private(?:[-_]?keys?)?|auth\.json|keyfiles?|kubeconfig|id_(?:rsa|dsa|ecdsa|ed25519)|service[-_]?account)(?:[_. -]|$)|\.(?:env|dev\.vars|npmrc|pypirc|htpasswd|pgpass|pem|pfx|p12|key|keystore|jks|kdbx)(?:\.|$)|^[._]netrc(?:\.|$)|(?:github_pat_|gh[pousr]_|sk-[a-zA-Z0-9_-]{16,}|AKIA[A-Z0-9]{16})/i
 /** Whether any part of a path, or of a text that names paths, looks private. */
 export const namesPrivate = (text: string): boolean => text.split(/[\\/\s"]+/).some(part => privateName.test(part))
 function safeSegment(name: string) {

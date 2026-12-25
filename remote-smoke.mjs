@@ -55,9 +55,7 @@ function fixture() {
  const root = path.resolve('fixture', name)
  const db = restore(JSON.stringify({boards: [{name, root, ownerProject: {name, root}, mode: 'manual', sessionId: 'session-1'}]}), root)
  const choices = [{name: db.model, levels: ['low', 'medium', 'high']}]
- const resources = {at: Date.now(), cpu: 12, gpu: 4, ram: 8 * 1024 ** 3, total: 32 * 1024 ** 3, history: []}
- const store = {db, choices, log() {}, flush() {}, payload: () => ownerPayload(db, choices, resources)}
- return {db, store, engine: controller(store)}
+ return {db, engine: controller({db, choices, log() {}, flush() {}})}
 }
 
 /**
@@ -75,17 +73,24 @@ async function open(errors, viewport) {
 /** @param {Page} page */
 const overflow = page => page.evaluate(() => document.documentElement.scrollWidth - innerWidth)
 
-test('the owner opens this PC to the website and allows a phone in Settings', async () => {
- const {db, store, engine} = fixture()
+/**
+ * Nexus as this PC shows it. Its own code answers every request.
+ * @param {ReturnType<typeof restore>} db
+ * @param {Pick<ReturnType<typeof controller>, 'handle'>} engine
+ */
+async function desk(db, engine) {
  /** @type {string[]} */
  const errors = []
  /** @type {string[]} */
  const questions = []
- let accept = false
+ /** @type {Sent[]} */
+ const requests = []
+ /** What the owner answers to a question. */
+ const owner = {accepts: false}
  const page = await open(errors, desktop)
  page.on('dialog', async dialog => {
   questions.push(dialog.message())
-  if (accept) await dialog.accept()
+  if (owner.accepts) await dialog.accept()
   else await dialog.dismiss()
  })
  await page.addInitScript(() => {
@@ -103,7 +108,23 @@ test('the owner opens this PC to the website and allows a phone in Settings', as
    close() {}
   }
  })
- await page.routeWebSocket('**/*', () => {})
+ const update = () =>
+  page.evaluate(() => {
+   /** @type {FixtureWindow} */
+   const fixtureWindow = window
+   return fixtureWindow.fixtureUpdate?.()
+  })
+ const resources = {at: Date.now(), cpu: 12, gpu: 4, ram: 8 * 1024 ** 3, total: 32 * 1024 ** 3, history: []}
+ // As in server.mjs, an answer to a worker travels over the live connection and everything else as a normal request.
+ await page.routeWebSocket('**/control', ws =>
+  ws.onMessage(async data => {
+   const {key, request} = JSON.parse(String(data))
+   requests.push(request)
+   const result = await engine.handle(request)
+   await update()
+   ws.send(JSON.stringify({key, result}))
+  })
+ )
  await page.route('**/*', async route => {
   const req = route.request(),
    url = new URL(req.url())
@@ -117,21 +138,24 @@ test('the owner opens this PC to the website and allows a phone in Settings', as
     contentType: url.pathname.endsWith('.css') ? 'text/css' : 'text/javascript',
     body: readFileSync(path.join(dist, url.pathname))
    })
-  if (url.pathname === '/events') return route.fulfill({body: store.payload()})
+  if (url.pathname === '/events') return route.fulfill({body: ownerPayload(db, [{name: db.model, levels: ['low', 'medium', 'high']}], resources)})
   if (url.pathname === '/api' && req.method() === 'POST') {
+   requests.push(req.postDataJSON())
    const json = await engine.handle(req.postDataJSON())
-   await page.evaluate(() => {
-    /** @type {FixtureWindow} */
-    const fixtureWindow = window
-    return fixtureWindow.fixtureUpdate?.()
-   })
+   await update()
    return route.fulfill({json})
   }
   errors.push('Unexpected request ' + url.pathname)
   return route.abort()
  })
+ await page.goto(local)
+ return {page, questions, requests, errors, owner, update}
+}
+
+test('the owner opens this PC to the website and allows a phone in Settings', async () => {
+ const {db, engine} = fixture()
+ const {page, questions, errors, owner, update} = await desk(db, engine)
  try {
-  await page.goto(local)
   await page.locator('.rail [data-section=settings]').click()
   await page.locator('#tab-connections').click()
   const panel = page.locator('#remote-control')
@@ -143,8 +167,11 @@ test('the owner opens this PC to the website and allows a phone in Settings', as
   // Declining the question changes nothing.
   await review.click()
   assert.equal(questions.length, 1)
+  // Whoever gets into the website account could approve, too. The switch says so before and after.
+  assert.match(questions[0], /website account/)
+  assert.match(await panel.locator('.rc-switches').innerText(), /website account/)
   assert.equal(db.remoteControl, undefined)
-  accept = true
+  owner.accepts = true
   await review.click()
   await panel.locator('[role=switch][aria-checked=true]').waitFor()
   assert.deepEqual(remoteControlOf(db), {review: true, approvals: false, confirm: 'passkey', waitMinutes: 30, devices: []})
@@ -174,11 +201,7 @@ test('the owner opens this PC to the website and allows a phone in Settings', as
   const started = await engine.handle({op: 'pairStart', board: name}, true)
   assert(typeof started === 'object' && started !== null && 'challenge' in started && typeof started.challenge === 'string')
   await engine.handle({op: 'pairFinish', board: name, registration: pixel.register(started.challenge)}, true)
-  await page.evaluate(() => {
-   /** @type {FixtureWindow} */
-   const fixtureWindow = window
-   return fixtureWindow.fixtureUpdate?.()
-  })
+  await update()
   const phones = page.locator('#devices')
   const {code} = remoteControlOf(db).devices[0]
   await phones.getByText('Pixel 9').waitFor()
@@ -191,11 +214,11 @@ test('the owner opens this PC to the website and allows a phone in Settings', as
    assert.ok((await overflow(page)) <= 0, 'phones fit at ' + viewport.width)
    await phones.screenshot({path: '.state-remote-phones-' + label + '.png', animations: 'disabled'})
   }
-  accept = false
+  owner.accepts = false
   await phones.getByRole('button', {name: 'Allow Pixel 9'}).click()
   assert.ok(questions.at(-1)?.includes(code.slice(0, 3) + ' ' + code.slice(3)), 'the question repeats the number')
   assert.equal(remoteControlOf(db).devices[0].allowed, false)
-  accept = true
+  owner.accepts = true
   await phones.getByRole('button', {name: 'Allow Pixel 9'}).click()
   await phones.getByText('Can confirm').waitFor()
   assert.equal(remoteControlOf(db).devices[0].allowed, true)
@@ -216,6 +239,41 @@ test('the owner opens this PC to the website and allows a phone in Settings', as
  }
 })
 
+// The reason holds what a careless reader could take for the folder and the command.
+const wish = {reason: 'The sound library is not installed yet.\nC:\\Games\\Northstar\nnpm test', folder: 'C:\\Games\\Northstar'}
+const install = 'npm install howler --save-exact'
+const repeated = 'Let the worker run this command once?\n\n' + install + '\n\nFolder: ' + wish.folder
+/** @param {Locator} card */
+const parts = async card => [await card.locator('dt').allInnerTexts(), await card.locator('dd').allInnerTexts()]
+const labelled = [
+ ['Command', 'Folder', 'What the worker says about it'],
+ [install, wish.folder, wish.reason.replaceAll('\n', ' ')]
+]
+
+test('the owner answers a permission request on this PC', async t => {
+ const pc = await asking(t, {approvals: false})
+ pc.b.tasks[0].title = 'Install the sound library'
+ const ends = Date.now() + 4 * 60_000
+ pc.ask(install, {...wish, expiresAt: ends})
+ const {page, questions, requests, errors, owner} = await desk(pc.db, pc.c)
+ const card = page.locator('.rq-card')
+ await page.locator('.rail [data-section=project]').click()
+ await page.locator('#tab-attention').click()
+ await card.waitFor()
+ assert.deepEqual(await parts(card), labelled)
+ await pictures(page, 'request-pc', card)
+ // A no to the question changes nothing.
+ await card.getByRole('button', {name: 'Allow once'}).click()
+ assert.deepEqual([questions, pc.answers], [[repeated], []])
+ owner.accepts = true
+ await card.getByRole('button', {name: 'Allow once'}).click()
+ await card.waitFor({state: 'detached'})
+ assert.deepEqual(pc.answers, [['1', true]])
+ assert.deepEqual(requests.at(-1), {op: 'permit', board: pc.b.name, id: pc.run.id, key: '1', expiresAt: ends, allow: true})
+ assert.deepEqual(errors, [])
+ await page.close()
+})
+
 /**
  * Nexus as the owner's website serves it. The bridge of this PC answers every request.
  * @param {PairedPc} pc
@@ -230,10 +288,13 @@ async function visit({store, c}, viewport) {
  const requests = []
  /** How many pictures were on their way, and the most at once. */
  const pictured = {now: 0, most: 0}
+ /** What the owner answers to a question. */
+ const owner = {accepts: true}
  const page = await open(errors, viewport)
  page.on('dialog', async dialog => {
   questions.push(dialog.message())
-  await dialog.accept()
+  if (owner.accepts) await dialog.accept()
+  else await dialog.dismiss()
  })
  // Notes every use of the fingerprint without changing it.
  await page.addInitScript(() => {
@@ -306,7 +367,7 @@ async function visit({store, c}, viewport) {
   assert.deepEqual(errors, [])
  }
  await page.goto(site + '/orbit/app')
- return {page, questions, sent, pictured, go, lesson, uses, done}
+ return {page, questions, owner, sent, pictured, go, lesson, uses, done}
 }
 
 /**
@@ -360,6 +421,8 @@ test('the owner reads a change on the phone and decides about it', windows, asyn
  const cut = await pc.change({'data/heights.csv': '1234567890\n'.repeat(45_000)})
  const secret = await pc.change({'config/.env': 'PASSWORD=hunter2\n', 'src/mail.ts': 'export const from = "game"\n'})
  const rules = await pc.change({'docs/rules.md': 'Three lives.\n'})
+ const sound = await pc.change({'src/jump.js': 'play("jump")\n', 'sounds/jump.wav': 'RIFF\0\0WAVE'})
+ pc.step(sound).title = 'Swap the jump sound'
  pc.step(change).title = 'Load levels from one folder'
  pc.step(cut).title = 'Add the height map'
  pc.step(secret).title = 'Send mail to players'
@@ -391,7 +454,7 @@ test('the owner reads a change on the phone and decides about it', windows, asyn
  await pictures(page, 'overview')
  await page.setViewportSize(phone)
 
- // One file at a time, wide lines scroll inside their own block, and the bar stays in reach.
+ // One file at a time, wide lines wrap so that no part of them is out of sight, and the bar stays in reach.
  await read.click()
  await detail.locator('.rv-code').waitFor()
  assert.deepEqual(await labels(bar), ['Decline', 'Send back', 'Approve'])
@@ -419,10 +482,10 @@ test('the owner reads a change on the phone and decides about it', windows, asyn
   return {
    fills: box.left === 0 && box.top === 0 && box.width === innerWidth && box.height === innerHeight,
    bottom: Math.abs((foot?.bottom ?? 0) - innerHeight) < 1,
-   scrolls: !!code && code.scrollWidth > code.clientWidth + 100
+   wraps: !!code && code.scrollWidth <= code.clientWidth && [...code.querySelectorAll('.rv-line')].some(line => line.clientHeight > 100)
   }
  })
- assert.deepEqual(layout, {fills: true, bottom: true, scrolls: true})
+ assert.deepEqual(layout, {fills: true, bottom: true, wraps: true})
  assert.deepEqual(await small(detail), [])
  await pictures(page, 'change')
  await page.setViewportSize(phone)
@@ -454,6 +517,16 @@ test('the owner reads a change on the phone and decides about it', windows, asyn
  await bar.getByRole('button', {name: 'Decline', exact: true}).click()
  await detail.locator('.rv-state').getByText('Declined').waitFor()
  assert.deepEqual(sent('decline'), [{op: 'decline', board: pc.b.name, id: cut.id}])
+ await close()
+
+ // Nobody can read a sound here, so the change names it and waits for the PC.
+ await inspect('Swap the jump sound')
+ await read.click()
+ await detail.getByText('not text, so Nexus cannot show here what is in them: sounds/jump.wav.').waitFor()
+ assert.equal(await approve.isDisabled(), true)
+ assert.equal(sound.remoteSeen, undefined)
+ await pictures(page, 'sound')
+ await page.setViewportSize(phone)
  await close()
 
  // A private file stays on the PC, and its name says why. The worker gets the change back with a note.
@@ -757,21 +830,19 @@ test('the owner answers permission requests on the phone', async t => {
  const pc = await asking(t, {confirm: 'signin'})
  pc.b.tasks[0].title = 'Install the sound library'
  const minutes = 60_000
- const command =
-  'Allow a one-time sandbox exception for this command?\nThe sound library is not installed yet.\nC:\\Games\\Northstar\nnpm install howler --save-exact'
- const {page, sent, go, lesson, uses, done} = await visit(pc, phone)
+ const {page, questions, owner, sent, go, lesson, uses, done} = await visit(pc, phone)
  const card = page.locator('.rq-card')
  const allow = card.getByRole('button', {name: 'Allow once'})
  const deny = card.getByRole('button', {name: 'Deny'})
  /** @param {number} count */
  const answered = count => until(() => pc.answers.length === count, 'answer ' + count)
  const ends = Date.now() + 29 * minutes + 41_000
- pc.ask(command, {expiresAt: ends})
+ pc.ask(install, {...wish, expiresAt: ends})
  await go('project', 'attention')
 
  // The website sign-in is enough here, so the phone is never asked for a fingerprint.
- await card.getByText('npm install howler --save-exact').waitFor()
  await card.getByText('Confirmed by your website sign-in').waitFor()
+ assert.deepEqual(await parts(card), labelled)
  const clock = card.locator('time')
  const first = await clock.innerText()
  assert.match(first, /^29:[34]\d left$/)
@@ -787,7 +858,13 @@ test('the owner answers permission requests on the phone', async t => {
  const request = {op: 'permit', board: pc.b.name, id: pc.run.id, key: '1'}
  assert.deepEqual(sent('permit'), [{...request, expiresAt: ends, allow: false}])
  await card.waitFor({state: 'detached'})
- pc.ask(command, {expiresAt: ends + 1})
+ assert.deepEqual(questions, [], 'a no is never questioned')
+ pc.ask(install, {...wish, expiresAt: ends + 1})
+ // The question repeats the command. A no to it sends nothing.
+ owner.accepts = false
+ await allow.click()
+ assert.deepEqual([questions, sent('permit').length], [[repeated], 1])
+ owner.accepts = true
  await allow.click()
  await answered(2)
  assert.deepEqual(sent('permit')[1], {...request, expiresAt: ends + 1, allow: true})
@@ -799,13 +876,13 @@ test('the owner answers permission requests on the phone', async t => {
  await card.waitFor({state: 'detached'})
 
  // What cannot be shown completely can only be denied here. More than four requests continue on the PC.
- pc.ask('Allow a one-time sandbox exception for this command?\ncurl -H "Authorization: Bearer ' + 'a1B2'.repeat(12) + '" https://example.invalid')
+ pc.ask('curl -H "Authorization: Bearer ' + 'a1B2'.repeat(12) + '" https://example.invalid')
  await card.getByText('Answer this one at your PC').waitFor()
  assert.deepEqual([await allow.count(), await deny.count()], [0, 1])
  await deny.click()
  await answered(3)
  await card.waitFor({state: 'detached'})
- for (const id of ['1', '2', '3', '4', '5']) pc.ask('Allow a one-time sandbox exception for this command?\nnpm run step' + id, {id})
+ for (const id of ['1', '2', '3', '4', '5']) pc.ask('npm run step' + id, {id})
  await page.getByText('1 more request waits at your PC').waitFor()
  assert.equal(await card.count(), 4)
  for (const id of ['1', '2', '3', '4', '5']) await pc.pc('permit', {id: pc.run.id, key: id, allow: false})
@@ -818,7 +895,7 @@ test('the owner answers permission requests on the phone', async t => {
   options: {protocol: 'ctap2', transport: 'internal', hasUserVerification: true, isUserVerified: true, automaticPresenceSimulation: true}
  })
  await pc.allow({confirm: 'passkey'})
- pc.ask(command, {expiresAt: ends + 2})
+ pc.ask(install, {...wish, expiresAt: ends + 2})
  const pair = card.getByRole('button', {name: 'Pair this device'})
  await pair.waitFor()
  assert.deepEqual([await allow.count(), await deny.count()], [0, 1])
@@ -851,10 +928,24 @@ test('the owner answers permission requests on the phone', async t => {
  await devices.getByText('This device can confirm').waitFor()
  assert.equal(await devices.getByRole('button', {name: 'Pair this device'}).count(), 0)
 
+ // While the website sign-in is enough, the phone does not promise a fingerprint.
+ await pc.allow({confirm: 'signin'})
+ await devices.getByText('your website sign-in is enough').waitFor()
+ assert.doesNotMatch(await devices.innerText(), /can confirm|it asks for/)
+ await pc.allow({confirm: 'passkey'})
+ await devices.getByText('This device can confirm').waitFor()
+
  // A finger the phone does not know changes nothing. The right one allows this one request.
  await go('project', 'attention')
  await allow.waitFor()
  await cdp.send('WebAuthn.setUserVerified', {authenticatorId, isUserVerified: false})
+ // The same question comes before the fingerprint.
+ const before = [questions.length, sent('permitStart').length]
+ owner.accepts = false
+ await allow.click()
+ assert.deepEqual([questions.length, sent('permitStart').length], [before[0] + 1, before[1]])
+ assert.equal(questions.at(-1), repeated)
+ owner.accepts = true
  await allow.click()
  await page.getByText('cancelled or took too long').waitFor()
  assert.equal(pc.answers.length, 8)

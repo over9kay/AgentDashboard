@@ -162,9 +162,16 @@ test('an unanswered request waits as long as the owner allows', async t => {
  const wait = 30 * 60_000
  const {agent, requests, events, notify, done} = fixture({approvalWaitMs: wait})
  await setImmediate()
- notify('item/commandExecution/requestApproval', {itemId: 'command', command: 'npm install', cwd: process.cwd()}, 'late')
+ notify('item/commandExecution/requestApproval', {itemId: 'command', command: 'npm install', cwd: 'C:\\Sample', reason: 'Needs a library'}, 'late')
  await setImmediate()
- assert.deepEqual(events.find(e => e.type === 'approval')?.data, {id: 'late', expiresAt: 1000 + wait})
+ assert.deepEqual(events.find(e => e.type === 'approval')?.data, {
+  id: 'late',
+  expiresAt: 1000 + wait,
+  patch: false,
+  reason: 'Needs a library',
+  folder: 'C:\\Sample',
+  action: 'npm install'
+ })
  t.mock.timers.tick(wait - 1)
  await setImmediate()
  assert.equal(
@@ -193,7 +200,24 @@ test('a request to change files names each of them, with the new name of a moved
  await assert.rejects(agent.result, /Stopped by user/)
  const event = events.find(e => e.type === 'approval')
  assert.deepEqual(event?.data?.files, ['src/a.ts', 'notes.txt', '.env', 'new.txt'])
- assert(event.text.endsWith(JSON.stringify(changes, null, 2)))
+ assert.deepEqual([event.data.patch, event.data.action, event.data.reason, event.data.folder], [true, JSON.stringify(changes, null, 2), '', ''])
+ assert(event.text.endsWith(event.data.action))
+})
+
+test('only a text can be a command, and anything else a worker says about it is left out', async () => {
+ const {agent, requests, events, notify} = fixture()
+ await setImmediate()
+ for (const command of [['npm', 'test'], {}, 7, '', null]) {
+  notify('item/commandExecution/requestApproval', {command}, 'odd')
+  assert.deepEqual(requests.at(-1), {id: 'odd', result: {decision: 'decline'}}, JSON.stringify(command))
+ }
+ assert(!events.some(e => e.type === 'approval'))
+ notify('item/commandExecution/requestApproval', {command: 'npm test', reason: ['a'], cwd: {}}, 'text')
+ agent.stop()
+ await assert.rejects(agent.result, /Stopped by user/)
+ const event = events.find(e => e.type === 'approval')
+ assert.deepEqual([event?.data?.reason, event?.data?.folder], ['', ''])
+ assert.equal(event?.text, 'Allow a one-time sandbox exception for this command?\nnpm test')
 })
 
 test('startup failure can fall back to sandboxed CLI, preserving thread and result', async () => {

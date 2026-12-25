@@ -25,7 +25,7 @@ The third step brings Nexus to your phone. All of it is off until you switch it 
 
 - **Read and approve changes** — Open a finished change on the website, look at its pictures, read all of it, then approve it, decline it, send it back or retry the merge.
 - **Answer permission requests** — Allow or deny what a worker asks for. A clock shows how long the worker still waits.
-- **Yes by fingerprint** — Pair your phone with the PC once. From then on, every yes to a permission request needs your fingerprint, face or PIN.
+- **Yes by fingerprint** — Pair your phone with the PC once, and it confirms each yes to a permission request with your fingerprint, face or PIN. If you prefer, the website sign-in alone is enough.
 
 The fourth step adds two ways to let Nexus work for you:
 
@@ -440,15 +440,15 @@ In **This PC**, open **Settings → Connections → Approve from your website or
 
 - **Review and approve changes from the website** — A finished change under **Project → Attention** or **Project → Changes** then opens with its report, the results of its checks, its changed files and their full text. If Nexus took [pictures](#pictures-of-changes) of it, **Pictures** shows the pages before and after. You can approve the change, decline it, send it back with a note or retry the merge.
   - **Approve** works only after the PC has sent the complete change that is waiting now. If the project's branch moved in the meantime, Nexus prepares the change again and you read it once more.
-  - A file that looks private, such as `.env` or a key, never leaves the PC. A change with such a file, or with more than 400,000 characters, has to be approved at the PC.
-- **Answer permission requests from the website** — The request appears under **Project → Attention** with the command, its folder, the reason and a clock. **How long a worker waits for your answer** can be 5 minutes to 2 hours, and 30 minutes is the default. After that, the request counts as denied. If Nexus had to hide something in a request, such as a key, or if it is too long to show, you can deny it on the website and allow it only at the PC.
+  - A file that looks private, such as `.env` or a key, never leaves the PC. A picture, a sound, another file that is not text or another repository inside the project cannot be read there. A change with any of these, or with more than 400,000 characters, has to be approved at the PC. The page names the files.
+- **Answer permission requests from the website** — The request appears under **Project → Attention** with the command, its folder, what the worker says about it and a clock. **Allow once** asks first and repeats the command. **How long a worker waits for your answer** can be 5 minutes to 2 hours, and 30 minutes is the default. After that, the request counts as denied. If Nexus had to hide something in a request, such as a key, or if it is too long to show, you can deny it on the website and allow it only at the PC.
 
 A no always counts. **How a yes is confirmed** decides what a yes to a permission request needs:
 
 - **Confirm each yes with a fingerprint on a paired device** is recommended. On the phone, open **Settings → Connections** and tap **Pair this device**. Both screens show a number with six digits. Compare them, then choose **Allow** beside the phone on the PC. The fingerprint stays on the phone, and the PC checks a signature that fits only this one request. Up to eight devices can be paired. **Remove** ends the right of a lost phone at once.
 - **The website sign-in is enough** asks for nothing more. Anyone who gets into your website account could then let a command run on this PC.
 
-Approving a change needs the website sign-in in both cases. The trace under **Timeline → Execution** records whether an answer came from the website and which device confirmed it. The website passes texts and pictures on and does not store them.
+Approving a change needs only the website sign-in in both cases, so anyone who gets into your website account could do it too. The trace under **Timeline → Execution** records whether an answer came from the website and which device confirmed it. The website passes texts and pictures on and does not store them.
 
 ### How the website reaches this PC
 

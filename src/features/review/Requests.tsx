@@ -1,11 +1,11 @@
 import {useEffect, useState} from 'react'
 import {Check, FingerprintPattern, ShieldQuestionMark, X} from 'lucide-react'
 import {useCompatibility, useOrbit} from '../../app/client'
-import type {RemoteApproval} from '../../../integrations/remote/remote-control.ts'
+import {localRequest, type RemoteApproval, type Request as Asked} from '../../../integrations/remote/remote-control.ts'
 import {supports} from '../../shared/contract.ts'
 import {spaced} from '../settings/device-key.ts'
 import {useDevice} from '../settings/pairing.ts'
-import {timeLeft} from './remote-review.ts'
+import {allowQuestion, timeLeft} from './remote-review.ts'
 import './remote-review.css'
 
 function Countdown({until}: {until: number}) {
@@ -17,15 +17,69 @@ function Countdown({until}: {until: number}) {
  return <time dateTime={new Date(until).toISOString()}>{timeLeft(until, now)}</time>
 }
 
+/** What a worker wants to do. Its own words come last and under a label, so they cannot pass for the command. */
+function Wish({patch, action, folder, reason, expiresAt = 0}: Omit<Asked, 'id'>) {
+ return (
+  <>
+   <div className="rq-head">
+    <ShieldQuestionMark />
+    <strong>{patch ? 'A worker wants to change files outside its safe area' : 'A worker wants to run a command outside its safe area'}</strong>
+    {expiresAt > 0 && <Countdown until={expiresAt} />}
+   </div>
+   <dl>
+    <dt>{patch ? 'Changes' : 'Command'}</dt>
+    <dd>
+     <pre>{action}</pre>
+    </dd>
+    {folder && (
+     <>
+      <dt>Folder</dt>
+      <dd className="rq-folder">{folder}</dd>
+     </>
+    )}
+    {reason && (
+     <>
+      <dt>What the worker says about it</dt>
+      <dd>{reason}</dd>
+     </>
+    )}
+   </dl>
+  </>
+ )
+}
+
+/** A request on This PC. It is shown there completely, and a yes needs no further proof. */
+export function LocalRequest({run, request}: {run: string; request: Asked}) {
+ const {send} = useOrbit()
+ const {id, patch, expiresAt = 0} = request
+ const shown = {patch, ...localRequest(request)}
+ const answer = (allow: boolean) => send('permit', {id: run, key: id, expiresAt, allow})
+ return (
+  <article className="rq-card">
+   <Wish {...shown} expiresAt={expiresAt} />
+   <div className="rr-choice">
+    <button type="button" onClick={() => answer(false)}>
+     <X />
+     Deny
+    </button>
+    <button type="button" className="danger" onClick={() => confirm(allowQuestion(shown)) && answer(true)}>
+     <Check />
+     Allow once
+    </button>
+   </div>
+  </article>
+ )
+}
+
 function Request({run, request}: {run: string; request: RemoteApproval}) {
  const {db, send} = useOrbit()
  const device = useDevice()
  const [busy, setBusy] = useState(false)
- const {id, expiresAt, text, complete} = request
- const [question, ...details] = text.split('\n')
+ const {id, expiresAt, complete} = request
  const strong = db.remoteControl?.confirm !== 'signin'
  const locked = busy || device.busy
  async function answer(allow: boolean) {
+  if (allow && !confirm(allowQuestion(request))) return
   const shown = {id: run, key: id, expiresAt}
   setBusy(true)
   const sent = allow && strong ? await device.allow(shown) : await send('permit', {...shown, allow})
@@ -34,12 +88,7 @@ function Request({run, request}: {run: string; request: RemoteApproval}) {
  }
  return (
   <article className="rq-card">
-   <div className="rq-head">
-    <ShieldQuestionMark />
-    <strong>{question}</strong>
-    {expiresAt > 0 && <Countdown until={expiresAt} />}
-   </div>
-   {!!details.length && <pre>{details.join('\n')}</pre>}
+   <Wish {...request} />
    {!complete && <p className="gold">Answer this one at your PC. Part of it is hidden or too long to show here.</p>}
    <div className="rr-choice">
     <button type="button" disabled={locked} onClick={() => answer(false)}>

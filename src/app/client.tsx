@@ -2,7 +2,7 @@ import React, {createContext, useContext, useState, useRef, useEffect, lazy, Sus
 import {createPortal} from 'react-dom'
 import {AlertCircle, ArrowRight, CheckCircle2, Play, Pause, Plus, ChevronRight, Save, Bell} from 'lucide-react'
 import {Contest} from '../features/review/Contest'
-import {Requests} from '../features/review/Requests'
+import {LocalRequest, Requests} from '../features/review/Requests'
 import {RemoteReview} from '../features/review/RemoteReview'
 import {Review, RunDetail} from '../features/review/Review'
 import {PictureBadge} from '../features/review/Pictures'
@@ -1047,22 +1047,7 @@ function Attention() {
         {step ? step.profile : workerOf(r)} · {stamp(r.finished || r.time)}
        </p>
        {studio && (r.approvalCount ?? 0) > 0 && <Requests run={r} />}
-       {!studio &&
-        r.approvals?.map(req => (
-         <div key={req.id} className="stack">
-          <pre>{req.text}</pre>
-          <div className="row">
-           <button onClick={() => send('permit', {id: r.id, key: req.id, allow: false})}>Deny</button>
-           <button
-            className="danger"
-            onClick={() =>
-             confirm('Allow this one sandbox exception? Review the exact command and scope first.') && send('permit', {id: r.id, key: req.id, allow: true})
-            }>
-            Allow once
-           </button>
-          </div>
-         </div>
-        ))}
+       {!studio && r.approvals?.map(request => <LocalRequest key={request.id + ':' + request.expiresAt} run={r.id} request={request} />)}
        <p>{step ? step.contest?.recommendation?.reasons || contestHint(step) : r.warning || r.lastError || r.result?.slice(-250)}</p>
        <div className="row">
         <button className={studio && r.approvalCount ? undefined : 'primary'} onClick={() => (step ? openContest(step.id) : openRun(r.id))}>

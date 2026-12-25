@@ -727,7 +727,8 @@ export async function observeRun(root: string, r: any): Promise<RunObservation> 
  return {...state, merged, worktree: tree, branchExists}
 }
 
-const patchArgs = ['diff', '--patch', '--no-color', '--no-ext-diff', '--no-textconv']
+// A project can ask Git not to mention a repository inside it. The owner and the reviewer still have to see that it changed.
+const patchArgs = ['diff', '--patch', '--no-color', '--no-ext-diff', '--no-textconv', '--ignore-submodules=none']
 // A file-only reviewer must receive the full candidate patch before approving.
 export async function reviewPatch(cwd: string, base?: string) {
  const patch = await git(cwd, ...patchArgs, base === undefined ? 'HEAD^1' : oid(base), 'HEAD', '--')

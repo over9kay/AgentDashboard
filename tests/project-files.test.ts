@@ -4,10 +4,16 @@ import {mkdir, mkdtemp, rm, symlink, utimes, writeFile} from 'node:fs/promises'
 import path from 'node:path'
 import {tmpdir} from 'node:os'
 import {randomUUID} from 'node:crypto'
-import {projectFiles} from '../engine/workspace/project-files.ts'
+import {namesPrivate, projectFiles} from '../engine/workspace/project-files.ts'
 
 // File and folder entries reported by the Files view, limited to the fields these tests read.
 type Entry = {path: string; size: number}
+
+test('files that usually hold secrets count as private wherever they lie', () => {
+ const names = ['.env', '.env.local', '.dev.vars', '.dev.vars.production', '.npmrc', '.netrc', '_netrc', '.pypirc', '.htpasswd', '.pgpass', 'site.pem']
+ for (const name of names) for (const file of [name, name.toUpperCase(), 'config/' + name, 'C:\\Work\\' + name]) assert.equal(namesPrivate(file), true, file)
+ for (const file of ['src/env.ts', 'docs/npmrc.md', 'dev.vars.ts', 'game.p8', '.nvmrc', 'src/netrc.ts']) assert.equal(namesPrivate(file), false, file)
+})
 
 async function fixture(t: TestContext) {
  const base = await mkdtemp(path.join(tmpdir(), 'orbit-files-'))

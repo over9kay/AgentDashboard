@@ -2730,20 +2730,22 @@ const reviewAnywhere: Lesson = {
    <b>Pictures</b> shows the pages before and after it.
   </>,
   <>
-   <b>Read the change</b> shows its text. <b>Approve</b> works once all of it has arrived on your phone. If a part is private or too long to show, approve the
-   change at your PC.
+   <b>Read the change</b> shows its text. <b>Approve</b> works once all of it has arrived on your phone. If a part is private, too long to show or not text,
+   such as a picture or a sound, approve the change at your PC.
   </>,
   <>
    <b>Decline</b> merges nothing and keeps the work. <b>Send back</b> asks what the worker should change and lets it continue. <b>Retry merge</b> appears when a
    merge did not go through.
   </>,
   <>
-   For a permission request, read the command, then choose <b>Allow once</b> or <b>Deny</b>. The clock shows how long the worker still waits. After that, the
-   request counts as denied. Set that time on your PC under <b>How long a worker waits for your answer</b>.
+   For a permission request, read the command and its folder. What stands below is only what the worker says about it. Then choose <b>Allow once</b>, which asks
+   you once more, or <b>Deny</b>. When the clock runs out, the request counts as denied. Set that time on your PC under{' '}
+   <b>How long a worker waits for your answer</b>.
   </>,
   <>
    A no always counts. What a yes needs is your choice on the PC. <b>Confirm each yes with a fingerprint on a paired device</b> is recommended. With{' '}
-   <b>The website sign-in is enough</b>, anyone who gets into your website account could let a command run on your PC.
+   <b>The website sign-in is enough</b>, anyone who gets into your website account could let a command run on your PC. Approving a finished change never asks
+   for a fingerprint, so protect that account well.
   </>
  ]
 }
@@ -2784,8 +2786,8 @@ const pairDevice: Lesson = {
    If not, choose <b>Remove</b>, because that is not your phone.
   </>,
   <>
-   From then on, <b>Allow once</b> asks for your fingerprint, face or PIN, and <b>Deny</b> works without it. Approving a finished change never asks for it. For
-   that, your website sign-in is enough.
+   With <b>Confirm each yes with a fingerprint on a paired device</b> chosen on your PC, <b>Allow once</b> now asks for your fingerprint, face or PIN.{' '}
+   <b>Deny</b> and approving a finished change never ask for it. For them, your website sign-in is enough.
   </>,
   <>
    If you lose the phone, choose <b>Remove</b> beside it on your PC. It can no longer allow anything.

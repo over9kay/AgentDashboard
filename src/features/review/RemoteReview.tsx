@@ -21,7 +21,7 @@ type Run = BoardRun & {
  time: number
  finished?: number
 }
-type Evidence = {run: RemoteRun; patch: string; truncated: boolean; hidden: string[]}
+type Evidence = {run: RemoteRun; patch: string; truncated: boolean; hidden: string[]; unreadable: string[]}
 const TABS = ['Overview', 'Pictures', 'Changes', 'Activity'] as const
 type Tab = (typeof TABS)[number]
 
@@ -153,7 +153,7 @@ export function RemoteReview({id, close}: {id: string; close: () => void}) {
  const waiting = accept || decisions.decline
  const newer = waiting && !!opened && !!run.candidate && run.candidate !== opened
  const block = onDiff && evidence ? approvalBlock(evidence) : ''
- const partial = evidence && (evidence.truncated || evidence.hidden.length > 0)
+ const partial = evidence && (evidence.truncated || evidence.hidden.length > 0 || evidence.unreadable.length > 0)
  const ready = accept && onDiff && !!evidence && evidence.run.candidate === run.candidate && !block
  const locked = b.canRun === false && run.mode !== 'manual'
  const content = useRef<HTMLDivElement>(null)
