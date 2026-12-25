@@ -25,6 +25,8 @@ type Ports = {
 }
 
 const STOPPED = 'Stopped by operator'
+const OUTDATED =
+ 'An attempt changed while the reviewer compared them, so this comparison is not used. The attempts are compared again when all of them are ready.'
 const outcomes: Record<string, string> = {
  'Awaiting approval': 'The attempts are ready. Choose one of them.',
  Failed: 'No attempt passed its checks.',
@@ -55,11 +57,20 @@ export function attemptRunner(ports: Ports) {
  async function compare(b: ControlBoard, t: ControlTask, runs: ControlRun[]) {
   const {contest} = t
   if (!contest) return
+  // The owner can continue an attempt while the reviewer reads. Its change is then another one, or not ready yet, so
+  // nothing the reviewer says or fails at counts any more, and the attempts are compared again once all are ready.
+  const changes = (list: ControlRun[]) => list.map(run => run.id + ' ' + run.candidate).join()
+  const read = changes(runs)
+  const current = () => t.contest === contest && changes(candidates(b, t)) === read
   let r: ControlRun | undefined
   try {
    r = ports.review(b, t)
    const described = await Promise.all(runs.map(run => describe(b, run)))
    const answer = await ports.ask(b, r, b.root, comparePrompt(t, described))
+   if (!current()) {
+    ports.finish(b, r, 'Succeeded', OUTDATED)
+    return
+   }
    const pick = parsePick(
     answer,
     described.map(({attempt}) => attempt)
@@ -71,7 +82,7 @@ export function attemptRunner(ports: Ports) {
   } catch (e) {
    const reason = e instanceof Error ? e.message : String(e)
    // After a restart of Nexus the reviewer is asked again.
-   contest.compared = r?.stop !== 'Server shutting down'
+   if (current()) contest.compared = r?.stop !== 'Server shutting down'
    if (r) ports.finish(b, r, r.stop ? 'Stopped' : 'Failed', r.stop || reason)
    else ports.log(b, 'Coordinator', 'The attempts could not be compared. ' + reason, undefined, 'info', t.id)
   }

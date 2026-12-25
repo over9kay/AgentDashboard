@@ -5,7 +5,7 @@ import test, {type TestContext} from 'node:test'
 import {foldAttempts} from '../engine/coordinator/contest.ts'
 import {remoteRequest} from '../integrations/remote/remote-bridge.mjs'
 import {attentionRuns} from '../src/features/mission-map/activity-drawer.ts'
-import {board as name, fixture, until, windows, type Runner} from './wiring.ts'
+import {board as name, fixture, until, windows, type Job, type Runner} from './wiring.ts'
 
 const routes = [
  {model: 'gpt-6.3-astra', effort: 'low'},
@@ -459,6 +459,44 @@ test('an attempt the owner continues makes the comparison worthless', windows, a
  await f.finish(2)
  await until(() => f.judges().length === 2, 'a new comparison')
 })
+
+// The owner continues attempt 2 while the reviewer compares. The reviewer's work ends in the given way, before attempt 2 is
+// ready again or (late) only after it.
+async function outlived(t: TestContext, end: (judge: Job) => void, late = false) {
+ const f = await contest(t)
+ await f.run()
+ await f.finish(1)
+ await f.finish(2)
+ await until(() => f.judges().length === 1, 'the comparison')
+ const reviewer = f.b.runs.find((r: any) => r.comparison && r.live)
+ const two = f.runOf(2)
+ const old = two.candidate
+ await f.send('resume', {id: two.id, text: 'Use the other library'})
+ // What the reviewer says now is about a change that attempt 2 no longer has.
+ const answer = async () => {
+  end(f.judges()[0])
+  await until(() => !reviewer.live, 'the comparison to end')
+  const {recommendation, compared} = f.step().contest
+  assert.deepEqual([f.step().status, recommendation, compared], ['Running', undefined, undefined])
+ }
+ if (!late) await answer()
+ await until(() => f.jobs.filter(j => j.options.write).length === 3, 'the attempt to continue')
+ fs.writeFileSync(two.dir + '/more.txt', 'more\n')
+ await f.finish(2)
+ assert.notEqual(two.candidate, old)
+ if (late) await answer()
+ // Both are ready again, so the reviewer is asked about the changes as they are now.
+ await until(() => f.judges().length === 2, 'a new comparison')
+ await f.judge()
+ assert.deepEqual([f.step().status, f.step().contest.recommendation.attempt], ['Awaiting approval', f.id + '-a1'])
+}
+const prefers2 = (judge: Job) => judge.finish(JSON.stringify({pick: 2, reasons: 'Attempt 2 is the simplest.'}))
+
+test('a recommendation for a change that an attempt no longer has is not used', windows, t => outlived(t, prefers2))
+
+test('a recommendation that comes after the attempt changed is not used either', windows, t => outlived(t, prefers2, true))
+
+test('a comparison that fails after an attempt went on is asked again', windows, t => outlived(t, judge => judge.fail('The model gave up')))
 
 test('while attempts are open the step itself cannot be changed or started again', windows, async t => {
  const f = await contest(t)
