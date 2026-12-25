@@ -131,7 +131,7 @@ Keep the shared descriptor in `src/shared/contract.ts` synchronized with both tr
 - A module used by one feature stays with that feature. A module used by more than one feature, or by both the browser and the engine, belongs in shared. Shared code never imports a feature.
 - Engine imports keep their `.ts`, `.mjs` or `.js` extension so Node can run them directly. The bundler resolves extensionless UI imports.
 - Engine code never returns raw provider diagnostics, paths or secrets to Remote. Use `redactSummary` and the existing remote cleaning.
-- `control.test.ts`, `github.test.ts` and `runtime.test.ts` are Nexus check entry points and must stay at the root.
+- `control.test.ts`, `github.test.ts` and `runtime.test.ts` are Nexus check entry points and must stay at the root. Nexus runs them inside the sandbox, as another Windows account: Git refuses this repository to the engine's own calls there, and the usual temporary folder is closed. A test that needs a repository or a temporary folder belongs in `tests/`. `tests/own-check.test.ts` runs the three files the way Nexus does.
 
 ## Strict type checking and lint
 

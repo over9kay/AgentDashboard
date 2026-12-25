@@ -44,6 +44,17 @@ async function project(t: TestContext, {runner = async () => 'fine', shoot = () 
  return {...f, taken, picture, change, checkouts}
 }
 
+test('suggested picture settings come from the committed files and change nothing', windows, async t => {
+ const {b, git, send} = await project(t)
+ const suggestion = {on: false, root: 'site', pages: ['/'], widths: [390, 1280], schemes: ['light']}
+ fs.writeFileSync(path.join(b.root, 'site', 'night.css'), '@media (prefers-color-scheme: dark) {}')
+ assert.deepEqual(await send('pictures', {action: 'suggest'}), {suggestion})
+ git('add', '-A')
+ git('commit', '-qm', 'Add a night look')
+ assert.deepEqual(await send('pictures', {action: 'suggest'}), {suggestion: {...suggestion, schemes: ['light', 'dark']}})
+ assert.deepEqual(b.pictures, {on: true, root: 'site', pages: ['/'], widths: [390], schemes: ['light']})
+})
+
 // Both merge paths: one candidate at a time, and the train of projects that review in parallel.
 for (const [way, delivery] of [
  ['one at a time', {}],

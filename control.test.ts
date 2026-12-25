@@ -1321,18 +1321,6 @@ test('approved checks change only on This PC and while the project is idle', asy
  assert.deepEqual(b.commands, list)
 })
 
-test('suggested checks are read from the committed package.json, also while work is running, and approve nothing', async t => {
- const {b, send, add} = fixture(t)
- const id = await add('inspect')
- await send('deploy', {id, profile: 'Researcher'})
- // The board of this fixture is this repository.
- const {suggestions} = await send('commands', {action: 'suggest'})
- assert.ok(suggestions.some((s: any) => s.name === 'test' && s.command === 'npm.cmd run test'))
- assert.equal('commands' in b, false)
- b.root = path.join(tmpdir(), randomUUID())
- assert.deepEqual(await send('commands', {action: 'suggest'}), {suggestions: []})
-})
-
 test('op browser is refused from Remote', async t => {
  const {c, b, send} = fixture(t)
  const browser = {id: 'npm-script', label: 'Script test:ui', command: 'npm.cmd run test:ui', state: 'suggested'}
@@ -1372,10 +1360,6 @@ test('the pictures request stores its own copy of the settings, and the build na
  await send('commands', {list: [{name: 'pages', command: 'npm.cmd run pages'}]})
  await send('pictures', {settings: {...settings, build: 'pages'}})
  assert.equal(b.pictures.build, 'pages')
- // This repository keeps its page as a template that its build finishes. A suggestion changes nothing.
- const {suggestion} = await send('pictures', {action: 'suggest'})
- assert.deepEqual([suggestion.on, suggestion.root, suggestion.build, suggestion.pages], [false, 'dist', 'build', ['/']])
- assert.equal(b.pictures.root, 'site')
 })
 
 test('a delivery change is flushed with its request', async t => {

@@ -49,6 +49,29 @@ test('the rules name the approved checks and nothing of their commands', () => {
  assert.doesNotMatch(rules, /npm/)
 })
 
+test('suggested checks are read from the committed package.json, also while work is running, and approve nothing', windows, async t => {
+ const {b, git, send, build} = fixture(t)
+ const {root} = b
+ const save = (scripts: object) => fs.writeFileSync(path.join(root, 'package.json'), JSON.stringify({scripts}))
+ b.root = path.join(root, 'missing')
+ assert.deepEqual(await send('commands', {action: 'suggest'}), {suggestions: []})
+ b.root = root
+ save({lint: 'x', test: 'x'})
+ git('add', 'package.json')
+ git('commit', '-qm', 'Add scripts')
+ await build('first')
+ save({build: 'x'})
+ const {suggestions} = await send('commands', {action: 'suggest'})
+ assert.deepEqual(
+  suggestions.map((s: ApprovedCommand) => [s.name, s.command]),
+  [
+   ['lint', 'npm.cmd run lint'],
+   ['test', 'npm.cmd run test']
+  ]
+ )
+ assert.equal('commands' in b, false)
+})
+
 test('requested checks run one after another and their results are for the next turn', async () => {
  const events: string[] = []
  const desk = checkDesk(approved, async ({name, command, minutes}) => {
