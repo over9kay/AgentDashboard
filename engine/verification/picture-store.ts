@@ -99,8 +99,6 @@ type Comparison = {
  runs: string[]
  before: string
  after: string
- /** A checkout of the version after the change that is ready to be photographed, or an empty text. */
- dir: string
  settings: PictureSettings
  signal: AbortSignal
  /** Opens a version in a checkout of its own, with its finished pages, and removes it afterwards. */
@@ -111,12 +109,12 @@ type Comparison = {
 }
 /** Photographs both versions, keeps the pictures for every run and compares them byte for byte. Only a stop is thrown. */
 export async function comparePictures(job: Comparison): Promise<PicturePair[]> {
- const {state, runs, before, after, dir, settings, signal, checkout, take = takePictures, failed} = job
+ const {state, runs, before, after, settings, signal, checkout, take = takePictures, failed} = job
  const {on: _on, ...look} = settings
  const views = settings.pages.flatMap(page => settings.widths.flatMap(width => settings.schemes.map(scheme => ({page, width, scheme}))))
  const none = (error: string) => views.map(view => ({...view, error}))
 
- async function setOf(commit: string, ready: string): Promise<Shot[]> {
+ async function setOf(commit: string): Promise<Shot[]> {
   const key = JSON.stringify([state, commit, look])
   const known = sets.get(key)
   try {
@@ -135,7 +133,7 @@ export async function comparePictures(job: Comparison): Promise<PicturePair[]> {
      done()
     }
    }
-   const set = {dir: out, pictures: await (ready ? photograph(ready) : checkout(commit, photograph))}
+   const set = {dir: out, pictures: await checkout(commit, photograph)}
    const shots = load(set)
    // A picture that is missing now may work the next time.
    kept = shots.every(({data}) => data)
@@ -155,8 +153,8 @@ export async function comparePictures(job: Comparison): Promise<PicturePair[]> {
 
  // The version after the change comes first. Changes that are tested side by side build on each other, so each then finds the
  // pictures of the one before it.
- const second = await setOf(after, dir)
- const first = await setOf(before, '')
+ const second = await setOf(after)
+ const first = await setOf(before)
  for (const [oldest, {dir: old}] of sets) {
   if (sets.size <= MAX_SETS) break
   sets.delete(oldest)

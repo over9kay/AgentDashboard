@@ -163,6 +163,38 @@ test('a Claude builder gets the result of its check in the next turn, and only t
  assert.doesNotMatch(JSON.stringify(b) + logs.join('\n'), /secret-output/)
 })
 
+test('new files that a check leaves behind are removed and named, and nothing outside the worktree is touched', windows, async t => {
+ let outside = ''
+ const runner: Runner = async cwd => {
+  outside = path.join(path.dirname(cwd), 'outside')
+  fs.mkdirSync(outside)
+  fs.writeFileSync(path.join(outside, 'keep.txt'), 'mine')
+  fs.symlinkSync(outside, path.join(cwd, 'linked'), 'junction')
+  fs.mkdirSync(path.join(cwd, 'coverage'))
+  fs.writeFileSync(path.join(cwd, 'coverage', 'report page.html'), 'x')
+  fs.writeFileSync(path.join(cwd, 'item.txt'), 'formatted\n')
+  return 'fine'
+ }
+ const {b, git, jobs, logs, build} = await claudeProject(t, runner)
+ b.commands = [lint]
+ const {run, job} = await build('first')
+ const own = run.id + '.txt'
+ job.finish('CHECK lint')
+ const second = await turn(jobs, run, 2)
+ assert.match(second.options.prompt, /"passed":true/)
+ assert.match(second.options.prompt, /"removedFiles":\["coverage\/report page\.html"\]/)
+ assert.equal(fs.existsSync(path.join(run.dir, 'coverage', 'report page.html')), false)
+ assert.equal(fs.readFileSync(path.join(outside, 'keep.txt'), 'utf8'), 'mine')
+ assert.equal(fs.readFileSync(path.join(run.dir, own), 'utf8'), 'change\n')
+ assert.ok(logs.some(text => /Removed 1 new file that approved check lint left behind/.test(text)))
+ assert.doesNotMatch(logs.join('\n'), /report page/)
+ fs.rmdirSync(path.join(run.dir, 'linked'))
+ second.finish('DONE')
+ await until(() => !run.live, 'the run to end')
+ assert.equal(run.status, 'Succeeded', run.result)
+ assert.deepEqual(git('ls-tree', '-r', '--name-only', 'HEAD').split('\n').sort(), [own, 'item.txt'].sort())
+})
+
 test('a check line from anyone but a Claude builder runs nothing', windows, async t => {
  const {b, jobs, send, build} = await claudeProject(t, async () => assert.fail('nothing may run'))
  b.commands = [lint]

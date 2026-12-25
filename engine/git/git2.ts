@@ -2,6 +2,7 @@ import {execFile} from 'node:child_process'
 import {launchCodex} from '../providers/codex.mjs'
 import {randomUUID} from 'node:crypto'
 import {existsSync, realpathSync} from 'node:fs'
+import {realpath, unlink} from 'node:fs/promises'
 import {homedir} from 'node:os'
 import path from 'node:path'
 import {promisify} from 'node:util'
@@ -106,6 +107,29 @@ async function inspect(dir: string) {
 /** The files of a checkout that are changed, or new and not ignored, as Git lists them. Empty when there are none. */
 export async function dirty(dir: string) {
  return git(dir, 'status', '--porcelain', '--untracked-files=normal', '--ignore-submodules=none')
+}
+/** The new files of a checkout that Git does not ignore. The next commit of a builder would include them. */
+export async function newFiles(dir: string) {
+ return (await git(dir, 'ls-files', '--others', '--exclude-standard', '-z')).split('\0').filter(Boolean)
+}
+/** Removes the new files of a checkout that are not in known. A file that is in use, or behind a link that leads elsewhere, stays. */
+export async function removeNew(dir: string, known: string[]) {
+ const before = new Set(known)
+ const root = await realpath(dir)
+ const removed: string[] = [],
+  left: string[] = []
+ for (const name of (await newFiles(dir)).filter(file => !before.has(file))) {
+  try {
+   const file = path.join(root, name)
+   const folder = path.dirname(file)
+   if ((await realpath(folder)).toLowerCase() !== folder.toLowerCase()) throw Error('Behind a link')
+   await unlink(file)
+   removed.push(name)
+  } catch {
+   left.push(name)
+  }
+ }
+ return {removed, left}
 }
 // A merge writes its files into the project folder one after another. This check and the merges below take turns, so a
 // half written merge never counts as changes of the owner. The repository lock of the controller is no help here: it would
@@ -213,6 +237,8 @@ async function candidate(root: string, r: any, head: string) {
 // Codex keeps one register of its sandbox folders. Commands that start at the same moment in new folders overwrite
 // each other's entry there, and some of them lose the right to write into their own folder.
 const nextStart = startGate(5000)
+// Runs a command in the sandbox and ends everything it started along with it.
+const wholeCommand = path.join(import.meta.dirname, 'job.mjs')
 
 // Use only operator-approved commands or fixed verification presets. Never
 // interpolate repository content, task text, model output or file names.
@@ -239,13 +265,11 @@ export async function runCheck(cwd: string, command: string, signal?: AbortSigna
    'sandbox_workspace_write.exclude_slash_tmp=true',
    ...(temp ? ['-c', 'sandbox_workspace_write.writable_roots=' + JSON.stringify([temp])] : []),
    '--',
-   'cmd.exe',
-   '/d',
-   '/s',
-   '/c',
-   command
+   process.execPath,
+   '--disable-warning=ExperimentalWarning',
+   wholeCommand
   ]
-  const child = launchCodex(cwd, args, temp ? {...env, TEMP: temp, TMP: temp} : env)
+  const child = launchCodex(cwd, args, {...env, NEXUS_COMMAND: command, ...(temp && {TEMP: temp, TMP: temp})})
   child.stdin.end()
   let stopped = ''
   let output = ''
@@ -712,7 +736,7 @@ export async function diff(root: string, r: any): Promise<string> {
    let patch = await git(r.dir, ...patchArgs, base, '--')
    if (patch.length >= diffLimit) return patch
    // Show new files without staging anything in the live builder's index.
-   const files = (await git(r.dir, 'ls-files', '--others', '--exclude-standard', '-z')).split('\0').filter(Boolean)
+   const files = await newFiles(r.dir)
    for (let i = 0; i < files.length; i++) {
     if (i >= 100 || patch.length >= diffLimit) return patch.slice(0, diffLimit) + shortened
     patch += await git(r.dir, ...patchArgs, '--no-index', '--', '/dev/null', files[i])

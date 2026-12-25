@@ -149,7 +149,7 @@ Commit the files you want agents to use. For an empty GitHub repository, make an
 - **Settings → Help & Tutorial** opens the illustrated lessons. Use the contents, Next and Previous, or Escape to close the guide. It works in local Nexus and owner-only Studio.
 - Every automatic merge tests the combined candidate again and requires independent review. Failed checks, missing suites and rejected reviews keep the branch unchanged. Studio receives the result and a short explanation. Inspect detailed logs on the PC. Custom shell commands remain local.
 
-Three parts of **Settings → General** on This PC add to this for the selected project: checks that workers run themselves, the project's own browser tests, and pictures of its pages. All three are off until you set them up. A project without them works as in 3.8.
+Three parts of **Settings → General** on This PC add to this for the selected project: checks that workers run themselves, the project's own browser tests, and pictures of its pages. The last two are off until you switch them on. The first starts with one entry: a Claude builder may run the project's own test command, `check`, as soon as you have set one. That is new in 3.9, and each check starts another turn of the worker, which counts toward its limits. Every other check needs your approval.
 
 ### Checks workers may run
 
@@ -157,7 +157,7 @@ A Claude worker has no command line. With an approved list it can still test its
 
 - Under **Checks workers may run**, choose a command found in this project or **Add a check** with a name, a command and a limit of 1 to 30 minutes. A project can have 12 of them. **Save checks** shows the new commands and asks whether you trust them. The configured project check is always part of the list as `check`.
 - The worker ends an answer with one line `CHECK <name>` for each check it wants. Nexus compares the name with the approved list, runs the saved command and starts the worker's next turn with the results. An unknown name runs nothing. A run has 12 checks. Changes to the list count for builders that start afterwards.
-- A check runs in the task's worktree, in the same Windows sandbox as the merge check, with the project's dependencies and without network access. It can write only in that worktree. A check that changes files, such as a formatter, therefore changes the worker's own copy.
+- A check runs in the task's worktree, in the same Windows sandbox as the merge check, with the project's dependencies and without network access. It can write only in that worktree. A check that changes files, such as a formatter, therefore changes the worker's own copy. New files that a check makes and Git does not ignore, such as a report, are removed again, so they do not merge with the change.
 - The run's **Activity** tab lists every check with its result and duration. A passed check does not replace the project check or the independent review of a merge.
 - Codex builders run commands in their own sandbox as before and do not use this list.
 
@@ -169,14 +169,15 @@ Nexus looks for browser tests when a project has a configured check: a `playwrig
 - **They use the Edge installed on the PC.** The tests have to open it with `channel: 'msedge'`. Nexus never downloads a browser. Edge cannot start its own sandbox inside the Windows sandbox. Playwright switches it off by default. Other tools need the argument `--no-sandbox`.
 - They run without internet access. Pages served from `127.0.0.1` work. Each run gets an empty temporary folder of its own and `CI=1`, so that the usual tools start their own server.
 - They have ten minutes, and only one suite runs at a time on the PC. Files that they leave behind have to be ignored by Git.
-- They do not run for **Direct automatic** merges.
+- When a check or a test suite ends, Nexus ends every program it started. A page server that you started yourself keeps running. If it uses the port of the tests, they can look at its pages instead of the new ones, so stop it or give the tests a port of their own.
+- They do not run for **Direct automatic** merges, nor in a project without a configured check. The panel says so.
 
 ### Pictures of changes
 
 Nexus can photograph the pages of a project before and after a change, so that you can judge it at a glance.
 
 - Under **Pictures of changes**, check the suggested folder, pages, screen widths and day or night, then turn on **Take pictures of every change**. If the pages have to be built first, choose the approved check that makes them under **Made by**.
-- Nexus takes the pictures with the Edge installed on the PC once the checks of a candidate have passed. With **Manual** merging it takes them before the change waits for your approval. **Direct automatic** merges take none. Pictures never stop a merge.
+- Nexus takes the pictures with the Edge installed on the PC once the checks of a candidate have passed. With **Manual** merging it takes them before the change waits for your approval. **Direct automatic** merges take none. Both pictures come from a fresh copy of their version, so pages that are not committed need the check that makes them. Pictures never stop a merge.
 - A small camera on the task card opens the **Pictures** tab of the run. The views that changed come first. Choose a picture for its full size and switch between **Before** and **After**. An independent reviewer gets the changed pictures too.
 
   | Mark | Meaning |

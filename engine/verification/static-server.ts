@@ -4,6 +4,7 @@ import {createReadStream} from 'node:fs'
 import {realpath, stat} from 'node:fs/promises'
 import http from 'node:http'
 import path from 'node:path'
+import {pipeline} from 'node:stream'
 
 // Everything else is sent as plain bytes, which a page can still use as data.
 const types: Record<string, string> = {
@@ -61,9 +62,8 @@ export async function serveFolder(folder: string): Promise<{port: number; close(
   const type = types[path.extname(answer.file).toLowerCase()] ?? 'application/octet-stream'
   response.writeHead(200, {'Content-Type': type, 'Content-Length': answer.size, 'Cache-Control': 'no-store'})
   if (request.method === 'HEAD') return response.end()
-  createReadStream(answer.file)
-   .on('error', () => response.destroy())
-   .pipe(response)
+  // Closes the file as well when the browser stops loading it.
+  pipeline(createReadStream(answer.file), response, () => {})
  })
  const {promise, resolve, reject} = Promise.withResolvers<void>()
  server.once('error', reject).listen(0, '127.0.0.1', resolve)

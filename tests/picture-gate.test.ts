@@ -98,6 +98,30 @@ for (const [way, delivery] of [
   assert.equal(checkouts(), 0)
  })
 
+for (const [way, delivery] of [
+ ['one at a time', {}],
+ ['with parallel reviews', {review: {parallel: 2}}]
+] satisfies [string, object][])
+ test('files that only a check leaves behind are on neither picture, merging ' + way, windows, async t => {
+  const {b, send, picture, change, checkouts, git} = await project(t, {
+   runner: async cwd => {
+    fs.writeFileSync(path.join(cwd, 'site', 'made.css'), 'x')
+    return 'fine'
+   }
+  })
+  fs.writeFileSync(path.join(b.root, '.gitignore'), 'made.css\n')
+  git('add', '-A')
+  git('commit', '-qm', 'Ignore what the check makes')
+  await send('delivery', {settings: delivery})
+  const {run, reviewer} = await change('unseen')
+  assert.equal(picture(run, 'before-0.jpg'), 'index.html')
+  assert.equal(picture(run, 'after-0.jpg'), [run.id + '.txt', 'index.html'].sort().join(' '))
+  reviewer?.finish('Checked\nAPPROVE')
+  await until(() => !run.live, 'the change to end')
+  assert.equal(run.status, 'Succeeded', run.result)
+  assert.equal(checkouts(), 0)
+ })
+
 test('a picture error does not block the merge', windows, async t => {
  const {change, checkouts, logs} = await project(t, {
   shoot: () => {

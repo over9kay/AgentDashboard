@@ -104,6 +104,7 @@ const LOAD_MS = 15_000
 const QUIET_MS = 5_000
 const PICTURE_MS = 20_000
 const TOTAL_MS = 180_000
+const CLOSE_MS = 5_000
 const MAX_BYTES = 1_200_000
 type Format = {quality: number; height: number}
 const FORMAT: Format = {quality: 80, height: 4000}
@@ -177,6 +178,14 @@ async function pagesIn(dir: string, root: string) {
  }
 }
 
+/** Ends the browser and with it a page that is still loading. One that froze is not waited for. */
+async function closeCamera(camera: Camera) {
+ const {promise, resolve} = Promise.withResolvers<void>()
+ const timer = setTimeout(resolve, CLOSE_MS)
+ await Promise.race([camera.close().catch(() => {}), promise])
+ clearTimeout(timer)
+}
+
 type PictureJob = {
  /** The checkout to photograph. */
  dir: string
@@ -197,31 +206,39 @@ export async function takePictures({dir, settings, out, prefix, signal, launch =
  const pictures: Picture[] = []
  const server = await serveFolder(folder)
  let camera: Camera | undefined
- // Closing the browser also ends a page that is still loading.
- const stop = () => void camera?.close().catch(() => {})
+ // A browser that froze answers nothing, so no step waits for it after a stop or after the time for all pictures.
+ const over = Promise.withResolvers<never>()
+ over.promise.catch(() => {})
+ const giveUp = () => over.reject(Error('The camera was given up'))
+ const inTime = <T>(step: Promise<T>) => Promise.race([step, over.promise])
+ const end = Date.now() + TOTAL_MS
+ const timer = setTimeout(giveUp, TOTAL_MS)
+ signal.addEventListener('abort', giveUp, {once: true})
+ if (signal.aborted) giveUp()
  try {
   const origin = 'http://127.0.0.1:' + server.port
+  const launching = launch({
+   channel: 'msedge',
+   headless: true,
+   chromiumSandbox: true,
+   timeout: 30_000,
+   args: [
+    // Nothing listens on this port, so every address but the page server's is dead. Shared workers and WebRTC pass by the route
+    // handler, and Chromium would connect to other programs on this PC directly.
+    '--proxy-server=http://127.0.0.1:9',
+    '--proxy-bypass-list=<-loopback>;127.0.0.1:' + server.port,
+    '--webrtc-ip-handling-policy=disable_non_proxied_udp'
+   ]
+  })
   try {
-   camera = await launch({
-    channel: 'msedge',
-    headless: true,
-    chromiumSandbox: true,
-    timeout: 30_000,
-    args: [
-     // Nothing listens on this port, so every address but the page server's is dead. Shared workers and WebRTC pass by the route
-     // handler, and Chromium would connect to other programs on this PC directly.
-     '--proxy-server=http://127.0.0.1:9',
-     '--proxy-bypass-list=<-loopback>;127.0.0.1:' + server.port,
-     '--webrtc-ip-handling-policy=disable_non_proxied_udp'
-    ]
-   })
+   camera = await inTime(launching)
   } catch {
+   // One that still starts after this has nothing left to do.
+   launching.then(late => late.close()).catch(() => {})
    signal.throwIfAborted()
    return none('Edge could not be started on this PC.')
   }
-  signal.addEventListener('abort', stop, {once: true})
   await mkdir(out, {recursive: true})
-  const end = Date.now() + TOTAL_MS
   for (const [index, view] of views.entries()) {
    signal.throwIfAborted()
    if (Date.now() >= end) {
@@ -229,7 +246,7 @@ export async function takePictures({dir, settings, out, prefix, signal, launch =
     continue
    }
    try {
-    const taken = await photograph(camera, origin, view, Math.min(end, Date.now() + PICTURE_MS))
+    const taken = await inTime(photograph(camera, origin, view, Math.min(end, Date.now() + PICTURE_MS)))
     if (typeof taken === 'string') pictures.push({...view, error: taken})
     else {
      const file = prefix + '-' + index + '.jpg'
@@ -243,8 +260,9 @@ export async function takePictures({dir, settings, out, prefix, signal, launch =
   signal.throwIfAborted()
   return pictures
  } finally {
-  signal.removeEventListener('abort', stop)
-  await camera?.close().catch(() => {})
+  clearTimeout(timer)
+  signal.removeEventListener('abort', giveUp)
+  if (camera) await closeCamera(camera)
   await server.close()
  }
 }

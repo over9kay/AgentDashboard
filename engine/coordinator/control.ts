@@ -1195,15 +1195,9 @@ export function controller(
   return runGate(b, cwd, {prefix, signal, run: runCheck, browser})
  }
  // Photographs the pages of a project before and after a candidate, for every run it contains. Pictures inform the reviewer and the
- // owner and never decide, so whatever goes wrong is told in their place. ready is a checkout of the candidate, and alone runs work
- // that needs the repository for itself.
- async function photograph(
-  b: ControlBoard,
-  runs: ControlRun[],
-  ready: string,
-  signal: AbortSignal,
-  alone?: (work: () => Promise<unknown>) => Promise<unknown>
- ) {
+ // owner and never decide, so whatever goes wrong is told in their place. Both versions are opened in the same way, because files
+ // that only a check left behind would otherwise look like a change. alone runs work that needs the repository for itself.
+ async function photograph(b: ControlBoard, runs: ControlRun[], signal: AbortSignal, alone?: (work: () => Promise<unknown>) => Promise<unknown>) {
   // The saved settings are parsed again, so a damaged or edited workspace opens no page.
   const saved = parsePictures(b.pictures)
   const [before, after] = [runs[0].candidateBase, runs[runs.length - 1].candidate]
@@ -1231,7 +1225,6 @@ export function controller(
     runs: runs.map(r => r.id),
     before,
     after,
-    dir: build ? '' : ready,
     settings,
     signal,
     checkout: (commit, use) => git.inScratch(b.root, commit, signal, cwd => made(cwd, use), keepWarning(runs), alone),
@@ -1292,7 +1285,7 @@ export function controller(
      each(r => {
       r.checkOutput = output
      })
-     await photograph(b, runs, cwd, signal, work => locked(b.root, work))
+     await photograph(b, runs, signal, work => locked(b.root, work))
     },
     keepWarning(runs),
     work => locked(b.root, work)
@@ -1604,7 +1597,7 @@ export function controller(
     executeCheck: async cwd => {
      const output = await gate(b, [r], cwd, deps?.prefix ?? '', signal)
      // An owner who approves by hand has seen the pictures before.
-     if (r.mode === 'verified') await photograph(b, [r], cwd, signal)
+     if (r.mode === 'verified') await photograph(b, [r], signal)
      return output
     },
     onCandidate: async cwd => {
@@ -1623,7 +1616,7 @@ export function controller(
     }
    })
    if (status === 'pending') {
-    await photograph(b, [r], '', signal)
+    await photograph(b, [r], signal)
     assertLive(r)
    }
    if (status === 'merged') {
@@ -1727,9 +1720,17 @@ export function controller(
   }
   report('Running approved check ' + name)
   let ok = true,
-   output = ''
+   output = '',
+   files: {removed: string[]; left: string[]} | undefined
   try {
-   output = await runCheck(cwd, (await prefix()) + command, slotOf(r).control.signal, minutes)
+   const prepared = await prefix()
+   const known = await git.newFiles(cwd)
+   try {
+    output = await runCheck(cwd, prepared + command, slotOf(r).control.signal, minutes)
+   } finally {
+    // A report that the check writes would otherwise be merged with the edits of the worker.
+    files = await git.removeNew(cwd, known).catch(() => undefined)
+   }
    if (name === 'check') assertTestResults(b, output)
   } catch (e) {
    ok = false
@@ -1741,7 +1742,10 @@ export function controller(
   const seconds = Math.round((Date.now() - started) / 1000)
   r.selfChecks = appendBounded(r.selfChecks, {name, ok, seconds, at: Date.now()}, 50)
   report('Approved check ' + name + (ok ? ' passed' : ' failed') + ' after ' + seconds + ' s')
-  return {ok, output, seconds}
+  const count = (list: string[]) => list.length + ' new file' + (list.length === 1 ? '' : 's')
+  if (files?.removed.length) report('Removed ' + count(files.removed) + ' that approved check ' + name + ' left behind')
+  if (files?.left.length) report('Approved check ' + name + ' left ' + count(files.left) + ' behind that could not be removed')
+  return {ok, output, seconds, ...files}
  }
  async function execute(b: ControlBoard, r: ControlRun, p: Profile, input: string, autoplan = false) {
   const t = subject(b, r)

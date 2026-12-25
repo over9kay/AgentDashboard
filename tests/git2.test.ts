@@ -373,6 +373,38 @@ test('sandboxed commands that begin together in new folders can all write there'
  for (const cwd of folders) assert.equal(read(cwd, 'inside.txt'), 'allowed')
 })
 
+// A page server that is started through a shell loses its parent and used to stay, so the next tests looked at old pages.
+test('a sandboxed command takes everything it started with it', windowsOnly, async () => {
+ const cwd = fs.mkdtempSync(path.join(base, 'leftover-'))
+ write(
+  cwd,
+  'serve.mjs',
+  "import http from 'node:http'\nconst s = http.createServer((_, r) => r.end('old page'))\ns.listen(0, '127.0.0.1', () => console.log(s.address().port))"
+ )
+ write(
+  cwd,
+  'suite.mjs',
+  `import {spawn} from 'node:child_process'
+import {once} from 'node:events'
+const server = spawn('node serve.mjs', {shell: true})
+const [port] = await once(server.stdout, 'data')
+const page = await (await fetch('http://127.0.0.1:' + port)).text()
+server.kill()
+console.log(page + ' on ' + port)
+process.exit(0)`
+ )
+ const output = await runCheck(cwd, 'node suite.mjs')
+ const port = /old page on (\d+)/.exec(output)?.[1]
+ assert(port, output)
+ await assert.rejects(fetch('http://127.0.0.1:' + port, {signal: AbortSignal.timeout(3000)}), /fetch failed/)
+})
+
+test('a sandboxed command keeps its quotes and its exit code', windowsOnly, async () => {
+ const cwd = fs.mkdtempSync(path.join(base, 'quotes-'))
+ assert.match(await runCheck(cwd, 'set "GREETING=two words" && set GREETING'), /^GREETING=two words\s*$/)
+ await assert.rejects(runCheck(cwd, 'exit 7'), /failed \(7\)/)
+})
+
 test('guardrails reject dirty roots, wrong branches, whitespace errors and cancelled approvals', async () => {
  const {root, head, start} = fixture()
  const r = await start('alpha', 'bad   ')

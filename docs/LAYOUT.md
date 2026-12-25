@@ -85,6 +85,7 @@ The staged snapshot recorded in [FOUNDATIONS.md](FOUNDATIONS.md) left `tsconfig.
 | --- | --- | --- |
 | [`engine/verification/commands.ts`](../engine/verification/commands.ts) | The approved checks of a project: strict parser, suggestions and what a worker may call | [`tests/commands.test.ts`](../tests/commands.test.ts) |
 | [`engine/coordinator/worker-checks.ts`](../engine/coordinator/worker-checks.ts) | Reads the `CHECK <name>` lines of a Claude worker and hands back the results | [`tests/worker-checks.test.ts`](../tests/worker-checks.test.ts) |
+| [`engine/git/job.mjs`](../engine/git/job.mjs) | Ends everything a sandboxed command started | [`tests/git2.test.ts`](../tests/git2.test.ts) |
 | [`engine/git/start-gate.ts`](../engine/git/start-gate.ts) | Lets starts through one after another | [`tests/start-gate.test.ts`](../tests/start-gate.test.ts) |
 | [`engine/verification/browser-tests.ts`](../engine/verification/browser-tests.ts) | Finds and runs a project's own browser tests | [`tests/browser-tests.test.ts`](../tests/browser-tests.test.ts) and [`tests/verification-gate.test.ts`](../tests/verification-gate.test.ts) |
 | [`engine/verification/static-server.ts`](../engine/verification/static-server.ts) | Serves the finished pages to the camera | [`tests/static-server.test.ts`](../tests/static-server.test.ts) |
