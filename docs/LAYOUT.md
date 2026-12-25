@@ -96,6 +96,7 @@ The staged snapshot recorded in [FOUNDATIONS.md](FOUNDATIONS.md) left `tsconfig.
 | [`src/features/review/pictures.css`](../src/features/review/pictures.css) | Styles of the pictures | None |
 | [`src/features/settings/Commands.tsx`](../src/features/settings/Commands.tsx) | The panel **Checks workers may run** | `ui-smoke.mjs` |
 | [`src/features/settings/BrowserTests.tsx`](../src/features/settings/BrowserTests.tsx) | The question about browser tests and its switch | `ui-smoke.mjs` |
+| [`src/features/settings/browser-hint.ts`](../src/features/settings/browser-hint.ts) | Says why browser tests that are on cannot run | [`tests/browser-hint.test.ts`](../tests/browser-hint.test.ts) |
 | [`src/features/settings/PicturePanel.tsx`](../src/features/settings/PicturePanel.tsx) | The panel **Pictures of changes** | `ui-smoke.mjs` |
 | [`src/features/settings/commands.css`](../src/features/settings/commands.css), [`src/features/settings/picture-panel.css`](../src/features/settings/picture-panel.css) | Styles of the two panels | None |
 | [`sandbox-browser-test.mjs`](../sandbox-browser-test.mjs) | Tells whether Edge can run inside the Windows sandbox, and with which arguments | It is a test itself |

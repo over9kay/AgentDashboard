@@ -1287,6 +1287,22 @@ test('the commands request stores the approved checks of a project and an empty 
  assert.equal('commands' in b, false)
 })
 
+test("the owner can approve nothing but the project's own test command", async t => {
+ const {c, b, send} = fixture(t)
+ b.check = ''
+ await assert.rejects(send('commands', {action: 'check'}), {message: 'Save a project test command first.'})
+ b.check = 'node --test'
+ await assert.rejects(c.handle({board: b.name, op: 'commands', action: 'check'}, true), {message: 'Approved checks require This PC mode.'})
+ b.runs.unshift({id: 'checks', role: 'Verification', live: true})
+ await assert.rejects(send('commands', {action: 'check'}), {message: 'Finish active work before updating approved checks'})
+ b.runs.shift()
+ assert.equal('commands' in b, false)
+ await send('commands', {action: 'check'})
+ assert.deepEqual(b.commands, [])
+ await send('commands', {list: []})
+ assert.equal('commands' in b, false)
+})
+
 test('approved checks change only on This PC and while the project is idle', async t => {
  const {c, b, jobs, send, add} = fixture(t)
  const list = [{name: 'lint', command: 'npm.cmd run lint', minutes: 5}]

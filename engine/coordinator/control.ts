@@ -34,7 +34,7 @@ import {localProjects} from '../workspace/local-project.ts'
 import {verificationManager, assertSuite, assertTestResults, runGate} from '../verification/verification.ts'
 import {findBrowserTests, readBrowser, type BrowserStatus, type BrowserTests} from '../verification/browser-tests.ts'
 import {committedFiles} from '../verification/verification-detect.ts'
-import {approvedFor, parseCommands, suggestCommands, type ApprovedCommand} from '../verification/commands.ts'
+import {approvedFor, parseCommands, suggestCommands, workerChecks, type ApprovedCommand} from '../verification/commands.ts'
 import {parsePictures, suggestPictures, takePictures, type Picture, type PictureSettings} from '../verification/pictures.ts'
 import {comparePictures, NoPictures, openPictures, pictureDir, type PicturePair} from '../verification/picture-store.ts'
 import {CHECK_LIMIT, checkDesk, requestedChecks, type CheckResult, type SelfCheck} from './worker-checks.ts'
@@ -293,7 +293,8 @@ interface ControlBoard extends Board {
  verification?: Verification
  // Validated settings from the delivery request. A missing field or section means exact 3.7 behaviour.
  delivery?: DeliverySettings
- // The checks workers may run by name, besides the project's own test command. Read them only through approvedFor.
+ // The checks workers may run by name, besides the project's own test command. A missing list means that they run none, as in 3.8.
+ // Read it only through approvedFor and workerChecks.
  commands?: ApprovedCommand[]
  browser?: BrowserTests
  pictures?: PictureSettings
@@ -1789,7 +1790,7 @@ export function controller(
    }
    // Runs are recorded with a confirmed model. A run without one is still refused by ask before anything launches.
    const claude = !!r.model?.startsWith('claude-')
-   const approved = claude && r.role === 'Builder' ? approvedFor(b) : []
+   const approved = claude && r.role === 'Builder' ? workerChecks(b) : []
    // Packages outside the worktree are prepared for the first check and removed with the last turn.
    let environment: Environment | undefined
    const prefix = async () => {
@@ -2335,8 +2336,13 @@ export function controller(
      const [manifest] = await committedFiles(b.root, name => name === 'package.json')
      return {suggestions: suggestCommands(manifest?.text ?? '')}
     }
-    check(d.action === undefined)
+    check(d.action === undefined || d.action === 'check')
     check(!b.runs.some(r => r.live) && !verification.active.has(b), 'Finish active work before updating approved checks')
+    if (d.action === 'check') {
+     check(b.check?.trim(), 'Save a project test command first.')
+     b.commands = []
+     break
+    }
     const parsed = parseCommands(d.list)
     if (!parsed.ok) throw Error(parsed.reason)
     if (parsed.list.length) b.commands = parsed.list

@@ -149,13 +149,13 @@ Commit the files you want agents to use. For an empty GitHub repository, make an
 - **Settings → Help & Tutorial** opens the illustrated lessons. Use the contents, Next and Previous, or Escape to close the guide. It works in local Nexus and owner-only Studio.
 - Every automatic merge tests the combined candidate again and requires independent review. Failed checks, missing suites and rejected reviews keep the branch unchanged. Studio receives the result and a short explanation. Inspect detailed logs on the PC. Custom shell commands remain local.
 
-Three parts of **Settings → General** on This PC add to this for the selected project: checks that workers run themselves, the project's own browser tests, and pictures of its pages. The last two are off until you switch them on. The first starts with one entry: a Claude builder may run the project's own test command, `check`, as soon as you have set one. That is new in 3.9, and each check starts another turn of the worker, which counts toward its limits. Every other check needs your approval.
+Three parts of **Settings → General** on This PC add to this for the selected project: checks that workers run themselves, the project's own browser tests, and pictures of its pages. All three are off until you set them up. A project without them works as in 3.8.
 
 ### Checks workers may run
 
 A Claude worker has no command line. With an approved list it can still test its work before it hands over a change.
 
-- Under **Checks workers may run**, choose a command found in this project or **Add a check** with a name, a command and a limit of 1 to 30 minutes. A project can have 12 of them. **Save checks** shows the new commands and asks whether you trust them. The configured project check is always part of the list as `check`.
+- Under **Checks workers may run**, choose a command found in this project or **Add a check** with a name, a command and a limit of 1 to 30 minutes. A project can have 12 of them. **Save checks** shows the new commands and asks whether you trust them. Every saved list includes the configured project check as `check`, and you can save that one alone. Until you save a list, workers run no checks. Remove all entries and save to go back to that.
 - The worker ends an answer with one line `CHECK <name>` for each check it wants. Nexus compares the name with the approved list, runs the saved command and starts the worker's next turn with the results. An unknown name runs nothing. A run has 12 checks. Changes to the list count for builders that start afterwards.
 - A check runs in the task's worktree, in the same Windows sandbox as the merge check, with the project's dependencies and without network access. It can write only in that worktree. A check that changes files, such as a formatter, therefore changes the worker's own copy. New files that a check makes and Git does not ignore, such as a report, are removed again, so they do not merge with the change.
 - The run's **Activity** tab lists every check with its result and duration. A passed check does not replace the project check or the independent review of a merge.

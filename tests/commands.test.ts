@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import {approvedFor, parseCommands, suggestCommands} from '../engine/verification/commands.ts'
+import {approvedFor, parseCommands, suggestCommands, workerChecks} from '../engine/verification/commands.ts'
 
 const lint = {name: 'lint', command: 'npm.cmd run lint', minutes: 5}
 const reasonOf = (input: unknown) => {
@@ -94,6 +94,15 @@ test('a worker may call check first and only when the project has a test command
  assert.deepEqual(approvedFor({check: 'npm.cmd test'}), [{name: 'check', command: 'npm.cmd test', minutes: 10}])
  assert.deepEqual(approvedFor({check: '  ', commands: [lint]}), [lint])
  assert.deepEqual(approvedFor({}), [])
+})
+
+test('workers may ask for nothing until the owner has saved a list, not even for the test command', () => {
+ const own = {name: 'check', command: 'npm.cmd test', minutes: 10}
+ assert.deepEqual(workerChecks({check: 'npm.cmd test'}), [])
+ assert.deepEqual(workerChecks({check: 'npm.cmd test', commands: []}), [own])
+ assert.deepEqual(workerChecks({check: 'npm.cmd test', commands: [lint]}), [own, lint])
+ assert.deepEqual(workerChecks({commands: []}), [])
+ for (const commands of ['lint', {length: 1, 0: lint}, null]) assert.deepEqual(workerChecks(JSON.parse(JSON.stringify({check: 'npm.cmd test', commands}))), [])
 })
 
 test('a damaged saved list approves nothing but the test command', () => {

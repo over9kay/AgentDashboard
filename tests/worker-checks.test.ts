@@ -253,9 +253,23 @@ test('a worker that asks on after its last check ends as blocked, with the reaso
  assert.match(run.result, /Nexus ran no further check, because this run has used all 12\.$/)
 })
 
+test('before the owner has saved a list a Claude builder works as in 3.8, also with a test command', windows, async t => {
+ const {b, jobs, build} = await claudeProject(t, async () => assert.fail('nothing may run'))
+ b.check = 'node --test'
+ const {run, job} = await build('first')
+ assert.match(job.options.prompt, /You cannot run commands\. Nexus handles configured checks and Git\./)
+ assert.doesNotMatch(job.options.prompt, /CHECK/)
+ job.finish('CHECK check')
+ await until(() => !run.live, 'the run to end')
+ assert.equal(run.status, 'Blocked')
+ assert.equal(turnsOf(jobs, run).length, 1)
+ assert.equal('selfChecks' in run, false)
+})
+
 test('the project test command counts as passed only with a passing test', windows, async t => {
  const {b, jobs, build} = await claudeProject(t, async () => 'ℹ pass 0')
  b.check = 'node --test'
+ b.commands = []
  b.verification = {selected: 'node-test'}
  const {run, job} = await build('first')
  assert.match(job.options.prompt, /approved checks for you: check\./)
