@@ -2564,8 +2564,12 @@ const reviewAnywhere: Lesson = {
    changes. <b>Answer permission requests from the website</b> is for a worker that waits for your yes. Both count for all projects.
   </>,
   <>
-   On your phone, open Nexus on your website and look under <b>Project → Attention</b>. Choose <b>Inspect run</b>, then <b>Read the change</b>. <b>Approve</b>{' '}
-   works once the whole change has arrived on your phone. If a part is private or too long to show, approve the change at your PC.
+   On your phone, open Nexus on your website and look under <b>Project → Attention</b>. Choose <b>Inspect run</b>. If Nexus took pictures of the change,{' '}
+   <b>Pictures</b> shows the pages before and after it.
+  </>,
+  <>
+   <b>Read the change</b> shows its text. <b>Approve</b> works once all of it has arrived on your phone. If a part is private or too long to show, approve the
+   change at your PC.
   </>,
   <>
    <b>Decline</b> merges nothing and keeps the work. <b>Send back</b> asks what the worker should change and lets it continue. <b>Retry merge</b> appears when a

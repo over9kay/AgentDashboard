@@ -15,6 +15,12 @@ Nexus 3.9 arrives in five steps. This is the first one, a calmer daily screen. N
 - **Steadier starts** — A builder no longer fails because another run is being merged into the project folder at that moment.
 - **Help & Tutorial** — Every lesson was compared with the screens and corrected. Four lessons are new.
 
+The third step brings Nexus to your phone. All of it is off until you switch it on at your PC. [Decide from your phone](#decide-from-your-phone) explains the switches.
+
+- **Read and approve changes** — Open a finished change on the website, look at its pictures, read all of it, then approve it, decline it, send it back or retry the merge.
+- **Answer permission requests** — Allow or deny what a worker asks for. A clock shows how long the worker still waits.
+- **Yes by fingerprint** — Pair your phone with the PC once. From then on, every yes to a permission request needs your fingerprint, face or PIN.
+
 ## What's new in 3.8
 
 Every new way of working is off by default and set per project in the [Delivery panel](#faster-verified-delivery). With all of them off, Nexus schedules, integrates and recovers work as in 3.7.
@@ -32,7 +38,7 @@ Every new way of working is off by default and set per project in the [Delivery 
 Use [Studio → Nexus](https://stats.liquidbrain.games/nexus) as your everyday dashboard. Windows starts the engine in the background when you sign in. The supervisor restarts a crashed engine. The computer must be awake for local work. Cloudflare checks and rollback continue independently.
 
 - **This PC** gives the owner the complete local dashboard inside Studio. Local folders, approvals, logs, project memory, configuration and patches use the loopback connection. Click the Nexus logo for the Studio menu.
-- **Remote** keeps the existing limited controls. On the paired PC, select **Remote → Connect this PC** and allow the browser's local connection prompt if needed. The connection choice is remembered in this browser.
+- **Remote** has limited controls. You decide on the PC whether it may also [show and approve changes and answer permission requests](#decide-from-your-phone). On the paired PC, select **Remote → Connect this PC** and allow the browser's local connection prompt if needed. The connection choice is remembered in this browser.
 - **PC offline** keeps cloud monitoring available. Use **Start Nexus on this PC** to start the installed engine. You can also double-click **Start Dashboard.cmd** in this folder. Pass `--no-browser` to start silently or `--local` for the [offline interface](http://127.0.0.1:4782/).
 
 On a fresh checkout use Windows x64, Node 26.13.1 or later in the 26.x series installed in Program Files, Git with a configured commit identity, a signed-in Codex installation and Microsoft Edge for tests. Run `npm ci`, `npm run build` and `npm start`. The app uses the Codex account on this computer. Real agent runs consume account quota.
@@ -56,7 +62,7 @@ Mission Control has no separate tab row. Its three views share one compact **Map
 | Search | Ctrl+K or Cmd+K finds tabs, actions, tasks, files and conversations. |
 | Settings | General contains project controls and, on This PC, the [Delivery panel](#faster-verified-delivery). Deployments manages releases and health checks. [Backups](backup/README.md) shows restore points and alerts across all projects. Connections manages assistant access on This PC. Appearance adjusts theme, accent, density, interface scale, text size, graph density and motion. Help & Tutorial includes illustrated, searchable lessons. |
 
-Appearance and sidebar preferences apply to this browser and site. Reset appearance returns to the defaults. Studio uses the same navigation with a restricted project summary. Open the local dashboard for private details, permission grants, editing shared memory, reviewing patches and manual merges.
+Appearance and sidebar preferences apply to this browser and site. Reset appearance returns to the defaults. Studio uses the same navigation with a restricted project summary. Open the local dashboard for private details and to edit shared memory. Patches, manual merges and permission requests stay there too until you [open them to the website](#decide-from-your-phone).
 
 Nexus opens the project you chose last. Each browser keeps its own choice, so a phone and the PC can show different projects. On This PC, a browser without a choice of its own opens the project last chosen on the PC. On the PC's own address, `?board=` and a project name open that project. If a project is gone, the first one in the list opens.
 
@@ -392,7 +398,25 @@ The tools are `nexus_projects`, `nexus_status`, `nexus_propose`, `nexus_start` a
 
 The top strip plots the past minute in two-second samples. CPU is the share of non-idle time across cores. RAM shows physical memory in use. On Windows, Nexus sums process activity on each GPU engine and shows the busiest engine. A gap means that no fresh reading was available. The GPU counter stops shortly after the last viewer leaves.
 
-**Liquid Brain owner tab**. The tab uses the same full-screen mission map as the local app. Click the Nexus logo to reveal Studio’s navigation and press Escape or click outside to dismiss it. Sign in at [Liquid Brain Studio](https://stats.liquidbrain.games/) with the owner account and select **Nexus**. With the PC awake, online and running this server, the tab can show performance, task details, recent conversation and agent progress. It can start a coordinator chat, add a task, deploy a selected worker, queue planned work, pause or resume scheduling and stop live agents. Queueing may edit files and merge verified changes. Pausing only prevents new dispatches. The owner can also set coordinator and worker models, effort, Mixed and existing worker overrides. Select supported suites and run checks in Studio. Review approvals, edit custom shell commands, register local folders and inspect patches on the PC.
+**Liquid Brain owner tab**. The tab uses the same full-screen mission map as the local app. Click the Nexus logo to reveal Studio’s navigation and press Escape or click outside to dismiss it. Sign in at [Liquid Brain Studio](https://stats.liquidbrain.games/) with the owner account and select **Nexus**. With the PC awake, online and running this server, the tab can show performance, task details, recent conversation and agent progress. It can start a coordinator chat, add a task, deploy a selected worker, queue planned work, pause or resume scheduling and stop live agents. Queueing may edit files and merge verified changes. Pausing only prevents new dispatches. The owner can also set coordinator and worker models, effort, Mixed and existing worker overrides. Select supported suites and run checks in Studio. Edit custom shell commands and register local folders on the PC. Approvals and patches stay there too until you open them to the website, as described next.
+
+### Decide from your phone
+
+In **This PC**, open **Settings → Connections → Approve from your website or phone**. The two switches there apply to every project on the PC. Both are off at first, and only This PC can change them.
+
+- **Review and approve changes from the website** — A finished change under **Project → Attention** or **Project → Changes** then opens with its report, the results of its checks, its changed files and their full text. If Nexus took [pictures](#pictures-of-changes) of it, **Pictures** shows the pages before and after. You can approve the change, decline it, send it back with a note or retry the merge.
+  - **Approve** works only after the PC has sent the complete change that is waiting now. If the project's branch moved in the meantime, Nexus prepares the change again and you read it once more.
+  - A file that looks private, such as `.env` or a key, never leaves the PC. A change with such a file, or with more than 400,000 characters, has to be approved at the PC.
+- **Answer permission requests from the website** — The request appears under **Project → Attention** with the command, its folder, the reason and a clock. **How long a worker waits for your answer** can be 5 minutes to 2 hours, and 30 minutes is the default. After that, the request counts as denied. If Nexus had to hide something in a request, such as a key, or if it is too long to show, you can deny it on the website and allow it only at the PC.
+
+A no always counts. **How a yes is confirmed** decides what a yes to a permission request needs:
+
+- **Confirm each yes with a fingerprint on a paired device** is recommended. On the phone, open **Settings → Connections** and tap **Pair this device**. Both screens show a number with six digits. Compare them, then choose **Allow** beside the phone on the PC. The fingerprint stays on the phone, and the PC checks a signature that fits only this one request. Up to eight devices can be paired. **Remove** ends the right of a lost phone at once.
+- **The website sign-in is enough** asks for nothing more. Anyone who gets into your website account could then let a command run on this PC.
+
+Approving a change needs the website sign-in in both cases. The trace under **Timeline → Execution** records whether an answer came from the website and which device confirmed it. The website passes texts and pictures on and does not store them.
+
+### How the website reaches this PC
 
 Only the paired installation folder on port 4782 connects. New registrations save a local binding to the project's name and folder. The two original boards retain their existing name and path checks. Only the PC chooses clone destinations. State and controls travel over TLS through the site's dedicated Worker and Durable Object. Free-form text may contain private information. Keep secrets out of conversations and tasks. A signed-in owner session can cause code to run on this PC. Protect the owner email and sign out on shared devices. The PC initiates the connection. There is no inbound listener beyond loopback.
 
@@ -404,7 +428,7 @@ For initial pairing run `.\pair-stats.ps1` under the Windows account that runs N
 
 Run `node studio-build.mjs --worker` from the dashboard checkout to build and check the private Studio bundle in `.state-cloud/`. Cloudflare Builds publishes `orbit-studio-private` from `orbit-deploy`. The owner site serves it through the `ORBIT_UI` binding. Check the build result before attempting another deployment. Use `node studio-build.mjs ../liquidbrain-start` only when intentionally replacing the separate website checkout's `orbit-bundle.js`.
 
-The relay never delivers executable code from this PC. Use the site’s `tools/check-orbit-browser.mjs` to verify the logo, drawer, full-screen map and chat. The Studio transport reads the selected board every two seconds, with a reduced refresh rate for background tabs. It sends task summaries, recent coordinator messages, status events and performance samples. Logs, diffs, permission prompts and execution settings stay on the PC.
+The relay never delivers executable code from this PC. Use the site’s `tools/check-orbit-browser.mjs` to verify the logo, drawer, full-screen map and chat. The Studio transport reads the selected board every two seconds, with a reduced refresh rate for background tabs. It sends task summaries, recent coordinator messages, status events and performance samples. Logs and execution settings stay on the PC. So do diffs, pictures and permission prompts until the owner [opens them to the website](#decide-from-your-phone).
 
 ## Verification
 
@@ -429,6 +453,7 @@ Run the build first. Tests use disposable repositories and do not require your p
 | `node studio-build.mjs --worker` then `npm run test:visualizers` | Charts, node activity, visualizer controls and Remote privacy at desktop and mobile widths |
 | `npm run test:ui` | Headless Edge against a temporary Nexus server, no agent turns. It also checks that every help lesson names controls that exist |
 | `npm run test:chat` | Builds the Studio bundle, then checks chat, the view switcher and the Activity drawer in a browser |
+| `npm run build` and `node studio-build.mjs --worker` then `node remote-smoke.mjs` | The switches for the website on This PC, and the phone screens: read a change, look at its pictures, decide about it, answer permission requests, pair a phone |
 | `node ui-smoke.mjs --github` | Includes a live public GitHub import in a temporary folder, then checks owner visibility after restart |
 | `node integration.mjs --git-only` | Two Git integrations and conflict isolation |
 | `npm run test:live` | Two live Astra Lite builders from the dashboard, simultaneous edits, automatic merges and conflict handling |
