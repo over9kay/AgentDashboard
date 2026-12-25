@@ -40,12 +40,40 @@ function pathOf(head: string): string {
  return (sides[0] ?? plainName(second)).replace(/^[a-z]\//, '')
 }
 
-/** The text of a change without its private files. It is complete only if nothing was cut and nothing hidden. */
-export function remotePatch(patch: string): {patch: string; truncated: boolean; hidden: string[]} {
+// All that Git prints about a file whose text did not change, or that is empty. The two numbers are those of an empty file.
+const EMPTY = '(?:e69de29|473a0f4)[0-9a-f]*'
+const TEXTLESS = new RegExp(
+ '^(?:diff --git .*|(?:old|new|new file|deleted file) mode \\d+|(?:dis)?similarity index \\d+%|(?:rename|copy) (?:from|to) .*|index (?:0+\\.\\.' +
+  EMPTY +
+  '|' +
+  EMPTY +
+  '\\.\\.0+))$'
+)
+// Another repository is named only by its version, and a large file of Git LFS only by its number.
+const REPOSITORY = /^(?:index \S+|(?:old|new|new file|deleted file) mode) 160000$/m
+const LARGE_FILE = /^[+-]oid sha256:[0-9a-f]{64}\r?$/m
+/** Whether a section shows what is in the file. One zero byte is enough for Git to say only that the file differs. */
+function isReadable(section: string, head: string): boolean {
+ if (REPOSITORY.test(head) || LARGE_FILE.test(section)) return false
+ return (
+  section !== head ||
+  head
+   .trimEnd()
+   .split('\n')
+   .every(line => TEXTLESS.test(line))
+ )
+}
+
+/**
+ * The text of a change without its private files. It is complete only if nothing was cut and nothing hidden, and if no
+ * file is unreadable: the text then says that the file changed, but not what is in it.
+ */
+export function remotePatch(patch: string): {patch: string; truncated: boolean; hidden: string[]; unreadable: string[]} {
  let truncated = patch.endsWith(SHORTENED)
  const text = truncated ? patch.slice(0, -SHORTENED.length) : patch
  const kept: string[] = []
  const hidden: string[] = []
+ const unreadable: string[] = []
  let size = 0,
   encoded = 0
  // Only a line feed ends a line in Git. Other line breaks belong to the content, so they cannot start a section.
@@ -61,12 +89,13 @@ export function remotePatch(patch: string): {patch: string; truncated: boolean; 
    if (hidden.length < MAX_HIDDEN) hidden.push(nameOf(pathOf(head)))
    continue
   }
+  if (!isReadable(section, head) && unreadable.length < MAX_HIDDEN) unreadable.push(nameOf(pathOf(head)))
   size += section.length
   encoded += JSON.stringify(section).length
   if (size > PATCH_LIMIT || encoded > ENCODED_LIMIT) truncated = true
   else kept.push(section)
  }
- return {patch: kept.join(''), truncated, hidden}
+ return {patch: kept.join(''), truncated, hidden, unreadable}
 }
 
 export type RemoteCheck = {name: string; ok: boolean; seconds: number; at: number}

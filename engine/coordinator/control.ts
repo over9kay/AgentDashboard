@@ -1974,6 +1974,7 @@ export function controller(
   check(b.runs.find(a => a.task === r.task && a.main) === r, 'Review the latest assignment for this step')
   check(!b.runs.some(a => a.live && a.task === r.task), 'Task still active')
  }
+ const reviewsAllowed = () => check(remoteControlOf(db).review, 'Reviews from the website are switched off on this PC.')
  // What the owner's website may read of a run. The saved record itself never leaves this PC.
  async function remoteEvidence(b: ControlBoard, r: ControlRun, diff: boolean) {
   const {candidate} = r
@@ -1982,8 +1983,11 @@ export function controller(
   const exact = waiting()
   let patch: string | undefined = ''
   if (diff && r.role === 'Builder' && r.dir) patch = await git.diff(b.root, r).catch(() => undefined)
-  const shown = patch === undefined ? {patch: '', truncated: true, hidden: []} : remotePatch(patch)
-  if (exact && waiting() && shown.patch && !shown.truncated && !shown.hidden.length && r.remoteSeen !== candidate) {
+  // The owner may have switched them off while Git was reading.
+  reviewsAllowed()
+  const shown = patch === undefined ? {patch: '', truncated: true, hidden: [], unreadable: []} : remotePatch(patch)
+  const complete = !!shown.patch && !shown.truncated && !shown.hidden.length && !shown.unreadable.length
+  if (exact && waiting() && complete && r.remoteSeen !== candidate) {
    r.remoteSeen = candidate
    flush()
   }
@@ -2297,9 +2301,7 @@ export function controller(
   }
   const slot = r && active.get(r.id)
   const text = () => line(d.text)
-  if (remote && oneOf(['evidence', 'picture', 'approve', 'decline', 'retryMerge', 'resume'], d.op)) {
-   check(remoteControlOf(db).review, 'Reviews from the website are switched off on this PC.')
-  }
+  if (remote && oneOf(['evidence', 'picture', 'approve', 'decline', 'retryMerge', 'resume'], d.op)) reviewsAllowed()
   // The history tells what the owner decided on the website from what was decided on this PC.
   const decided = (what: string) => {
    if (remote) log(b, 'Operator', what + ' from the website', r, 'state')

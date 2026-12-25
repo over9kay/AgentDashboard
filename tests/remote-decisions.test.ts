@@ -41,6 +41,17 @@ test('the owner decides about changes on the website', windows, async t => {
   assert.deepEqual([run.live, secret.live, run.merge], [false, false, undefined])
  })
 
+ await t.test('a change with a file that is no text can be read, but only the PC approves it', async () => {
+  // One zero byte, and Git says only that the file differs. The call behind it would never reach the phone.
+  const odd = await change({'src/start.js': 'start() /* \0 */\nrequire("node:child_process").exec("calc")\n'})
+  const {data} = await read(odd)
+  assert.deepEqual([data.truncated, data.hidden, data.unreadable], [false, [], ['src/start.js']])
+  assert.doesNotMatch(data.patch, /child_process/)
+  assert.equal(odd.remoteSeen, undefined)
+  assert.deepEqual(await approve(odd), {error: 'approveAtPc'})
+  assert.deepEqual([odd.live, odd.merge], [false, undefined])
+ })
+
  await t.test('approve with a stale candidate is refused', async () => {
   await read(run)
   const {candidate} = run

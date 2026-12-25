@@ -45,6 +45,14 @@ test('the owner reads changes on the website', windows, async t => {
   await allow()
  })
 
+ await t.test('switching reviews off also keeps back a change that is being read at that moment', async () => {
+  const reading = web('evidence', {id: run.id, diff: true})
+  await allow({review: false})
+  assert.deepEqual(await reading, {error: 'declined'})
+  assert.equal(run.remoteSeen, undefined)
+  await allow()
+ })
+
  await t.test('a request needs a known run and says whether it wants the text', async () => {
   for (const fields of [{}, {id: 'missing', diff: true}, {id: run.id}, {id: run.id, diff: 'yes'}, {id: [run.id], diff: true}])
    assert.deepEqual(await web('evidence', fields), {error: 'invalid'}, JSON.stringify(fields))

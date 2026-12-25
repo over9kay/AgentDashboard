@@ -46,7 +46,7 @@ test('nothing is offered that the PC would refuse', () => {
 })
 
 test('an approval is blocked with the reason, unless the whole change was shown', () => {
- const whole = {patch: 'diff --git a/a.txt b/a.txt\n', truncated: false, hidden: []}
+ const whole = {patch: 'diff --git a/a.txt b/a.txt\n', truncated: false, hidden: [], unreadable: []}
  assert.equal(approvalBlock(whole), '')
  assert.match(approvalBlock({...whole, truncated: true}), /cannot show it here completely/)
  assert.match(approvalBlock({...whole, hidden: ['.env']}), /look private: \.env\./)
@@ -54,7 +54,10 @@ test('an approval is blocked with the reason, unless the whole change was shown'
  assert.match(approvalBlock({...whole, hidden: ['.env', 'a.pem', 'b.pem', 'c.pem']}), /: \.env, a\.pem, b\.pem and others\./)
  assert.match(approvalBlock({...whole, patch: ''}), /no file changes/)
  // Private files explain more than the cut that comes with them.
- assert.match(approvalBlock({patch: '', truncated: true, hidden: ['.env']}), /look private/)
+ assert.match(approvalBlock({...whole, patch: '', truncated: true, hidden: ['.env'], unreadable: ['logo.png']}), /look private/)
+ // Pictures, sounds and other files without a text.
+ assert.match(approvalBlock({...whole, unreadable: ['logo.png']}), /not text.*: logo\.png\./)
+ assert.match(approvalBlock({...whole, truncated: true, unreadable: ['a.png', 'b.png', 'c.png', 'd.png']}), /not text.*: a\.png, b\.png, c\.png and others\./)
 })
 
 test('the time left reads like a clock', () => {

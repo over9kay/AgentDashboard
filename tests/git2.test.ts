@@ -101,6 +101,13 @@ test('Claude review receives a complete candidate diff or stops before approval'
  await assert.rejects(reviewPatch(root), /complete text patch/)
  commit('a\0b')
  await assert.rejects(reviewPatch(root), /complete text patch/)
+ // A project can ask Git not to mention a repository inside it. A change of it has to show all the same.
+ write(root, '.gitmodules', '[submodule "lib"]\n\tpath = lib\n\turl = https://example.invalid/lib.git\n\tignore = all\n')
+ git(root, 'add', '.gitmodules')
+ commit('one')
+ git(root, 'update-index', '--add', '--cacheinfo', '160000,' + git(root, 'rev-parse', 'HEAD') + ',lib')
+ commit('two')
+ await assert.rejects(reviewPatch(root), /complete text patch/)
 })
 
 test('a scoped builder cannot merge an unrelated file even in direct mode', async () => {

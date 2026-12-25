@@ -56,9 +56,11 @@ export function checkFacts({checkStatus, browserStatus, reviewStatus, selfChecks
  ]
 }
 
+const some = (files: string[]) => files.slice(0, 3).join(', ') + (files.length > 3 ? ' and others.' : '.')
 /** Why the change that was read cannot be approved from here, or nothing when it can. */
-export function approvalBlock({patch, truncated, hidden}: {patch: string; truncated: boolean; hidden: string[]}): string {
- if (hidden.length) return 'Nexus does not send files that look private: ' + hidden.slice(0, 3).join(', ') + (hidden.length > 3 ? ' and others.' : '.')
+export function approvalBlock({patch, truncated, hidden, unreadable}: {patch: string; truncated: boolean; hidden: string[]; unreadable: string[]}): string {
+ if (hidden.length) return 'Nexus does not send files that look private: ' + some(hidden)
+ if (unreadable.length) return 'Some files in it are not text, so Nexus cannot show here what is in them: ' + some(unreadable)
  if (truncated) return 'Nexus cannot show it here completely. It is too long, or Nexus could not read all of it.'
  return patch ? '' : 'There are no file changes to show here.'
 }
