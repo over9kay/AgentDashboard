@@ -5,6 +5,7 @@ import {Contest} from '../features/review/Contest'
 import {Requests} from '../features/review/Requests'
 import {RemoteReview} from '../features/review/RemoteReview'
 import {Review, RunDetail} from '../features/review/Review'
+import {PictureBadge} from '../features/review/Pictures'
 import '../styles/extras.css'
 import {Fold} from '../components/Fold'
 import {StateBlock} from '../components/ui-kit'
@@ -976,11 +977,14 @@ function Tasks() {
              Compare attempts <ChevronRight />
             </button>
            ) : (
-            run && (
-             <button onClick={() => inspectRun(run)}>
-              Run <ChevronRight />
-             </button>
-            )
+            <span className="row">
+             <PictureBadge task={t.id} />
+             {run && (
+              <button onClick={() => inspectRun(run)}>
+               Run <ChevronRight />
+              </button>
+             )}
+            </span>
            )}
           </div>
          </div>
