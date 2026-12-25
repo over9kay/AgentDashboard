@@ -7,6 +7,7 @@ import {
  contestHint,
  contestOf,
  contestText,
+ discarded,
  notPicked,
  pickNote,
  startNote,
@@ -117,6 +118,15 @@ test('the pick says honestly what follows in the project', () => {
  for (const mode of ['verified', 'manual', 'direct']) assert.match(pickNote(mode), /The others are thrown away\.$/)
 })
 
+test('an attempt is set aside for good once its step is closed without it', () => {
+ const open = step('Awaiting approval', 'Awaiting approval', 'Failed')
+ const closed = {...open, contest: {models}}
+ // While the attempts are open the owner can still continue or pick each of them.
+ assert.equal(discarded([open], {...run(2), main: false}), false)
+ assert.equal(discarded([closed], {...run(2), main: false}), true)
+ assert.equal(discarded([closed], {...run(1), main: true}), false)
+ assert.equal(discarded([closed], {task: 'login'}), false)
+})
 test('a run of an attempt says which one it is', () => {
  assert.equal(workerOf({role: 'Builder', profile: 'Developer', contest: 'login-a2'}), 'Attempt 2 · Developer')
  assert.equal(workerOf({role: 'Builder', profile: 'Developer'}), 'Developer')

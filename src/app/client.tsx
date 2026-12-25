@@ -12,12 +12,13 @@ import {StateBlock} from '../components/ui-kit'
 import Appearance from '../features/settings/Appearance'
 import {BrowserQuestion} from '../features/settings/BrowserTests'
 import ActiveRuns from '../features/agents/ActiveRuns'
+import {attentionRuns} from '../features/mission-map/activity-drawer.ts'
 import {Profiles, Settings, Verification, Publishing, TeamPresets, TeamSummary, VersionCompatibility} from '../features/settings/Settings'
 import {studio, hosted, watchStudio, studioAction, toggleStudio} from '../../integrations/remote/studio'
 import {monitorRequest, tellStudio} from '../../integrations/remote/desktop'
 import type {RemoteApproval} from '../../integrations/remote/remote-control.ts'
 import {claudeLabel} from '../shared/claude-models.ts'
-import {attemptEntry, contestHint, contestOf, contestText, notPicked, workerOf, type ShownContest} from '../shared/contest.ts'
+import {contestHint, contestOf, contestText, notPicked, workerOf, type ShownContest} from '../shared/contest.ts'
 import {compatibilityStatus, describeLocal, supports, type CompatibilityStatus} from '../shared/contract.ts'
 import {choiceNote, modelGroups, remoteRefusal} from '../shared/model-choice.ts'
 import {startProject} from '../shared/start-project.ts'
@@ -289,17 +290,8 @@ const Connections = lazyView(() => import('../features/settings/Connections'))
 const Backups = lazyView(() => import('../features/settings/Backups').then(m => ({default: m.Backups})))
 const stamp = (time: number) => new Date(time).toLocaleString()
 const titleOf = (b: any, r: any) => b.tasks.find((t: Task) => t.id === r.task)?.title || workerOf(r)
-export function issues(b: any) {
- return b.runs.filter((r: Run, i: number) => {
-  if (r.approvals?.length || r.approvalCount) return true
-  const attempt = attemptEntry(b, r)
-  if (attempt !== undefined) return attempt
-  if (r.dismissed || !['Needs review', 'Blocked', 'Failed', 'Interrupted', 'Awaiting approval', 'Stopped'].includes(r.status)) return false
-  if (r.parentRun) return false
-  if (r.task && !b.tasks.some((t: Task) => t.id === r.task && t.status !== 'Succeeded')) return false
-  return !b.runs.slice(0, i).some((n: Run) => r.task === n.task && n.role === r.role)
- })
-}
+/** The runs that need the owner. Attention, its badge and the activity bar count by the same rule. */
+export const issues = (b: any): any[] => attentionRuns(b)
 function RunModal({id, close}: {id: string; close: () => void}) {
  const ref = useRef<HTMLDialogElement>(null)
  useEffect(() => {

@@ -7,6 +7,7 @@ import {
  PROFILE_DRAG_TYPE,
  ROW_CAP,
  attentionDetail,
+ attentionRuns,
  barLabel,
  barSegments,
  buildAgentRows,
@@ -206,6 +207,25 @@ test('the attempts of several models need attention once, when the owner can cho
   buildRunRows(board('Running', working, ['Failed', 'Running'])).map(row => row.profile),
   ['Attempt 2 · Frontend', 'Attempt 1 · Frontend']
  )
+})
+
+test('after the pick the chosen attempt stands for its step, whatever becomes of it', () => {
+ const models = [
+  {model: 'claude-opus', effort: 'high'},
+  {model: 'gpt-6.3-astra', effort: 'medium'}
+ ]
+ const attempt = (id: string, contest: string, fields: object) => ({id, task: 'login', role: 'Builder', profile: 'Frontend', contest, ...fields})
+ // The attempt nobody picked is the newer run of the two.
+ const other = attempt('run-2', 'login-a2', {main: false, dismissed: true, status: 'Declined'})
+ const listed = (status: string, runs: object[], attempts?: object[]) =>
+  attentionRuns({tasks: [{id: 'login', title: 'Fix login', status, contest: {models, attempts}}], runs}).map(r => r.id)
+ for (const status of ['Needs review', 'Failed', 'Interrupted', 'Awaiting approval', 'Stopped'])
+  assert.deepEqual(listed(status, [other, attempt('run-1', 'login-a1', {main: true, status})]), ['run-1'], status)
+ assert.deepEqual(listed('Succeeded', [other, attempt('run-1', 'login-a1', {main: true, status: 'Succeeded'})]), [])
+ // While the models try again, their attempts are the newest work at the step and the old pick asks nothing.
+ const again = [1, 2].map(n => ({id: 'login-2-a' + n, status: 'Running'}))
+ const working = again.map(({id}, i) => attempt('run-' + (4 - i), id, {main: false, live: true, status: 'Running'}))
+ assert.deepEqual(listed('Running', [...working, other, attempt('run-1', 'login-a1', {main: true, status: 'Needs review'})], again), [])
 })
 
 test('worker slots count each run once and never add reviewer children to their builder', () => {

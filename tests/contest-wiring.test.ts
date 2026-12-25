@@ -2,7 +2,9 @@
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import test, {type TestContext} from 'node:test'
+import {foldAttempts} from '../engine/coordinator/contest.ts'
 import {remoteRequest} from '../integrations/remote/remote-bridge.mjs'
+import {attentionRuns} from '../src/features/mission-map/activity-drawer.ts'
 import {board as name, fixture, until, windows, type Runner} from './wiring.ts'
 
 const routes = [
@@ -137,6 +139,38 @@ test('a pick that the reviewer rejects stays with the step and can be repaired t
  await until(() => !picked.live, 'the review to end')
  assert.deepEqual([picked.reviewStatus, f.step().status, f.step().retryRun, f.commits()], ['failed', 'Retrying', picked.id, 1])
  assert.deepEqual(f.attempts(), [])
+})
+
+// The pick was reviewed and sent back. The attempt nobody picked is the newer run of the two.
+async function rejectedPick(t: TestContext) {
+ const f = await contest(t, {board: {mode: 'verified', check: 'npm test', autoRepair: false}})
+ await f.ready()
+ const [picked, other] = [f.runOf(1), f.runOf(2)]
+ await f.choose(1)
+ await until(() => f.judges().length === 2, 'the review of the pick')
+ f.judges()[1].finish('It breaks the logout.\nCHANGES_REQUESTED')
+ await until(() => !picked.live, 'the review to end')
+ assert.deepEqual([f.step().status, picked.status], ['Needs review', 'Needs review'])
+ return {...f, picked, other}
+}
+
+test('a rejected pick is what Attention shows for its step', windows, async t => {
+ const f = await rejectedPick(t)
+ assert.deepEqual(
+  attentionRuns(foldAttempts(f.b)).map(r => r.id),
+  [f.picked.id]
+ )
+})
+
+test('a reader sent to the step after the pick reads the picked change', windows, async t => {
+ const f = await rejectedPick(t)
+ await until(() => f.other.cleaned, 'the other folder to be removed')
+ const {id} = await f.send('deploy', {id: f.id, profile: 'Researcher'})
+ await until(() => f.judges().length === 3, 'the reader')
+ const reader = f.b.runs.find((r: any) => r.id === id)
+ assert.deepEqual([reader.reading, f.judges()[2].options.cwd], [f.picked.id, f.picked.dir])
+ f.judges()[2].finish('Read it')
+ await f.settled()
 })
 
 test('in a project with manual merges the pick is the approval', windows, async t => {

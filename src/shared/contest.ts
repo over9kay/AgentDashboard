@@ -142,6 +142,10 @@ export const pickNote = (mode: string) =>
 /** The step that a run is an attempt of, as long as its attempts are open. */
 export const contestOf = <T extends ShownStep>(tasks: T[], r: ShownRun): T | undefined => tasks.find(t => t.contest?.attempts?.some(a => a.id === r.contest))
 
+/** Whether a run is an attempt that its step was closed without. On the screens an open attempt is not picked either, but it
+ *  can still be continued and chosen. This one is over for good. */
+export const discarded = (tasks: ShownStep[], r: ShownRun & {main?: boolean}) => notPicked(r) && !contestOf(tasks, r)
+
 /** Whether a run stands for its step in the lists of what needs the owner. Open attempts are one entry, whatever each of them did,
  *  and none while one still works. Undefined for a run that follows the usual rules. */
 export function attemptEntry<R extends ShownRun>(b: {tasks: (ShownStep & {id: string})[]; runs: R[]}, r: R): boolean | undefined {

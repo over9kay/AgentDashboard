@@ -47,7 +47,7 @@ import {runAgent, type AgentRun, type RuntimeEvent, type RuntimeOptions} from '.
 import {archiveAction, autoArchive, historySummary} from '../workspace/archive.ts'
 import {graphAction, runnable, type Board, type Message, type Run, type Task} from '../workspace/graph.ts'
 import {validWorkspaceAction} from '../../src/shared/orbit-actions.js'
-import {parseRoutes, type Contest} from '../../src/shared/contest.ts'
+import {notPicked, parseRoutes, type Contest} from '../../src/shared/contest.ts'
 import {roadmap} from '../workspace/roadmap.ts'
 import {projectFiles} from '../workspace/project-files.ts'
 import {fileStatsTracker} from '../workspace/file-stats.ts'
@@ -1980,7 +1980,8 @@ export function controller(
    }
    if (p.role === 'Builder') check(b.mode !== 'verified' || b.check, 'Configure a test command for verified merges')
    if (p.role !== 'Builder') {
-    owner = b.runs.find(a => a.task === t.id && a.role === 'Builder')
+    // An attempt nobody picked is not the work at this step, even as its newest run.
+    owner = b.runs.find(a => a.task === t.id && a.role === 'Builder' && !notPicked(a))
     if (owner?.cleaned || owner?.merge || (!owner?.live && (!owner?.dir || !fs.existsSync(owner.dir)))) owner = undefined
     if (owner?.live)
      check(oneOf(['Creating worktree', 'Preparing worktree', 'Implementing'], owner.phase), 'Integration underway. Inspect the result after merging.')

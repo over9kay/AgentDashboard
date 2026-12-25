@@ -3,7 +3,7 @@
 // allow-list of fields (titles, profiles, statuses, counts) so no local file path reaches Studio Remote.
 // The 3.8 delivery fields are optional: only their validated ids and numbers are read, and missing data adds nothing.
 
-import {attemptEntry, workerOf} from '../../shared/contest.ts'
+import {attemptEntry, discarded, workerOf} from '../../shared/contest.ts'
 import {STAGES, currentStage, readRoute, readTimings, readWait} from '../../shared/delivery.ts'
 import {describeRoute} from '../../shared/effort-route.ts'
 import {boardOutlook, formatOutlook, runOutlook} from '../../shared/estimate.ts'
@@ -71,9 +71,10 @@ export function scrub(value: any, max = 400) {
 // ---------------------------------------------------------------------------------------------
 // Summary
 
-// Mirrors `issues(b)` in client.tsx: runs with pending approvals, plus the newest unresolved
+// What needs the owner, for Attention and every count of it: runs with pending approvals, plus the newest unresolved
 // Needs review / Blocked / Failed / Interrupted / Awaiting approval / Stopped run per task and role.
-// The attempts of a step that is tried with several models are one entry.
+// The attempts of a step that is tried with several models are one entry. Once one of them is picked, it is the work at
+// the step, also when an attempt nobody picked is the newer run.
 const ATTENTION = ['Needs review', 'Blocked', 'Failed', 'Interrupted', 'Awaiting approval', 'Stopped']
 const pendingApprovals = (r: any) => (Array.isArray(r.approvals) ? r.approvals.length : 0) || num(r.approvalCount) || 0
 export function attentionRuns(board: any): any[] {
@@ -86,7 +87,7 @@ export function attentionRuns(board: any): any[] {
   if (r.dismissed || !ATTENTION.includes(r.status)) return false
   if (r.parentRun) return false
   if (r.task && !tasks.some(t => t.id === r.task && t.status !== 'Succeeded')) return false
-  return !runs.slice(0, i).some(n => r.task === n.task && n.role === r.role)
+  return !runs.slice(0, i).some(n => r.task === n.task && n.role === r.role && !discarded(tasks, n))
  })
 }
 
