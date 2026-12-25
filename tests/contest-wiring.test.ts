@@ -77,7 +77,10 @@ test('the queue starts one attempt per model and keeps the step running', window
 
 test('no attempt is merged before the owner has picked one', windows, async t => {
  const checks: string[] = []
- const f = await contest(t, {board: {mode: 'verified', check: 'npm test'}, runner: async (_cwd, command) => String(checks.push(command))})
+ const f = await contest(t, {
+  board: {mode: 'verified', check: 'npm test'},
+  runner: async (_cwd, command, _signal, _minutes, options) => String(checks.push(command + (options?.offline ? ' offline' : '')))
+ })
  await f.run()
  const first = await f.finish(1)
  assert.deepEqual([first.status, first.checkStatus, first.reviewStatus, f.step().status], ['Awaiting approval', 'passed', undefined, 'Running'])
@@ -85,7 +88,7 @@ test('no attempt is merged before the owner has picked one', windows, async t =>
  const {run: shown} = await f.send('evidence', {id: first.id})
  assert.deepEqual([shown.id, shown.task, shown.main, shown.contest], [first.id, f.id, false, f.id + '-a1'])
  const second = await f.finish(2)
- assert.deepEqual([second.status, second.checkStatus, checks], ['Awaiting approval', 'passed', ['npm test', 'npm test']])
+ assert.deepEqual([second.status, second.checkStatus, checks], ['Awaiting approval', 'passed', ['npm test offline', 'npm test offline']])
  await f.judge()
  assert.deepEqual([f.step().status, f.commits()], ['Awaiting approval', 1])
  await assert.rejects(f.send('approve', {id: first.id, candidate: first.candidate}), /Choose/)
