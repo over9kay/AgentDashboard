@@ -108,8 +108,8 @@ A job is a text for the coordinator with a time. When the time comes, Nexus send
 
 - **Create one** under **Timeline → Scheduled → New job**. It can run every hour, every day, on weekdays, once a week, once at a set time or only when you press **Run now**. The times follow the clock of the PC. A project can hold 20 jobs.
 - **Choose what happens to its tasks.** **Propose the tasks and wait for me** leaves them planned until you start them. **Start the tasks automatically** queues them at once, as **Start proposed tasks automatically** does in Chat.
-- **When the PC was off**, the job runs once as soon as Nexus is back. Only the latest missed time counts, and nothing older than seven days.
-- **When a job cannot run**, because the project is paused, its budget is used up or the job's last run is still working or waiting for you, that time is skipped and the next one counts. A job for one set time stays due instead and starts when the reason is gone.
+- **When the PC was off**, the job runs once as soon as Nexus is back. Only the latest missed time counts, and nothing older than seven days. If the restart left the project's queue paused, the job waits and runs once after you press **Resume**.
+- **When a job cannot run** for another reason, because the project is paused, its budget is used up or the job's last run is still working or waiting for you, that time is skipped and the next one counts. A job for one set time stays due instead and starts when the reason is gone.
 - **History** on each job shows its last 30 runs with their result, or the reason why one was skipped. The switch turns a job off and keeps it. Removing a job keeps the tasks it created.
 - **In Remote** you can do all of this too. File names in a job's text show as `[path]` there. Keep each `[path]` in its place when you edit the text, and the names stay as they are.
 

@@ -13,6 +13,7 @@ import type {AgentRun, RuntimeOptions, RuntimeResult} from '../engine/providers/
 type Saved = {
  name: string
  paused: boolean
+ pausedBy?: string
  budget: number
  used: number
  minutes: number
@@ -502,6 +503,56 @@ test('a restart during a run closes it and never starts it twice', async t => {
  const {agents, clock, history} = fixture(t, '2027-01-04T09:20:00+01:00', before.db)
  await clock('2027-01-04T09:20:02+01:00')
  assert.deepEqual([agents.length, history()], [0, [['failed', 'Nexus restarted during this run.']]])
+})
+
+// Nexus ends while a step waits in the queue behind work that needs the owner, and is started again at the given time. It
+// finds the queue and pauses the project by itself, until the owner presses Resume.
+async function restarted(t: TestContext, back: string) {
+ const before = fixture(t, '2027-01-04T08:00:00+01:00')
+ await before.save()
+ const {id: first} = await before.send('add', {title: 'Needs the owner', profile: 'Researcher'})
+ const {id: second} = await before.send('add', {title: 'Behind it', profile: 'Researcher', depends: [first]})
+ const step = before.b.tasks.find(task => task.id === first)
+ assert.ok(step)
+ step.status = 'Awaiting approval'
+ before.b.auto.push(second)
+ before.c.shutdown()
+ const after = fixture(t, back, before.db)
+ assert.deepEqual([after.b.paused, after.b.pausedBy], [true, 'restart'])
+ return after
+}
+const waiting = ['skipped', 'The project is paused.']
+
+test('a job that came due while the PC was off waits when Nexus has paused the project on its way back', async t => {
+ const {agents, clock, send, history, next} = await restarted(t, '2027-01-04T10:00:00+01:00')
+ for (const time of ['10:00:02', '10:00:40', '10:30:00']) await clock(`2027-01-04T${time}+01:00`)
+ assert.deepEqual([agents.length, history(), next()], [0, [waiting], '2027-01-04T08:00:00.000Z'])
+ await send('resumeQueue')
+ await clock('2027-01-04T10:31:00+01:00')
+ await clock('2027-01-04T10:32:00+01:00')
+ assert.deepEqual([agents.length, history(), next()], [1, [waiting, ['started']], '2027-01-05T08:00:00.000Z'])
+})
+
+test('however long that pause lasts, the job says so once and then runs once', async t => {
+ const {agents, clock, send, history, next} = await restarted(t, '2027-01-04T10:00:00+01:00')
+ // Nobody presses Resume for two days, so two more of its times pass.
+ for (const time of ['04T10:00:02', '04T18:00:00', '05T09:00:30', '05T09:01:00', '06T09:00:30', '06T12:00:00']) await clock(`2027-01-${time}+01:00`)
+ assert.deepEqual([agents.length, history(), next()], [0, [waiting], '2027-01-04T08:00:00.000Z'])
+ await send('resumeQueue')
+ await clock('2027-01-06T12:01:00+01:00')
+ await clock('2027-01-06T12:02:00+01:00')
+ assert.deepEqual(history(), [waiting, ['skipped', 'The project was paused (3 runs missed).'], ['started']])
+ assert.deepEqual([agents.length, next()], [1, '2027-01-07T08:00:00.000Z'])
+})
+
+test('after days without the PC and such a pause, the missed days are named once the job runs', async t => {
+ const {agents, clock, send, history} = await restarted(t, '2027-01-07T08:30:00+01:00')
+ await clock('2027-01-07T08:30:02+01:00')
+ await clock('2027-01-07T08:31:00+01:00')
+ assert.deepEqual([agents.length, history()], [0, [waiting]])
+ await send('resumeQueue')
+ await clock('2027-01-07T08:32:00+01:00')
+ assert.deepEqual([agents.length, history()], [1, [waiting, ['skipped', 'Nexus was not running (3 runs missed).'], ['started']]])
 })
 
 test('a one-time job whose time passed before a restore is switched off', async t => {

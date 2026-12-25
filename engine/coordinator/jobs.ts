@@ -140,17 +140,24 @@ export function jobRunner<B extends JobBoard>(ports: JobPorts<B>) {
    causes.set(job.id, cause)
    return false
   }
+  // Skipping a one-time job would lose it. So would skipping the run that came due while the PC was off, when Nexus found
+  // work in the queue on its way back and paused the project itself. Both stay due until the reason is gone, name that
+  // reason once, and count the times that pass meanwhile only when they start.
+  if (reason && (job.schedule.kind === 'once' || (reason === paused && b.pausedBy === 'restart'))) {
+   const since = job.next
+   if (job.history.some(entry => entry.status === 'skipped' && entry.reason === reason && entry.at >= since)) return false
+   record(job, 'skipped', reason)
+   if (job.schedule.kind !== 'once') causes.set(job.id, missed.count > 1 ? cause : 'The project was paused')
+   return true
+  }
   if (missed.count > 1) record(job, 'skipped', `${cause} (${missed.count} runs missed).`)
   if (!reason) {
    void begin(b, job, now)
    return true
   }
-  // Skipping a one-time job would lose it, so it stays due until the reason is gone and names that reason once.
-  const last = job.history.at(-1)
-  if (job.schedule.kind === 'once' && last?.status === 'skipped' && last.reason === reason) return false
   record(job, 'skipped', reason)
   causes.delete(job.id)
-  if (job.schedule.kind !== 'once') advance(job, now)
+  advance(job, now)
   return true
  }
  /** Closes finished runs and, when `due`, starts or skips every job whose time has come. */

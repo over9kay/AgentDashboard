@@ -1750,10 +1750,13 @@ const scheduledJobs: Lesson = {
    <b>Tasks that come out of it</b> sets what happens next. With <b>Propose the tasks and wait for me</b>, you start them yourself. With{' '}
    <b>Start the tasks automatically</b>, they begin at once. Every change goes through the normal checks and reviews either way.
   </>,
-  <>Was the PC off at the set time? The job then runs once when Nexus is back. Only the latest missed time counts, and nothing older than seven days.</>,
   <>
-   A time is skipped while the project is paused, its budget is used up, or the last run is still working or waiting for you. A job for one set time stays due
-   and starts later. <b>History</b> on the job shows every run and why one was skipped.
+   Was the PC off at the set time? The job then runs once when Nexus is back. Only the latest missed time counts, and nothing older than seven days. If the
+   queue is paused after the restart, the job waits until you press <b>Resume</b>.
+  </>,
+  <>
+   Otherwise a time is skipped while the project is paused, its budget is used up, or the last run is still working or waiting for you. A job for one set time
+   stays due and starts later. <b>History</b> on the job shows every run and why one was skipped.
   </>,
   <>The switch on a job turns it off without losing it. In Remote, for example on your phone, you can do all of this as well.</>
  ]
