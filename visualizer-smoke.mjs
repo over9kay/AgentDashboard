@@ -207,6 +207,15 @@ function fixture() {
 }
 
 /**
+ * Settings on This PC asks the engine what it would suggest for a project. These two questions change nothing.
+ * @param {unknown} body
+ */
+function suggestion(body) {
+ if (typeof body !== 'object' || body === null || !('action' in body) || body.action !== 'suggest' || !('op' in body)) return null
+ return body.op === 'commands' ? {suggestions: []} : body.op === 'pictures' ? {suggestion: null} : null
+}
+
+/**
  * @param {Browser} browser
  * @param {boolean} remote
  */
@@ -239,6 +248,8 @@ async function setup(browser, remote) {
   const req = route.request(),
    url = new URL(req.url()),
    path = url.pathname
+  const answer = !remote && url.origin === origin && path === '/api' ? suggestion(req.postDataJSON()) : null
+  if (answer) return route.fulfill({json: answer})
   if (req.method() !== 'GET' || url.origin !== origin) {
    errors.push(req.method() + ' ' + path)
    return route.abort()
