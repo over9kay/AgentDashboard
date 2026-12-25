@@ -102,6 +102,21 @@ The staged snapshot recorded in [FOUNDATIONS.md](FOUNDATIONS.md) left `tsconfig.
 
 `tests/wiring.ts` holds the workspace that `tests/delivery-wiring.test.ts` and the tests of this release share.
 
+### Fourth release: scheduled jobs and several models
+
+| File | Role | Test |
+| --- | --- | --- |
+| [`engine/coordinator/schedule.ts`](../engine/coordinator/schedule.ts) | The stored shape of a job, its strict parser and its run times | [`tests/schedule.test.ts`](../tests/schedule.test.ts) |
+| [`engine/coordinator/jobs.ts`](../engine/coordinator/jobs.ts) | Starts jobs, skips them with a reason and keeps their history | [`tests/jobs.test.ts`](../tests/jobs.test.ts) and `control.test.ts` |
+| [`src/shared/schedule-text.ts`](../src/shared/schedule-text.ts) | A schedule in words | [`tests/schedule-text.test.ts`](../tests/schedule-text.test.ts) |
+| [`src/features/schedule/Scheduled.tsx`](../src/features/schedule/Scheduled.tsx), [`src/features/schedule/scheduled.css`](../src/features/schedule/scheduled.css) | The tab **Timeline → Scheduled** | `ui-smoke.mjs` and `chat-smoke.mjs` |
+| [`src/features/schedule/schedule-form.ts`](../src/features/schedule/schedule-form.ts) | What the form of a job holds and how it becomes a schedule | [`tests/schedule-form.test.ts`](../tests/schedule-form.test.ts) |
+| [`engine/coordinator/contest.ts`](../engine/coordinator/contest.ts) | The rules of several models on one task, the view from outside and the question to the reviewer | [`tests/contest.test.ts`](../tests/contest.test.ts) |
+| [`engine/coordinator/attempts.ts`](../engine/coordinator/attempts.ts) | Runs the attempts, has them compared and hands over the owner's pick | [`tests/contest-wiring.test.ts`](../tests/contest-wiring.test.ts) |
+| [`src/shared/contest.ts`](../src/shared/contest.ts) | Records, states and wording that the engine and the screens share | [`tests/contest-view.test.ts`](../tests/contest-view.test.ts) and [`tests/contest.test.ts`](../tests/contest.test.ts) |
+| [`src/features/review/Contest.tsx`](../src/features/review/Contest.tsx), [`src/features/review/contest.css`](../src/features/review/contest.css) | The window that shows the attempts side by side | `chat-smoke.mjs` and `remote-smoke.mjs` |
+| [`src/features/mission-map/SeveralModels.tsx`](../src/features/mission-map/SeveralModels.tsx), [`src/features/mission-map/several-models.css`](../src/features/mission-map/several-models.css) | **Try with several models** in the task form | `ui-smoke.mjs` |
+
 ## Modules added in 3.8
 
 These files hold the delivery features. [HANDOFF.md](../HANDOFF.md#38-architecture-additions) describes how they work together.

@@ -55,7 +55,8 @@ import {
  EyeOff,
  SlidersHorizontal,
  AppWindow,
- Camera
+ Camera,
+ CalendarClock
 } from 'lucide-react'
 import {studio} from '../../../integrations/remote/studio'
 import {Heading} from '../../app/client'
@@ -155,7 +156,7 @@ const navigation: Lesson = {
    <Line>
     <Activity />
     <b>Timeline</b>
-    <small>Roadmap · Execution · History</small>
+    <small>Roadmap · Scheduled · History</small>
    </Line>
   </Example>
  ),
@@ -173,7 +174,7 @@ const navigation: Lesson = {
    <b>Merged</b> show the work of the agents. <b>Files</b>, <b>Resources</b> and <b>Memory</b> are beside them.
   </>,
   <>
-   Open <b>Agents</b> to manage profiles or check active runs. Use <b>Timeline</b> for the roadmap, execution log and history.
+   Open <b>Agents</b> to manage profiles or check active runs. Use <b>Timeline</b> for the roadmap, scheduled jobs, the execution log and history.
   </>,
   <>
    Use <b>Search and bookmarks</b> to jump straight to an item. Open <b>Settings</b> for <b>General</b>, <b>Deployments</b>, <b>Backups</b>, <b>Connections</b>,{' '}
@@ -1650,6 +1651,112 @@ function ReviewTrain() {
  )
 }
 
+const scheduledJobs: Lesson = {
+ name: 'Scheduled jobs',
+ title: 'Let work start at a set time',
+ picture: (
+  <Example label="Timeline · Scheduled">
+   <Line>
+    <CalendarClock />
+    <b>Morning check</b>
+    <small>Weekdays at 09:00</small>
+    <Chip tone="active">On</Chip>
+   </Line>
+   <Line>
+    <MessageSquare />
+    <b>Look for failing tests and propose fixes.</b>
+   </Line>
+   <Line>
+    <Check />
+    <b>Thu, 09:00</b>
+    <small>2 tasks wait for you.</small>
+    <Chip tone="active">Done</Chip>
+   </Line>
+   <Line>
+    <Clock3 />
+    <b>Fri, 09:00</b>
+    <small>The project is paused.</small>
+    <Chip>Skipped</Chip>
+   </Line>
+  </Example>
+ ),
+ caption: 'At the set time, Nexus gives your text to the coordinator, as if you had typed it in Chat.',
+ steps: [
+  <>
+   Open <b>Timeline → Scheduled</b> and choose <b>New job</b>. Give it a name and write the <b>Text for the coordinator</b>, just as you would in Chat.
+  </>,
+  <>
+   Under <b>When</b>, choose every hour, every day, weekdays, once a week or one set time. A job with <b>Only when I press Run now</b> never starts by itself.
+  </>,
+  <>
+   <b>Tasks that come out of it</b> sets what happens next. With <b>Propose the tasks and wait for me</b>, you start them yourself. With{' '}
+   <b>Start the tasks automatically</b>, they begin at once. Every change goes through the normal checks and reviews either way.
+  </>,
+  <>Was the PC off at the set time? The job then runs once when Nexus is back. Only the latest missed time counts, and nothing older than seven days.</>,
+  <>
+   A time is skipped while the project is paused, its budget is used up, or the last run is still working or waiting for you. A job for one set time stays due
+   and starts later. <b>History</b> on the job shows every run and why one was skipped.
+  </>,
+  <>The switch on a job turns it off without losing it. In Remote, for example on your phone, you can do all of this as well.</>
+ ]
+}
+
+const severalModels: Lesson = {
+ name: 'Several models',
+ title: 'Let several models try the same task',
+ picture: (
+  <Example label="Print the price list">
+   <Line>
+    <Bot />
+    <b>Attempt 1</b>
+    <small>Astra</small>
+    <Chip>2 files</Chip>
+   </Line>
+   <Line>
+    <Bot />
+    <b>Attempt 2</b>
+    <small>Claude Opus</small>
+    <Chip tone="active">Recommended</Chip>
+   </Line>
+   <Line>
+    <ShieldCheck />
+    <b>Attempt 2 prints every price.</b>
+    <small>Reviewer</small>
+   </Line>
+   <Line>
+    <Chip tone="active">
+     <Check />
+     Choose attempt 2
+    </Chip>
+   </Line>
+  </Example>
+ ),
+ caption: 'Each model works in its own copy of the project. Only the attempt you choose goes on to the merge.',
+ steps: [
+  <>
+   On the PC, add or edit a task for a builder and check <b>Try with several models</b>. Choose two or three models with an effort each. The same model can take
+   part twice with a different effort.
+  </>,
+  <>Three attempts use about three times the usage of one. The form says so, and Nexus says it again before the task starts.</>,
+  <>
+   Start the task as usual. The attempts work at the same time if enough worker slots are free. Each one gets the same checks, and the same pictures, as any
+   other task.
+  </>,
+  <>
+   When all of them are done, a reviewer compares them and recommends one with its reasons. The task then waits under <b>Project → Attention</b>. Choose{' '}
+   <b>Compare attempts</b> to see them side by side.
+  </>,
+  <>
+   <b>Choose attempt</b> sends one of them on to the normal check, review and merge. The others are thrown away. <b>Choose none</b> throws all of them away and
+   stops the task. You can start it again.
+  </>,
+  <>
+   To choose on your phone, switch on <b>Review and approve changes from the website</b> on the PC in <b>Settings → Connections</b>. You read the change there
+   first.
+  </>
+ ]
+}
+
 const approvedChecks: Lesson = {
  name: 'Approved checks',
  title: 'Let workers test their own work',
@@ -2766,6 +2873,8 @@ const lessons: Chapter[] = [
  },
  {
   name: 'Models & effort',
+  label: 'Model choices',
+  more: [severalModels],
   title: 'Separate planning from execution',
   picture: (
    <Example label="Model choices">
@@ -2939,7 +3048,7 @@ const lessons: Chapter[] = [
  {
   name: 'Run the plan',
   label: 'Scheduling',
-  more: [workerGuidance],
+  more: [workerGuidance, scheduledJobs],
   title: 'Schedule one task or several',
   picture: (
    <Example label="Mission map">
@@ -3395,6 +3504,8 @@ function Guide({close, start}: {close: () => void; start: Page}) {
          approvedChecks,
          browserTests,
          pictures,
+         scheduledJobs,
+         severalModels,
          profilesFolded,
          sameProject,
          activityDrawer,

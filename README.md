@@ -15,6 +15,11 @@ Nexus 3.9 arrives in five steps. This is the first one, a calmer daily screen. N
 - **Steadier starts** — A builder no longer fails because another run is being merged into the project folder at that moment.
 - **Help & Tutorial** — Every lesson was compared with the screens and corrected. Four lessons are new.
 
+The fourth step adds two ways to let Nexus work for you:
+
+- **Scheduled jobs** — Nexus gives the coordinator a text at a set time, for example every weekday at 09:00. You find the jobs under [Timeline → Scheduled](#scheduled-jobs), on This PC and in Remote.
+- **Several models on one task** — Two or three models try the same task, a reviewer compares their attempts and you [choose one](#several-models-on-one-task). It uses about as many times the tokens as there are attempts.
+
 ## What's new in 3.8
 
 Every new way of working is off by default and set per project in the [Delivery panel](#faster-verified-delivery). With all of them off, Nexus schedules, integrates and recovers work as in 3.7.
@@ -52,7 +57,7 @@ Mission Control has no separate tab row. Its three views share one compact **Map
 | Mission Control | Use the switcher at the top left. Map shows the full graph with the Activity drawer below it. Task Board organizes work by status. Chat brings together the coordinator, plan progress, worker messages and task details. |
 | Project | A number on the icon counts what waits for you. The icon then opens Attention, otherwise the last tab. Attention lists decisions, blocked runs and paused queues. Changes lists unmerged builders. Merged includes completed integrations for archived tasks and opens historical records in Timeline → History. Files, Resources and Memory are beside them. Select the CPU, GPU or RAM strip to open Resources. Select a changed file to locate it in the current project. |
 | Agents | Profiles shows the working team. **Team library** and **Role settings** below it stay folded until you open them. Active Runs shows elapsed time, models, effort, queue and slot use. |
-| Timeline | Roadmap shows Git and planned work. Execution shows live events and replay. History stores conversations, tasks, runs and changes. |
+| Timeline | Roadmap shows Git and planned work. Scheduled holds the [jobs that start at a set time](#scheduled-jobs). Execution shows live events and replay. History stores conversations, tasks, runs and changes. |
 | Search | Ctrl+K or Cmd+K finds tabs, actions, tasks, files and conversations. |
 | Settings | General contains project controls and, on This PC, the [Delivery panel](#faster-verified-delivery). Deployments manages releases and health checks. [Backups](backup/README.md) shows restore points and alerts across all projects. Connections manages assistant access on This PC. Appearance adjusts theme, accent, density, interface scale, text size, graph density and motion. Help & Tutorial includes illustrated, searchable lessons. |
 
@@ -84,6 +89,17 @@ You can keep talking to the coordinator even when all worker slots are occupied.
 **Simple** and **Technical** below the message box set how the coordinator words its answers. **Simple** is the default: everyday words, short sentences, what happens next and what it needs from you. **Technical** is precise and names files and commands where that helps. The choice counts for every project, on This PC and in Remote, from the next answer on. It never changes the instructions for workers, so the switch is hidden while a worker is the recipient.
 
 Chat text alone never starts a plan, and a message never starts tasks that are already planned. On **Map**, **Run parallel** queues all eligible planned and retrying work for this project, including earlier tasks. **Run in order** queues the same work one worker at a time. Both respect prerequisites. Check the project’s merge, GitHub push and deployment settings before starting work.
+
+## Scheduled jobs
+
+A job is a text for the coordinator with a time. When the time comes, Nexus sends the text as if you had typed it in **Chat**, so everything that comes out of it goes through the same checks, reviews and approvals as your own requests.
+
+- **Create one** under **Timeline → Scheduled → New job**. It can run every hour, every day, on weekdays, once a week, once at a set time or only when you press **Run now**. The times follow the clock of the PC. A project can hold 20 jobs.
+- **Choose what happens to its tasks.** **Propose the tasks and wait for me** leaves them planned until you start them. **Start the tasks automatically** queues them at once, as **Start proposed tasks automatically** does in Chat.
+- **When the PC was off**, the job runs once as soon as Nexus is back. Only the latest missed time counts, and nothing older than seven days.
+- **When a job cannot run**, because the project is paused, its budget is used up or the job's last run is still working or waiting for you, that time is skipped and the next one counts. A job for one set time stays due instead and starts when the reason is gone.
+- **History** on each job shows its last 30 runs with their result, or the reason why one was skipped. The switch turns a job off and keeps it. Removing a job keeps the tasks it created.
+- **In Remote** you can do all of this too. File names in a job's text show as `[path]` there. Keep each `[path]` in its place when you edit the text, and the names stay as they are.
 
 ## Working visually
 
@@ -201,6 +217,17 @@ Nexus can photograph the pages of a project before and after a change, so that y
   - **Claude · exact version** holds eight built-in ids: `claude-sonnet-5-6`, `claude-sonnet-5-5`, `claude-opus-5-6`, `claude-opus-5-5`, `claude-opus-5`, `claude-fable-5-2`, `claude-fable-5-1` and `claude-fable-5`. Nexus passes the chosen id to Claude Code. If any reported model is not that version, the run fails as a **Provider** failure and Nexus never retries it on another model. A dated snapshot of the same version, the id plus an 8-digit date, counts as that version. In Remote mode the hosting site may accept only the Claude families. Then choose the exact version in **This PC** mode. Remote shows that choice afterwards.
 - **Adding a newer Claude version** — List its id in a JSON array in `%LOCALAPPDATA%\Orbit\claude-models.json`, for example `["claude-opus-5-7"]`, or in the file named by the `ORBIT_CLAUDE_MODELS` environment variable. An id is `claude-sonnet`, `claude-opus` or `claude-fable` followed by version numbers, joined with hyphens. Nexus accepts at most 16 ids and ignores invalid ones. The engine reads the file when it starts, so restart Nexus after a change. Your Claude account still needs access to the version. An older dashboard or Studio bundle lists versions under the family name until it is refreshed.
 - **Model and effort used** — **Agents → Active Runs** shows the requested model, what the provider reported about it and the effort, with their source: **Reported by provider**, **Model reported · effort as requested** or **As requested**. A confirmed exact version gets an **Exact** chip and **Exact version confirmed**, with the snapshot date when the provider reported one. A family entry shows **Followed Claude Code · ran as** and the reported version. A different model shows **Requested … · provider reported …** in gold. The Activity drawer's **Agent runs** tab shows the same model, chip and evidence with the requested effort, **Model unavailable** when none was recorded and **Configured check** for verification runs. If a provider reports a model other than the requested one, the run fails as a **Provider** failure. There is no model fallback. If it reports a different effort, the run keeps the requested effort and Nexus logs a notice. Codex requires the reported model ID to match the requested ID exactly.
+
+### Several models on one task
+
+Not sure which model suits a task? Let two or three of them try it and compare the results.
+
+- On This PC, add or edit a builder's task that has not started and check **Try with several models**. Choose a model and an effort for each attempt. The form states the expected usage, and Nexus repeats it before the task starts.
+- Start the task as usual. Each model works in its own worktree and takes a worker slot. Every attempt gets the project check, and the browser tests and pictures if the project uses them. The task card counts the attempts that are done.
+- When none works any more, the project's Reviewer compares the changes and recommends one with its reasons. It is a recommendation only: nothing merges until you choose. Without a Reviewer, or when it gives no clear answer, you compare them yourself.
+- **Project → Attention** and the task card then offer **Compare attempts**. It shows the attempts side by side with their check, their size, a picture of the page and the change itself. **Choose attempt** hands one on to the normal check, review and merge of the project. With **Manual** merging, your choice approves the merge. The worktrees of the others are removed.
+- **Choose none** throws all attempts away and stops the task. **Stop the attempts** ends what still works, and you can choose from what is done.
+- In Remote you see the comparison and can stop the attempts. To choose there, switch on **Review and approve changes from the website** under **Settings → Connections** on This PC. You then read the complete change before you choose it.
 
 ## Team presets
 
@@ -392,7 +419,7 @@ The tools are `nexus_projects`, `nexus_status`, `nexus_propose`, `nexus_start` a
 
 The top strip plots the past minute in two-second samples. CPU is the share of non-idle time across cores. RAM shows physical memory in use. On Windows, Nexus sums process activity on each GPU engine and shows the busiest engine. A gap means that no fresh reading was available. The GPU counter stops shortly after the last viewer leaves.
 
-**Liquid Brain owner tab**. The tab uses the same full-screen mission map as the local app. Click the Nexus logo to reveal Studio’s navigation and press Escape or click outside to dismiss it. Sign in at [Liquid Brain Studio](https://stats.liquidbrain.games/) with the owner account and select **Nexus**. With the PC awake, online and running this server, the tab can show performance, task details, recent conversation and agent progress. It can start a coordinator chat, add a task, deploy a selected worker, queue planned work, pause or resume scheduling and stop live agents. Queueing may edit files and merge verified changes. Pausing only prevents new dispatches. The owner can also set coordinator and worker models, effort, Mixed and existing worker overrides. Select supported suites and run checks in Studio. Review approvals, edit custom shell commands, register local folders and inspect patches on the PC.
+**Liquid Brain owner tab**. The tab uses the same full-screen mission map as the local app. Click the Nexus logo to reveal Studio’s navigation and press Escape or click outside to dismiss it. Sign in at [Liquid Brain Studio](https://stats.liquidbrain.games/) with the owner account and select **Nexus**. With the PC awake, online and running this server, the tab can show performance, task details, recent conversation and agent progress. It can start a coordinator chat, add a task, deploy a selected worker, queue planned work, manage scheduled jobs, pause or resume scheduling and stop live agents. Queueing may edit files and merge verified changes. Pausing only prevents new dispatches. The owner can also set coordinator and worker models, effort, Mixed and existing worker overrides. Select supported suites and run checks in Studio. Review approvals, edit custom shell commands, register local folders and inspect patches on the PC.
 
 Only the paired installation folder on port 4782 connects. New registrations save a local binding to the project's name and folder. The two original boards retain their existing name and path checks. Only the PC chooses clone destinations. State and controls travel over TLS through the site's dedicated Worker and Durable Object. Free-form text may contain private information. Keep secrets out of conversations and tasks. A signed-in owner session can cause code to run on this PC. Protect the owner email and sign out on shared devices. The PC initiates the connection. There is no inbound listener beyond loopback.
 

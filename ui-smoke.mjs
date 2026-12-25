@@ -872,6 +872,11 @@ const helpPlaces = {
   }
   return page.locator('body')
  },
+ scheduled: async () => {
+  await view('scheduled')
+  await click('New job')
+  return page.locator('body')
+ },
  search: async () => {
   await page.click('#command-search')
   return page.locator('#workspace-tools')
@@ -942,6 +947,7 @@ const lessonTargets = {
  Templates: {mapMenu: ['Use template'], coordinatorMenu: ['Use template'], taskMenu: ['Save as template']},
  'Roles & assignment': {drawer: ['Agents'], taskDetails: ['Assign or deploy agent']},
  'Models & effort': {map: ['Mixed'], agents: ['Role settings']},
+ 'Several models': {newTask: ['Try with several models'], attention: ['Attention']},
  'Team presets': {agents: ['Team library', 'Preview & apply', 'Default']},
  'Folded lists': {agents: ['Team library', 'Role settings']},
  'Built-in teams': {
@@ -967,6 +973,17 @@ const lessonTargets = {
  'Browser tests': {attention: ['Attention'], settings: ['Browser tests', 'Run them on every change']},
  'First tests': {settings: ['Project verification']},
  'Run the plan': {map: ['Run parallel', 'Run in order'], tasks: ['Task Board'], settings: ['Scheduling', 'Time limits']},
+ 'Scheduled jobs': {
+  scheduled: [
+   'New job',
+   'Text for the coordinator',
+   'When',
+   'Only when I press Run now',
+   'Tasks that come out of it',
+   'Propose the tasks and wait for me',
+   'Start the tasks automatically'
+  ]
+ },
  'Review & merge': {settings: ['Verified automatic', 'Direct automatic', 'Manual approval']},
  'Pictures of changes': {settings: ['Pictures of changes', 'Made by', 'Take pictures of every change']},
  'Faster delivery': {settings: ['Faster verified delivery', 'Verified automatic', 'Parallel reviews', 'Batch integration']},
