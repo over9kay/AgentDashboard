@@ -149,12 +149,52 @@ Commit the files you want agents to use. For an empty GitHub repository, make an
 - **Settings → Help & Tutorial** opens the illustrated lessons. Use the contents, Next and Previous, or Escape to close the guide. It works in local Nexus and owner-only Studio.
 - Every automatic merge tests the combined candidate again and requires independent review. Failed checks, missing suites and rejected reviews keep the branch unchanged. Studio receives the result and a short explanation. Inspect detailed logs on the PC. Custom shell commands remain local.
 
+Three parts of **Settings → General** on This PC add to this for the selected project: checks that workers run themselves, the project's own browser tests, and pictures of its pages. All three are off until you set them up. A project without them works as in 3.8.
+
+### Checks workers may run
+
+A Claude worker has no command line. With an approved list it can still test its work before it hands over a change.
+
+- Under **Checks workers may run**, choose a command found in this project or **Add a check** with a name, a command and a limit of 1 to 30 minutes. A project can have 12 of them. **Save checks** shows the new commands and asks whether you trust them. The configured project check is always part of the list as `check`.
+- The worker ends an answer with one line `CHECK <name>` for each check it wants. Nexus compares the name with the approved list, runs the saved command and starts the worker's next turn with the results. An unknown name runs nothing. A run has 12 checks. Changes to the list count for builders that start afterwards.
+- A check runs in the task's worktree, in the same Windows sandbox as the merge check, with the project's dependencies and without network access. It can write only in that worktree. A check that changes files, such as a formatter, therefore changes the worker's own copy.
+- The run's **Activity** tab lists every check with its result and duration. A passed check does not replace the project check or the independent review of a merge.
+- Codex builders run commands in their own sandbox as before and do not use this list.
+
+### Browser tests
+
+Nexus looks for browser tests when a project has a configured check: a `playwright.config` file with `@playwright/test` among the development dependencies, or a package script named `test:e2e`, `test:browser`, `test:ui`, `e2e` or `smoke`. It then asks once under **Project → Attention**: **This project has browser tests. Run them on every change?** Change the answer under **Settings → General → Browser tests**.
+
+- When they are on, they run after the project check on the same candidate and before the review. A change that breaks them does not merge. **Return failed checks to the builder for repair** works for them as well.
+- **They use the Edge installed on the PC.** The tests have to open it with `channel: 'msedge'`. Nexus never downloads a browser. Edge cannot start its own sandbox inside the Windows sandbox. Playwright switches it off by default. Other tools need the argument `--no-sandbox`.
+- They run without internet access. Pages served from `127.0.0.1` work. Each run gets an empty temporary folder of its own and `CI=1`, so that the usual tools start their own server.
+- They have ten minutes, and only one suite runs at a time on the PC. Files that they leave behind have to be ignored by Git.
+- They do not run for **Direct automatic** merges.
+
+### Pictures of changes
+
+Nexus can photograph the pages of a project before and after a change, so that you can judge it at a glance.
+
+- Under **Pictures of changes**, check the suggested folder, pages, screen widths and day or night, then turn on **Take pictures of every change**. If the pages have to be built first, choose the approved check that makes them under **Made by**.
+- Nexus takes the pictures with the Edge installed on the PC once the checks of a candidate have passed. With **Manual** merging it takes them before the change waits for your approval. **Direct automatic** merges take none. Pictures never stop a merge.
+- A small camera on the task card opens the **Pictures** tab of the run. The views that changed come first. Choose a picture for its full size and switch between **Before** and **After**. An independent reviewer gets the changed pictures too.
+
+  | Mark | Meaning |
+  | --- | --- |
+  | Changed | The two pictures differ. |
+  | Same | The two pictures are identical. |
+  | Moves by itself | The page never stands still, such as a game, so its pictures always differ. |
+  | Not compared | One of the two pictures is missing. The reason stands below. |
+
+- The pages are the project's own code. Edge opens them in its own sandbox and can reach only a small server that hands out the chosen folder. They reach neither the internet nor other programs on the PC, so whatever they load from other sites is missing in the pictures.
+- Pictures stay in `.state-pictures` beside the database for 30 days and take at most 200 MB. They are not part of backups or Git.
+
 ## Choosing models
 
 - **Agents** lets you pin a model and effort per worker profile, including the independent Reviewer. A pin takes priority over a task choice. Otherwise an assigned worker uses the task choice or the header default. An extra worker from another profile uses its own pin or the default. Resuming a run retains its original model. [Adaptive effort](#adaptive-effort) can choose the effort where nothing is pinned or set on the task. It never changes the model.
 - Enable **Mixed** to let the coordinator select a model and effort per new step from Astra, Claude Sonnet, Claude Opus, Claude Fable and the current worker default. Exact Claude versions are offered only when the team already uses them, as its worker default, its coordinator model or a profile pin. Turning this off keeps existing choices. Open a task to inspect its assignment before starting work. A profile change clears that task's choice. Switching the coordinator model clears the old provider thread but keeps recent Nexus chat and project context.
 - Claude uses the signed-in native Claude Code installation at `%USERPROFILE%\.local\bin\claude.exe`. Run `claude auth status` locally to check it. Selecting Claude or enabling Mixed can send instructions, recent conversations, project notes, reports, files or patches to Anthropic. Keep secrets out of the workspace and instructions. Claude uses its own account limits. Nexus does not switch providers after an error.
-- Claude receives file search and read tools. Only builders get Edit and Write. The adapter disables shell tools, slash commands, external MCP servers and session persistence. The CLI enforces these permissions without Windows process isolation. Use Codex for tasks requiring commands or live steering. Nexus runs configured verification separately. Claude review requires a complete text patch up to 180,000 bytes. Use a Codex reviewer for binary or larger changes.
+- Claude receives file search and read tools. Only builders get Edit and Write. The adapter disables shell tools, slash commands, external MCP servers and session persistence. The CLI enforces these permissions without Windows process isolation. A Claude builder can still test its work by asking for the [checks you approved](#checks-workers-may-run). Use Codex for tasks requiring other commands or live steering. Nexus runs configured verification separately. Claude review requires a complete text patch up to 180,000 bytes. Use a Codex reviewer for binary or larger changes.
 - **Claude Fable** runs through the same signed-in Claude Code installation. The account must have access to Claude Fable. Choose an effort of `low`, `medium`, `high`, `xhigh` or `max`. Higher effort takes longer and uses more quota. Selecting Fable asks for consent to send instructions, conversations and project files to Anthropic. If access is missing or a request fails, the run stops with an explicit error. Nexus never falls back to another model. Fix access or choose a different model, then retry.
 - **Claude families and exact versions** — The model lists group Claude entries under two labels:
   - **Claude · follows Claude Code** holds Claude Sonnet, Claude Opus and Claude Fable. Each runs on the version Claude Code currently maps that name to. The note for the selected model adds the version it last ran as in this project, once a run has reported one. Built-in team presets stay on these family entries.
@@ -384,6 +424,8 @@ Run the build first. Tests use disposable repositories and do not require your p
 | `npm test` | Unit tests, including Git, scheduling, recovery, failure classification, the capability contract, scope limits, runtime protocol, GitHub fixtures, SQLite and remote command construction |
 | `npm run bench:delivery` | Compares the 3.7 procedure with the 3.8 one on a simulated workload and fails if a safety rule is broken. It uses a virtual clock and no provider, network or Git, so its times are not measurements of real work. The report goes to `.state-benchmark/delivery.json` |
 | `node sandbox-test.mjs` | Windows workspace and read-only isolation |
+| `node sandbox-browser-test.mjs` | Whether the installed Edge can run inside the Windows sandbox, as browser tests need it, and with which arguments |
+| `npm run test:pictures` | Real pictures of a small test site with the installed Edge, and that its pages reach neither the internet nor another program on the PC |
 | `node studio-build.mjs --worker` then `npm run test:visualizers` | Charts, node activity, visualizer controls and Remote privacy at desktop and mobile widths |
 | `npm run test:ui` | Headless Edge against a temporary Nexus server, no agent turns. It also checks that every help lesson names controls that exist |
 | `npm run test:chat` | Builds the Studio bundle, then checks chat, the view switcher and the Activity drawer in a browser |

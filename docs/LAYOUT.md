@@ -12,7 +12,7 @@ Keep the engine and browser entry points on the same revision. The working folde
 | Engine | `engine/coordinator`, `engine/providers`, `engine/workspace`, `engine/git`, `engine/system` and `engine/verification` own local behavior. |
 | Integrations | `integrations/remote`, `integrations/github` and `integrations/cloudflare` own external protocols. The private Studio build and Worker entry points stay at the root. |
 | Separate tools | `backup/` and `monitor/` have independent installation or deployment procedures. A dashboard release does not install or deploy them. |
-| Verification | Unit tests live in `tests/` and alongside the standalone tooling in `backup/`, `monitor/` and `scripts/`. `scripts/checks.mjs` discovers and runs them. `control.test.ts`, `github.test.ts` and `runtime.test.ts` stay at the root for installed verification policies, as do the browser smokes (`*-smoke.mjs`), `integration.mjs`, `sandbox-test.mjs` and `runtime-live.ts`. `tests/copy-engine.mjs` builds temporary engine fixtures without copying state. |
+| Verification | Unit tests live in `tests/` and alongside the standalone tooling in `backup/`, `monitor/` and `scripts/`. `scripts/checks.mjs` discovers and runs them. `control.test.ts`, `github.test.ts` and `runtime.test.ts` stay at the root for installed verification policies, as do the browser smokes (`*-smoke.mjs`), `integration.mjs`, `sandbox-test.mjs`, `sandbox-browser-test.mjs` and `runtime-live.ts`. `tests/copy-engine.mjs` builds temporary engine fixtures without copying state. |
 | Docs and tooling | `docs/` holds this guide and the historical [foundations review](FOUNDATIONS.md). `tsconfig.json`, `tsconfig.strict.json`, `tsconfig.declarations.json`, `biome.json` and `.editorconfig` hold the type-check, lint and formatting settings. `.github/workflows/ci.yml` runs CI, and `.github/dependabot.yml` opens weekly npm and GitHub Actions update pull requests. |
 
 **Checked folders.** `tsconfig.json` and `biome.json` both include every `.ts`, `.tsx`, `.mjs` and `.js` file at the root and under `src/`, `engine/`, `integrations/`, `tests/`, `scripts/`, `backup/` and `monitor/`, so all of these are type-checked and linted. Both leave out `node_modules`, `dist`, `build`, `.wrangler`, `.state*`, `worktrees` and `generated`. Biome also skips `.git`, `.env*` files and paths ignored by Git. `docs/` and `.github/` hold no checked source. A new top-level source folder needs entries in both files, and in `SOURCE_ROOTS` in `scripts/checks.mjs` if it holds tests.
@@ -21,7 +21,7 @@ Keep the engine and browser entry points on the same revision. The working folde
 
 Use Node 26.13.1 or later in the 26.x series on Windows. The lockfile uses npm 11.20.0. Run `npm ci` in a clean checkout, then `npm run verify`, which runs `npm run check`, `npm run lint`, `npm run format:check`, `npm test` and `npm run build` in that order. Use `npm run test:list` to audit discovery when moving files. Run `node studio-build.mjs --worker` for the private bundle and asset boundaries.
 
-Run the browser checks from the same directory after building, with Edge installed. Use `node ui-smoke.mjs`, `node chat-smoke.mjs`, `node visualizer-smoke.mjs`, `node backup-smoke.mjs` and `node deployments-smoke.mjs`. Use `npm run test:scale` for the large map, bounded conversation, task removal and deferred Help recovery checks. For the full This PC and Remote integration, keep a matching `liquidbrain-start` checkout alongside the dashboard and run `node desktop-smoke.mjs`. The Git-only integration test is `node integration.mjs --git-only`. Live agent tests use provider accounts and require an intentional run.
+Run the browser checks from the same directory after building, with Edge installed. Use `node ui-smoke.mjs`, `node chat-smoke.mjs`, `node visualizer-smoke.mjs`, `node backup-smoke.mjs` and `node deployments-smoke.mjs`. Use `npm run test:scale` for the large map, bounded conversation, task removal and deferred Help recovery checks, and `npm run test:pictures` for the pictures of pages. `node sandbox-test.mjs` and `node sandbox-browser-test.mjs` check the Windows sandbox and Edge inside it. Run them in a normal terminal, because the sandbox does not start inside another one. For the full This PC and Remote integration, keep a matching `liquidbrain-start` checkout alongside the dashboard and run `node desktop-smoke.mjs`. The Git-only integration test is `node integration.mjs --git-only`. Live agent tests use provider accounts and require an intentional run.
 
 Run `npm run bench:delivery` after changing the integration train, the evidence gate, the limits or the start policy. It compares the 3.7 single-candidate procedure with the 3.8 train on an invented workload and exits with an error when a safety rule is broken. It uses a virtual clock and no provider, network or Git, so its times are simulated and say nothing about real builds. The report is printed and saved to `.state-benchmark/delivery.json`, a folder ignored by Git. Pass `-- --out <file>` to save it elsewhere. It is not part of `npm run verify` or CI.
 
@@ -45,7 +45,7 @@ Contributors and agents run these from the repository root and report which ones
 3. `npm run format:check` must report no formatting differences.
 4. `npm test`: every discovered suite must pass. Some suites run only on Windows.
 5. `npm run build` and `node studio-build.mjs --worker` must complete. A following `npm run check` must also report no errors, because CI repeats the type check with the generated bundle present.
-6. For UI work, the browser checks above that cover the change: `npm run test:ui` for the local UI and the help lessons, `npm run test:chat` for chat, the view switcher and the Activity drawer, `npm run test:visualizers` or `npm run test:scale` for visualizers and large maps, `npm run test:backups` for backups, `node deployments-smoke.mjs` for deployments and `node desktop-smoke.mjs` for This PC and Remote.
+6. For UI work, the browser checks above that cover the change: `npm run test:ui` for the local UI and the help lessons, `npm run test:chat` for chat, the view switcher and the Activity drawer, `npm run test:visualizers` or `npm run test:scale` for visualizers and large maps, `npm run test:backups` for backups, `npm run test:pictures` for the camera and its page server, `node deployments-smoke.mjs` for deployments and `node desktop-smoke.mjs` for This PC and Remote.
 
 What must hold in the code:
 
@@ -67,7 +67,9 @@ The staged snapshot recorded in [FOUNDATIONS.md](FOUNDATIONS.md) left `tsconfig.
 
 ## Modules added in 3.9
 
-These files came with the first of the five 3.9 releases. [HANDOFF.md](../HANDOFF.md#39-architecture-additions) describes how they are used.
+[HANDOFF.md](../HANDOFF.md#39-architecture-additions) describes how these files are used.
+
+### First release: a calmer daily screen
 
 | File | Role | Test |
 | --- | --- | --- |
@@ -76,6 +78,29 @@ These files came with the first of the five 3.9 releases. [HANDOFF.md](../HANDOF
 | [`src/shared/chat-style.ts`](../src/shared/chat-style.ts) | The two answer styles and their default | [`tests/core.test.ts`](../tests/core.test.ts), `control.test.ts` and [`tests/remote-bridge.test.ts`](../tests/remote-bridge.test.ts) |
 | [`src/components/Fold.tsx`](../src/components/Fold.tsx) | One part of a page behind a button with a count | `ui-smoke.mjs` and `chat-smoke.mjs` |
 | [`src/components/fold.css`](../src/components/fold.css) | Styles of that part | None |
+
+### Second release: workers that test their own work
+
+| File | Role | Test |
+| --- | --- | --- |
+| [`engine/verification/commands.ts`](../engine/verification/commands.ts) | The approved checks of a project: strict parser, suggestions and what a worker may call | [`tests/commands.test.ts`](../tests/commands.test.ts) |
+| [`engine/coordinator/worker-checks.ts`](../engine/coordinator/worker-checks.ts) | Reads the `CHECK <name>` lines of a Claude worker and hands back the results | [`tests/worker-checks.test.ts`](../tests/worker-checks.test.ts) |
+| [`engine/git/start-gate.ts`](../engine/git/start-gate.ts) | Lets starts through one after another | [`tests/start-gate.test.ts`](../tests/start-gate.test.ts) |
+| [`engine/verification/browser-tests.ts`](../engine/verification/browser-tests.ts) | Finds and runs a project's own browser tests | [`tests/browser-tests.test.ts`](../tests/browser-tests.test.ts) and [`tests/verification-gate.test.ts`](../tests/verification-gate.test.ts) |
+| [`engine/verification/static-server.ts`](../engine/verification/static-server.ts) | Serves the finished pages to the camera | [`tests/static-server.test.ts`](../tests/static-server.test.ts) |
+| [`engine/verification/pictures.ts`](../engine/verification/pictures.ts) | Picture settings, suggestions and the camera | [`tests/pictures.test.ts`](../tests/pictures.test.ts) and `pictures-smoke.mjs` |
+| [`engine/verification/picture-store.ts`](../engine/verification/picture-store.ts) | Compares, keeps and removes pictures | [`tests/picture-store.test.ts`](../tests/picture-store.test.ts) and [`tests/picture-gate.test.ts`](../tests/picture-gate.test.ts) |
+| [`src/features/review/Pictures.tsx`](../src/features/review/Pictures.tsx) | The Pictures tab, the full-size view and the camera on a task card | `ui-smoke.mjs` |
+| [`src/features/review/picture-view.ts`](../src/features/review/picture-view.ts) | Order, marks, captions and address of the pictures | [`tests/picture-view.test.ts`](../tests/picture-view.test.ts) |
+| [`src/features/review/pictures.css`](../src/features/review/pictures.css) | Styles of the pictures | None |
+| [`src/features/settings/Commands.tsx`](../src/features/settings/Commands.tsx) | The panel **Checks workers may run** | `ui-smoke.mjs` |
+| [`src/features/settings/BrowserTests.tsx`](../src/features/settings/BrowserTests.tsx) | The question about browser tests and its switch | `ui-smoke.mjs` |
+| [`src/features/settings/PicturePanel.tsx`](../src/features/settings/PicturePanel.tsx) | The panel **Pictures of changes** | `ui-smoke.mjs` |
+| [`src/features/settings/commands.css`](../src/features/settings/commands.css), [`src/features/settings/picture-panel.css`](../src/features/settings/picture-panel.css) | Styles of the two panels | None |
+| [`sandbox-browser-test.mjs`](../sandbox-browser-test.mjs) | Tells whether Edge can run inside the Windows sandbox, and with which arguments | It is a test itself |
+| [`pictures-smoke.mjs`](../pictures-smoke.mjs) | Takes real pictures of a small site and tries to break out of it (`npm run test:pictures`) | It is a test itself |
+
+`tests/wiring.ts` holds the workspace that `tests/delivery-wiring.test.ts` and the tests of this release share.
 
 ## Modules added in 3.8
 
