@@ -43,7 +43,7 @@ import {
  verificationHint,
  ModelOptions
 } from './client'
-import {contestText, parseRoutes, startNote, usageText, workerOf} from '../shared/contest.ts'
+import {contestText, notPicked, parseRoutes, startNote, usageText, workerOf} from '../shared/contest.ts'
 import {supports} from '../shared/contract.ts'
 import type {Route} from '../shared/effort-route.ts'
 import {choiceNote} from '../shared/model-choice.ts'
@@ -83,6 +83,8 @@ type RunInfo = {
  id: string
  task?: string
  role?: string
+ main?: boolean
+ contest?: string
  profile?: string
  live?: boolean
  merge?: unknown
@@ -1580,7 +1582,7 @@ function Shell() {
      openContest(t.id)
      return
     }
-    const run = b.runs.find((r: RunInfo) => r.task === info.id && r.role === 'Builder' && (r.merge || r.commit || r.files))
+    const run = b.runs.find((r: RunInfo) => r.task === info.id && r.role === 'Builder' && !notPicked(r) && (r.merge || r.commit || r.files))
     if (run) showHistory('changes', run.id)
     else showHistory('changes', '', t?.title?.slice(0, 200))
     return

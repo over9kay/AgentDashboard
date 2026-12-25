@@ -1,6 +1,19 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import {attemptEntry, attemptRows, contestHint, contestOf, contestText, pickNote, startNote, suggestRoutes, usageText, workerOf} from '../src/shared/contest.ts'
+import {
+ attemptEntry,
+ attemptRows,
+ comparedViews,
+ contestHint,
+ contestOf,
+ contestText,
+ notPicked,
+ pickNote,
+ startNote,
+ suggestRoutes,
+ usageText,
+ workerOf
+} from '../src/shared/contest.ts'
 
 const models = [
  {model: 'claude-opus', effort: 'high'},
@@ -170,4 +183,37 @@ test('the form begins with the step’s own model and one of another provider', 
  assert.deepEqual(suggestRoutes([{name: 'solo', levels: ['high']}], [{model: 'solo', effort: 'high'}]), [{model: 'solo', effort: 'high'}])
  // The step's model may no longer be offered.
  assert.deepEqual(suggestRoutes(offered, [{model: 'gone', effort: 'high'}]).at(-1), {model: 'claude-sonnet', effort: 'high'})
+})
+
+test('the attempts are compared by the same view of the pages, the one that most of them changed', () => {
+ const view = (page: string, width: number, fields: object = {}) => ({page, width, scheme: 'light', after: 'after-1.jpg', changed: false, ...fields})
+ const wide = (fields?: object) => view('index.html', 1280, fields)
+ const narrow = (fields?: object) => view('index.html', 390, fields)
+ const changed = {changed: true}
+ assert.deepEqual(
+  comparedViews([
+   [wide(changed), narrow(changed)],
+   [wide(), narrow(changed)]
+  ]),
+  [narrow(changed), narrow(changed)]
+ )
+ // Equally many changed both, so the first one counts. An attempt without this view has no picture to compare.
+ assert.deepEqual(comparedViews([[wide(changed), narrow(changed)], [narrow()], []]), [wide(changed), undefined, undefined])
+ // A page that moves by itself always differs, which says nothing.
+ assert.deepEqual(comparedViews([[wide({changed: true, moving: true}), narrow(changed)]]), [narrow(changed)])
+ assert.deepEqual(comparedViews([[wide(), narrow()], [wide()]]), [wide(), wide()])
+ // A view that could not be photographed after the change shows nothing.
+ const lost = {after: undefined, changed: true}
+ assert.deepEqual(comparedViews([[wide(lost), narrow()], [wide()]]), [narrow(), undefined])
+ assert.deepEqual(comparedViews([[wide(lost)], []]), [undefined, undefined])
+ // Day and night are different views.
+ const night = view('index.html', 1280, {scheme: 'dark', changed: true})
+ assert.deepEqual(comparedViews([[wide()], [night]]), [undefined, night])
+})
+
+test('an attempt stands for its step only once it was picked', () => {
+ assert.equal(notPicked({contest: 'login-a1', main: false}), true)
+ assert.equal(notPicked({contest: 'login-a1', main: true}), false)
+ assert.equal(notPicked({main: false}), false)
+ assert.equal(notPicked({}), false)
 })

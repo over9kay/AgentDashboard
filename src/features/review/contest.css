@@ -10,6 +10,9 @@
 .ct-attempt[data-recommended]{background:var(--ct-light)}
 .ct-attempt h3{font-size:16px}
 .ct-attempt>.ds-chip{justify-self:start}
+.ct-picture{display:block;width:100%;padding:0;overflow:hidden;background:var(--bg)}
+.ct-picture img{display:block;width:100%;height:100%;object-fit:cover;object-position:top}
+.ct-picture,.ct-attempt>.pic-none{aspect-ratio:8/5}
 .ct-tag{padding:2px var(--ds-space-2);border-radius:var(--ds-radius-sm);background:var(--mint);color:var(--ds-on-accent);font-size:12px;font-weight:650}
 .ct-facts{display:grid;align-content:start;gap:var(--ds-space-2);margin:0;font-size:13px}
 .ct-facts>div{display:grid;grid-template-columns:96px minmax(0,1fr);align-items:baseline}
@@ -25,6 +28,7 @@
 .ct-end>p{flex:1 1 260px;color:var(--dim)}
 @container contest (min-width:640px){
  .ct-attempts{grid-auto-flow:column;grid-auto-columns:minmax(0,1fr);grid-template-rows:repeat(5,auto)}
+ .ct-attempts[data-pictured]{grid-template-rows:repeat(6,auto)}
  .ct-attempt{grid-row:1/-1;grid-template-rows:subgrid}
  .ct-attempt+.ct-attempt{border-top:0;border-left:var(--ds-border)}
  .ct-actions>.ds-button{flex:none}

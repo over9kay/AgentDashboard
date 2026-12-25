@@ -2,19 +2,20 @@ import {useEffect, useRef, useState} from 'react'
 import {Camera, X} from 'lucide-react'
 import type {PicturePair} from '../../../engine/verification/picture-store'
 import {useOrbit} from '../../app/client'
+import {notPicked} from '../../shared/contest.ts'
 import type {BatchRecord} from '../../shared/delivery'
 import {captionOf, inOrder, pictureUrl, tagOf, viewsNote} from './picture-view'
 import './pictures.css'
 
 type Side = 'before' | 'after'
-type Photographed = {id: string; task?: string; role?: string; candidate?: string; batch?: string; pictures?: PicturePair[]}
+type Photographed = {id: string; task?: string; role?: string; main?: boolean; contest?: string; candidate?: string; batch?: string; pictures?: PicturePair[]}
 const SIDES = [
  {side: 'before', label: 'Before'},
  {side: 'after', label: 'After'}
 ] as const
 
-// Every picture is loaded here.
-function Shot({run, name, alt, eager = false}: {run: Photographed; name: string; alt: string; eager?: boolean}) {
+/** Every picture is loaded here. */
+export function Shot({run, name, alt, eager = false}: {run: Photographed; name: string; alt: string; eager?: boolean}) {
  const src = pictureUrl(run, name)
  const [lost, setLost] = useState('')
  if (lost === src) return <span className="pic-none">This picture is no longer kept.</span>
@@ -119,7 +120,7 @@ export function Pictures({run}: {run: Photographed}) {
 /** On the card of a task whose newest change has pictures. */
 export function PictureBadge({task}: {task: string}) {
  const {b, openRun} = useOrbit()
- const run: Photographed | undefined = b.runs.find((item: Photographed) => item.task === task && item.role === 'Builder')
+ const run: Photographed | undefined = b.runs.find((item: Photographed) => item.task === task && item.role === 'Builder' && !notPicked(item))
  const pictures = run?.pictures?.filter(({before, after}) => before || after) ?? []
  if (!run || !pictures.length) return null
  return (

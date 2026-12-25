@@ -3,10 +3,12 @@ import {useEffect, useRef, useState, type ReactNode} from 'react'
 import {Check, FileDiff, Square, X} from 'lucide-react'
 import {effortName, modelName, useCompatibility, useOrbit} from '../../app/client'
 import {Button, ConfirmDialog, StatusChip} from '../../components/ui-kit'
+import type {PicturePair} from '../../../engine/verification/picture-store'
 import {studio} from '../../../integrations/remote/studio'
 import {
  attemptNumber,
  attemptRows,
+ comparedViews,
  contestHint,
  contestText,
  pickNote,
@@ -16,10 +18,12 @@ import {
  type ShownContest
 } from '../../shared/contest.ts'
 import {supports} from '../../shared/contract.ts'
+import {captionOf} from './picture-view'
+import {Shot} from './Pictures'
 import './contest.css'
 
 type Step = {id: string; title: string; status: string; contest?: ShownContest}
-type Run = AttemptRun & {id: string; candidate?: string; size?: ChangeSize}
+type Run = AttemptRun & {id: string; candidate?: string; size?: ChangeSize; pictures?: PicturePair[]}
 
 type DecisionProps = {
  label: string
@@ -120,7 +124,19 @@ function Size({size, most}: {size?: ChangeSize; most: number}) {
  )
 }
 
-function Attempt({step, row, most, tested, close}: {step: Step; row: AttemptRow<Run>; most: number; tested: boolean; close: () => void}) {
+/** How a page looks after an attempt. It leads to all pictures of the attempt. */
+function Picture({run, view}: {run?: Run; view?: PicturePair}) {
+ const {openRun} = useOrbit()
+ if (!run || !view?.after) return <span className="pic-none">No picture</span>
+ return (
+  <button type="button" className="ct-picture" aria-label="View pictures" title={captionOf(view)} onClick={() => openRun(run.id)}>
+   <Shot run={run} name={view.after} alt="" />
+  </button>
+ )
+}
+
+type AttemptProps = {step: Step; row: AttemptRow<Run>; most: number; tested: boolean; pictured: boolean; view?: PicturePair; close: () => void}
+function Attempt({step, row, most, tested, pictured, view, close}: AttemptProps) {
  const {openRun} = useOrbit()
  const {id, number, route, run, state, recommended, ready} = row
  return (
@@ -133,6 +149,7 @@ function Attempt({step, row, most, tested, close}: {step: Step; row: AttemptRow<
     {modelName(route.model)} · {effortName(route.model, route.effort)}
    </p>
    <StatusChip status={state.tone} label={state.label} />
+   {pictured && <Picture run={run} view={view} />}
    <dl className="ct-facts">
     <Outcome name="Check" status={run?.checkStatus} />
     {tested && <Outcome name="Browser tests" status={run?.browserStatus} />}
@@ -164,6 +181,8 @@ function Comparison({step, close}: {step: Step & {contest: ShownContest}; close:
  const working = step.status === 'Running'
  const most = Math.max(1, ...rows.map(row => lines(row.run?.size)))
  const tested = rows.some(row => row.run?.browserStatus && row.run.browserStatus in outcomes)
+ const views = comparedViews(rows.map(row => row.run?.pictures ?? []))
+ const pictured = views.some(Boolean)
  return (
   <>
    {recommendation ? (
@@ -174,9 +193,9 @@ function Comparison({step, close}: {step: Step & {contest: ShownContest}; close:
    ) : (
     <p>{contestHint(step)}</p>
    )}
-   <ol className="ct-attempts">
-    {rows.map(row => (
-     <Attempt key={row.id} step={step} row={row} most={most} tested={tested} close={close} />
+   <ol className="ct-attempts" data-pictured={pictured || undefined}>
+    {rows.map((row, i) => (
+     <Attempt key={row.id} step={step} row={row} most={most} tested={tested} pictured={pictured} view={views[i]} close={close} />
     ))}
    </ol>
    <div className="row ct-end">

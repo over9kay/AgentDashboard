@@ -47,6 +47,9 @@ export const attemptNumber = (id: string) => Number(id.slice(id.lastIndexOf('-a'
 export const workerOf = (r: {contest?: string; profile?: string; role?: string}) =>
  (r.contest ? 'Attempt ' + attemptNumber(r.contest) + ' · ' : '') + (r.profile || r.role)
 
+/** Whether a run is an attempt that the owner has not picked. It never stands for the work at its step. */
+export const notPicked = (r: {contest?: string; main?: boolean}) => !!r.contest && !r.main
+
 /** A step, a run and a model as the screens read them. */
 type ShownStep = {status: string; contest?: ShownContest}
 type ShownRun = {task?: string; contest?: string; comparison?: boolean; dismissed?: boolean}
@@ -93,6 +96,17 @@ export function attemptRows<R extends AttemptRun>(t: ShownStep, runs: R[]): Atte
    ready: !open && status === 'Awaiting approval'
   }
  })
+}
+
+type View = {page: string; width: number; scheme: string; after?: string; changed: boolean; moving?: boolean}
+/** One picture per attempt, all of the same view of the pages: the one that most of the attempts changed. */
+export function comparedViews<P extends View>(attempts: P[][]): (P | undefined)[] {
+ const shown = attempts.flatMap(pairs => pairs.filter(pair => pair.after))
+ const views = Map.groupBy(shown, ({page, width, scheme}) => JSON.stringify([page, width, scheme]))
+ // A page that moves by itself differs in every picture.
+ const changes = (pairs: P[]) => pairs.filter(pair => pair.changed && !pair.moving).length
+ const [best = []] = [...views.values()].sort((a, b) => changes(b) - changes(a))
+ return attempts.map(pairs => pairs.find(pair => best.includes(pair)))
 }
 
 /** How far the attempts of a step are, in a few words. Empty for a step without them. */

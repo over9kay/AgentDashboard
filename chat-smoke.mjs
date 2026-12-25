@@ -108,6 +108,12 @@ function tryModels(b, model) {
     {path: 'src/prices.ts', added, removed},
     {path: 'src/print.css', added: 4, removed: 0}
    ],
+   // The last attempt failed before Nexus could photograph its pages.
+   ...(passed && {
+    pictures: ['light', 'dark'].map((scheme, n) => {
+     return {page: 'prices.html', width: 1280, scheme, before: 'before-' + n + '.jpg', after: 'after-' + n + '.jpg', changed: !n}
+    })
+   }),
    tokens: 21000 * (i + 1),
    time: Date.now() - 900000,
    finished: Date.now() - 600000 + i * 60000,
@@ -117,6 +123,18 @@ function tryModels(b, model) {
  b.runs.unshift(...runs.toReversed())
  return step
 }
+
+/**
+ * A page of the fixture as it looked after one attempt.
+ * @param {string} address
+ */
+const photo = address =>
+ '<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="900"><rect width="1280" height="900" fill="#fff"/>' +
+ Array.from(
+  {length: 7},
+  (_, i) => '<rect x="80" y="' + (90 + i * 110) + '" width="' + (address.includes('try-1') ? 620 : 1040 - i * 60) + '" height="52" rx="6" fill="#28506e"/>'
+ ).join('') +
+ '</svg>'
 
 function fixture() {
  const name = 'Northstar',
@@ -342,6 +360,7 @@ async function check(browser, studio) {
    })
   }
   if (!studio && p === '/events') return route.fulfill({json: seen(JSON.parse(store.payload()))})
+  if (!studio && p.startsWith('/pictures/')) return route.fulfill({contentType: 'image/svg+xml', body: photo(p)})
   if (studio && p === '/orbit/data') {
    // Like the website, which reports a project the PC does not have the same way as a PC that is off.
    const {dashboard} = await remoteRequest(store, engine, {op: 'dashboard', board: url.searchParams.get('board') || ''})
@@ -440,6 +459,14 @@ async function check(browser, studio) {
   await dialog.getByText('Attempt 2 prints every price. Attempt 1 leaves out the discounts.').waitFor()
   assert.match(await attempts.first().innerText(), /2 files[\s\S]*\+314[\s\S]*−42/)
   assert.match(await attempts.last().innerText(), /check failed/i)
+  const views = attempts.getByRole('button', {name: 'View pictures'})
+  if (!studio) {
+   assert.equal(await views.count(), 2)
+   await attempts.last().getByText('No picture').waitFor()
+   await page.waitForFunction(() => [...document.querySelectorAll('#contest img')].every(el => el instanceof HTMLImageElement && el.naturalWidth))
+   const shown = await views.locator('img').evaluateAll(all => all.map(el => el instanceof HTMLImageElement && new URL(el.src).pathname))
+   assert.deepEqual(shown, ['/pictures/try-1/after-0.jpg', '/pictures/try-2/after-0.jpg'])
+  }
   await snap('contest')
   // The change of an attempt opens on top. It cannot be merged past the comparison.
   await attempts.first().getByRole('button', {name: 'View change'}).click()
@@ -447,6 +474,12 @@ async function check(browser, studio) {
   await run.getByText('Attempt 1 · Developer').waitFor()
   assert.equal(await run.getByRole('button', {name: /^(Decline|Approve and merge)$/}).count(), 0)
   await run.getByRole('button', {name: /^Close( run)?$/}).click()
+  if (!studio) {
+   await views.last().click()
+   await run.getByText('Attempt 2 · Developer').waitFor()
+   assert.equal(await run.getByRole('button', {name: 'Pictures', exact: true}).getAttribute('aria-pressed'), 'true')
+   await run.getByRole('button', {name: 'Close run'}).click()
+  }
   await page.setViewportSize({width: 360, height: 800})
   await layout('#contest,#contest *')
   await snap('contest-phone')
@@ -477,6 +510,10 @@ async function check(browser, studio) {
    await dialog.waitFor({state: 'detached'})
    assert.deepEqual(picks, [{op: 'choose', board: name, id: 'prices', attempt: 'prices-a2', candidate: '2'.repeat(40)}])
    assert.equal(await card.locator(compare).count(), 0)
+   // From now on the picked attempt is the run of the step, although another one started later.
+   await card.getByRole('button', {name: 'Run', exact: true}).click()
+   await run.getByText('Attempt 2 · Developer').waitFor()
+   await run.getByRole('button', {name: 'Close run'}).click()
   }
   // The later checks count the steps and what needs attention.
   shownBoard.tasks = shownBoard.tasks.filter(t => !t.id.startsWith('prices'))

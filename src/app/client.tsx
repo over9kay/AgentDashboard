@@ -17,7 +17,7 @@ import {studio, hosted, watchStudio, studioAction, toggleStudio} from '../../int
 import {monitorRequest, tellStudio} from '../../integrations/remote/desktop'
 import type {RemoteApproval} from '../../integrations/remote/remote-control.ts'
 import {claudeLabel} from '../shared/claude-models.ts'
-import {attemptEntry, contestHint, contestOf, contestText, workerOf, type ShownContest} from '../shared/contest.ts'
+import {attemptEntry, contestHint, contestOf, contestText, notPicked, workerOf, type ShownContest} from '../shared/contest.ts'
 import {compatibilityStatus, describeLocal, supports, type CompatibilityStatus} from '../shared/contract.ts'
 import {choiceNote, modelGroups, remoteRefusal} from '../shared/model-choice.ts'
 import {startProject} from '../shared/start-project.ts'
@@ -942,7 +942,7 @@ function Tasks() {
         {['Planned', 'In progress', 'Needs attention', 'Completed'][i]} <span>{tasks.length}</span>
        </h3>
        {tasks.map((t: Task) => {
-        const run = b.runs.find((a: Run) => a.task === t.id)
+        const run = b.runs.find((a: Run) => a.task === t.id && !notPicked(a))
         const blockers = b.tasks.filter((x: Task) => t.depends.includes(x.id) && x.status !== 'Succeeded')
         return (
          <div
