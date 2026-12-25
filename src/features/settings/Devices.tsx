@@ -21,14 +21,12 @@ export function ThisDevice() {
     <Smartphone />
     This device
    </h2>
+   {optional && <p>At the moment your website sign-in is enough for a yes, so nothing asks for your fingerprint. You can change that on your PC.</p>}
    {state === 'paired' && (
     <p className="dv-state">
      <CircleCheck className="green" />
      {optional ? (
-      <span>
-       <b>This device is paired.</b> At the moment your website sign-in is enough for a yes, so nothing asks for your fingerprint. You can change that on your
-       PC.
-      </span>
+      <b>This device is paired.</b>
      ) : (
       <span>
        <b>This device can confirm.</b> When you allow a request, it asks for your fingerprint, face or PIN.
@@ -51,7 +49,7 @@ export function ThisDevice() {
     <>
      <p>
       {optional
-       ? 'At the moment your website sign-in is enough for a yes to a permission request. If you choose the fingerprint on your PC instead, this device has to be paired.'
+       ? 'To use the fingerprint instead, this device has to be paired first.'
        : 'Pair this device with your PC to allow permission requests from here. It then asks for your fingerprint, face or PIN.'}
      </p>
      <button type="button" className="primary" disabled={busy} onClick={pair}>

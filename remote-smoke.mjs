@@ -910,7 +910,7 @@ test('the owner answers permission requests on the phone', async t => {
  await devices.getByText('Allow').first().waitFor()
  // The panel is there under either setting, and gone while the switch is off.
  await pc.allow({confirm: 'signin'})
- await devices.waitFor()
+ await devices.getByText('your website sign-in is enough').waitFor()
  await pc.allow({review: true, approvals: false})
  await devices.waitFor({state: 'detached'})
 
