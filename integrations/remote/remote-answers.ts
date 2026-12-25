@@ -16,8 +16,8 @@ export function remoteAnswers(db: {remoteControl?: RemoteControl}) {
   if (!current.approvals) throw Error('Permission answers from the website are switched off on this PC.')
   return current
  }
- // Request ids repeat, so a challenge is tied to the text the owner sees as well.
- const bindingOf = (run: string, {id, text}: Request) => [run, id, createHash('sha256').update(text).digest('hex')].join('|')
+ // Request ids repeat, so a challenge is tied to everything the owner sees of the request as well.
+ const bindingOf = (run: string, request: Request) => run + '|' + createHash('sha256').update(JSON.stringify(request)).digest('hex')
 
  return {
   pairStart() {

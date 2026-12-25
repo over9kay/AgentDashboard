@@ -46,8 +46,8 @@ export async function asking(t: TestContext, settings: object = {}) {
  const {id} = await pc('deploy', {id: task, profile: 'Researcher'})
  const run = b.runs.find((r: any) => r.id === id)
  // Ids of requests repeat, because every worker process starts counting again.
- const ask = (text = 'Allow a one-time sandbox exception for this command?\nnpm install', data: object = {}) =>
-  emit({type: 'approval', text, data: {id: '1', expiresAt: Date.now() + 60_000, ...data}})
+ const ask = (action = 'npm install', data: object = {}) =>
+  emit({type: 'approval', text: action, data: {id: '1', expiresAt: Date.now() + 60_000, patch: false, reason: '', folder: root, action, ...data}})
  // The website names the request it shows by its id and its end.
  const shown = () => ({id, key: '1', expiresAt: run.approvals?.at(-1)?.expiresAt ?? 0})
  const permit = (fields: object) => web('permit', {...shown(), ...fields})

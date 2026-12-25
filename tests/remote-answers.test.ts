@@ -51,30 +51,59 @@ test("with confirm 'passkey' an allow needs the fingerprint of an allowed phone"
 test('a fingerprint for one request never answers another one with the same id', async t => {
  const {pc, run, answers, ask, permit, start, paired} = await asking(t)
  const made = await paired()
- ask('Allow a one-time sandbox exception for this command?\nnpm test')
+ ask('npm test')
  const challenge = await start()
  await pc('permit', {id: run.id, key: '1', allow: false})
- ask('Allow a one-time sandbox exception for this command?\nnpm publish')
+ ask('npm publish')
  assert.deepEqual(await permit({allow: true, assertion: made.confirm(challenge)}), {error: 'notConfirmed'})
  assert.deepEqual(answers, [['1', false]])
+})
+
+test('a fingerprint counts for everything the owner was shown, not only for the command', async t => {
+ const {pc, run, answers, ask, permit, start, paired} = await asking(t)
+ const made = await paired()
+ const shown = {expiresAt: Date.now() + 60_000, patch: false, reason: 'Needs a library', folder: 'C:\\Games', files: ['a.ts']}
+ const changes = [{expiresAt: shown.expiresAt + 1}, {patch: true}, {reason: 'Needs two'}, {folder: 'C:\\Windows'}, {files: ['b.ts']}]
+ for (const change of changes) {
+  ask('npm install', shown)
+  const challenge = await start()
+  await pc('permit', {id: run.id, key: '1', allow: false})
+  ask('npm install', {...shown, ...change})
+  assert.deepEqual(await permit({allow: true, assertion: made.confirm(challenge)}), {error: 'notConfirmed'}, JSON.stringify(change))
+  await pc('permit', {id: run.id, key: '1', allow: false})
+ }
+ assert(answers.every(([, allow]) => !allow))
 })
 
 test('an answer never reaches a newer request that took the number of the one the owner was reading', async t => {
  const {pc, run, answers, ask, permit, permitStart, paired, allow} = await asking(t)
  await paired()
  const read = Date.now() + 60_000
- ask('Allow a one-time sandbox exception for this command?\nnpm test', {expiresAt: read})
+ ask('npm test', {expiresAt: read})
  // The request ends, the worker starts again and asks for something else, while the phone still shows the old text.
  await pc('permit', {id: run.id, key: '1', allow: false})
- ask('Allow a one-time sandbox exception for this command?\nnpm publish', {expiresAt: read + 5000})
+ ask('npm publish', {expiresAt: read + 5000})
  assert.deepEqual(await permitStart({expiresAt: read}), {error: 'requestExpired'})
  await allow({confirm: 'signin'})
  for (const answer of [true, false]) assert.deepEqual(await permit({expiresAt: read, allow: answer}), {error: 'requestExpired'})
  assert.deepEqual(answers, [['1', false]])
  assert.deepEqual(await permit({allow: true}), {ok: true})
  // A request without an end is named with 0, as the website receives it.
- ask('Allow a one-time sandbox exception for this command?\nnpm test', {expiresAt: undefined})
+ ask('npm test', {expiresAt: undefined})
  assert.deepEqual([await permit({expiresAt: 1, allow: true}), await permit({allow: true})], [{error: 'requestExpired'}, {ok: true}])
+})
+
+test('on This PC, too, an answer reaches only the request that was read there', async t => {
+ const {pc, run, answers, ask} = await asking(t)
+ const read = Date.now() + 60_000
+ ask('npm test', {expiresAt: read})
+ await pc('permit', {id: run.id, key: '1', expiresAt: read, allow: false})
+ ask('npm publish', {expiresAt: read + 5000})
+ for (const allow of [true, false]) await assert.rejects(pc('permit', {id: run.id, key: '1', expiresAt: read, allow}), /expired/)
+ assert.deepEqual(answers, [['1', false]])
+ // A page that was open before an update sends no end.
+ await pc('permit', {id: run.id, key: '1', allow: true})
+ assert.deepEqual(answers.at(-1), ['1', true])
 })
 
 test("with confirm 'signin' an allow without an assertion passes and a sent assertion is not read", async t => {
@@ -145,8 +174,9 @@ test('the history line names the device or the website', async t => {
 test('a request that holds a secret, a private file or too much text can only be denied from the website', async t => {
  const {answers, ask, permit, permitStart} = await asking(t, {confirm: 'signin'})
  const requests: [string, object][] = [
-  ['Allow a one-time sandbox exception for this command?\ncurl -H "Authorization: Bearer ' + 'a1B2'.repeat(12) + '"', {}],
-  ['Allow a one-time sandbox exception for this patch?\n[]', {files: ['config/.env']}],
+  ['curl -H "Authorization: Bearer ' + 'a1B2'.repeat(12) + '"', {}],
+  ['npm test', {reason: 'With Bearer ' + 'a1B2'.repeat(12)}],
+  ['[]', {patch: true, files: ['config/.env']}],
   ['x'.repeat(8001), {}]
  ]
  for (const [text, data] of requests) {
@@ -157,7 +187,7 @@ test('a request that holds a secret, a private file or too much text can only be
  }
  assert.deepEqual(
   answers.map(([, allow]) => allow),
-  [false, false, false]
+  [false, false, false, false]
  )
 })
 

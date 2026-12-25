@@ -40,7 +40,7 @@ import {parsePictures, suggestPictures, takePictures, type Picture, type Picture
 import {comparePictures, NoPictures, openPictures, pictureDir, readPicture, type PicturePair} from '../verification/picture-store.ts'
 import {CHECK_LIMIT, checkDesk, requestedChecks, type CheckResult, type SelfCheck} from './worker-checks.ts'
 import {githubStatus} from '../../integrations/github/github.ts'
-import {parseRemoteControl, REFUSALS, remoteControlOf, type RemoteControl} from '../../integrations/remote/remote-control.ts'
+import {parseRemoteControl, REFUSALS, remoteControlOf, type RemoteControl, type Request as Approval} from '../../integrations/remote/remote-control.ts'
 import {remoteAnswers} from '../../integrations/remote/remote-answers.ts'
 import {isPictureId, remotePatch, remoteRun} from '../../integrations/remote/remote-evidence.ts'
 import {runAgent, type AgentRun, type RuntimeEvent, type RuntimeOptions} from '../providers/runtime.ts'
@@ -183,7 +183,6 @@ type ReviewRequest = {
 // What an adaptive review run must meet, with the sensitive areas that were found.
 type ReviewNeed = {floor?: string; sensitive: SensitiveArea[]; batch: boolean}
 // files names what a patch would change. A command has none.
-type Approval = {id: string; expiresAt?: number; text: string; files?: string[]}
 type Verification = {taskId?: string; selected?: string; status?: string; message?: string; options?: unknown[]}
 // Saved coordinator records extend the shared workspace types. Fields that older records can lack stay optional.
 interface ControlTask extends Task {
@@ -338,8 +337,9 @@ type ControlStore = {
 }
 // Requests come from This PC and from Remote, so every field is checked where it is read.
 type Action = Record<string, unknown>
-// The numbers of requests repeat, so an answer from the website also names the end of the request the owner was reading.
-const stillShown = (request: Approval, d: Action) => d.expiresAt === (request.expiresAt ?? 0)
+// The numbers of requests repeat, so an answer also names the end of the request the owner was reading. Only a page of
+// This PC that was open before an update can leave it out.
+const stillShown = (request: Approval, {expiresAt}: Action, remote: boolean) => (!remote && expiresAt === undefined) || expiresAt === (request.expiresAt ?? 0)
 
 // runCheck and camera are replaced only by tests. The engine always uses the sandboxed runner and Edge.
 export function controller(
@@ -815,7 +815,8 @@ export function controller(
    // Anything else stops here as before, now with a clear error instead of a TypeError.
    if (type === 'approval') {
     check(data && r.approvals, 'Invalid approval event')
-    r.approvals.push({id: data.id, expiresAt: data.expiresAt, text, ...(data.files ? {files: data.files} : {})})
+    const {id, expiresAt, patch, reason, folder, action, files} = data
+    r.approvals.push({id, expiresAt, patch, reason, folder, action, ...(files ? {files} : {})})
     if (slot && answersFromWebsite) slot.waitingSince ??= r.last
    }
    if (type === 'resolved') {
@@ -2612,7 +2613,7 @@ export function controller(
    case 'permit': {
     // A slot exists only for a found run, so requiring the run first changes no outcome.
     const request = r?.approvals?.find(a => a.id === d.key)
-    check(r && slot?.agent && request && (!remote || stillShown(request, d)), REFUSALS.requestExpired)
+    check(r && slot?.agent && request && stillShown(request, d, remote), REFUSALS.requestExpired)
     const allow = d.allow === true
     // Nothing may come between this check and the answer, or the worker could be asking for something else by then.
     const from = remote ? ' from ' + answers.answeredBy(r.id, request, allow, d.assertion) : ''
@@ -2624,7 +2625,7 @@ export function controller(
    case 'permitStart': {
     check(remote, 'Only the website confirms with a phone.')
     const request = r?.approvals?.find(a => a.id === d.key)
-    check(r && slot?.agent && request && stillShown(request, d), REFUSALS.requestExpired)
+    check(r && slot?.agent && request && stillShown(request, d, remote), REFUSALS.requestExpired)
     return answers.permitStart(r.id, request)
    }
    case 'pairStart':

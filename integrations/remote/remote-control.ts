@@ -72,11 +72,14 @@ export function refusalCode(error: unknown): string | undefined {
  return Object.entries(REFUSALS).find(([, text]) => error instanceof Error && error.message === text)?.[0]
 }
 
-// Long enough for a command, its folder and its reason. The text travels with every refresh of the website.
+// Long enough for a command, its folder and its reason together. They travel with every refresh of the website.
 export const APPROVAL_LIMIT = 8000
 const MAX_APPROVALS = 4
-// complete is false when something in the text was hidden or cut. Such a request can be denied from the website, never allowed.
-export type RemoteApproval = {id: string; expiresAt: number; text: string; complete: boolean}
+// What a worker asks for: a command, or with patch the list of its file changes, whose names are in files. The reason is
+// the worker's own text and proves nothing.
+export type Request = {id: string; expiresAt?: number; patch: boolean; reason: string; folder: string; action: string; files?: string[]}
+// complete is false when something in the request was hidden or cut. It can then be denied from the website, never allowed.
+export type RemoteApproval = {id: string; expiresAt: number; patch: boolean; reason: string; folder: string; action: string; complete: boolean}
 
 // Control characters, invisible characters, unusual spaces and those that reverse the direction of the text. Written
 // out, a command cannot look different on the phone from what runs on the PC.
@@ -89,26 +92,47 @@ export function writeOut(text: string): string {
  })
 }
 
-// files names what a patch touches. A command has none.
-export type Request = {id: string; expiresAt?: number; text: string; files?: string[]}
+const lines = (text: string) => text.replaceAll('\r\n', '\n')
+// In one line a reason cannot look like a folder and a command of its own.
+const oneLine = (text: string) => text.replace(/\s+/g, ' ').trim()
+/** A permission request as This PC shows it, with nothing left out. */
+export function localRequest({reason, folder, action}: Request): {action: string; folder: string; reason: string} {
+ return {action: writeOut(lines(action)), folder: writeOut(folder), reason: writeOut(oneLine(reason))}
+}
 /** A permission request as the website shows it. */
-export function remoteApproval({id, expiresAt, text, files = []}: Request): RemoteApproval {
+export function remoteApproval({id, expiresAt, patch, reason, folder, action, files = []}: Request): RemoteApproval {
  const hidden = files.some(namesPrivate)
- const whole = hidden ? ['This patch changes a private file. Its content stays on the PC.', ...files].join('\n') : text
- // Only the beginning can be shown, so no more of it is searched. It ends at a space, because nobody would recognise the
- // first letters of a key as one.
- const start = whole.slice(0, 2 * APPROVAL_LIMIT)
- const part = start === whole ? whole : start.slice(0, Math.max(start.lastIndexOf(' '), start.lastIndexOf('\n')) + 1)
- const plain = part.replaceAll('\r\n', '\n')
- const safe = redactSecrets(plain)
- const shown = writeOut(safe)
- const complete = !hidden && part === whole && safe === plain && shown.length <= APPROVAL_LIMIT
- return {id, expiresAt: expiresAt ?? 0, text: shown.slice(0, APPROVAL_LIMIT), complete}
+ let left = APPROVAL_LIMIT
+ let complete = !hidden
+ function part(text: string, tidy: (text: string) => string = lines): string {
+  // Only the beginning can be shown, so no more of it is searched. It ends at a space, because nobody would recognise
+  // the first letters of a key as one.
+  const start = text.slice(0, 2 * APPROVAL_LIMIT)
+  const read = start === text ? text : start.slice(0, Math.max(start.lastIndexOf(' '), start.lastIndexOf('\n')) + 1)
+  const plain = tidy(read)
+  const safe = redactSecrets(plain)
+  const shown = writeOut(safe)
+  const kept = shown.slice(0, left)
+  left -= kept.length
+  if (read !== text || safe !== plain || kept !== shown) complete = false
+  return kept
+ }
+ // The command comes first, so nothing else can take its room.
+ const shown = {
+  action: part(hidden ? ['This patch changes a private file. Its content stays on the PC.', ...files].join('\n') : action),
+  folder: part(folder),
+  reason: part(hidden ? '' : reason, oneLine)
+ }
+ return {id, expiresAt: expiresAt ?? 0, patch, ...shown, complete}
 }
 // The website names a request by its id, so an id outside its pattern could never be answered from there.
 const isFiles = (value: unknown) => value === undefined || (Array.isArray(value) && value.every(file => typeof file === 'string'))
 const isRequest = (value: unknown): value is Request =>
- isRecord(value) && isText(value.id, /^[\w-]{1,80}$/) && typeof value.text === 'string' && isFiles(value.files)
+ isRecord(value) &&
+ isText(value.id, /^[\w-]{1,80}$/) &&
+ typeof value.patch === 'boolean' &&
+ [value.reason, value.folder, value.action].every(text => typeof text === 'string') &&
+ isFiles(value.files)
 /** The open requests of one run that the website can name and show. */
 export function remoteApprovals(list: unknown): RemoteApproval[] {
  return Array.isArray(list) ? list.filter(isRequest).slice(0, MAX_APPROVALS).map(remoteApproval) : []

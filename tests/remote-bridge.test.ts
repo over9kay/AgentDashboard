@@ -269,7 +269,7 @@ test('dashboard shows a live builder and child reviewer sharing one worker slot'
    parentRun: 'build',
    model: 'fixture-reviewer',
    effort: 'high',
-   approvals: [{id: 'private-token', text: 'private-review-request'}]
+   approvals: [{id: 'private-token', expiresAt: 1, patch: false, reason: 'private-reason', folder: 'private-folder', action: 'private-review-request'}]
   }
  )
  const {dashboard} = await send({op: 'dashboard'})
@@ -288,7 +288,7 @@ test('dashboard shows a live builder and child reviewer sharing one worker slot'
  assert.deepEqual([reviewer.model, reviewer.effort], ['fixture-reviewer', 'high'])
  assert.equal(reviewer.approvalCount, 1)
  assert.deepEqual(reviewer.approvals, [])
- assert.doesNotMatch(JSON.stringify(dashboard), /private-token|private-review-request/)
+ assert.doesNotMatch(JSON.stringify(dashboard), /private-(?:token|reason|folder|review-request)/)
 })
 
 test('dashboard summarizes trace and sync without exposing local data or approvals', async () => {
@@ -312,7 +312,7 @@ test('dashboard summarizes trace and sync without exposing local data or approva
   time: 80,
   tokens: 300,
   threadId: 'private-id',
-  approvals: [{id: 'private-token', text: 'private-request'}],
+  approvals: [{id: 'private-token', expiresAt: 1, patch: false, reason: 'private-reason', folder: 'private-folder', action: 'private-request'}],
   dir: root,
   checkOutput: 'private-log',
   action: 'private-action',
@@ -354,12 +354,13 @@ test('dashboard summarizes trace and sync without exposing local data or approva
 })
 
 // A project with a change waiting for approval and a worker waiting for a permission.
+const open = {id: '7', expiresAt: 5000, patch: false, reason: 'Needs a library', folder: 'C:\\Sample', action: 'npm install'}
 const candidate = 'c0ffee'.repeat(6) + 'abcd'
 function controlled(settings?: Partial<RemoteControl>) {
  const {b, store, send} = fixture()
  b.mode = 'manual'
  b.runs.push(
-  {id: 'waiting', live: true, status: 'Running', role: 'Builder', mode: 'manual', approvals: [{id: '7', expiresAt: 5000, text: 'npm install\nC:\\Sample'}]},
+  {id: 'waiting', live: true, status: 'Running', role: 'Builder', mode: 'manual', approvals: [open]},
   {id: 'ready', live: false, status: 'Awaiting approval', role: 'Builder', mode: 'manual', candidate}
  )
  if (settings) Object.assign(store.db, {remoteControl: {...remoteDefaults, ...settings}})
@@ -411,7 +412,7 @@ test('a candidate reaches Remote only with review on, permission text only with 
  assert.deepEqual(
   approvals.map(r => [r.id, r.approvalCount, r.approvals]),
   [
-   ['waiting', 1, [{id: '7', expiresAt: 5000, text: 'npm install\nC:\\Sample', complete: true}]],
+   ['waiting', 1, [{...open, complete: true}]],
    ['ready', 0, []]
   ]
  )
@@ -424,10 +425,11 @@ test('a candidate reaches Remote only with review on, permission text only with 
 test('a permission request that Remote could not name or show is only counted', async () => {
  const {b, dashboard} = controlled({approvals: true})
  b.runs[0].approvals = [
-  {id: 'bad id', expiresAt: 1, text: 'one'},
-  {id: '8', expiresAt: 1},
+  {...open, id: 'bad id'},
+  ...['patch', 'reason', 'folder', 'action'].map(part => ({...open, [part]: undefined})),
+  {...open, files: [7]},
   'x',
-  ...Array.from({length: 9}, (_, i) => ({id: 'n' + i, expiresAt: 1, text: 'many'}))
+  ...Array.from({length: 5}, (_, i) => ({...open, id: 'n' + i}))
  ]
  const [run] = (await dashboard()).boards[0].runs
  assert.equal(run.approvalCount, 12)
@@ -729,7 +731,7 @@ function seeded() {
   time: 80,
   tokens: 300,
   threadId: 'private-id',
-  approvals: [{id: 'private-token', text: 'private-request'}],
+  approvals: [{id: 'private-token', expiresAt: 1, patch: false, reason: 'private-reason', folder: 'private-folder', action: 'private-request'}],
   dir: root,
   checkOutput: 'private-log',
   diffText: 'private-diff'

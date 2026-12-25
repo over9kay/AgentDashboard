@@ -218,13 +218,16 @@ export function runAgent(options: RuntimeOptions, launch: Launch = launchCodex):
    // Only a human can grant an exception, for this exact action once. No
    // session grants, rule changes, expanded roots or read-only exceptions.
    const changes = file ? patchRequests.get(p.itemId) : undefined
-   const action = file ? Array.isArray(changes) && JSON.stringify(changes, null, 2) : p.command
+   const action: unknown = file ? Array.isArray(changes) && JSON.stringify(changes, null, 2) : p.command
+   const allowed = !stopped && write && p.threadId === threadId && p.turnId === turnId && !p.grantRoot && p.kind !== 'writeStdin'
    const id = String(requestId)
-   if (stopped || !write || p.threadId !== threadId || p.turnId !== turnId || p.grantRoot || !action || approvals.has(id) || p.kind === 'writeStdin') {
+   if (!allowed || typeof action !== 'string' || !action || approvals.has(id)) {
     emit('info', 'Declined a permission request outside the permitted scope.')
     return reply({decision: 'decline'})
    }
-   const description = ['Allow a one-time sandbox exception for this ' + (file ? 'patch?' : 'command?'), p.reason, p.cwd, action].filter(Boolean).join('\n')
+   // The worker writes the reason itself, so it stays apart from what would run.
+   const [reason, folder] = [p.reason, p.cwd].map(value => (typeof value === 'string' ? value : ''))
+   const description = ['Allow a one-time sandbox exception for this ' + (file ? 'patch?' : 'command?'), reason, folder, action].filter(Boolean).join('\n')
    const timer = setTimeout(() => {
     try {
      decide(id, false, 'Approval expired and was declined')
@@ -235,7 +238,7 @@ export function runAgent(options: RuntimeOptions, launch: Launch = launchCodex):
    approvals.set(id, {requestId, timer})
    // The names in a patch: every file and, for a moved one, its new name.
    const files = changes?.flatMap((c: Json) => [c?.path, c?.kind?.move_path]).filter((name: unknown) => typeof name === 'string')
-   emit('approval', description, {id, expiresAt: Date.now() + approvalWait, ...(file ? {files} : {})})
+   emit('approval', description, {id, expiresAt: Date.now() + approvalWait, patch: file, reason, folder, action, ...(file ? {files} : {})})
   }
 
   function item(i: Json, completed: boolean) {
