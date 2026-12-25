@@ -388,3 +388,36 @@ test('readyTask with unlockFirst still returns nothing for a paused, exhausted, 
  shared.status = 'Succeeded'
  assert.equal(readyTask(db, b).id, dependent.id)
 })
+
+// A step with two attempts, a part of its own and an unrelated step, all on the same files.
+function attempted() {
+ const db: any = workspace()
+ const b = db.boards[0]
+ const [step, part, other] = ['Login', 'Part', 'Other'].map(title => editTask(db, b, {title, scope: 'src/login'}))
+ part.parent = step.id
+ const [first, second] = ['-a1', '-a2'].map(end => ({...step, id: step.id + end, kind: 'attempt', parent: step.id}))
+ b.tasks.push(first, second)
+ return {db, b, step, part, other, first, second}
+}
+
+test('a step and its attempts never wait for each other, but for all other work on the same files', () => {
+ const {db, b, step, part, other, first, second} = attempted()
+ const waits = (task: any, worker: any) => {
+  b.runs = [{task: worker.id, role: 'Builder', scope: 'src/login', status: 'Awaiting approval'}]
+  return !!blockedBy(db, b, task)
+ }
+ const own = [step, first, second]
+ for (const task of own) for (const worker of own) assert.equal(waits(task, worker), false, task.id + ' waits for ' + worker.id)
+ for (const task of own) for (const worker of [part, other]) assert.equal(waits(task, worker), true, task.id + ' goes ahead of ' + worker.title)
+ for (const task of [part, other]) for (const worker of own) assert.equal(waits(task, worker), true, task.title + ' goes ahead of ' + worker.id)
+})
+
+test('the coordinator plans with the steps and never sees the attempts at one', () => {
+ const {db, b, step, part, other} = attempted()
+ const lines = promptFor(db, b, {role: 'Coordinator'}, undefined, b.team.profiles[0], 'Plan', choices).split('\n')
+ const board = JSON.parse(lines[lines.indexOf('Existing board:') + 1])
+ assert.deepEqual(
+  board.map((t: any) => t.id),
+  [step.id, part.id, other.id]
+ )
+})
