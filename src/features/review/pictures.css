@@ -8,7 +8,9 @@
 .pic-sides button{display:block;width:100%;padding:0;overflow:hidden;background:var(--bg);cursor:zoom-in}
 /* A long page shows its top here and all of it in full size. */
 .pic-sides img{display:block;width:100%;max-height:420px;object-fit:cover;object-position:top}
-.pic-none{display:grid;place-items:center;min-height:90px;padding:14px;border:1px dashed var(--line);border-radius:8px;color:var(--dim);font-size:13px;text-align:center}
+/* About the height of a picture, so that only those near the screen are asked for. */
+.pic-wait{min-height:min(420px,60dvh)}
+.pic-none{display:grid;place-items:center;min-height:90px;padding:14px;border:1px dashed var(--line);border-radius:8px;color:var(--dim);font-size:13px;text-align:center;white-space:normal}
 dialog.pic-dialog{width:fit-content;min-width:min(420px,94vw);max-width:96vw;max-height:94dvh;padding:0;background:var(--panel);overflow:hidden}
 .pic-dialog[open]{display:flex;flex-direction:column}
 .pic-dialog header{padding:10px 14px;border-bottom:1px solid var(--line);flex:none}

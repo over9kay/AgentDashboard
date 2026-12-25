@@ -1,6 +1,8 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import fs from 'node:fs'
 import path from 'node:path'
+import {pictureDir} from '../engine/verification/picture-store.ts'
 import {website} from './website.ts'
 import {board, windows} from './wiring.ts'
 
@@ -82,5 +84,38 @@ test('the owner reads changes on the website', windows, async t => {
   assert.match(data.patch, /\+change\n/)
   assert.doesNotMatch(JSON.stringify(data), /hunter2/)
   assert.equal(secret.remoteSeen, undefined)
+ })
+
+ await t.test('a picture comes only from the list of its own run', async () => {
+  const picture = (file: unknown, id: unknown = run.id) => web('picture', {id, file})
+  const folder = pictureDir(path.dirname(b.root), run.id)
+  fs.mkdirSync(folder, {recursive: true})
+  for (const name of ['after-0.jpg', 'before-7.jpg']) fs.writeFileSync(path.join(folder, name), name)
+  run.pictures = [{page: '/', width: 390, scheme: 'light', before: 'before-0.jpg', after: 'after-0.jpg', changed: true}]
+  assert.deepEqual(await picture('after-0.jpg'), {ok: true, data: {type: 'image/jpeg', data: Buffer.from('after-0.jpg').toString('base64')}})
+  // The first is not kept any more. The second belongs to an older list.
+  for (const name of ['before-0.jpg', 'before-7.jpg']) assert.deepEqual(await picture(name), {ok: true, data: {type: 'image/jpeg', data: null}}, name)
+  for (const name of [undefined, '../after-0.jpg', 'after-0.png', 'after-100.jpg', ['after-0.jpg']])
+   assert.deepEqual(await picture(name), {error: 'invalid'}, String(name))
+  assert.deepEqual(await picture('after-0.jpg', 'missing'), {error: 'invalid'})
+  await assert.rejects(c.handle({op: 'picture', board, id: run.id, file: '../after-0.jpg'}, true), /picture/)
+  await allow({review: false, approvals: true})
+  await assert.rejects(c.handle({op: 'picture', board, id: run.id, file: 'after-0.jpg'}, true), /website/)
+  assert.equal((await picture('after-0.jpg')).ok, undefined)
+  await allow()
+ })
+
+ await t.test('the report says when its pictures show more than this one change', async () => {
+  const together = async () => (await web('evidence', {id: run.id, diff: false})).data.run.together
+  assert.equal(await together(), undefined)
+  const batch = {id: 'batch-1', base: '', tip: '', runs: [run.id, 'b', 'c'], mode: 'tip', status: 'advanced', created: 1}
+  b.batches = [batch]
+  run.batch = batch.id
+  assert.equal(await together(), 3)
+  // Here every change was tested alone, one after the other.
+  batch.mode = 'each'
+  assert.equal(await together(), undefined)
+  delete run.batch
+  delete b.batches
  })
 })

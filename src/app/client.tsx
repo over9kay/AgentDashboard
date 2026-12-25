@@ -22,7 +22,7 @@ import {compatibilityStatus, describeLocal, supports, type CompatibilityStatus} 
 import {choiceNote, modelGroups, remoteRefusal} from '../shared/model-choice.ts'
 import {startProject} from '../shared/start-project.ts'
 // These only read, so the project shown is still right afterwards.
-const READS = ['files', 'roadmap', 'evidence', 'pairStart', 'permitStart']
+const READS = ['files', 'roadmap', 'evidence', 'picture', 'pairStart', 'permitStart']
 // Third-party storage can be disabled when the local app runs in Studio.
 function saved(key: string, value?: string) {
  try {
@@ -489,7 +489,7 @@ export function Provider({children}: {children: React.ReactNode}) {
    const status = e instanceof Error && 'status' in e ? e.status : 0
    const message = remoteRefusal(op, data.model, status) || (e instanceof Error ? e.message : String(e))
    // These callers show the reason next to the control that failed.
-   if (['importGitHub', 'project', 'connectGitHub', 'preset', 'backup'].includes(op)) return {error: message}
+   if (['importGitHub', 'project', 'connectGitHub', 'preset', 'backup', 'picture'].includes(op)) return {error: message}
    notify(message)
    return null
   }

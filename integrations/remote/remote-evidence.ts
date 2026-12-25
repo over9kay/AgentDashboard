@@ -70,7 +70,16 @@ export function remotePatch(patch: string): {patch: string; truncated: boolean; 
 }
 
 export type RemoteCheck = {name: string; ok: boolean; seconds: number; at: number}
-export type RemotePicture = {page: string; width: number; scheme: 'light' | 'dark'; before?: string; after?: string; changed: boolean; error?: string}
+export type RemotePicture = {
+ page: string
+ width: number
+ scheme: 'light' | 'dark'
+ before?: string
+ after?: string
+ changed: boolean
+ moving?: true
+ error?: string
+}
 export type RemoteRun = {
  id: string
  task: string
@@ -89,6 +98,8 @@ export type RemoteRun = {
  checkTail: string
  selfChecks: RemoteCheck[]
  pictures: RemotePicture[]
+ /** How many changes the pictures show, when they were tested together. */
+ together?: number
 }
 // A saved run, read field by field. An older run lacks some of these, and a damaged one still gets an answer.
 type Fact = 'task' | 'status' | 'mode' | 'role' | 'model' | 'checkStatus' | 'reviewStatus' | 'browserStatus' | 'candidate'
@@ -128,7 +139,7 @@ function readCheck(value: unknown): RemoteCheck | null {
 }
 function readPair(value: unknown): RemotePicture | null {
  if (!isRecord(value)) return null
- const {page, width, scheme, before, after, changed, error} = value
+ const {page, width, scheme, before, after, changed, moving, error} = value
  if (typeof page !== 'string' || !isCount(width) || (scheme !== 'light' && scheme !== 'dark') || typeof changed !== 'boolean') return null
  return {
   page: nameOf(page),
@@ -137,6 +148,7 @@ function readPair(value: unknown): RemotePicture | null {
   ...(isPictureId(before) ? {before} : {}),
   ...(isPictureId(after) ? {after} : {}),
   changed,
+  ...(moving === true ? {moving} : {}),
   ...(typeof error === 'string' ? {error: redactSummary(error)} : {})
  }
 }

@@ -11,6 +11,7 @@ import {chromium} from 'playwright-core'
 import {controller} from './engine/coordinator/control.ts'
 import {ownerPayload, restore} from './engine/workspace/store.ts'
 import {remoteRequest} from './integrations/remote/remote-bridge.mjs'
+import {pictureDir} from './engine/verification/picture-store.ts'
 import {remoteControlOf} from './integrations/remote/remote-control.ts'
 import {assets, html} from './.state-cloud/orbit-bundle.js'
 import {asking} from './tests/asking.ts'
@@ -45,6 +46,10 @@ after(async () => {
 const folder = process.env.NEXUS_WEBSITE
 /** @type {{studioAction?: (sent: Sent) => unknown}} */
 const {studioAction} = folder ? await import(pathToFileURL(path.resolve(folder, 'orbit.js')).href) : {}
+// What a page of the website may load. Here it also applies to Nexus.
+const policy =
+ "default-src 'none'; script-src 'self'; connect-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' data:; form-action 'self'; base-uri 'none'; frame-ancestors 'none'"
+if (folder) assert.ok(readFileSync(path.join(folder, 'owner.js'), 'utf8').includes(policy), 'the website still has this policy')
 
 function fixture() {
  const root = path.resolve('fixture', name)
@@ -223,6 +228,8 @@ async function visit({store, c}, viewport) {
  const questions = []
  /** @type {Sent[]} */
  const requests = []
+ /** How many pictures were on their way, and the most at once. */
+ const pictured = {now: 0, most: 0}
  const page = await open(errors, viewport)
  page.on('dialog', async dialog => {
   questions.push(dialog.message())
@@ -248,7 +255,7 @@ async function visit({store, c}, viewport) {
   const req = route.request(),
    url = new URL(req.url()),
    file = url.pathname
-  if (url.origin === site && file === '/orbit/app') return route.fulfill({contentType: 'text/html', body: html})
+  if (url.origin === site && file === '/orbit/app') return route.fulfill({contentType: 'text/html', headers: {'content-security-policy': policy}, body: html})
   if (url.origin === site && Object.hasOwn(assets, file))
    return route.fulfill({contentType: file.endsWith('.css') ? 'text/css' : 'text/javascript', body: gunzipSync(Buffer.from(assets[file], 'base64'))})
   if (url.origin === site && file === '/orbit/data') {
@@ -261,7 +268,12 @@ async function visit({store, c}, viewport) {
    const sent = req.postDataJSON()
    requests.push(sent)
    if (studioAction) assert.deepEqual(studioAction(sent), sent, 'the website passes this on unchanged')
+   if (sent.op === 'picture') pictured.most = Math.max(pictured.most, ++pictured.now)
    const {error, ...answer} = await remoteRequest(store, c, sent)
+   if (sent.op === 'picture') {
+    await new Promise(done => setTimeout(done, 40))
+    pictured.now--
+   }
    return route.fulfill(error ? {status: 409, json: {error}} : {json: answer})
   }
   errors.push('Unexpected request ' + url.origin + file)
@@ -269,10 +281,24 @@ async function visit({store, c}, viewport) {
  })
  /** @param {string} op */
  const sent = op => requests.filter(request => request.op === op)
- /** @param {'project' | 'settings'} section @param {string} tab */
+ /** @param {'project' | 'agents' | 'settings'} section @param {string} tab */
  const go = async (section, tab) => {
   await page.locator('.rail [data-section=' + section + ']').click()
   await page.locator('#tab-' + tab).click()
+ }
+ /** What a help lesson says here. @param {string} name */
+ const lesson = async name => {
+  await go('settings', 'help')
+  await page
+   .locator('.help-list button')
+   .filter({has: page.getByText(name, {exact: true})})
+   .click()
+  const guide = page.locator('dialog#orbit-tutorial')
+  const text = (await guide.locator('article').innerText()).replace(/\s+/g, ' ')
+  await page.screenshot({path: '.state-remote-help-' + name.toLowerCase().replaceAll(' ', '-') + '.png', animations: 'disabled'})
+  await guide.press('Escape')
+  await guide.waitFor({state: 'detached'})
+  return text
  }
  const uses = () => page.evaluate(() => JSON.parse(JSON.stringify(Reflect.get(window, 'uses'))))
  const done = async () => {
@@ -280,7 +306,7 @@ async function visit({store, c}, viewport) {
   assert.deepEqual(errors, [])
  }
  await page.goto(site + '/orbit/app')
- return {page, questions, sent, go, uses, done}
+ return {page, questions, sent, pictured, go, lesson, uses, done}
 }
 
 /**
@@ -340,7 +366,7 @@ test('the owner reads a change on the phone and decides about it', windows, asyn
  pc.step(rules).title = 'Write down the rules'
  change.result = 'Levels now load from one folder.\n\nEvery level names the file it came from, and a missing file no longer stops the game.'
  change.selfChecks = [{name: 'lint', ok: true, seconds: 12, at: 1}]
- const {page, questions, sent, go, done} = await visit(pc, phone)
+ const {page, questions, sent, go, lesson, done} = await visit(pc, phone)
  const detail = page.locator('#run-detail')
  const bar = detail.locator('footer')
  const read = bar.getByRole('button', {name: 'Read the change', exact: true})
@@ -491,6 +517,177 @@ test('the owner reads a change on the phone and decides about it', windows, asyn
  await detail.getByText('Review and approve changes from the website').waitFor()
  assert.equal(sent('evidence').length, before)
  assert.equal(await read.count(), 0)
+ await detail.getByRole('button', {name: 'Close', exact: true}).click()
+
+ // The help names the controls as they are on the screens above.
+ const text = await lesson('Review anywhere')
+ for (const name of ['Inspect run', 'Pictures', 'Read the change', 'Approve', 'Decline', 'Send back', 'Retry merge']) assert.ok(text.includes(name), name)
+ await done()
+})
+
+test('the owner looks at the pictures of a change on the phone', windows, async t => {
+ const pc = await website(t)
+ const change = await pc.change({'site/index.html': '<h1>Levels</h1>\n'})
+ pc.step(change).title = 'Give the start page a new color'
+ const album = pictureDir(path.dirname(pc.b.root), change.id)
+ fs.mkdirSync(album, {recursive: true})
+ const camera = await browser.newPage()
+ for (const {name, width, color} of [
+  {name: 'before-0', width: 390, color: '#e8f0ee'},
+  {name: 'before-1', width: 1280, color: '#10243a'},
+  {name: 'after-1', width: 1280, color: '#3a1040'},
+  {name: 'after-2', width: 390, color: '#f3e9d8'},
+  {name: 'before-3', width: 1280, color: '#dfe6f5'}
+ ]) {
+  const text = color.startsWith('#1') || color.startsWith('#3') ? 'white' : 'black'
+  await camera.setViewportSize({width, height: 900})
+  await camera.setContent(
+   '<body style="margin:0;padding:40px;font:24px sans-serif;color:' + text + ';background:' + color + '"><h1>Levels</h1><p>Pick a level and start.</p><hr>'
+  )
+  await camera.screenshot({type: 'jpeg', path: path.join(album, name + '.jpg')})
+ }
+ await camera.close()
+ for (const [from, to] of [
+  ['before-0', 'after-0'],
+  ['before-3', 'after-3']
+ ])
+  fs.copyFileSync(path.join(album, from + '.jpg'), path.join(album, to + '.jpg'))
+ change.pictures = [
+  {page: '/', width: 390, scheme: 'light', before: 'before-0.jpg', after: 'after-0.jpg', changed: false},
+  {page: '/', width: 1280, scheme: 'dark', before: 'before-1.jpg', after: 'after-1.jpg', changed: true},
+  {page: '/new', width: 390, scheme: 'light', after: 'after-2.jpg', changed: true},
+  {page: '/levels', width: 1280, scheme: 'light', before: 'before-3.jpg', after: 'after-3.jpg', changed: false},
+  {page: '/gone', width: 390, scheme: 'light', before: 'before-4.jpg', after: 'after-4.jpg', changed: false}
+ ]
+ const {page, sent, pictured, go, done} = await visit(pc, phone)
+ // One picture does not arrive at first.
+ let lost = 1
+ await page.route('**/orbit/action', route => {
+  const {op, file} = route.request().postDataJSON()
+  if (op !== 'picture' || file !== 'after-2.jpg' || !lost) return route.fallback()
+  lost--
+  return route.fulfill({status: 409, json: {error: 'Your PC is offline or busy. Check Nexus on the PC.'}})
+ })
+ const detail = page.locator('#run-detail')
+ const files = () => sent('picture').map(({file}) => String(file))
+ await go('project', 'attention')
+ await page.locator('.alert-list > .panel').filter({hasText: 'Give the start page a new color'}).getByRole('button', {name: 'Inspect run'}).click()
+
+ // The report says what the pictures show. They travel only when the owner wants to see them.
+ const look = detail.getByRole('button', {name: '1 of 5 views changed'})
+ await look.waitFor()
+ assert.deepEqual(await small(detail), [])
+ assert.deepEqual(files(), [])
+ await pictures(page, 'look')
+ await page.setViewportSize(phone)
+ await look.click()
+ const tab = detail.getByRole('button', {name: 'Pictures', exact: true})
+ assert.equal(await tab.getAttribute('aria-pressed'), 'true')
+ const views = detail.locator('figure')
+ const captions = await views.locator('figcaption').allInnerTexts()
+ assert.deepEqual(
+  captions.map(text => text.split('\n')),
+  [
+   ['/ · 1280 px · night', 'Changed'],
+   ['/new · 390 px · day', 'Not compared'],
+   ['/ · 390 px · day', 'Same'],
+   ['/levels · 1280 px · day', 'Same'],
+   ['/gone · 390 px · day', 'Same']
+  ]
+ )
+ /** @param {Locator} images @returns {Promise<{src: string, natural: number, width: number}[]>} */
+ const shown = images =>
+  images.evaluateAll(list =>
+   Promise.all(
+    list
+     .filter(image => image instanceof HTMLImageElement)
+     .map(async image => {
+      await image.decode()
+      return {src: image.src, natural: image.naturalWidth, width: image.getBoundingClientRect().width}
+     })
+   )
+  )
+ await views.first().locator('img').nth(1).waitFor()
+ const [before, after] = await shown(views.first().locator('img'))
+ /** @param {string} name */
+ const stored = name => 'data:image/jpeg;base64,' + readFileSync(path.join(album, name)).toString('base64')
+ assert.deepEqual([before.src === stored('before-1.jpg'), after.src === stored('after-1.jpg')], [true, true])
+ assert.deepEqual([before.natural, after.natural], [1280, 1280])
+ assert.ok(before.width <= phone.width)
+
+ // What is far below waits until the owner gets there.
+ await page.waitForTimeout(800)
+ assert.equal(
+  files().some(file => file.endsWith('-4.jpg')),
+  false,
+  files().join()
+ )
+ for (let i = 0; i < 5; i++) {
+  await views.nth(i).scrollIntoViewIfNeeded()
+  await views.nth(i).getByText('Loading').first().waitFor({state: 'detached'})
+ }
+ assert.equal(await views.last().getByText('This picture is no longer kept.', {exact: true}).count(), 2)
+ assert.deepEqual(await small(detail), [])
+
+ // The one that did not arrive says so in its place. It comes when it is opened, and then stands in the list as well.
+ await views.nth(1).getByText('Your PC did not send this picture. Open it to try again.').waitFor()
+ assert.equal(await page.locator('.toast2').count(), 0)
+ await views.nth(1).scrollIntoViewIfNeeded()
+ await page.screenshot({path: '.state-remote-picture-lost.png', animations: 'disabled'})
+ await views.nth(1).getByRole('button').click()
+ const full = page.locator('.pic-dialog')
+ await full.locator('img').waitFor()
+ await full.getByRole('button', {name: 'Close picture'}).click()
+ await full.waitFor({state: 'detached'})
+ assert.deepEqual(
+  (await shown(views.nth(1).locator('img'))).map(({natural}) => natural),
+  [390]
+ )
+ assert.deepEqual(files().toSorted(), [0, 1, 2, 3, 4].flatMap(n => ['after-' + n + '.jpg', ...(n === 2 ? [] : ['before-' + n + '.jpg'])]).toSorted())
+ assert.equal(pictured.most, 1, 'one picture at a time')
+
+ // In full size both versions lie on top of each other. Nothing travels a second time.
+ await views.first().getByRole('button').last().click()
+ assert.deepEqual(
+  (await shown(full.locator('img:visible'))).map(({src, width}) => [src === stored('after-1.jpg'), width]),
+  [[true, 1280]]
+ )
+ await full.getByRole('button', {name: 'Before', exact: true}).click()
+ assert.deepEqual(
+  (await shown(full.locator('img:visible'))).map(({src}) => src === stored('before-1.jpg')),
+  [true]
+ )
+ assert.deepEqual(await small(full), [])
+ assert.deepEqual(
+  await full.evaluate(dialog => {
+   const {left, top, width, height} = dialog.getBoundingClientRect()
+   return [left, top, width === innerWidth, height === innerHeight]
+  }),
+  [0, 0, true, true]
+ )
+ await pictures(page, 'picture-full')
+ await page.setViewportSize(phone)
+ await page.keyboard.press('Escape')
+ await full.waitFor({state: 'detached'})
+ assert.ok(await detail.isVisible(), 'the change stays open behind a closed picture')
+ await detail.getByRole('button', {name: 'Changes', exact: true}).click()
+ await detail.locator('.rv-code').waitFor()
+ await tab.click()
+ await views.first().locator('img').nth(1).waitFor()
+ await pictures(page, 'pictures')
+ await page.setViewportSize(phone)
+ assert.equal(files().length, 9)
+
+ // No pictures were taken of the next version. Those of this one do not stand for it.
+ await detail.getByRole('button', {name: 'Send back', exact: true}).click()
+ await detail.getByRole('textbox').fill('A little darker, please.')
+ await detail.getByRole('button', {name: 'Send back', exact: true}).click()
+ const work = () => pc.jobs.filter(job => job.options.write)[1]
+ await until(work, 'the worker to continue')
+ fs.writeFileSync(path.join(change.dir, 'site', 'color.css'), 'body {color: teal}\n')
+ work().finish('DONE')
+ await tab.waitFor({state: 'detached'})
+ assert.equal(await detail.getByRole('button', {name: 'Overview', exact: true}).getAttribute('aria-pressed'), 'true')
  await done()
 })
 
@@ -562,7 +759,7 @@ test('the owner answers permission requests on the phone', async t => {
  const minutes = 60_000
  const command =
   'Allow a one-time sandbox exception for this command?\nThe sound library is not installed yet.\nC:\\Games\\Northstar\nnpm install howler --save-exact'
- const {page, sent, go, uses, done} = await visit(pc, phone)
+ const {page, sent, go, lesson, uses, done} = await visit(pc, phone)
  const card = page.locator('.rq-card')
  const allow = card.getByRole('button', {name: 'Allow once'})
  const deny = card.getByRole('button', {name: 'Deny'})
@@ -582,6 +779,9 @@ test('the owner answers permission requests on the phone', async t => {
  assert.deepEqual(await small(card), [])
  await pictures(page, 'request', card)
  await page.setViewportSize(phone)
+ // The list of active runs leads here, too.
+ await go('agents', 'active')
+ await page.getByRole('button', {name: 'Review permission'}).click()
  await deny.click()
  await answered(1)
  const request = {op: 'permit', board: pc.b.name, id: pc.run.id, key: '1'}
@@ -684,5 +884,10 @@ test('the owner answers permission requests on the phone', async t => {
  await devices.waitFor()
  await pc.allow({review: true, approvals: false})
  await devices.waitFor({state: 'detached'})
+
+ // The help names the controls as they are on the screens above.
+ const answering = await lesson('Review anywhere')
+ for (const name of ['Allow once', 'Deny']) assert.ok(answering.includes(name), name)
+ assert.ok((await lesson('Pair your phone')).includes('Pair this device'))
  await done()
 })

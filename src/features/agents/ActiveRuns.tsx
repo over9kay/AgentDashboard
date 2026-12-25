@@ -191,7 +191,7 @@ function FailureNote({r}: {r: any}) {
 }
 
 function LiveRuns({runs}: {runs: any[]}) {
- const {b, online, openRun, setView} = useOrbit()
+ const {b, db, online, openRun, setView} = useOrbit()
  const [now, setNow] = useState(Date.now)
  useEffect(() => {
   if (!online) return
@@ -229,7 +229,7 @@ function LiveRuns({runs}: {runs: any[]}) {
        </span>
        {r.phase && r.phase !== status && <span>{r.phase}</span>}
        {!!pending &&
-        (studio ? (
+        (studio && !db.remoteControl?.approvals ? (
          <small>Review on the PC</small>
         ) : (
          <button onClick={() => setView('attention')}>
@@ -284,7 +284,7 @@ export default function ActiveRuns() {
    <Heading
     caption={
      studio
-      ? 'Track agent progress here. Open Nexus on the PC for working files, logs and permissions.'
+      ? 'Track agent progress here. Open Nexus on the PC for working files and logs.'
       : 'See what each agent is working on. Open a run to inspect activity, send guidance or stop it.'
     }>
     Active Runs

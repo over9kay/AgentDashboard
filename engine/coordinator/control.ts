@@ -37,12 +37,12 @@ import {findBrowserTests, readBrowser, type BrowserStatus, type BrowserTests} fr
 import {committedFiles} from '../verification/verification-detect.ts'
 import {approvedFor, parseCommands, suggestCommands, workerChecks, type ApprovedCommand} from '../verification/commands.ts'
 import {parsePictures, suggestPictures, takePictures, type Picture, type PictureSettings} from '../verification/pictures.ts'
-import {comparePictures, NoPictures, openPictures, pictureDir, type PicturePair} from '../verification/picture-store.ts'
+import {comparePictures, NoPictures, openPictures, pictureDir, readPicture, type PicturePair} from '../verification/picture-store.ts'
 import {CHECK_LIMIT, checkDesk, requestedChecks, type CheckResult, type SelfCheck} from './worker-checks.ts'
 import {githubStatus} from '../../integrations/github/github.ts'
 import {parseRemoteControl, REFUSALS, remoteControlOf, type RemoteControl} from '../../integrations/remote/remote-control.ts'
 import {remoteAnswers} from '../../integrations/remote/remote-answers.ts'
-import {remotePatch, remoteRun} from '../../integrations/remote/remote-evidence.ts'
+import {isPictureId, remotePatch, remoteRun} from '../../integrations/remote/remote-evidence.ts'
 import {runAgent, type AgentRun, type RuntimeEvent, type RuntimeOptions} from '../providers/runtime.ts'
 import {archiveAction, autoArchive, historySummary} from '../workspace/archive.ts'
 import {graphAction, runnable, type Board, type Message, type Run, type Task} from '../workspace/graph.ts'
@@ -2046,7 +2046,16 @@ export function controller(
    r.remoteSeen = candidate
    flush()
   }
-  return {run: remoteRun(foldAttempts({...b, runs: [r]}).runs[0]), ...shown}
+  const batch = b.batches?.find(a => a.id === r.batch)
+  const together = batch?.mode === 'tip' && batch.runs.length > 1 ? {together: batch.runs.length} : {}
+  return {run: {...remoteRun(foldAttempts({...b, runs: [r]}).runs[0]), ...together}, ...shown}
+ }
+ // One picture of a change, or nothing when it is not kept any more. Even as text it stays below what the website accepts.
+ function remotePicture(r: ControlRun, file: unknown) {
+  check(isPictureId(file), 'Unknown picture')
+  const listed = r.pictures?.some(({before, after}) => file === before || file === after)
+  const data = listed && state ? readPicture(state, r.id, file) : null
+  return {type: 'image/jpeg', data: data?.toString('base64') ?? null}
  }
  // Integrates retained work without a new agent turn. The merge runs through the same gate as the first one.
  function integrateAgain(b: ControlBoard, r: ControlRun, approve = false) {
@@ -2390,7 +2399,7 @@ export function controller(
   }
   const slot = r && active.get(r.id)
   const text = () => line(d.text)
-  if (remote && oneOf(['evidence', 'approve', 'decline', 'retryMerge', 'resume', 'choose'], d.op)) {
+  if (remote && oneOf(['evidence', 'picture', 'approve', 'decline', 'retryMerge', 'resume', 'choose'], d.op)) {
    check(remoteControlOf(db).review, 'Reviews from the website are switched off on this PC.')
   }
   // The history tells what the owner decided on the website from what was decided on this PC.
@@ -2852,6 +2861,9 @@ export function controller(
     }
     return {run: foldAttempts({...b, runs: [r]}).runs[0], patch}
    }
+   case 'picture':
+    check(r, 'Unknown run')
+    return remotePicture(r, d.file)
    case 'history':
     return {events: store.history(b, Number.isSafeInteger(d.before) ? d.before : undefined)}
    default:

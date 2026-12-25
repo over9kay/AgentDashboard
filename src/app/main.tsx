@@ -456,8 +456,8 @@ function Connection({online}: {online: boolean}) {
      <strong>{desktop ? 'This PC · Full local access' : 'Remote · Limited access'}</strong>
      <p>
       {desktop
-       ? 'Files, permission decisions and project settings stay on this PC. Nexus starts in the background when you sign in to Windows.'
-       : 'On the paired PC, connect to use local folders, approvals, patches and all settings. Your browser may ask to allow access to this PC.'}
+       ? 'Files and project settings stay on this PC. What your website may open and approve is up to you, in Settings, Connections. Nexus starts in the background when you sign in to Windows.'
+       : 'On the paired PC, connect to use local folders, complete logs and all settings. Your browser may ask to allow access to this PC.'}
      </p>
      <button
       onClick={async () => {

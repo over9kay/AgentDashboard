@@ -1,25 +1,81 @@
 import {useEffect, useRef, useState} from 'react'
 import {Camera, X} from 'lucide-react'
 import type {PicturePair} from '../../../engine/verification/picture-store'
+import {studio} from '../../../integrations/remote/studio'
 import {useOrbit} from '../../app/client'
 import {notPicked} from '../../shared/contest.ts'
 import type {BatchRecord} from '../../shared/delivery'
+import {type Loaded, pictureQueue} from './picture-queue'
 import {captionOf, inOrder, pictureUrl, tagOf, viewsNote} from './picture-view'
 import './pictures.css'
 
 type Side = 'before' | 'after'
-type Photographed = {id: string; task?: string; role?: string; main?: boolean; contest?: string; candidate?: string; batch?: string; pictures?: PicturePair[]}
+type Photographed = {
+ id: string
+ task?: string
+ role?: string
+ main?: boolean
+ contest?: string
+ candidate?: string
+ batch?: string
+ pictures?: PicturePair[]
+ together?: number
+}
+type ShotProps = {run: Photographed; name: string; alt: string; eager?: boolean}
 const SIDES = [
  {side: 'before', label: 'Before'},
  {side: 'after', label: 'After'}
 ] as const
 
 /** Every picture is loaded here. */
-export function Shot({run, name, alt, eager = false}: {run: Photographed; name: string; alt: string; eager?: boolean}) {
+export const Shot = studio ? SentShot : StoredShot
+const GONE = 'This picture is no longer kept.'
+
+function StoredShot({run, name, alt, eager = false}: ShotProps) {
  const src = pictureUrl(run, name)
  const [lost, setLost] = useState('')
- if (lost === src) return <span className="pic-none">This picture is no longer kept.</span>
+ if (lost === src) return <span className="pic-none">{GONE}</span>
  return <img src={src} alt={alt} loading={eager ? 'eager' : 'lazy'} onError={() => setLost(src)} />
+}
+
+const queue = pictureQueue()
+/** On the website, a picture comes through the connection to the PC. It is asked for when it gets near the screen. */
+function SentShot({run: {id, candidate}, name, alt, eager = false}: ShotProps) {
+ const {send} = useOrbit()
+ const api = useRef(send)
+ api.current = send
+ const place = useRef<HTMLSpanElement>(null)
+ const [near, setNear] = useState(eager)
+ const [answer, setAnswer] = useState<{key: string; loaded: Loaded}>()
+ const key = pictureUrl({id, candidate}, name)
+ // One that did not arrive here may have arrived when it was opened.
+ const loaded = queue.ready(key) ?? (answer?.key === key ? answer.loaded : undefined)
+ const missing = !loaded
+ useEffect(() => {
+  const {current} = place
+  if (!missing || eager || !current) return
+  // One screen ahead, so that reading on seldom has to wait.
+  const observer = new IntersectionObserver(entries => setNear(!!entries.at(-1)?.isIntersecting), {
+   root: current.closest('.rv-content'),
+   rootMargin: '100% 0px'
+  })
+  observer.observe(current)
+  return () => observer.disconnect()
+ }, [missing, eager])
+ useEffect(() => {
+  if (!missing || !near) return
+  const load = () => api.current('picture', {id, file: name})
+  return queue.want({key, load, done: loaded => setAnswer({key, loaded})}, eager)
+ }, [missing, near, key, id, name, eager])
+ if (!loaded)
+  return (
+   <span ref={place} className="pic-none pic-wait">
+    Loading…
+   </span>
+  )
+ if (loaded === 'gone') return <span className="pic-none">{GONE}</span>
+ if (loaded === 'failed') return <span className="pic-none">Your PC did not send this picture. Open it to try again.</span>
+ return <img src={loaded.src} alt={alt} />
 }
 
 // Both versions lie on top of each other, so switching between them shows what moved.
@@ -76,11 +132,13 @@ export function Pictures({run}: {run: Photographed}) {
  const [open, setOpen] = useState<{pair: PicturePair; side: Side} | null>(null)
  const pairs = inOrder(run.pictures ?? [])
  const batch: BatchRecord | undefined = b.batches?.find((item: BatchRecord) => item.id === run.batch)
+ // The website does not know the batches. There the report of the change says it.
+ const together = run.together ?? (batch?.mode === 'tip' ? batch.runs.length : 1)
  return (
   <div className="pic-list stack">
    <p>
     {viewsNote(pairs)}
-    {batch?.mode === 'tip' && batch.runs.length > 1 && ' The pictures show ' + batch.runs.length + ' changes that were tested together.'}
+    {together > 1 && ' The pictures show ' + together + ' changes that were tested together.'}
    </p>
    {pairs.map(pair => (
     <figure key={captionOf(pair)} className="stack">

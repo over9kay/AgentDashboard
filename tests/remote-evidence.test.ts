@@ -151,6 +151,8 @@ test('self checks and pictures keep only what has the expected form', () => {
   pictures: [
    {...pair, file: 'C:\\private'},
    {...pair, before: '../before-1.jpg', after: 'after-1.png'},
+   {...pair, moving: true},
+   {...pair, moving: 'C:\\private'},
    {page: '/broken', width: 1280, scheme: 'light', changed: false, error: 'Failed in C:\\Users\\someone'},
    {...pair, width: 'wide'},
    'x'
@@ -164,6 +166,8 @@ test('self checks and pictures keep only what has the expected form', () => {
  assert.deepEqual(run.pictures, [
   pair,
   {page: '/start', width: 390, scheme: 'dark', changed: true},
+  {...pair, moving: true},
+  pair,
   {page: '/broken', width: 1280, scheme: 'light', changed: false, error: 'Failed in [path]'}
  ])
 })

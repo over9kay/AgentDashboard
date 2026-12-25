@@ -116,7 +116,7 @@ const groups = {
  project: ['attention', 'review', 'merged', 'files', 'resources', 'memory'],
  agents: ['agents', 'active'],
  timeline: ['timeline', 'scheduled', 'execution', 'history'],
- settings: ['settings', 'backups', 'appearance', 'help']
+ settings: ['settings', 'backups', 'connections', 'appearance', 'help']
 }
 /** @param {string} section */
 const rail = section => page.locator('.rail [data-section="' + section + '"]')
@@ -877,6 +877,16 @@ const helpPlaces = {
   await click('New job')
   return page.locator('body')
  },
+ connections: async () => {
+  await view('connections')
+  // How a yes is confirmed can be chosen only while the website may answer requests.
+  const answers = page.getByRole('switch', {name: 'Answer permission requests from the website'})
+  if ((await answers.getAttribute('aria-checked')) === 'false') {
+   await act('remoteControl', () => confirmAction(/permission requests/, () => answers.click()))
+   await page.locator('#devices').waitFor()
+  }
+  return page.locator('body')
+ },
  search: async () => {
   await page.click('#command-search')
   return page.locator('#workspace-tools')
@@ -1009,6 +1019,16 @@ const lessonTargets = {
  'Budget & history': {resources: ['Resources'], settings: ['Scheduling']},
  'Archive tasks': {tasks: ['Archive completed'], history: ['Auto-archive']},
  'Studio & the PC': {settings: ['General']},
+ 'Review anywhere': {
+  connections: [
+   'Review and approve changes from the website',
+   'Answer permission requests from the website',
+   'Confirm each yes with a fingerprint on a paired device',
+   'The website sign-in is enough',
+   'How long a worker waits for your answer'
+  ]
+ },
+ 'Pair your phone': {connections: ['Answer permission requests from the website', 'Paired devices']},
  Compatibility: {settings: ['Version and compatibility']},
  Connections: {settings: ['Connections'], map: ['+ Add project']},
  Troubleshooting: {settings: ['Test now', 'Version and compatibility']}
@@ -2841,6 +2861,7 @@ try {
     'chatStyle',
     'profile',
     'project',
+    'remoteControl',
     'remove',
     'reset',
     'resetBudget',

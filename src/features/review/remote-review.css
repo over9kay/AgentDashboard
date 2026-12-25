@@ -3,6 +3,7 @@
 .rr-facts li {display:grid;grid-template-columns:auto minmax(0,1fr);gap:var(--ds-space-2);align-items:start;overflow-wrap:anywhere}
 .rr-facts svg {margin-top:2px}
 .rr-missing.stack {align-items:start}
+.rr-look {width:fit-content;max-width:100%;white-space:normal}
 .rr-block {padding:9px 13px;background:#ffb9490e;border-left:3px solid var(--gold);color:var(--gold);font-size:13px;white-space:normal}
 .rr-bar {display:flex;gap:var(--ds-space-2)}
 .rr-bar .primary {margin-left:auto}
@@ -25,6 +26,7 @@
 }
 @media(max-width:700px){
   dialog.review-dialog.rr-dialog {width:100vw;max-width:none;height:100dvh;max-height:none;margin:0;border:0;border-radius:0}
+  .rr-dialog .pic-dialog {width:100vw;max-width:none;height:100dvh;max-height:none;margin:0;border:0;border-radius:0}
   .rr-dialog .rv-detail {height:100%;max-height:none}
   .rr-dialog .rv-detail>header {padding:4px 4px 10px 14px;gap:0}
   /* An open keyboard takes half the screen. The text gives way then, not the buttons. */
@@ -32,6 +34,7 @@
   .rr-dialog .rv-tabs button {flex:1;font-size:13px}
   .rr-dialog .rv-detail>footer {padding:10px}
   .rr-dialog .rv-patch select {flex-basis:100%}
+  .rr-look {width:100%}
   /* One number for each line leaves the room to the code. */
   .rr-dialog .rv-line .rv-gutter {grid-template-columns:32px}
   .rr-dialog .rv-gutter span:empty,.rr-dialog .rv-context .rv-gutter span:first-child {display:none}

@@ -21,7 +21,7 @@ Keep the engine and browser entry points on the same revision. The working folde
 
 Use Node 26.13.1 or later in the 26.x series on Windows. The lockfile uses npm 11.20.0. Run `npm ci` in a clean checkout, then `npm run verify`, which runs `npm run check`, `npm run lint`, `npm run format:check`, `npm test` and `npm run build` in that order. Use `npm run test:list` to audit discovery when moving files. Run `node studio-build.mjs --worker` for the private bundle and asset boundaries.
 
-Run the browser checks from the same directory after building, with Edge installed. Use `node ui-smoke.mjs`, `node chat-smoke.mjs`, `node visualizer-smoke.mjs`, `node backup-smoke.mjs` and `node deployments-smoke.mjs`. Use `npm run test:scale` for the large map, bounded conversation, task removal and deferred Help recovery checks, and `npm run test:pictures` for the pictures of pages. `node sandbox-test.mjs` and `node sandbox-browser-test.mjs` check the Windows sandbox and Edge inside it. Run them in a normal terminal, because the sandbox does not start inside another one. For the full This PC and Remote integration, keep a matching `liquidbrain-start` checkout alongside the dashboard and run `node desktop-smoke.mjs`. The Git-only integration test is `node integration.mjs --git-only`. Live agent tests use provider accounts and require an intentional run.
+Run the browser checks from the same directory after building, with Edge installed. Use `node ui-smoke.mjs`, `node chat-smoke.mjs`, `node visualizer-smoke.mjs`, `node backup-smoke.mjs`, `node deployments-smoke.mjs` and `node remote-smoke.mjs`. Use `npm run test:scale` for the large map, bounded conversation, task removal and deferred Help recovery checks, and `npm run test:pictures` for the pictures of pages. `node sandbox-test.mjs` and `node sandbox-browser-test.mjs` check the Windows sandbox and Edge inside it. Run them in a normal terminal, because the sandbox does not start inside another one. For the full This PC and Remote integration, keep a matching `liquidbrain-start` checkout alongside the dashboard and run `node desktop-smoke.mjs`. The Git-only integration test is `node integration.mjs --git-only`. Live agent tests use provider accounts and require an intentional run.
 
 Run `npm run bench:delivery` after changing the integration train, the evidence gate, the limits or the start policy. It compares the 3.7 single-candidate procedure with the 3.8 train on an invented workload and exits with an error when a safety rule is broken. It uses a virtual clock and no provider, network or Git, so its times are simulated and say nothing about real builds. The report is printed and saved to `.state-benchmark/delivery.json`, a folder ignored by Git. Pass `-- --out <file>` to save it elsewhere. It is not part of `npm run verify` or CI.
 
@@ -45,7 +45,7 @@ Contributors and agents run these from the repository root and report which ones
 3. `npm run format:check` must report no formatting differences.
 4. `npm test`: every discovered suite must pass. Some suites run only on Windows.
 5. `npm run build` and `node studio-build.mjs --worker` must complete. A following `npm run check` must also report no errors, because CI repeats the type check with the generated bundle present.
-6. For UI work, the browser checks above that cover the change: `npm run test:ui` for the local UI and the help lessons, `npm run test:chat` for chat, the view switcher and the Activity drawer, `npm run test:visualizers` or `npm run test:scale` for visualizers and large maps, `npm run test:backups` for backups, `npm run test:pictures` for the camera and its page server, `node deployments-smoke.mjs` for deployments and `node desktop-smoke.mjs` for This PC and Remote.
+6. For UI work, the browser checks above that cover the change: `npm run test:ui` for the local UI and the help lessons, `npm run test:chat` for chat, the view switcher and the Activity drawer, `npm run test:visualizers` or `npm run test:scale` for visualizers and large maps, `npm run test:backups` for backups, `npm run test:pictures` for the camera and its page server, `node deployments-smoke.mjs` for deployments, `node remote-smoke.mjs` for decisions on the website and the phone screens, and `node desktop-smoke.mjs` for This PC and Remote.
 
 What must hold in the code:
 
@@ -103,6 +103,24 @@ The staged snapshot recorded in [FOUNDATIONS.md](FOUNDATIONS.md) left `tsconfig.
 | [`pictures-smoke.mjs`](../pictures-smoke.mjs) | Takes real pictures of a small site and tries to break out of it (`npm run test:pictures`) | It is a test itself |
 
 `tests/wiring.ts` holds the workspace that `tests/delivery-wiring.test.ts` and the tests of this release share.
+
+### Third release: Nexus from anywhere
+
+| File | Role | Test |
+| --- | --- | --- |
+| [`integrations/remote/remote-control.ts`](../integrations/remote/remote-control.ts) | What the website may do with this PC, the paired devices and the text of a permission request | [`tests/remote-control.test.ts`](../tests/remote-control.test.ts) |
+| [`integrations/remote/remote-evidence.ts`](../integrations/remote/remote-evidence.ts) | The facts and the text of a change for the website, without private files | [`tests/remote-evidence.test.ts`](../tests/remote-evidence.test.ts) and [`tests/remote-review.test.ts`](../tests/remote-review.test.ts) |
+| [`integrations/remote/remote-answers.ts`](../integrations/remote/remote-answers.ts) | Who may say yes to a permission request, and how it is confirmed | [`tests/remote-answers.test.ts`](../tests/remote-answers.test.ts) |
+| [`integrations/remote/passkey.ts`](../integrations/remote/passkey.ts) | Challenges, and the check of what a phone signed | [`tests/passkey.test.ts`](../tests/passkey.test.ts) |
+| [`engine/git/names.ts`](../engine/git/names.ts) | File names as Git prints them | [`tests/git-names.test.ts`](../tests/git-names.test.ts) |
+| [`src/features/review/remote-review.ts`](../src/features/review/remote-review.ts) | What the owner may decide about a run on the website, and how its change reads there | [`tests/phone-review.test.ts`](../tests/phone-review.test.ts) |
+| [`src/features/review/picture-queue.ts`](../src/features/review/picture-queue.ts) | Asks the PC for pictures one after another and keeps those that arrived | [`tests/picture-queue.test.ts`](../tests/picture-queue.test.ts) |
+| [`src/features/review/RemoteReview.tsx`](../src/features/review/RemoteReview.tsx), [`src/features/review/Requests.tsx`](../src/features/review/Requests.tsx), [`src/features/review/remote-review.css`](../src/features/review/remote-review.css) | A run and its decisions, and the permission requests, on the website | `remote-smoke.mjs` |
+| [`src/features/settings/device-key.ts`](../src/features/settings/device-key.ts) | The number both screens show, the name of a device and what its key can do | [`tests/device-key.test.ts`](../tests/device-key.test.ts) |
+| [`src/features/settings/pairing.ts`](../src/features/settings/pairing.ts), [`src/features/settings/Devices.tsx`](../src/features/settings/Devices.tsx), [`src/features/settings/devices.css`](../src/features/settings/devices.css) | Pairing on the phone, and the devices this PC knows | `remote-smoke.mjs` |
+| [`src/features/settings/RemoteControl.tsx`](../src/features/settings/RemoteControl.tsx), [`src/features/settings/remote-control.css`](../src/features/settings/remote-control.css) | The owner's switches in **Settings → Connections** | `remote-smoke.mjs` |
+
+[`remote-smoke.mjs`](../remote-smoke.mjs) builds on [`tests/website.ts`](../tests/website.ts), [`tests/asking.ts`](../tests/asking.ts), [`tests/phone.ts`](../tests/phone.ts) and [`tests/wiring.ts`](../tests/wiring.ts), as [`tests/remote-decisions.test.ts`](../tests/remote-decisions.test.ts) and other unit tests do.
 
 ### Fourth release: scheduled jobs and several models
 
