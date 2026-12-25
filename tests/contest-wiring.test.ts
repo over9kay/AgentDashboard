@@ -59,6 +59,11 @@ const statuses = (steps: {status: string}[]) => steps.map(s => s.status)
 
 test('the queue starts one attempt per model and keeps the step running', windows, async t => {
  const {b, id, run, send, step, attempts} = await contest(t)
+ // The models of the step count, also when its worker has a fixed one.
+ Object.assign(
+  b.team.profiles.find((p: any) => p.name === 'Developer'),
+  {model: 'claude-fable', effort: 'low'}
+ )
  await run()
  assert.deepEqual(b.runs.map((r: any) => [r.task, r.model, r.effort, r.mode, r.main, r.attempt]).reverse(), [
   [id + '-a1', 'gpt-6.3-astra', 'low', 'manual', true, 1],
@@ -76,6 +81,9 @@ test('no attempt is merged before the owner has picked one', windows, async t =>
  await f.run()
  const first = await f.finish(1)
  assert.deepEqual([first.status, first.checkStatus, first.reviewStatus, f.step().status], ['Awaiting approval', 'passed', undefined, 'Running'])
+ // Whoever opens the run sees it as an attempt at the step.
+ const {run: shown} = await f.send('evidence', {id: first.id})
+ assert.deepEqual([shown.id, shown.task, shown.main, shown.contest], [first.id, f.id, false, f.id + '-a1'])
  const second = await f.finish(2)
  assert.deepEqual([second.status, second.checkStatus, checks], ['Awaiting approval', 'passed', ['npm test', 'npm test']])
  await f.judge()
@@ -218,17 +226,20 @@ test('a pick during the comparison ends it', windows, async t => {
 
 test('a failed check takes an attempt out of the choice, and a single one left needs no comparison', windows, async t => {
  const f = await contest(t, {
-  board: {mode: 'verified', check: 'npm test', verification: {selected: 'node', status: 'passed'}},
+  board: {mode: 'verified', check: 'npm test', verification: {selected: '', status: 'passed'}},
   runner: async cwd => {
    if (fs.existsSync(cwd + '/' + f.runOf(1).id + '.txt')) throw Object.assign(Error('Check failed'), {output: '1 failing'})
    return 'ℹ tests 1\nℹ pass 1\nℹ fail 0'
   }
  })
- // This test is about the attempts, not about the suite.
- f.b.verification.selected = ''
  await f.run()
+ // The project has a known test suite. It is named only here, because its packages would be installed for every worker.
+ f.b.verification.selected = 'node'
  const failed = await f.finish(1)
  assert.deepEqual([failed.status, failed.checkStatus, failed.attempt], ['Needs review', 'failed', 1])
+ // The project itself did not change, so its tests still count as passed.
+ assert.deepEqual(f.b.verification, {selected: 'node', status: 'passed'})
+ f.b.verification.selected = ''
  await f.finish(2)
  await until(() => f.step().status === 'Awaiting approval', 'the step to wait')
  assert.deepEqual([f.step().contest.recommendation?.attempt, f.judges().length], [f.id + '-a2', 0])
@@ -288,8 +299,10 @@ test('the owner can turn down every attempt', windows, async t => {
  const f = await contest(t)
  await f.ready()
  const [one, two] = [f.runOf(1), f.runOf(2)]
- await f.send('decline', {id: f.id})
+ await f.send('remoteControl', {review: true, approvals: false, confirm: 'signin', waitMinutes: 30})
+ await f.c.handle({op: 'decline', board: name, id: f.id}, true)
  assert.deepEqual([f.step().status, f.attempts(), one.status, two.status], ['Stopped', [], 'Declined', 'Declined'])
+ assert(f.logs.includes('Operator · Attempts declined from the website'))
  await until(() => one.cleaned && two.cleaned, 'both folders to be removed')
  assert.equal(f.commits(), 1)
  await assert.rejects(f.send('decline', {id: f.id}))
@@ -330,7 +343,7 @@ test('an attempt learns nothing of the others, and the work nobody picked is not
 
 test('a start by hand gives the text to every attempt and uses the free slots', windows, async t => {
  const f = await contest(t, {count: 3, board: {slots: 2, paused: true}})
- const {id: first} = await f.send('deploy', {id: f.id, profile: 'Developer', text: 'Keep the old colours'})
+ const {id: first} = await f.send('deploy', {id: f.id, profile: 'Frontend', text: 'Keep the old colours'})
  await until(() => f.jobOf(1) && f.jobOf(2), 'two attempts')
  assert.deepEqual([first, statuses(f.attempts()), f.b.auto], [f.runOf(1).id, ['Running', 'Running', 'Planned'], [f.id + '-a3']])
  await f.finish(1)
@@ -341,7 +354,10 @@ test('a start by hand gives the text to every attempt and uses the free slots', 
  assert.deepEqual([f.step().status, f.jobs.length], ['Running', 2])
  await f.send('resumeQueue')
  await until(() => f.jobOf(3), 'the last attempt')
- for (const n of [1, 2, 3]) assert.match(f.jobOf(n)?.options.prompt ?? '', /Keep the old colours/)
+ for (const n of [1, 2, 3]) {
+  assert.match(f.jobOf(n)?.options.prompt ?? '', /Keep the old colours/)
+  assert.equal(f.runOf(n).profile, 'Frontend')
+ }
 })
 
 test('the comparison waits while the project is paused, and the owner can pick without it', windows, async t => {
@@ -447,11 +463,10 @@ test('an older run of the step cannot get ahead of its attempts', windows, async
   for (const r of saved.runs) Object.assign(r, {status: 'Interrupted', failure: undefined})
   for (const s of saved.tasks) s.status = 'Interrupted'
  })
- const again = next.b.tasks.filter((s: any) => s.status === 'Retrying' || s.kind === 'attempt').map((s: any) => [s.id, s.retryRun])
- assert.equal(
-  again.some(([, retry]: string[]) => retry === old),
-  false
- )
+ const [step, ...attempts] = next.b.tasks
+ assert.equal(step.retryRun ?? null, null)
+ assert.equal(attempts.length, 2)
+ for (const a of attempts) assert.match(a.status, /Retrying|Running/)
 })
 
 test('after a restart the finished attempt can be picked and the interrupted one continued', windows, async t => {
@@ -513,6 +528,7 @@ test('models can be chosen only on this PC, for a step that has not started and 
  await assert.rejects(set({id: 'other'}), /Unknown step/)
  const {id: research} = await f.send('add', {title: 'Read', profile: 'Researcher'})
  await assert.rejects(set({id: research}), /changes files/)
+ await set({id: research, models: []})
  const {id: group} = await f.send('graph', {action: 'save', kind: 'group', title: 'Group', profile: 'Developer'})
  await assert.rejects(set({id: group}), /not started/)
  assert.deepEqual(f.step().contest, {models: routes})

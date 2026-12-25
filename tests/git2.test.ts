@@ -302,6 +302,8 @@ test('with checkFirst a manual change is checked before it waits for the owner',
  // Without a configured check there is nothing to wait for.
  const free = await start('beta')
  assert.equal(await integrate(root, free, {...manual, checkFirst: true, executeCheck: failing}), 'pending')
+ // Without checkFirst the check runs only after the approval.
+ assert.equal(await integrate(root, free, {...checked, checkFirst: false, executeCheck: failing}), 'pending')
 })
 
 test('work that nobody needs loses its folder and keeps its branch, and changes that were never saved keep both', async () => {
@@ -318,6 +320,12 @@ test('work that nobody needs loses its folder and keeps its branch, and changes 
  await discard(root, unsaved)
  assert.deepEqual([unsaved.cleaned, read(unsaved.dir, 'beta')], [undefined, 'changed'])
  assert.match(unsaved.warning, /^Worktree retained at /)
+ // Merged work is cleaned up by its merge, and a run that never got a folder has none to remove.
+ for (const run of [{merge: 'a'.repeat(40), dir: unsaved.dir}, {id: 'early'}]) {
+  const before = {...run}
+  await discard(root, run)
+  assert.deepEqual(run, before)
+ }
 })
 
 test('verified mode blocks missing checks, failed checks and rejected reviews, then merges the exact combined commit', windowsOnly, async () => {
