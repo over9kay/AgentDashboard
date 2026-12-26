@@ -28,6 +28,7 @@ import {chatStyleOf, type ChatStyle} from '../../shared/chat-style'
 import {contestPaused, contestText, workerOf, type ShownContest} from '../../shared/contest'
 import {supports} from '../../shared/contract'
 import Orb from '../../components/Globe'
+import {globeWorkers} from '../../components/planet'
 import {useAppearance} from '../settings/Appearance'
 import {ViewSwitcher} from '../../app/Navigation'
 import {StateBlock, Tooltip, useUndoToast} from '../../components/ui-kit'
@@ -429,7 +430,7 @@ export default function MissionChat({
     ) : (
      <div className="mc-intro">
       <div>
-       <Orb planning={false} workers={workers.length} reduced={reducedMotion} />
+       <Orb planning={false} workers={globeWorkers(b.runs)} reduced={reducedMotion} />
        <small className="mc-project">{b.name}</small>
        <h2>What should we build?</h2>
        <p>Ask a question, plan a change or guide a running agent.</p>
