@@ -354,9 +354,13 @@ type ControlStore = {
  // The folder of the workspace database, where pictures are kept. Only tests leave it out.
  state?: string
  choices: Choice[]
- log: (b: ControlBoard, title: string, msg: string, r: ControlRun | undefined, type: string, task?: string) => void
+ log: (b: ControlBoard, title: string, msg: string, r: ControlRun | undefined, type: string, task?: string, chatter?: boolean) => void
  flush: () => void
+ // Saves within a few seconds. Only tests leave it out.
+ soon?: (chatter?: boolean) => void
 }
+// What a worker reports many times a minute. A thread, a permission request or an error is not among it, so those are saved right away.
+const CHATTER = ['command', 'output', 'file', 'message', 'plan', 'usage', 'info']
 const CONTEST_OPEN = 'Several models have tried this step. Stop them, or choose or decline their attempts first.'
 const VERIFYING = 'Wait for project verification to finish'
 // Requests come from This PC and from Remote, so every field is checked where it is read.
@@ -373,7 +377,7 @@ export function controller(
  runCheck: typeof git.runCheck = git.runCheck,
  camera: typeof takePictures = takePictures
 ) {
- const {db, state, choices, log, flush}: ControlStore = store
+ const {db, state, choices, log, flush, soon = flush}: ControlStore = store
  if (state) openPictures(state)
  const active = new Map<string, Slot>(),
   locks = new Map<string, Promise<void>>(),
@@ -494,7 +498,7 @@ export function controller(
    if (statsSave || closing) return
    statsSave = setTimeout(() => {
     statsSave = null
-    if (!closing) flush()
+    if (!closing) soon(true)
    }, 1000)
    statsSave.unref()
   }
@@ -868,7 +872,7 @@ export function controller(
    if ((type === 'resolved' && /expired|declined/i.test(text || '')) || (type === 'info' && /^Declined a permission request/.test(text || '')))
     r.approvalDenied = true
    if (text && !['thread', 'limits', 'backend', 'usage'].includes(type)) r.action = text.slice(-1000)
-   log(b, r.profile, text || type, r, type)
+   log(b, r.profile, text || type, r, type, undefined, oneOf(CHATTER, type))
   }
   phase(b, r, r.role === 'Builder' ? 'Implementing' : r.role === 'Coordinator' ? 'Planning' : 'Inspecting')
   recordModel(b, r)
@@ -2349,7 +2353,7 @@ export function controller(
        // occupy gives every live run a file list. Comparing an absent one no longer throws inside this callback.
        if (files.join('\n') !== r.workingFiles?.join('\n')) {
         r.workingFiles = files
-        log(b, r.profile, files.length ? 'Working tree · ' + files.join(', ') : 'No outstanding edits', r, 'file')
+        log(b, r.profile, files.length ? 'Working tree · ' + files.join(', ') : 'No outstanding edits', r, 'file', undefined, true)
        }
       }
      }

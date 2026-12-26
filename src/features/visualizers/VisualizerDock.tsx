@@ -43,6 +43,7 @@ import {
 import {descriptive, hub, sizes, type Layout} from '../mission-map/mapGraph'
 import {MIN_ZOOM} from '../mission-map/zoom'
 import {taskInk} from '../../shared/task-ink'
+import Traveler from '../../components/Traveler'
 import {STATUS_FILTERS, isStatusFilter, resolveScope, reveal as revealNode, type StatusFilter} from './visualizer-scope'
 import './visualizer-dock.css'
 
@@ -283,13 +284,7 @@ export function Observation(props: EdgeProps) {
     style={{stroke: color, strokeOpacity: live ? 0.85 : 0.58, strokeWidth: 1.55, strokeDasharray: '1 5', strokeLinecap: 'round'}}
    />
    <circle cx={targetX} cy={targetY} r={5} fill={color} stroke="#0a141c" strokeWidth={1} pointerEvents="none" />
-   {live && !data.reduced && (
-    <g fill={color} className="viz-signal" pointerEvents="none">
-     <circle r="7" opacity=".23" />
-     <circle r="3" />
-     <animateMotion dur="2.7s" repeatCount="indefinite" path={path} />
-    </g>
-   )}
+   {live && !data.reduced && <Traveler path={path} color={color} seconds={2.7} className="viz-signal" />}
   </>
  )
 }

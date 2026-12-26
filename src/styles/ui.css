@@ -119,19 +119,34 @@ dialog::backdrop {background:#03060aaa;backdrop-filter:blur(4px)}
 .hub b {font-size:17px;font-weight:600;letter-spacing:-.02em}
 .hub:hover b {color:var(--mint)}
 .hub .label {color:var(--dim);display:flex;align-items:center;gap:8px;line-height:18px}
-.orb {width:248px;height:248px;transition:filter .25s}
+.orb {width:248px;height:248px;transition:filter .25s;pointer-events:none}
 .hub:hover .orb {filter:brightness(1.3)}
-.traveler {filter:drop-shadow(0 0 4px #f7ffde)}
+/* A light on a line of the map: a small disc in a faint one. Only its place changes, so it is drawn once. */
+.map-light {position:absolute;left:0;top:0;width:0;height:0;pointer-events:none;color:var(--light)}
+.map-light::before,.map-light::after {content:'';position:absolute;border-radius:50%;background:currentColor}
+.map-light::before {inset:-8px;opacity:.22}
+.map-light::after {inset:-3.6px;border:.65px solid #f1fffeb3}
+.map-light.viz-signal::before {inset:-7px}
+.map-light.viz-signal::after {inset:-3px;border:0}
 /* Live threads: a faint static halo under the line. Motion comes only from the traveler. */
 .thread-glow {fill:none;stroke-width:6px;stroke-opacity:.13;stroke-linecap:round;pointer-events:none}
-/* Coordinator workload, from observed planning or live workers: a slow, gentle breath on its status light. */
-.map-coordinator[data-load] .hub .label .signal {animation:orbit-workload 2.8s ease-in-out infinite}
-.map-coordinator[data-load=planning] .hub .label .signal {animation-duration:2.2s}
-@keyframes orbit-workload {
-  0%,100% {opacity:.62;box-shadow:0 0 4px currentColor}
-  50% {opacity:1;box-shadow:0 0 11px currentColor,0 0 0 3px color-mix(in srgb,currentColor 14%,transparent)}
+/* Coordinator workload, from observed planning or live workers: a slow, gentle breath on its status light. The wide glow
+   is a layer of its own that fades in and out, because a shadow that changes its size is drawn anew for every picture. */
+.map-coordinator[data-load]:not(.motion-off) .label .signal {position:relative;box-shadow:0 0 4px currentColor;animation:orbit-workload 2.8s ease-in-out infinite}
+.map-coordinator[data-load]:not(.motion-off) .label .signal::after {
+  content:'';position:absolute;inset:0;border-radius:inherit;animation:orbit-workload-glow 2.8s ease-in-out infinite;
+  box-shadow:0 0 11px currentColor,0 0 0 3px color-mix(in srgb,currentColor 14%,transparent);
 }
-.map-coordinator.motion-off .signal,:root[data-orbit-motion=reduced] .map-coordinator .signal {animation:none}
+.map-coordinator[data-load=planning]:not(.motion-off) .label .signal,
+.map-coordinator[data-load=planning]:not(.motion-off) .label .signal::after {animation-duration:2.2s}
+@keyframes orbit-workload {
+  0%,100% {opacity:.62}
+  50% {opacity:1}
+}
+@keyframes orbit-workload-glow {
+  0%,100% {opacity:0}
+  50% {opacity:1}
+}
 .spinning {animation:spin 2.5s linear infinite}
 @keyframes spin {to{transform:rotate(360deg)}}
 .step,.graph-action {position:relative;border:1px solid color-mix(in srgb,var(--tone) 28%,#202c38);border-radius:13px;background:linear-gradient(112deg,color-mix(in srgb,var(--tone) 7%,#101820),#10171e 70%);box-shadow:0 9px 24px #0004,inset 0 1px #ffffff08}
@@ -246,7 +261,6 @@ dialog::backdrop {background:#03060aaa;backdrop-filter:blur(4px)}
 @media (prefers-reduced-motion:reduce) {
   .spinning {animation:none}
   .traveler {display:none}
-  .map-coordinator .signal {animation:none}
   .workspace {scroll-behavior:auto}
 }
 

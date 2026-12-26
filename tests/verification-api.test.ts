@@ -70,7 +70,7 @@ function fixture(t: TestContext, withSuite = true) {
  const b: any = db.boards[0]
  b.ownerProject = {name: board, root}
  b.memory = 'private-memory'
- const store = {db, choices: [{name: db.model, levels: [db.effort]}], flush() {}, log() {}, payload: () => JSON.stringify({resources: {history: []}})}
+ const store = {db, choices: [{name: db.model, levels: [db.effort]}], flush() {}, log() {}, resources: () => ({history: []})}
  engine = controller(store, () => {
   launches++
   throw Error('Unexpected agent launch')

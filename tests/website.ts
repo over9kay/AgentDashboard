@@ -12,7 +12,7 @@ export async function website(t: TestContext, options?: Fixture) {
  b.mode = 'manual'
  b.ownerProject = {name: b.name, root: b.root}
  const resources = {total: 1, history: [{at: 1, cpu: null, gpu: null, ram: 1}]}
- const store = {db, payload: () => JSON.stringify({resources}), log() {}, flush() {}}
+ const store = {db, resources: () => resources, log() {}, flush() {}}
  const web = (op: string, fields: object = {}): Promise<any> => remoteRequest(store, c, {op, board, ...fields})
  // The switches on This PC. A test starts with reviews on.
  const allow = (settings: object = {}) => send('remoteControl', {review: true, approvals: false, confirm: 'signin', waitMinutes: 30, ...settings})

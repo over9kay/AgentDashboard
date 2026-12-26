@@ -38,7 +38,7 @@ export async function asking(t: TestContext, settings: object = {}) {
  t.after(() => c.shutdown())
  const pc = (op: string, fields: object = {}) => c.handle({op, board: b.name, ...fields}) as Promise<any>
  const resources = {total: 1, history: [{at: 1, cpu: null, gpu: null, ram: 1}]}
- const store = {db, payload: () => JSON.stringify({resources}), log() {}, flush() {}}
+ const store = {db, resources: () => resources, log() {}, flush() {}}
  const web = (op: string, fields: object = {}): Promise<any> => remoteRequest(store, c, {op, board: b.name, ...fields})
  const allow = (changes: object = {}) => pc('remoteControl', {review: false, approvals: true, confirm: 'passkey', waitMinutes: 30, ...settings, ...changes})
  await allow()

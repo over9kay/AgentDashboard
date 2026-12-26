@@ -96,6 +96,7 @@ import service from './orbit-worker.mjs'
  * @property {ReturnType<typeof restore>} db The workspace as restore() returns it, so remoteRequest() reads it as on This PC. Steps type the board they edit as FixtureBoard.
  * @property {{name: string, levels: string[]}[]} choices
  * @property {() => string} payload Owner payload for the This PC stream.
+ * @property {() => {at: number, history: never[], total: number}} resources The load of the PC, for the Remote dashboard.
  */
 /**
  * Page globals the smoke installs before any app script runs.
@@ -202,8 +203,9 @@ function fixture() {
   .forEach((e, i, list) => {
    e.seq = list.length - i
   })
- const payload = () => ownerPayload(db, choices, {at: now, history: [], total: 1})
- return {db, choices, payload}
+ const resources = () => ({at: now, history: [], total: 1})
+ const payload = () => ownerPayload(db, choices, resources())
+ return {db, choices, payload, resources}
 }
 
 /**

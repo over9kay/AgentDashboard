@@ -84,6 +84,9 @@ The staged snapshot recorded in [FOUNDATIONS.md](FOUNDATIONS.md) left `tsconfig.
 | File | Role | Test |
 | --- | --- | --- |
 | [`src/components/planet.ts`](../src/components/planet.ts) | Geometry of the coordinator's planet, its moons, orbits and satellites | [`tests/planet.test.ts`](../tests/planet.test.ts) |
+| [`src/components/globe-canvas.ts`](../src/components/globe-canvas.ts) | Draws the planet on a canvas, with its sharpness and its pace | [`tests/planet.test.ts`](../tests/planet.test.ts) |
+| [`src/components/Traveler.tsx`](../src/components/Traveler.tsx) | The light that travels along a line of the map | `npm run test:visualizers` |
+| [`engine/workspace/save-pace.ts`](../engine/workspace/save-pace.ts) | When the workspace is written and when the screens hear of a change | [`tests/save-pace.test.ts`](../tests/save-pace.test.ts), [`tests/store-open.test.ts`](../tests/store-open.test.ts) |
 | [`src/shared/task-line.ts`](../src/shared/task-line.ts) | One plain sentence about what a task is doing | [`tests/task-line.test.ts`](../tests/task-line.test.ts) |
 | [`engine/coordinator/talk.ts`](../engine/coordinator/talk.ts) | What the owner can start, stop or change by talking, and the question before it | `control.test.ts`, [`tests/spoken.test.ts`](../tests/spoken.test.ts) and `chat-smoke.mjs` |
 

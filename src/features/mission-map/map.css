@@ -42,7 +42,6 @@
 .orbit-map .react-flow__edge:is(:hover,:focus-visible) .react-flow__edge-path {
   stroke-width:2.6px!important;stroke-opacity:1!important;filter:drop-shadow(0 0 5px #83eedf77);
 }
-.orbit-map .react-flow__edge .traveler {pointer-events:none}
 .orbit-map .react-flow__nodesselection-rect,.orbit-map .react-flow__selection {
   border-radius:12px;border:1px dashed #6ae9c8;background:#6ae9c809;
 }

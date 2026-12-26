@@ -40,7 +40,7 @@ test('coordinator advice uses only structural facts and an approved runner, with
  }
  const db = migrate({boards: [registeredProject('Original', parent)]}, root)
  db.coordinator.effort = 'medium'
- const store = {db, choices: models(), flush() {}, log() {}, payload: () => JSON.stringify({resources: {history: []}})}
+ const store = {db, choices: models(), flush() {}, log() {}, resources: () => ({history: []})}
  const calls: any[] = []
  let reply = '{"suite":"node","focus":"behavior","command":"unsafe"}'
  const engine = controller(store, (opts: any) => {

@@ -8,6 +8,10 @@ export const PLANET = 79
 const tau = 2 * Math.PI
 const rad = (degrees: number) => (degrees * tau) / 360
 const fmt = (n: number) => n.toFixed(2)
+/** Draws what moves: a Path2D, or the canvas itself. */
+export type Pen = Pick<Path2D, 'moveTo' | 'lineTo' | 'ellipse'>
+/** One pen for what is behind and one for what is in front. */
+export type Pens = readonly [Pen, Pen]
 
 // The planet is seen from a little above its equator.
 const PITCH = 0.39,
@@ -70,20 +74,18 @@ export function orbitPath(orbit: Orbit): [string, string] {
 }
 
 /** The way an object has just come, as far as it is behind and in front of the planet. */
-export function trail(orbit: Orbit, angle: number, length: number): [string, string] {
- const paths: [string, string] = ['', '']
+export function trail(orbit: Orbit, angle: number, length: number, pens: Pens) {
  const steps = 10
  let last = -1
  for (let i = 0; i <= steps; i++) {
   const {x, y, z} = place(orbit, angle - (length * i) / steps)
   const side = z > 0 ? 1 : 0
-  const at = fmt(x) + ' ' + fmt(y)
   // The line goes on to the point where it changes sides, so no gap shows.
-  if (last >= 0 && side !== last) paths[last] += 'L' + at
-  paths[side] += (last === side ? 'L' : 'M') + at
+  if (last >= 0 && side !== last) pens[last].lineTo(x, y)
+  if (last === side) pens[side].lineTo(x, y)
+  else pens[side].moveTo(x, y)
   last = side
  }
- return paths
 }
 
 /** A point on the planet, turned with it. Latitude and longitude in radians. */
@@ -114,8 +116,7 @@ export function parallels(count = 16): [string, string] {
  * The far and near halves of the circles of longitude. Each great circle shows as an ellipse that touches the
  * edge of the planet at two points and is split there.
  */
-export function meridians(turn: number, count = 16): [string, string] {
- const paths: [string, string] = ['', '']
+export function meridians(turn: number, pens: Pens, count = 16) {
  for (let i = 0; i < count; i++) {
   const lon = (i * Math.PI) / count + turn
   // The normal of the circle's plane, as seen on the screen.
@@ -123,16 +124,15 @@ export function meridians(turn: number, count = 16): [string, string] {
    y = -Math.sin(lon) * sin,
    z = -Math.sin(lon) * cos
   const angle = Math.atan2(x, -y)
-  // Extra precision keeps the opposite ends centered as they move.
   const a = PLANET * Math.cos(angle),
    b = PLANET * Math.sin(angle)
-  const arc = 'M' + a.toFixed(5) + ' ' + b.toFixed(5) + 'A' + PLANET + ' ' + fmt(PLANET * Math.abs(z)) + ' ' + fmt((angle * 360) / tau) + ' 0 '
-  const end = ' ' + (-a).toFixed(5) + ' ' + (-b).toFixed(5)
   const near = z > 0 ? 1 : 0
-  paths[near] += arc + '1' + end
-  paths[1 - near] += arc + '0' + end
+  // Both halves begin at the same point of the edge and go to the opposite one, each on its own side.
+  for (const side of [0, 1]) {
+   pens[side].moveTo(a, b)
+   pens[side].ellipse(0, 0, PLANET, PLANET * Math.abs(z), angle, 0, Math.PI, side !== near)
+  }
  }
- return paths
 }
 
 // Land as patches of points: latitude, longitude and radius in degrees. Made up, no real map.
@@ -155,27 +155,31 @@ function surfaceOf(lat: number, lon: number) {
  return [Math.cos(lat) * Math.sin(lon), Math.sin(lat), Math.cos(lat) * Math.cos(lon)]
 }
 const ground = (() => {
- const points: {lat: number; lon: number}[] = []
+ const points: {up: number; r: number; lon: number}[] = []
  for (let row = -14; row <= 14; row++) {
   const lat = rad(row * 5.6)
   const count = Math.round(64 * Math.cos(lat))
   for (let i = 0; i < count; i++) {
    const lon = ((i + (row % 2 ? 0.5 : 0)) * tau) / count
    const p = surfaceOf(lat, lon)
-   if (patches.some(({at, near}) => at[0] * p[0] + at[1] * p[1] + at[2] * p[2] > near)) points.push({lat, lon})
+   if (patches.some(({at, near}) => at[0] * p[0] + at[1] * p[1] + at[2] * p[2] > near)) points.push({up: Math.sin(lat), r: Math.cos(lat), lon})
   }
  }
  return points
 })()
 
-/** The land on the near side as dots: those near the edge of the planet, and the bright ones. */
-export function land(turn: number): [string, string] {
- const paths: [string, string] = ['', '']
- for (const {lat, lon} of ground) {
-  const {x, y, z} = surface(lat, lon + turn)
-  if (z > 0.12) paths[z > 0.45 ? 1 : 0] += 'M' + fmt(x) + ' ' + fmt(y) + 'L' + fmt(x) + ' ' + fmt(y)
+/** The land on the near side as dots: with the first pen those near the edge of the planet, with the second the bright ones. */
+export function land(turn: number, pens: Pens) {
+ for (const {up, r, lon} of ground) {
+  const front = r * Math.cos(lon + turn)
+  const z = up * sin + front * cos
+  if (z <= 0.12) continue
+  const x = PLANET * r * Math.sin(lon + turn),
+   y = PLANET * (front * sin - up * cos)
+  const pen = pens[z > 0.45 ? 1 : 0]
+  pen.moveTo(x, y)
+  pen.lineTo(x, y)
  }
- return paths
 }
 
 export type GlobeWorker = {id: string; ink: string}

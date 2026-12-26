@@ -2266,7 +2266,7 @@ async function engineChecks() {
   for (let i = 0; i < 400 && !test(); i++) await new Promise(resolve => setTimeout(resolve, 5))
   assert(test(), label)
  }
- const remoteStore = {db, choices, payload: () => JSON.stringify({resources: {history: []}})}
+ const remoteStore = {db, choices, resources: () => ({history: []})}
  /** @type {BridgeEngine} */
  const remoteEngine = {
   handle(d, remote) {
@@ -2979,7 +2979,7 @@ try {
   assert.deepEqual([saved('Kugelbrause').team.id, saved('Kugelbrause').team.coordinator], ['default', {model: 'claude-sonnet', effort: 'high', mixed: true}])
   for (const name of ['AgentDashboard', 'Scratch', 'New project']) assert.deepEqual(saved(name).team, base, name)
   console.log('PASS saved library, immutable Default and isolated project teams after restart')
-  const store = {db, payload: () => JSON.stringify({resources: {history: []}})}
+  const store = {db, resources: () => ({history: []})}
   // Remote reads are answered by the bridge alone. As with no engine at all, any call is declined.
   /** @type {import('./integrations/remote/remote-bridge.mjs').RemoteEngine<never>} */
   const noEngine = {
