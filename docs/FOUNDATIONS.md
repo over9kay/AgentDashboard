@@ -532,7 +532,13 @@ The following were the snapshot's recommendations. The operator decides whether 
 
 ## 8. Continuous integration
 
-**Current workflow.** `.github/workflows/ci.yml` runs on `pull_request` and on `push` to every branch except `orbit-deploy` and `orbit-preview`. A newer run for the same ref cancels one in progress. It has no secrets, no deployment, and no live, integration or smoke jobs.
+**Current workflows.** `.github/workflows/ci.yml` checks pull requests on Linux and `.github/workflows/windows.yml` is started by hand before a release. See [Continuous integration](LAYOUT.md#continuous-integration).
+
+### Until 26 December 2026: one Windows workflow (superseded)
+
+> Superseded by the two workflows above. The steps are the same. `windows.yml` still has this runner, permissions and setup.
+
+`.github/workflows/ci.yml` ran on `pull_request` and on `push` to every branch except `orbit-deploy` and `orbit-preview`. A newer run for the same ref cancelled one in progress. It had no secrets, no deployment, and no live, integration or smoke jobs.
 
 **Permissions:** `contents: read` only. Checkout uses `persist-credentials: false`.
 

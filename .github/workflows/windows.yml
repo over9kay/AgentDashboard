@@ -1,0 +1,88 @@
+# The complete checks on Windows, started by hand. No secrets, deployment,
+# live agents, integration or browser smoke tests. See docs/LAYOUT.md.
+#
+# Nexus runs only on the paired Windows PC, and the suites for the Windows
+# sandbox, its Git paths and npm are skipped on every other platform. `npm test`
+# on that PC covers them without cost. This run repeats them on a clean machine.
+# Start it once before a release: Actions > Windows release check > Run workflow.
+name: Windows release check
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: windows-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - name: Check out
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+
+      - name: Set up Node.js
+        uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
+        with:
+          # Latest 26.x, which satisfies package.json engines.node (^26.13.1).
+          node-version: 26
+          cache: npm
+
+      - name: Install from the committed lockfile
+        run: npm ci
+
+      - name: Type check
+        # Strict, with checkJs, over the whole project. tsconfig.strict.json only extends
+        # tsconfig.json, so npm run check:strict is the same check and is not repeated.
+        run: npm run check
+
+      - name: Lint
+        # The lint script passes --error-on-warnings, so any warning fails this step.
+        run: npm run lint
+
+      - name: Check formatting
+        run: npm run format:check
+
+      - name: Unit tests
+        # The default Windows temp path can be an 8.3 alias. Path-safety
+        # tests require real directories, and fixtures commit in disposable repos.
+        env:
+          TEMP: ${{ runner.temp }}
+          TMP: ${{ runner.temp }}
+          CODEX_HOME: ${{ runner.temp }}\nexus-codex
+          GIT_CONFIG_GLOBAL: ${{ runner.temp }}\nexus-fixture.gitconfig
+        run: |
+          # git2.test uses LOCALAPPDATA specifically to keep its worktrees
+          # outside TEMP. Match the paired PC's standalone Windows sandbox.
+          $env:LOCALAPPDATA = Join-Path $env:USERPROFILE 'nexus-ci-local'
+          New-Item -ItemType Directory -Path $env:LOCALAPPDATA,$env:CODEX_HOME -Force | Out-Null
+          Set-Content -LiteralPath (Join-Path $env:CODEX_HOME 'config.toml') -Value '[windows]','sandbox = "elevated"' -Encoding utf8NoBOM
+          git config --global user.name "Nexus CI"
+          git config --global user.email "fixture@example.invalid"
+          # Initialize once before concurrent suites start their own sandboxes.
+          # Use a normal command for startup. The full npm suite below also
+          # checks sibling-write denial and cancellation, which can briefly
+          # hold a Windows handle after the sandbox stops.
+          $env:NEXUS_CI_PROBE = Join-Path $env:LOCALAPPDATA 'startup'
+          New-Item -ItemType Directory -Path $env:NEXUS_CI_PROBE | Out-Null
+          node --input-type=module -e "import {runCheck} from './engine/git/git2.ts'; await runCheck(process.env.NEXUS_CI_PROBE, 'echo ready>ready.txt')"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          if (-not (Test-Path -LiteralPath (Join-Path $env:NEXUS_CI_PROBE 'ready.txt'))) { throw 'Sandbox write failed' }
+          npm test
+
+      - name: Build
+        run: npm run build
+
+      - name: Build and verify private Studio assets
+        run: node studio-build.mjs --worker
+
+      - name: Type check again with the generated bundle
+        # The Studio build has written .state-cloud/orbit-bundle.js, which the type check
+        # reaches through orbit-worker.mjs, backup-smoke.mjs and chat-smoke.mjs.
+        run: npm run check

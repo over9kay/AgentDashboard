@@ -40,7 +40,8 @@ function git(root: string, args: string[], input = '') {
    },
    (error, stdout) => (error ? reject(error) : resolve(stdout))
   )
-  child.stdin?.on('error', reject)
+  // Git may exit before it reads its input. Its exit code decides the result.
+  child.stdin?.on('error', () => {})
   child.stdin?.end(input)
  })
 }
