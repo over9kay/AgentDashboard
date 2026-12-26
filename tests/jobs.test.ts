@@ -22,7 +22,7 @@ type Saved = {
  auto: string[]
  tasks: {id: string; title: string; status: string}[]
  runs: {id: string; role: string; job?: string}[]
- chat: {who: string; text: string; job?: string}[]
+ chat: {who: string; text: string; job?: string; offer?: object}[]
  jobs?: Job[]
 }
 
@@ -121,6 +121,28 @@ test('a due job calls chat once with the auto flag', async t => {
   b.tasks.map(task => task.status),
   ['Running']
  )
+})
+
+test('the text of a job never answers a question or stops anything', async t => {
+ for (const prompt of ['Yes', 'Start', 'Stop everything', 'Pause']) {
+  const {b, agents, clock, save, send} = fixture(t, '2027-01-04T08:00:00+01:00')
+  await send('add', {title: 'Waiting', profile: 'Researcher'})
+  await send('add', {title: 'Busy', profile: 'Researcher'})
+  await send('deploy', {id: b.tasks[1].id, profile: 'Researcher'})
+  await send('chat', {text: 'start'})
+  assert.ok(b.chat.at(-1)?.offer)
+  await save({prompt})
+  await clock('2027-01-04T09:00:30+01:00')
+  // The coordinator reads it like any other request.
+  assert.equal(agents.length, 2)
+  assert.ok(agents[1].options.coordinator)
+  assert.equal(b.paused, false)
+  assert.deepEqual(
+   b.tasks.map(task => task.status),
+   ['Planned', 'Running']
+  )
+  t.mock.timers.reset()
+ }
 })
 
 test('a job that proposes leaves its tasks to the owner and waits for them', async t => {

@@ -544,6 +544,29 @@ test('the coordinator can only suggest, and Nexus asks about tasks that exist an
  assert.equal(c.active.size, 1)
 })
 
+test('"start" is no yes to a question that would do more than start', async t => {
+ const {b, c, jobs, send, add} = fixture(t)
+ const [old, page] = [await add('Old menu'), await add('Contact page')]
+ const offers = [
+  {do: 'remove', tasks: [old]},
+  {do: 'start', tasks: [page]}
+ ]
+ await send('chat', {text: 'Take the old menu off the board and build the contact page.'})
+ jobs[0].complete(JSON.stringify({reply: 'Fine.', steps: [], offers}))
+ await setImmediate()
+ const {offer} = lastOf(b)
+ await send('chat', said(b, 'Okay, start.'))
+ assert.match(lastOf(b).text, /^I asked you about more than that\..*Remove "Old menu" from the board.*Start "Contact page"/s)
+ assert.deepEqual(lastOf(b).offer, offer)
+ assert.equal(b.tasks.length, 2)
+ assert.equal(c.active.size, 0)
+ await send('chat', said(b, 'yes'))
+ assert.deepEqual(
+  b.tasks.map((task: any) => [task.title, task.status]),
+  [['Contact page', 'Running']]
+ )
+})
+
 test('tasks that need each other are removed or marked as done together, and never alone', async t => {
  const {b, jobs, send, add} = fixture(t)
  const base = await add('Base')

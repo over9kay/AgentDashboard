@@ -417,13 +417,16 @@ export function talk(ports: TalkPorts) {
   const now = Date.now()
   const offer = open(b, now)
   const {say, order} = words
-  if (offer && (say === 'yes' || ((say === 'start' || say === 'retry') && offer.deeds.some(deed => deed.do === say)))) {
+  const named = offer && (say === 'start' || say === 'retry') && offer.deeds.some(deed => deed.do === say)
+  if (offer && (say === 'yes' || named)) {
    const again = ask(b, offer.deeds)
    if (!again) return {text: 'That has changed in the meantime, so I did nothing.\n\n' + status(b, now)}
    const repeat = (why: string) => ({...again, text: why + '\n\n' + again.text})
    if (seen === undefined ? now - offer.time < READING : seen < offer.time)
     return repeat('I asked you something new just before you answered, so I ask again to be sure.')
    if (again.offer.asked !== offer.asked) return repeat('Something has changed since I asked you.')
+   // "Start" is a yes to starting, but not to whatever else the question names.
+   if (named && offer.deeds.some(deed => deed.do !== say)) return repeat('I asked you about more than that.')
    if (ports.testing(b) && offer.deeds.some(deed => BEGINS.includes(deed.do))) return repeat(TESTING)
    return carryOut(b, order === undefined ? offer.deeds : offer.deeds.map(deed => (deed.do === 'start' ? {...deed, order} : deed)), remote)
   }
