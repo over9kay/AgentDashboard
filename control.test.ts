@@ -634,6 +634,25 @@ test('pause, continue, stop and status work by voice while the coordinator is th
  assert.match(jobs.at(-1)?.options.prompt ?? '', /asked you to try this again/)
 })
 
+test('"continue" right after "stop" waits until the agent has ended and brings up its work', async t => {
+ const {b, jobs, send, add} = fixture(t)
+ const id = await add('Search')
+ await send('deploy', {id, profile: 'Researcher'})
+ const [job] = jobs
+ const end = job.stop
+ job.stop = () => {}
+ await send('chat', {text: 'Stop everything.'})
+ await send('chat', {text: 'What’s happening?'})
+ assert.match(lastOf(b).text, /\*\*Search\*\*: Being stopped$/m)
+ const going = send('chat', {text: 'Okay, go on.'})
+ await setImmediate()
+ assert.equal(b.paused, true)
+ end.call(job)
+ await going
+ assert.equal(b.paused, false)
+ assert.match(lastOf(b).text, /^The project goes on\..*Shall I try "Search" again\?/s)
+})
+
 test('a failure is told in plain words with an offer to try again, each time it happens', async t => {
  const {b, c, jobs, send, add} = fixture(t)
  await add('Search')

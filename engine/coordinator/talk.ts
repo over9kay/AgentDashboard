@@ -4,6 +4,7 @@
 // checks it against the board, says in its own words what would happen, and does it once the owner answers yes to exactly
 // that question. A question is part of the chat message that asked it and counts only while that message is the last one.
 // Every deed goes through the same rules as the buttons. Permission requests and approvals of changes are not among them.
+import {setTimeout} from 'node:timers/promises'
 import {classifyFailure} from './failure-class.ts'
 import {foldAttempts} from './contest.ts'
 import type {ControlBoard, ControlRun, ControlTask} from './control.ts'
@@ -75,6 +76,8 @@ const isKind = (value: unknown): value is Kind => DEEDS.some(kind => kind === va
 const shown = (t: ControlTask) => !t.archivedAt && t.kind !== 'attempt'
 const live = (b: ControlBoard, t: ControlTask) => b.runs.some(r => r.live && !r.stop && r.task === t.id)
 const working = (b: ControlBoard, t: ControlTask) => live(b, t) || (!!t.contest?.attempts && ['Running', 'Retrying'].includes(t.status))
+/** Whether an agent was told to stop and has not ended yet. */
+const stopping = (b: ControlBoard) => b.runs.some(r => r.live && r.stop && r.role !== 'Coordinator')
 /** The board as the Task Board shows it, where the attempts at a step belong to the step. */
 function view(b: ControlBoard): LineBoard & {tasks: LineTask[]} {
  const {runs, auto, paused} = foldAttempts(b)
@@ -336,8 +339,11 @@ export function talk(ports: TalkPorts) {
    ' Nothing new starts until you say "continue".'
   )
  }
- function resume(b: ControlBoard): Answer {
+ async function resume(b: ControlBoard): Promise<Answer> {
   if (ports.exhausted(b)) return {text: 'The project can’t go on, because it has used up its limit. You can raise it in the settings.'}
+  // A stop takes a moment to land. Whoever says "continue" right after it means that work too.
+  for (let i = 0; i < 32 && stopping(b); i++) await setTimeout(250)
+  if (stopping(b)) return {text: 'Some of the work is still being stopped. Say "continue" again in a moment.'}
   b.paused = false
   delete b.pausedBy
   const next = waiting(b)

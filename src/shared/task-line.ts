@@ -27,6 +27,7 @@ export type LineRun = {
  workingFiles?: readonly string[]
  fileStats?: readonly unknown[]
  failure?: {kind?: string}
+ stop?: string
 }
 export type LineBoard = {tasks: readonly LineTask[]; runs: readonly LineRun[]; auto: readonly string[]; paused?: boolean}
 /** owner: waits for the owner. trouble: something went wrong. The time is how long it runs, or how long ago it ended. */
@@ -74,6 +75,7 @@ const STAGE_LINES = {
 }
 
 function working(run: LineRun | undefined): string {
+ if (run?.stop) return 'Being stopped'
  const phase = run?.phase || ''
  const known = PHASE_LINES.get(phase)
  if (known) return known
