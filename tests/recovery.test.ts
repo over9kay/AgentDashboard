@@ -13,6 +13,9 @@ import type {Run} from '../engine/workspace/graph.ts'
 import {openStore} from '../engine/workspace/store.ts'
 import {tunnel} from '../remote.mjs'
 
+// These tests use the Windows sandbox and Git for Windows.
+const windowsOnly = {skip: process.platform !== 'win32'}
+
 test('optional remote control only forwards the loopback dashboard', () => {
  assert.throws(() => tunnel('-p22'))
  assert.throws(() => tunnel('host test'))
@@ -89,7 +92,7 @@ test('paused plans, cross-project controls and shutdown cannot dispatch unintend
  }
 })
 
-test('failed sandboxed check returns to same worker, then new combined snapshot reaches reviewer before dependents', async () => {
+test('failed sandboxed check returns to same worker, then new combined snapshot reaches reviewer before dependents', windowsOnly, async () => {
  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'orbit-repair-'))
  const git = (...args: string[]) => execFileSync('git.exe', args, {cwd: root, windowsHide: true, encoding: 'utf8'}).trim()
  git('init', '-b', 'main')
@@ -146,7 +149,7 @@ function repository(prefix: string) {
 }
 const content = (dir: string) => fs.readFileSync(path.join(dir, 'item.txt'), 'utf8')
 
-test('a failed check without auto-repair records a verification failure, keeps the worktree and never retries or merges', async () => {
+test('a failed check without auto-repair records a verification failure, keeps the worktree and never retries or merges', windowsOnly, async () => {
  const {root, git} = repository('orbit-gate-')
  const db = migrate({boards: [project('gate', root)]}, root),
   b = db.boards[0]
@@ -189,7 +192,7 @@ test('a failed check without auto-repair records a verification failure, keeps t
  }
 })
 
-test('a restart-interrupted builder keeps its worktree and partial edit, resumes there only when asked and merges through the gate', async () => {
+test('a restart-interrupted builder keeps its worktree and partial edit, resumes there only when asked and merges through the gate', windowsOnly, async () => {
  const {root, git} = repository('orbit-interrupted-')
  const db = migrate({boards: [project('resume', root)]}, root),
   b = db.boards[0]

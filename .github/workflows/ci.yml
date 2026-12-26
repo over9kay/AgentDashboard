@@ -1,18 +1,21 @@
-# Offline checks for every push and pull request. No secrets, deployment,
-# live agents, integration or browser smoke tests. See docs/FOUNDATIONS.md.
+# Checks for a pull request, once per change. No secrets, deployment, live
+# agents, integration or browser smoke tests. See docs/LAYOUT.md.
 #
-# Runner: Windows. Nexus runs only on the paired Windows PC, and several suites
-# in `npm test` are skipped on other platforms (process.platform !== 'win32'):
-# git2.test.ts, import-github.test.ts, dependencies-npm.test.ts,
-# npm-recovery.test.ts, verification-advice.test.ts, verification-gate.test.ts
-# and backup/launcher.test.mjs. A Linux runner would report those as skipped,
-# not passed.
+# Actions minutes cost money, and a Windows minute costs more than a Linux one.
+# So a push alone starts nothing, a draft waits until it is ready for review,
+# and changes that only touch notes are not checked.
+#
+# Runner: Linux. Nexus runs only on the paired Windows PC, and the tests that need
+# the Windows sandbox, verified merging or npm on Windows are skipped here. Run
+# `npm test` on that PC before pushing. windows.yml repeats the complete checks
+# on a clean Windows machine and is started by hand before a release.
 name: CI
 
 on:
-  push:
-    branches-ignore: [orbit-deploy, orbit-preview]
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+    paths-ignore: ['**.md']
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -23,8 +26,9 @@ concurrency:
 
 jobs:
   check:
-    runs-on: windows-latest
-    timeout-minutes: 30
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
       - name: Check out
         uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
@@ -54,30 +58,12 @@ jobs:
         run: npm run format:check
 
       - name: Unit tests
-        # The default Windows temp path can be an 8.3 alias. Path-safety
-        # tests require real directories, and fixtures commit in disposable repos.
+        # Fixtures commit in disposable repositories and need a Git identity.
         env:
-          TEMP: ${{ runner.temp }}
-          TMP: ${{ runner.temp }}
-          CODEX_HOME: ${{ runner.temp }}\nexus-codex
-          GIT_CONFIG_GLOBAL: ${{ runner.temp }}\nexus-fixture.gitconfig
+          GIT_CONFIG_GLOBAL: ${{ runner.temp }}/nexus-fixture.gitconfig
         run: |
-          # git2.test uses LOCALAPPDATA specifically to keep its worktrees
-          # outside TEMP. Match the paired PC's standalone Windows sandbox.
-          $env:LOCALAPPDATA = Join-Path $env:USERPROFILE 'nexus-ci-local'
-          New-Item -ItemType Directory -Path $env:LOCALAPPDATA,$env:CODEX_HOME -Force | Out-Null
-          Set-Content -LiteralPath (Join-Path $env:CODEX_HOME 'config.toml') -Value '[windows]','sandbox = "elevated"' -Encoding utf8NoBOM
           git config --global user.name "Nexus CI"
           git config --global user.email "fixture@example.invalid"
-          # Initialize once before concurrent suites start their own sandboxes.
-          # Use a normal command for startup. The full npm suite below also
-          # checks sibling-write denial and cancellation, which can briefly
-          # hold a Windows handle after the sandbox stops.
-          $env:NEXUS_CI_PROBE = Join-Path $env:LOCALAPPDATA 'startup'
-          New-Item -ItemType Directory -Path $env:NEXUS_CI_PROBE | Out-Null
-          node --input-type=module -e "import {runCheck} from './engine/git/git2.ts'; await runCheck(process.env.NEXUS_CI_PROBE, 'echo ready>ready.txt')"
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          if (-not (Test-Path -LiteralPath (Join-Path $env:NEXUS_CI_PROBE 'ready.txt'))) { throw 'Sandbox write failed' }
           npm test
 
       - name: Build

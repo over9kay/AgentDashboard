@@ -13,7 +13,7 @@ Keep the engine and browser entry points on the same revision. The working folde
 | Integrations | `integrations/remote`, `integrations/github` and `integrations/cloudflare` own external protocols. The private Studio build and Worker entry points stay at the root. |
 | Separate tools | `backup/` and `monitor/` have independent installation or deployment procedures. A dashboard release does not install or deploy them. |
 | Verification | Unit tests live in `tests/` and alongside the standalone tooling in `backup/`, `monitor/` and `scripts/`. `scripts/checks.mjs` discovers and runs them. `control.test.ts`, `github.test.ts` and `runtime.test.ts` stay at the root for installed verification policies, as do the browser smokes (`*-smoke.mjs`), `integration.mjs`, `sandbox-test.mjs`, `sandbox-browser-test.mjs` and `runtime-live.ts`. `tests/copy-engine.mjs` builds temporary engine fixtures without copying state. |
-| Docs and tooling | `docs/` holds this guide and the historical [foundations review](FOUNDATIONS.md). `tsconfig.json`, `tsconfig.strict.json`, `tsconfig.declarations.json`, `biome.json` and `.editorconfig` hold the type-check, lint and formatting settings. `.github/workflows/ci.yml` runs CI, and `.github/dependabot.yml` opens weekly npm and GitHub Actions update pull requests. |
+| Docs and tooling | `docs/` holds this guide and the historical [foundations review](FOUNDATIONS.md). `tsconfig.json`, `tsconfig.strict.json`, `tsconfig.declarations.json`, `biome.json` and `.editorconfig` hold the type-check, lint and formatting settings. `.github/workflows/ci.yml` checks pull requests, `.github/workflows/windows.yml` is the release check on Windows, and `.github/dependabot.yml` opens weekly npm and GitHub Actions update pull requests. |
 
 **Checked folders.** `tsconfig.json` and `biome.json` both include every `.ts`, `.tsx`, `.mjs` and `.js` file at the root and under `src/`, `engine/`, `integrations/`, `tests/`, `scripts/`, `backup/` and `monitor/`, so all of these are type-checked and linted. Both leave out `node_modules`, `dist`, `build`, `.wrangler`, `.state*`, `worktrees` and `generated`. Biome also skips `.git`, `.env*` files and paths ignored by Git. `docs/` and `.github/` hold no checked source. A new top-level source folder needs entries in both files, and in `SOURCE_ROOTS` in `scripts/checks.mjs` if it holds tests.
 
@@ -59,7 +59,19 @@ What must hold in the code:
 
 ### Continuous integration
 
-`.github/workflows/ci.yml` runs on Windows for pull requests and for pushes to every branch except `orbit-deploy` and `orbit-preview`, with read-only repository access and no secrets. It runs `npm ci`, `npm run check`, `npm run lint`, `npm run format:check`, `npm test` after preparing the Windows sandbox, `npm run build`, `node studio-build.mjs --worker` and then `npm run check` again with the generated bundle present. It does not repeat `npm run check:strict`, which is the same check. Browser smokes, integration tests and live agent tests stay out of CI. Section 8 of [FOUNDATIONS.md](FOUNDATIONS.md) describes the workflow step by step.
+Actions minutes cost money, so GitHub checks each change once and on Linux. `npm test` on the PC is the complete check.
+
+| Workflow | Starts | Machine | Covers |
+| --- | --- | --- | --- |
+| `.github/workflows/ci.yml` (**CI**) | When a pull request is opened, gets a new push, is reopened or leaves draft. By hand for any branch. | Linux | Everything below except the tests that need Windows |
+| `.github/workflows/windows.yml` (**Windows release check**) | By hand only, once before a release: **Actions → Windows release check → Run workflow** | Windows | Everything below |
+
+- **What starts nothing.** A push without a pull request, `main` included, a draft, and a pull request that only changes Markdown files. A newer push cancels the run of the older one. `npm ci` uses a cache in both workflows.
+- **Steps.** Both have read-only repository access and no secrets. They run `npm ci`, `npm run check`, `npm run lint`, `npm run format:check`, `npm test`, `npm run build`, `node studio-build.mjs --worker` and then `npm run check` again with the generated bundle present. They do not repeat `npm run check:strict`, which is the same check. The Windows workflow prepares the Windows sandbox before `npm test`.
+- **What Linux skips.** About 160 of 1366 tests: the Windows sandbox, verified merging and publishing with the reviewer, comparing attempts of several models, and the npm and Python package caches. A skipped test is not a passed one. `npm test` on the PC runs them. A test that needs Windows gets `skip: process.platform !== 'win32'`, and every other test has to pass on both.
+- **Markdown only.** `tests/app-version.test.ts` reads the title of `README.md`. Run `npm test` on the PC after changing that title.
+
+Browser smokes, integration tests and live agent tests stay out of CI. Section 8 of [FOUNDATIONS.md](FOUNDATIONS.md) records the earlier workflows.
 
 ### History: the staged strict subset (superseded)
 
