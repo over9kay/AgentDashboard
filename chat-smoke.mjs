@@ -23,12 +23,12 @@ import {assets, html} from './.state-cloud/orbit-bundle.js'
  * @typedef {{run: string, task: string, profile: string, status: string, reason: string}} Receipt
  */
 /** @import {Job} from './engine/coordinator/schedule.ts' */
-/** @typedef {{who: string, text: string, time: number, run?: string, job?: string, planIds?: string[], receipts?: Receipt[]}} ChatEntry */
+/** @typedef {{who: string, text: string, time: number, run?: string, job?: string, planIds?: string[], receipts?: Receipt[], offer?: object}} ChatEntry */
 /**
  * The project fields the stub engine edits.
  * @typedef {{tasks: (Task & {attempts: number})[], runs: FixtureRun[], chat: ChatEntry[], auto: string[], jobs?: Job[]}} FixtureBoard
  */
-/** @typedef {{op: 'chat', board: string, text: string, auto?: boolean}} ChatRequest */
+/** @typedef {{op: 'chat', board: string, text: string, auto?: boolean, seen?: number}} ChatRequest */
 /** @typedef {{op: 'queue', board: string, parallel: boolean}} QueueRequest */
 /** @typedef {{op: 'job', board: string, action: string, id?: string, active?: boolean, job?: Partial<Job>}} JobRequest */
 /** @typedef {{op: 'chatStyle', style: string}} StyleRequest */
@@ -45,13 +45,14 @@ const dist = path.resolve(import.meta.dirname, process.env.ORBIT_TEST_DIST || 'd
 const origin = 'https://nexus-chat.invalid'
 const requestPlan = 'Plan a faster way to search the catalog, with keyboard navigation.'
 const typedStart = 'Go ahead and implement the plan.'
-const manualReply = 'Use Run parallel or Run in order on the Map to start planned tasks.'
+const question = 'Shall I start "Build the search controls", "Index the catalog" and "Check keyboard navigation"?'
+const left = 'Okay, I’ll leave it as it is.'
 const autoStart = 'Plan a printable price list for the catalog.'
 const relay = 'Tell the developer to match complete words first.'
 const single = 'Keep focus in the search field when results change.'
 const broadcast = 'Use the same labels on desktop and mobile.'
 const proposal = 'plan-1'
-const actions = [requestPlan, typedStart, relay, '/guide ui@2\n' + single, '/guide ui@2,index@1\n' + broadcast]
+const actions = [requestPlan, typedStart, 'No', relay, '/guide ui@2\n' + single, '/guide ui@2,index@1\n' + broadcast]
 
 /**
  * A step that three models have tried. The reviewer recommends the second attempt, and the third one has failed its check.
@@ -181,7 +182,7 @@ function fixture() {
  /**
   * @param {string} who
   * @param {string} text
-  * @param {Pick<ChatEntry, 'run' | 'job' | 'planIds' | 'receipts'>} [extra]
+  * @param {Pick<ChatEntry, 'run' | 'job' | 'planIds' | 'receipts' | 'offer'>} [extra]
   */
  const push = (who, text, extra = {}) => b.chat.push({who, text, time: Date.now(), ...extra})
  const engine = {
@@ -250,10 +251,13 @@ function fixture() {
     ]
     push('Coordinator', 'I can split this into **three steps**. The first two can run in parallel. The final check needs both.', {
      run: proposal,
-     planIds: b.tasks.map(t => t.id)
+     planIds: b.tasks.map(t => t.id),
+     offer: {}
     })
    } else if (text === typedStart) {
-    push('Coordinator', manualReply)
+    push('Coordinator', question, {offer: {}})
+   } else if (text === 'No') {
+    push('Coordinator', left)
    } else {
     const recipients = text === relay ? [b.runs[1]] : text === single ? [b.runs[0]] : b.runs
     const receipts = recipients.map((r, i) => ({
@@ -283,7 +287,7 @@ async function check(browser, studio) {
  /** @param {{engineContract: {features: string[]}}} payload */
  const seen = payload => {
   const {engineContract} = payload
-  return older ? {...payload, engineContract: {...engineContract, features: engineContract.features.filter(f => f !== 'chatStyle')}} : payload
+  return older ? {...payload, engineContract: {...engineContract, features: engineContract.features.filter(f => f !== 'chatStyle' && f !== 'talk')}} : payload
  }
  // Chat 'Send and start' requests (chat with auto:true). Recorded here, never passed to the engine.
  /** @type {ChatRequest[]} */
@@ -653,6 +657,7 @@ async function check(browser, studio) {
   older = true
   await reopen()
   assert.equal(await styles.count(), 0)
+  assert.match((await input.getAttribute('placeholder')) ?? '', /^Ask the coordinator/)
   older = false
   await reopen()
   await page.getByRole('button', {name: 'Plan a new feature'}).click()
@@ -660,12 +665,41 @@ async function check(browser, studio) {
   await send(requestPlan)
   await page.locator('.cf-plan').waitFor()
   assert.equal(await page.locator('.cf-step').count(), 3)
+  // The plan ends with a question. It has two buttons, and only below the newest message.
+  const answers = page.locator('.cf-answer button')
+  assert.deepEqual(await answers.allTextContents(), ['Yes', 'No'])
+  assert.equal(await page.getByRole('button', {name: 'Review on Map'}).count(), 0)
   await input.fill(typedStart)
   await page.locator('#tab-tasks').click()
   await page.locator('#tab-chat').click()
   assert.equal(await input.inputValue(), typedStart)
   await send(typedStart)
-  await page.getByText(manualReply, {exact: true}).waitFor()
+  await page.getByText(question, {exact: true}).waitFor()
+  assert.deepEqual(await answers.allTextContents(), ['Yes', 'No'])
+  // The answer names the message it belongs to, so a question that comes later is not answered by accident.
+  const asked = shownBoard.chat.at(-1)?.time
+  await layout()
+  await snap('question')
+  await answers.last().click()
+  await page.getByText(left, {exact: true}).waitFor()
+  assert.equal(sent.at(-1)?.text, 'No')
+  assert.equal(sent.at(-1)?.seen, asked)
+  assert.equal(await answers.count(), 0)
+  // While the coordinator thinks, only the few words that Nexus understands by itself can be sent.
+  const thinking = {id: 'thinking', task: '', profile: 'Coordinator', role: 'Coordinator', live: true, status: 'Running', phase: 'Planning', approvals: []}
+  shownBoard.runs.push(thinking)
+  await page.reload()
+  await page.locator('#tab-chat').click()
+  await page.locator('.cf-activity').waitFor()
+  const submit = page.getByRole('button', {name: 'Send message', exact: true})
+  await input.fill('What about the colors?')
+  assert.ok(await submit.isDisabled())
+  await input.fill('Stop everything, please.')
+  assert.ok(await submit.isEnabled())
+  await input.fill('')
+  shownBoard.runs = shownBoard.runs.filter(r => r !== thinking)
+  await page.reload()
+  await page.locator('#tab-chat').click()
   assert.deepEqual(await page.locator('.cf-step .cf-status').allTextContents(), ['Planned', 'Planned', 'Planned'])
   assert.equal(launches.length, 0)
   // Send and start: a held Enter in the composer opens the confirmation on Cancel and starts nothing.

@@ -23,26 +23,63 @@ export function parseChat(input: string): ParsedChat {
  return {text, targets}
 }
 
-// These shortcuts only display manual controls. They have no execution authority.
-export function requestsStart(input: string): boolean {
- const text = input
-  .trim()
+/** What the owner says in a few words. Everything else is for the coordinator to understand. */
+export type Spoken = {say: 'yes' | 'no' | 'start' | 'retry' | 'pause' | 'resume' | 'stop' | 'status'; order?: boolean}
+
+// Dictated text comes with capitals, full stops and small words around it. Only what is left has to match, and it has to
+// match as a whole, so "stop the search task" or "do not start" is never taken for "stop" or "start".
+const LEAD =
+ /^(?:(?:ok|okay|alright|all right|so|well|hey|um|uh|and|great|good|perfect|thanks|thank you|nexus|coordinator|please|now|just|then|can you|could you|will you|would you) )+/
+const TAIL = /(?: (?:please|now|then|thanks|thank you|for me|right now|again|okay|ok))+$/
+const AGREE = /^(?:yes|yeah|yep|yup|ok|okay|sure|alright|all right|of course|absolutely)(?: |$)/
+const ALL =
+ '(?:it|this|that|them|everything|all|all of it|all of them|both|(?:(?:the|this|that|your|these|those|all|all the) )?(?:proposed |planned |new )?(?:plan|tasks?|steps?|work|implementation))'
+const WHOLE = '(?:it|this|that|them|everything|all|(?:the |all |all the )?(?:project|queue|work|working|agents|workers|tasks))'
+const SAID: readonly (readonly [Spoken['say'], RegExp])[] = [
+ [
+  'start',
+  new RegExp('^(?:(?:go ahead|proceed)(?: and)? )?(?:start|begin|run|implement|execute|start working on|go ahead with|proceed with)(?: ' + ALL + ')?$')
+ ],
+ ['retry', new RegExp('^(?:retry|try)(?: ' + ALL + ')?$')],
+ ['yes', /^(?:go ahead|proceed|do it|do that|go for it|lets do it|please do|go|sounds good|looks good|approved|that works)$/],
+ ['no', /^(?:no|nope|(?:no )?(?:not|not yet|dont|do not|dont do it|leave it|never mind|nevermind|cancel|cancel (?:it|this|that)|thanks|thank you))$/],
+ ['pause', new RegExp('^(?:(?:pause|hold)(?: ' + WHOLE + ')?|hold on|take a break)$')],
+ ['resume', new RegExp('^(?:continue|resume|go on|keep going|carry on|unpause)(?: (?:with )?' + WHOLE + ')?$')],
+ ['stop', new RegExp('^(?:(?:stop|abort)(?: ' + WHOLE + ')?|cancel ' + WHOLE + ')$')],
+ [
+  'status',
+  /^(?:status|(?:give me )?(?:a |an |the )?(?:status|status update|update)|(?:tell me |show me )?(?:whats|what is) (?:happening|going on|running)|(?:tell me )?(?:if |is )?(?:anything|something)(?: is)? (?:happening|going on|running)|(?:tell me )?what (?:is |are )?(?:everyone|everybody|the agents|all agents|the workers)(?: is| are)? doing|what are you doing)$/
+ ]
+]
+
+export function spoken(input: string): Spoken | null {
+ // A second line is more than a few words.
+ if (input.length > 120 || input.trim().includes('\n')) return null
+ let text = input
   .toLowerCase()
+  .replace(/['’]/g, '')
+  .replace(/[.,!?;:…-]+/g, ' ')
   .replace(/\s+/g, ' ')
-  .replace(/[.!]+$/, '')
-  .replace(/^(?:yes|yeah|yep|ok|okay|sure|sounds good|looks good|approved)[,.!]? /, '')
-  .replace(/^please /, '')
-  .replace(/,? please$/, '')
-  .replace(/ now$/, '')
-  .replace(/,? (?:in parallel|in order|sequentially|one at a time)$/, '')
-  .replace(/^(?:go ahead|proceed)(?:,? and |, )/, '')
-  .replace(/^please /, '')
- return (
-  /^(?:go ahead|proceed|do it|go for it|let['’]s do it|run parallel|run in order)$/.test(text) ||
-  /^(?:implement|execute|start|begin|run|start working on|go ahead with|proceed with)(?: (?:it|this|that|them|(?:(?:the|this|that|your|these|those|all) )?(?:proposed )?(?:plan|tasks|steps|implementation)))?$/.test(
-   text
-  )
+  .trim()
+ if (!text) return null
+ // A yes in front of a command agrees with it. Alone, it answers the last question.
+ let agreed = false
+ for (let before = ''; before !== text; ) {
+  before = text
+  if (AGREE.test(text)) {
+   agreed = true
+   text = text.replace(AGREE, '')
+  }
+  text = text.replace(LEAD, '').replace(TAIL, '')
+ }
+ const way = /(?:^| )(?:(in order|sequentially|one at a time|one by one|one after the other|one after another)|in parallel|parallel|at the same time)$/.exec(
+  text
  )
+ if (way) text = text.slice(0, way.index).trim()
+ const order = way ? {order: !!way[1]} : {}
+ if (!text || /^(?:please|now|then|thanks|thank you)$/.test(text)) return agreed ? {say: 'yes', ...order} : null
+ for (const [say, words] of SAID) if (words.test(text)) return {say, ...order}
+ return null
 }
 
 // A model can choose recipients, never authorize starting a job or turn a

@@ -284,15 +284,15 @@ test('coordinator creates a supervised dependency graph and resumes its own thre
  jobs[2].complete('evidence\nBLOCKED')
  await setImmediate()
  c.monitor()
- assert.match(b.chat.at(-1).text, /report.*Blocked/)
+ assert.match(b.chat.at(-1).text, /One task needs you:\n- \*\*report\*\*: /)
  const count = b.chat.length
  c.monitor()
  assert.equal(b.chat.length, count)
  await send('done', {id: b.tasks[1].id})
  c.monitor()
- assert.match(b.chat.at(-1).text, /All 2 assigned steps completed/)
+ assert.equal(b.chat.at(-1).text, 'All 2 tasks are done.')
  assert.deepEqual(b.supervised, [])
- await send('chat', {text: 'status'})
+ await send('chat', {text: 'How did it go?'})
  const turn = jobs.at(-1)
  assert.ok(turn)
  assert.equal(turn.options.threadId, 'planning')
@@ -321,7 +321,7 @@ test('supervision reports completion once in the archived task session', async t
  assert.equal(archived.length, 2)
  assert.deepEqual(archived[0], original)
  assert.equal(archived[1].who, 'Coordinator')
- assert.equal(archived[1].text, 'All 1 assigned steps completed.')
+ assert.equal(archived[1].text, '"inspect" is done.')
  assert.deepEqual(b.chat, current)
  assert.deepEqual(b.supervised, [])
 
@@ -346,7 +346,7 @@ test('completed coordinator batches persist an empty supervision list', t => {
  c.monitor()
  assert.deepEqual(saved.supervised, [])
  assert.equal(saved.lastSummary, '')
- assert.match(saved.chat.at(-1).text, /assigned steps completed/)
+ assert.match(saved.chat.at(-1).text, /is done|are done/)
  c.monitor()
  assert.equal(board.chat.length, 1)
 })
@@ -395,54 +395,275 @@ const opus = {model: 'claude-opus', effort: 'high'}
 const route = (value: any) => ({model: value.model, effort: value.effort})
 const proposal = (...steps: object[]) => JSON.stringify({reply: 'Ready', steps})
 
-test('chat messages cannot approve work, even from a legacy tab or with auto-start checked', async t => {
+// What the chat shows last, and an answer to it from someone who has it in front of them.
+const lastOf = (b: any) => b.chat.at(-1)
+const said = (b: any, text: string) => ({text, seen: lastOf(b)?.time})
+
+test('a plan is offered in plain words, and only a yes to that question starts it', async t => {
  const {b, c, jobs, send} = fixture(t)
- b.parallel = false
  const {id} = await send('chat', {text: 'Plan two investigations and a summary', auto: false})
  jobs[0].complete(
   proposal({title: 'Design', profile: 'Researcher'}, {title: 'Gameplay', profile: 'Architect'}, {title: 'Summary', profile: 'Reviewer', depends: [1, 2]})
  )
  await setImmediate()
  const [a, other, summary] = b.tasks
- assert.deepEqual(b.chat.at(-1).planIds, [a.id, other.id, summary.id])
- assert.equal(b.pendingPlan, undefined)
- for (const text of [
-  'go ahead',
-  'Go ahead and implement the plan.',
-  'please implement it',
-  'run the plan in order',
-  'run parallel',
-  'proceed',
-  'do it',
-  'yes, go ahead',
-  '/plan ' + id + '\nGo ahead and implement the plan.'
- ]) {
-  for (const auto of [false, true]) {
-   await send('chat', {text, auto})
-   assert.match(b.chat.at(-1).text, /Run parallel or Run in order/)
-   assert.equal(c.active.size, 0)
-   assert.equal(jobs.length, 1)
-   assert.deepEqual(b.auto, [])
-   assert.equal(b.parallel, false)
-   assert.deepEqual(
-    b.tasks.map((t: Task) => t.status),
-    ['Planned', 'Planned', 'Planned']
-   )
-  }
+ const question = lastOf(b)
+ assert.deepEqual(question.planIds, [a.id, other.id, summary.id])
+ assert.match(question.text, /^Ready\n\nShall I start "Design", "Gameplay" and "Summary"\?\n\n/)
+ assert.match(question.text, /added to the project/)
+ assert.match(question.text, /Just say yes or no\.$/)
+ assert.deepEqual(question.offer.deeds, [{do: 'start', tasks: [a.id, other.id, summary.id]}])
+ assert.equal(c.active.size, 0)
+
+ // A no closes the question, so a later yes is only conversation.
+ await send('chat', said(b, 'No, thanks.'))
+ assert.equal(lastOf(b).text, 'Okay, I’ll leave it as it is.')
+ await send('chat', {...said(b, 'yes'), auto: false})
+ assert.equal(jobs.length, 2)
+ assert.equal(jobs[1].options.coordinator, true)
+ jobs[1].complete(JSON.stringify({reply: 'What would you like?', steps: []}))
+ await setImmediate()
+ assert.deepEqual(b.auto, [])
+
+ // Starting without an open question asks first, also from an old tab and with automatic start ticked.
+ for (const text of ['Go ahead and implement the plan.', 'run the plan in order', '/plan ' + id + '\nStart the plan']) {
+  await send('chat', {text, auto: true, seen: 0})
+  assert.match(lastOf(b).text, /Shall I start "Design", "Gameplay" and "Summary"/)
+  assert.equal(c.active.size, 0)
+  assert.deepEqual(b.auto, [])
+  await send('chat', said(b, 'not now'))
  }
- await send('queue', {parallel: true})
+ await send('chat', {text: 'start'})
+ await send('chat', said(b, 'Yes, please.'))
+ assert.match(lastOf(b).text, /^Okay, I’m starting "Design", "Gameplay" and "Summary"\. 1 task waits until another one is finished\./)
  assert.equal(c.active.size, 2)
  assert.deepEqual(b.auto, [summary.id])
- jobs[1].complete()
- await setImmediate()
- assert.equal(summary.status, 'Planned')
+ assert.deepEqual(b.supervised, [a.id, other.id, summary.id])
  jobs[2].complete()
  await setImmediate()
- assert.equal(summary.status, 'Running')
+ assert.equal(summary.status, 'Planned')
  jobs[3].complete()
  await setImmediate()
+ assert.equal(summary.status, 'Running')
+ jobs[4].complete()
+ await setImmediate()
  assert.equal(c.active.size, 0)
- assert.equal(jobs.length, 4)
+ assert.equal(jobs.length, 5)
+ c.monitor()
+ assert.equal(lastOf(b).text, 'All 3 tasks are done.')
+})
+
+test('a yes counts only for the question that was read, while nothing about it has changed, and once', async t => {
+ const {b, c, jobs, send, add} = fixture(t)
+ const first = await add('First')
+ const second = await add('Second')
+ await send('chat', {text: 'start'})
+ const asked = lastOf(b)
+ // The question came up while the owner was answering something else.
+ for (const answer of [{text: 'yes'}, {text: 'yes', seen: asked.time - 1}]) {
+  await send('chat', answer)
+  assert.match(lastOf(b).text, /^I asked you something new just before you answered/)
+  assert.deepEqual(lastOf(b).offer, asked.offer)
+  assert.equal(jobs.length, 0)
+ }
+ await send('done', {id: second})
+ await send('chat', said(b, 'yes'))
+ assert.match(lastOf(b).text, /^Something has changed since I asked you\.\n\nShall I start "First"\?/)
+ assert.equal(jobs.length, 0)
+ assert.match(lastOf(b).text, /I ask you before a change is added/)
+ b.mode = 'direct'
+ await send('chat', said(b, 'yes'))
+ assert.match(lastOf(b).text, /^Something has changed since I asked you\..*without asking you again/s)
+ // A question that is a day old is no longer open.
+ lastOf(b).time -= 25 * 3600_000
+ await send('chat', said(b, 'yes'))
+ assert.equal(jobs.length, 1)
+ assert.equal(jobs[0].options.coordinator, true)
+ jobs[0].complete(JSON.stringify({reply: 'Pardon?', steps: []}))
+ await setImmediate()
+ await send('chat', {text: 'start'})
+ const yes = said(b, 'yes, one at a time')
+ await Promise.all([send('chat', yes), send('chat', yes)])
+ assert.equal(b.runs.filter((r: any) => r.task === first).length, 1)
+ assert.equal(b.parallel, false)
+ assert.equal(c.active.size, 2)
+})
+
+test('the coordinator can only suggest, and Nexus asks about tasks that exist and fit', async t => {
+ const {b, c, jobs, send, add} = fixture(t)
+ const [logo, menu, sound] = [await add('Logo'), await add('Menu'), await add('Sound')]
+ await send('deploy', {id: sound, profile: 'Researcher'})
+ const ask = async (text: string, offers: unknown) => {
+  await send('chat', {text, auto: true})
+  const turn = jobs.at(-1)
+  assert.ok(turn?.options.coordinator)
+  turn.complete(JSON.stringify({reply: 'Understood.', steps: [], offers}))
+  await setImmediate()
+  return lastOf(b)
+ }
+ const text = 'Please get going with the logo, but make it blue'
+ const question = await ask(text, [{do: 'start', tasks: [logo, 'unknown', sound, 7]}])
+ assert.match(question.text, /^Understood\.\n\nI can’t do that with this task right now:\n- \*\*Sound\*\*: [^\n]+\n\nShall I start "Logo"\?/)
+ assert.match(question.text, /The agent also gets to read your message\./)
+ assert.deepEqual(b.auto, [])
+ await send('chat', said(b, 'okay, do it'))
+ // Reading tasks run at once. The agent gets the owner's own words.
+ assert.match(jobs.at(-1)?.options.prompt ?? '', /make it blue/)
+ assert.equal(b.runs[0].task, logo)
+
+ for (const offers of [
+  undefined,
+  null,
+  'start',
+  [],
+  [null, 5, 'x'],
+  [{do: 'approve', tasks: [menu]}],
+  [{do: 'tell', tasks: [menu], text: 'x', targets: [{run: b.runs[0].id}]}]
+ ]) {
+  const reply = await ask('What do you think?', offers)
+  assert.equal(reply.text, 'Understood.')
+  assert.equal(reply.offer, undefined)
+ }
+ assert.equal((await ask('Get on with it all', [{do: 'resume'}])).text, 'Understood.\n\nThere is nothing to do for that right now.')
+ const mixed = await ask('Stop the logo and drop the menu', [
+  {do: 'stop', tasks: [logo]},
+  {do: 'remove', tasks: [menu]}
+ ])
+ assert.match(
+  mixed.text,
+  /Shall I do this\?\n- Stop "Logo"\n- Remove "Menu" from the board\n\nWhat is done so far is kept\. A removed task cannot be brought back\./
+ )
+ await send('chat', said(b, 'yes'))
+ await setImmediate()
+ assert.equal(b.tasks.find((a: Task) => a.id === logo).status, 'Stopped')
+ assert.equal(
+  b.tasks.some((a: Task) => a.id === menu),
+  false
+ )
+ assert.match(lastOf(b).text, /^I stopped "Logo"\..*"Menu" is removed\.$/s)
+ assert.equal(c.active.size, 1)
+})
+
+test('tasks that need each other are removed or marked as done together, and never alone', async t => {
+ const {b, jobs, send, add} = fixture(t)
+ const base = await add('Base')
+ const next = await add('Next', {depends: [base]})
+ const ask = async (offers: unknown) => {
+  await send('chat', {text: 'Clean this up for me'})
+  jobs.at(-1)?.complete(JSON.stringify({reply: 'Fine.', steps: [], offers}))
+  await setImmediate()
+  return lastOf(b)
+ }
+ assert.equal((await ask([{do: 'remove', tasks: [base]}])).offer, undefined)
+ assert.equal((await ask([{do: 'done', tasks: [next]}])).offer, undefined)
+ await ask([{do: 'done', tasks: [next, base]}])
+ await send('chat', said(b, 'yes'))
+ assert.deepEqual(
+  b.tasks.map((a: Task) => a.status),
+  ['Succeeded', 'Succeeded']
+ )
+})
+
+test('pause, continue, stop and status work by voice while the coordinator is thinking', async t => {
+ const {b, c, jobs, send, add} = fixture(t)
+ b.slots = 1
+ const [first, second] = [await add('First'), await add('Second')]
+ await send('queue', {parallel: true})
+ await send('chat', {text: 'What could we build next?'})
+ assert.equal(c.active.size, 2)
+
+ await send('chat', {text: 'What’s happening right now?'})
+ assert.equal(jobs.length, 2)
+ assert.match(
+  lastOf(b).text,
+  /^1 task is being worked on:\n- \*\*First\*\*: [^\n]+\n\nI’m thinking about your last message\.\n\n1 task is planned:\n- \*\*Second\*\*: /
+ )
+
+ await send('chat', {text: 'Pause everything, please.'})
+ assert.equal(b.paused, true)
+ assert.equal(b.pausedBy, 'operator')
+ assert.match(lastOf(b).text, /^The project is paused\. "First" is still being finished\./)
+ await send('chat', {text: 'continue'})
+ assert.equal(b.paused, false)
+ assert.equal(lastOf(b).text, 'The project goes on. Next: "Second".')
+
+ await send('chat', {text: 'Stop everything!'})
+ await setImmediate()
+ assert.equal(c.active.size, 0)
+ assert.equal(b.paused, true)
+ assert.equal(b.tasks[0].status, 'Stopped')
+ const spokenText = b.chat.map((m: any) => m.text)
+ assert.ok(spokenText.includes('Everything is stopped. That was "First". What was done so far is kept. Nothing new starts until you say "continue".'))
+ assert.ok(spokenText.includes('I stopped, as you asked.'))
+ c.monitor()
+ assert.equal(b.chat.length, spokenText.length)
+
+ // Going on offers the stopped work again, and a yes picks up the same run.
+ const run = b.runs.find((r: any) => r.task === first)
+ await send('chat', {text: 'go on'})
+ assert.match(lastOf(b).text, /^The project goes on\. Next: "Second"\.\n\nShall I try "First" again\?/)
+ assert.equal(b.runs[0].task, second)
+ jobs.at(-1)?.complete()
+ await setImmediate()
+ await send('chat', said(b, 'yes'))
+ assert.equal(run.live, true)
+ assert.equal(run.attempt, 2)
+ assert.match(jobs.at(-1)?.options.prompt ?? '', /asked you to try this again/)
+})
+
+test('a failure is told in plain words with an offer to try again, each time it happens', async t => {
+ const {b, c, jobs, send, add} = fixture(t)
+ await add('Search')
+ await send('chat', {text: 'start'})
+ await send('chat', said(b, 'yes'))
+ for (const n of [1, 2]) {
+  jobs.at(-1)?.complete('No access\nBLOCKED')
+  await setImmediate()
+  c.monitor()
+  assert.match(lastOf(b).text, /^One task needs you:\n- \*\*Search\*\*: [^\n]+\n\nShall I try "Search" again\?/)
+  assert.equal(b.runs[0].attempt, n)
+  const count = b.chat.length
+  c.monitor()
+  assert.equal(b.chat.length, count)
+  await send('chat', said(b, 'try again'))
+ }
+ assert.equal(b.runs.length, 1)
+ assert.equal(b.runs[0].attempt, 3)
+})
+
+test('from the website, trying again and removing follow the same switches as the buttons', async t => {
+ const {b, c, jobs, send, add} = fixture(t)
+ const id = await add('Search')
+ const website = (text: string) => c.handle({board: b.name, op: 'chat', ...said(b, text)}, true)
+ await website('start')
+ await website('yes')
+ assert.equal(jobs.length, 1)
+ jobs[0].complete('No access\nBLOCKED')
+ await setImmediate()
+ c.monitor()
+ await website('yes')
+ assert.match(lastOf(b).text, /switched off on your PC/)
+ assert.equal(b.runs[0].live, false)
+ await send('chat', {text: 'I no longer want the search'})
+ jobs.at(-1)?.complete(JSON.stringify({reply: 'Fine.', steps: [], offers: [{do: 'remove', tasks: [id]}]}))
+ await setImmediate()
+ await website('yes')
+ assert.match(lastOf(b).text, /when you use Nexus on your PC/)
+ assert.equal(b.tasks.length, 1)
+})
+
+test('a limit that is used up is explained instead of starting anything', async t => {
+ const {b, jobs, send, add} = fixture(t)
+ await add('Search')
+ b.budget = b.used = 10
+ await send('chat', {text: 'start'})
+ await send('chat', said(b, 'yes'))
+ assert.match(lastOf(b).text, /used up its limit/)
+ assert.equal(jobs.length, 0)
+ b.paused = true
+ await send('chat', {text: 'continue'})
+ assert.match(lastOf(b).text, /used up its limit/)
+ assert.equal(b.paused, true)
 })
 
 test('status and coordinator-routed guidance stay available when all worker slots are occupied', async t => {
@@ -480,26 +701,29 @@ test('status and coordinator-routed guidance stay available when all worker slot
  assert.equal(jobs.length, 4)
 })
 
-test('a coordinator response cannot turn a status question into steering or mix guidance with new tasks', async t => {
+test('guidance the owner did not clearly ask for is offered first and reaches no agent before a yes', async t => {
  const {b, jobs, send, add} = fixture(t)
  const task = await add('Inspect')
  const {id: run} = await send('deploy', {id: task, profile: 'Researcher'})
- for (const [text, steps] of [
-  ['What is the status?', []],
-  ['Can you tell me what the agents are doing?', []],
-  ['Tell the researcher to check X', [{title: 'Unexpected task', profile: 'Researcher'}]]
- ] as const) {
+ for (const text of ['Could the search go further back?', 'The search should also cover the archive']) {
   await send('chat', {text, auto: true})
   const turn = jobs.at(-1)
   assert.ok(turn)
-  turn.complete(JSON.stringify({reply: 'Sent', steps, guidance: [{run}]}))
+  turn.complete(JSON.stringify({reply: 'Good point.', steps: [], guidance: [{run}]}))
   await setImmediate()
-  assert.equal(b.runs[0].status, 'Failed')
-  assert.notEqual(b.chat.at(-1).text, 'Sent')
+  assert.match(lastOf(b).text, /^Good point\.\n\nShall I pass your message on to Researcher \("Inspect"\)\?/)
   assert.deepEqual(jobs[0].guidance, [])
-  assert.equal(b.tasks.length, 1)
-  assert.deepEqual(b.auto, [])
  }
+ await send('chat', said(b, 'yes'))
+ assert.deepEqual(jobs[0].guidance, ['The search should also cover the archive'])
+ assert.equal(lastOf(b).receipts[0].status, 'sent')
+ // One message can guide an agent and ask for something new.
+ await send('chat', {text: 'Tell the researcher to check X, and write a summary later'})
+ jobs.at(-1)?.complete(JSON.stringify({reply: 'I planned the summary.', steps: [{title: 'Summary', profile: 'Researcher'}], guidance: [{run}]}))
+ await setImmediate()
+ assert.equal(jobs[0].guidance.length, 2)
+ assert.equal(b.tasks[1].status, 'Planned')
+ assert.match(lastOf(b).text, /^I planned the summary\.\n\nShall I start "Summary"\?/)
 })
 
 for (const backend of ['claude', 'cli']) {

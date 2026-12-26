@@ -443,6 +443,48 @@ const chatStyle: Lesson = {
  ]
 }
 
+const talking: Lesson = {
+ name: 'Say it in Chat',
+ title: 'Run the project in your own words',
+ picture: (
+  <Example label="Chat · a question before anything starts">
+   <div className="lesson-input">Okay, go ahead and start.</div>
+   <Line>
+    <Bot />
+    <b>Shall I start “Add a contact page”?</b>
+   </Line>
+   <Line>
+    <Chip tone="active">Yes</Chip>
+    <Chip>No</Chip>
+   </Line>
+   <Line>
+    <MessageSquare />
+    <b>“What’s happening right now?”</b>
+    <small>Answered at once</small>
+   </Line>
+  </Example>
+ ),
+ caption: 'Type or dictate. Capital letters, full stops and words such as “please” make no difference.',
+ steps: [
+  <>
+   In <b>Chat</b>, a few words act at once: “pause everything”, “continue”, “stop everything” and “what’s happening?” They also work while the coordinator is
+   thinking. Stopping keeps what was done so far.
+  </>,
+  <>
+   “Start” and “try again” ask first and name the exact tasks. Say <b>yes</b> or <b>no</b>, or use the buttons below the question. A yes counts only for the
+   newest message, and if something has changed since, you are asked again.
+  </>,
+  <>
+   Say longer wishes as you would to a person, for example “Try the search task again, but look in the archive too.” The coordinator works out what you mean.
+   Nexus asks you before it acts, and the agent gets to read your own message.
+  </>,
+  <>
+   Approving a finished change and answering a permission request stay with their buttons under <b>Project → Attention</b>. Removing a task or marking it as
+   done needs This PC.
+  </>
+ ]
+}
+
 const workerGuidance: Lesson = {
  name: 'Worker guidance',
  title: 'Send instructions while agents work',
@@ -611,8 +653,8 @@ const nodes: Lesson = {
    Use a <b>Milestone</b> to mark a goal. Add a target date to place it on the roadmap. Once its prerequisites succeed, choose <b>Complete milestone</b>.
   </>,
   <>
-   Drag the globe or a card to move it, even on an empty map. With motion enabled, the globe speeds up as agents work. Use <b>Manage nodes</b> in its menu to
-   add or archive nodes.
+   Drag the globe or a card to move it, even on an empty map. Each agent at work circles it as a satellite, and with motion enabled the globe speeds up. Use{' '}
+   <b>Manage nodes</b> in its menu to add or archive nodes.
   </>
  ]
 }
@@ -2871,12 +2913,12 @@ const lessons: Chapter[] = [
     project verification.
    </>,
    <>
-    Leave <b>Start proposed tasks automatically</b> off for your first plan. Select any proposed step to see task details. Ask follow-up questions before you
-    decide.
+    Leave <b>Start proposed tasks automatically</b> off for your first plan. Select any proposed step to see task details. Then answer the coordinator’s
+    question: say <b>yes</b> to start exactly these tasks, or <b>no</b> to leave them planned.
    </>,
    <>
-    Open <b>Map</b> and review all planned work, including older tasks. Choose <b>Run parallel</b> or <b>Run in order</b> when ready. Your project’s merge and
-    publishing rules still apply. Agent requests use account quota.
+    To start all planned work, including older tasks, open <b>Map</b> and choose <b>Run parallel</b> or <b>Run in order</b>. Your project’s merge and publishing
+    rules apply either way. Agent requests use account quota.
    </>
   ]
  },
@@ -3210,7 +3252,7 @@ const lessons: Chapter[] = [
  {
   name: 'Run the plan',
   label: 'Scheduling',
-  more: [workerGuidance, scheduledJobs],
+  more: [talking, workerGuidance, scheduledJobs],
   title: 'Schedule one task or several',
   picture: (
    <Example label="Mission map">
@@ -3238,8 +3280,8 @@ const lessons: Chapter[] = [
   caption: 'Workers can run together. On Windows, npm installs take turns and temporary file locks retry automatically.',
   steps: [
    <>
-    Chat text alone never starts a plan, and a message never starts tasks that are already planned. To start a new proposal automatically, check{' '}
-    <b>Start proposed tasks automatically</b> before sending the request. Review the confirmation prompt before choosing <b>Send and start</b>.
+    In <b>Chat</b>, say “start” and answer the question with <b>yes</b>. It names every task that would start. To start a new proposal without that question,
+    check <b>Start proposed tasks automatically</b> before sending the request. Review the confirmation prompt before choosing <b>Send and start</b>.
    </>,
    <>
     On <b>Map</b>, check all planned and retrying tasks, including older work. <b>Run parallel</b> queues them all and starts independent steps together.{' '}

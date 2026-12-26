@@ -952,6 +952,7 @@ const lessonTargets = {
  Appearance: {appearance: ['Interface scale', 'Font size', 'Density', 'Compact', 'Spacious', 'Sparse', 'Reduced', 'Reset appearance']},
  Conversations: {chat: ['New conversation', 'History'], coordinatorMenu: ['Start fresh'], history: ['Conversations']},
  'Answer style': {chat: ['Simple', 'Technical']},
+ 'Say it in Chat': {attention: ['Attention']},
  'Worker guidance': {active: ['Active Runs']},
  'Add a project': {addProject: ['Open local folder', 'Import from GitHub', 'Create new project']},
  Files: {files: ['Largest', 'Recent', 'Folder', 'Dependencies', 'Build output', 'Git storage']},

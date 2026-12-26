@@ -56,7 +56,7 @@ import {PHASES, readInstall, readRoute, readTimings, readWait} from '../../src/s
  * @property {ChangeSize} [size]
  */
 /** @typedef {Run & SavedRunFields} SavedRun */
-/** @typedef {Message & {planIds?: string[], receipts?: GuidanceReceipt[], job?: string}} SavedMessage */
+/** @typedef {Message & {planIds?: string[], receipts?: GuidanceReceipt[], job?: string, offer?: unknown}} SavedMessage */
 /** @typedef {{type: string, msg: string, title?: string, run?: string, task?: string, seq?: number, time?: number}} SavedEvent */
 /**
  * @typedef {object} SavedBoard
@@ -195,6 +195,7 @@ import {PHASES, readInstall, readRoute, readTimings, readWait} from '../../src/s
  * @property {number} [time]
  * @property {string} [run]
  * @property {string} [job]
+ * @property {true} [offer] The message asks for a yes or no. What it offers stays on this PC.
  * @property {string[]} [planIds]
  * @property {{run: string, task: string, profile: string, reason: string, status: GuidanceReceipt['status']}[]} [receipts]
  */
@@ -277,6 +278,7 @@ import {PHASES, readInstall, readRoute, readTimings, readWait} from '../../src/s
  * @property {unknown} [effort]
  * @property {string} [text]
  * @property {boolean} [auto]
+ * @property {number} [seen]
  * @property {string} [detail]
  * @property {string} [scope]
  * @property {string} [criteria]
@@ -735,6 +737,7 @@ function dashboard(store, allowed, selected) {
    if (m.time) entry.time = num(m.time)
    if (m.run) entry.run = identifier(m.run)
    if (m.job) entry.job = clean(m.job)
+   if (m.offer) entry.offer = true
    if (Array.isArray(m.planIds)) entry.planIds = m.planIds.slice(0, 24).map(identifier).filter(Boolean)
    if (Array.isArray(m.receipts))
     entry.receipts = m.receipts.slice(0, 16).map(r => ({
@@ -1188,6 +1191,7 @@ export async function remoteRequest(store, engine, msg, peer) {
    if (!field(msg.text, 6000)) return {error: 'invalid'}
    request.text = msg.text
    request.auto = msg.auto === true
+   if (typeof msg.seen === 'number') request.seen = msg.seen
    break
   case 'job': {
    const {action, active} = msg
@@ -1256,7 +1260,8 @@ export async function remoteRequest(store, engine, msg, peer) {
  }
  try {
   if (!isEngine(engine)) return {error: 'declined'}
-  const result = await engine.handle(request)
+  // The chat acts on the owner's words, so it has to know that they come from the website.
+  const result = op === 'chat' ? await engine.handle(request, true) : await engine.handle(request)
   if ((op === 'add' || op === 'importGitHub') && isRecord(result) && typeof result.id === 'string' && identifier(result.id)) return {ok: true, id: result.id}
   return {ok: true}
  } catch (e) {
