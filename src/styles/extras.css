@@ -12,8 +12,14 @@
 .views .pair{grid-template-columns:repeat(2,minmax(0,1fr))}
 .views .kanban{grid-template-columns:repeat(4,minmax(0,1fr))}
 .views .lane{padding:10px;border-radius:14px;background:#11192288}
-.views .lane h3{margin:4px 4px 14px}.views .lane .panel{margin:8px 0;padding:16px;background:var(--surface)}
+.views .lane h3{margin:4px 4px 14px}.views .lane .panel{margin:8px 0;padding:14px 16px 10px;gap:8px;background:var(--surface)}
 .views .lane .card-title{white-space:normal;text-align:left;justify-content:start;padding:0;border:none;font-size:16px;text-wrap:pretty}
+.views .card-line{position:relative;margin:0;padding-left:17px;color:var(--ink,inherit);overflow-wrap:anywhere;text-wrap:pretty}
+.views .card-line::before{content:'';position:absolute;left:1px;top:.5em;width:8px;height:8px;border-radius:50%;background:var(--line-tone,var(--dim))}
+.views .card-by{display:flex;flex-wrap:wrap;column-gap:.4em}.views .card-by>span{white-space:nowrap}.views .card-by>span+span::before{content:'· '}
+.views .card-line[data-tone=work]{--line-tone:var(--mint)}
+.views .card-line[data-tone=owner]{--line-tone:var(--gold)}
+.views .card-line[data-tone=trouble]{--line-tone:var(--red)}
 .views .empty{text-align:center;font-size:13px;color:var(--dim);padding:25px}
 .views .role-line{justify-content:start;gap:13px;text-align:left;padding:14px;white-space:normal}.role-line small{display:block;font:12px var(--mono);margin-top:5px}
 .views .role-line[aria-pressed=true]{border-color:var(--mint);color:var(--mint);background:#14312e}.views .role-line i{color:var(--gold);margin-left:auto}
@@ -28,6 +34,8 @@
 .views .usage>*{overflow:hidden;text-overflow:ellipsis}.views a{color:var(--mint)}.views code{color:var(--blue)}
 .toast2{position:fixed;inset:auto 20px 20px auto;max-width:min(500px,90vw);border:1px solid var(--gold);background:#14212c;color:var(--gold);white-space:pre-wrap;text-align:left;overflow-wrap:anywhere;z-index:2000;padding:15px 22px;box-shadow:0 10px 24px #0007}
 @media(max-width:1060px){.views .kanban{grid-template-columns:repeat(2,minmax(0,1fr))}}
+/* One below the other, what happens now and what needs the owner come first. */
+@media(max-width:760px){.views .lane:is(:first-child,:last-child){order:1}}
 @media(max-width:760px){.views .settings-grid,.views .settings-grid.flip,.views .pair,.views .kanban{grid-template-columns:1fr}.views .row{flex-wrap:wrap}.views .usage{grid-template-columns:1fr 1fr}}
 #verification {margin-bottom:20px;gap:16px;background:linear-gradient(112deg,#112421,var(--panel) 48%);border-color:#294740}
 #verification h2 svg {color:var(--mint)}

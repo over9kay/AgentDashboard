@@ -25,7 +25,8 @@ import {studio} from '../../../integrations/remote/studio'
 import {ConversationFeed} from './ConversationFeed'
 import {chatRequest} from '../../shared/chat-request'
 import {chatStyleOf, type ChatStyle} from '../../shared/chat-style'
-import {contestPaused, contestText, workerOf, type ShownContest} from '../../shared/contest'
+import {contestPaused, workerOf, type ShownContest} from '../../shared/contest'
+import {taskLine} from '../../shared/task-line'
 import {supports} from '../../shared/contract'
 import Orb from '../../components/Globe'
 import {globeWorkers} from '../../components/planet'
@@ -68,7 +69,6 @@ const starters = [
 const worker = (r: Run) => r.live && !r.parentRun && r.task && ['Builder', 'Researcher', 'Reviewer'].includes(r.role)
 const recipient = (r: Run) => ({run: r.id, attempt: r.attempt || 1})
 const targetKey = (r: Run) => r.id + '@' + (r.attempt || 1)
-const stage = (task: Task, b: Board) => (task.contest?.attempts ? contestText(task, b.paused) : b.auto.includes(task.id) ? 'Queued' : task.status)
 const review = (task: Task) => ['Needs review', 'Blocked', 'Failed', 'Awaiting approval', 'Interrupted'].includes(task.status)
 // A step whose attempts stand still in a paused queue waits there, whatever its stored status says.
 const atWork = (task: Task, b: Board) => task.status === 'Running' && !contestPaused(task, b.paused)
@@ -152,7 +152,7 @@ function WorkList({show, focus}: {show: (id: string) => void; focus: (r?: Run) =
       <span>
        <b>{t.title}</b>
        <small>
-        {stage(t, b)}
+        {taskLine(t, b, Date.now()).text}
         {t.profile ? ' · ' + t.profile : ''}
        </small>
       </span>

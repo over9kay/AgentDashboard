@@ -6,7 +6,13 @@ import type {GlobeWorker, Orbit, Satellite} from './planet'
 type Paths = readonly [string, string]
 /** Something that flies around the planet: its way, where it begins, the length of its trail, and how its way is drawn. */
 type Flyer = {id: string; orbit: Orbit; start: number; trail: number; ink: string; path: Paths; line: number; kind: 'moon' | 'worker' | 'light'}
-const flyer = (id: string, orbit: Orbit, start: number, rest: Pick<Flyer, 'trail' | 'ink' | 'line' | 'kind'>): Flyer => ({id, orbit, start, path: orbitPath(orbit), ...rest})
+const flyer = (id: string, orbit: Orbit, start: number, rest: Pick<Flyer, 'trail' | 'ink' | 'line' | 'kind'>): Flyer => ({
+ id,
+ orbit,
+ start,
+ path: orbitPath(orbit),
+ ...rest
+})
 
 const lines = parallels()
 const ring = orbitPath(EQUATOR)
@@ -16,8 +22,7 @@ const moons = [
 ]
 // While the coordinator plans, two lights run along the ring of the planet.
 const lights = [0, Math.PI].map((start, i) => flyer('light-' + i, EQUATOR, start, {trail: 1.5, ink: '#ffd18d', line: 0, kind: 'light'}))
-const satellite = ({id, slot, ink}: Satellite) =>
- flyer(id, courses[slot % courses.length], flight.start(slot), {trail: 1, ink, line: 0.4, kind: 'worker'})
+const satellite = ({id, slot, ink}: Satellite) => flyer(id, courses[slot % courses.length], flight.start(slot), {trail: 1, ink, line: 0.4, kind: 'worker'})
 
 /** Speed of an object at the distance of 100, in radians per second. Without work everything only drifts. */
 const DRIFT = 0.13
@@ -130,7 +135,7 @@ function Orb({planning, workers, reduced = false}: {planning: boolean; workers: 
   function tick(at: number) {
    if (stopped || !globe.current) return
    // Drifting needs fewer frames than work does.
-   if (at - previous >= 1000 / (calm ? 20 : 30) - 1) {
+   if (at - previous >= 1000 / (calm ? 12 : 30) - 1) {
     const dt = previous ? Math.min(0.1, (at - previous) / 1000) : 0
     previous = at
     state.rate += (speedFor(scene.current.load) - state.rate) * (1 - Math.exp(-dt * 2))

@@ -570,7 +570,7 @@ async function check(browser, studio) {
    assert.deepEqual(picks, [{op: 'choose', board: name, id: 'prices', attempt: 'prices-a2', candidate: '2'.repeat(40)}])
    assert.equal(await card.locator(compare).count(), 0)
    // From now on the picked attempt is the run of the step, although another one started later.
-   await card.getByRole('button', {name: 'Run', exact: true}).click()
+   await card.getByRole('button', {name: 'Details', exact: true}).click()
    await run.getByText('Attempt 2 · Developer').waitFor()
    await run.getByRole('button', {name: 'Close run'}).click()
    // An attempt nobody picked is over. Its record stays to read, and nothing offers to continue or decide it.
