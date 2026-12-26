@@ -539,6 +539,30 @@ test('file statistics, working files and worktree paths never reach Remote paylo
  }
 })
 
+test('the website learns that a message is a question, and the PC learns whose words and which message a yes belongs to', async () => {
+ const {b, store, send} = fixture()
+ b.chat = [
+  {who: 'Coordinator', text: 'Shall I start?', time: 5, offer: {deeds: [{do: 'start', tasks: ['private-task']}], asked: 'private-question'}},
+  {who: 'You', text: 'Yes', time: 6}
+ ]
+ const {dashboard} = await send({op: 'dashboard'})
+ assert.ok(dashboard)
+ assert.deepEqual(
+  dashboard.boards[0].chat.map(m => m.offer),
+  [true, undefined]
+ )
+ assert.doesNotMatch(JSON.stringify(dashboard), /private-/)
+ const calls: unknown[][] = []
+ const engine = {handle: async (...given: unknown[]) => void calls.push(given)}
+ for (const seen of [5, '5']) assert.deepEqual(await remoteRequest(store, engine, {op: 'chat', board, text: 'Yes', seen}), {ok: true})
+ await remoteRequest(store, engine, {op: 'pause', board})
+ assert.deepEqual(calls, [
+  [{op: 'chat', board, text: 'Yes', auto: false, seen: 5}, true],
+  [{op: 'chat', board, text: 'Yes', auto: false}, true],
+  [{op: 'pause', board}]
+ ])
+})
+
 test('dashboard bounds chat history and retains recent messages', async () => {
  const {b, send} = fixture()
  b.chat = Array.from({length: 100}, (_, i) => ({who: 'You', text: String(i) + 'x'.repeat(16000)}))

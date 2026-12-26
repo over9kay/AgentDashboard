@@ -23,11 +23,13 @@ import {
 import {useCompatibility, useOrbit, verificationHint} from '../../app/client'
 import {studio} from '../../../integrations/remote/studio'
 import {ConversationFeed} from './ConversationFeed'
-import {chatRequest} from '../../shared/chat-request'
+import {chatRequest, spoken} from '../../shared/chat-request'
 import {chatStyleOf, type ChatStyle} from '../../shared/chat-style'
-import {contestPaused, contestText, workerOf, type ShownContest} from '../../shared/contest'
+import {contestPaused, workerOf, type ShownContest} from '../../shared/contest'
+import {taskLine} from '../../shared/task-line'
 import {supports} from '../../shared/contract'
 import Orb from '../../components/Globe'
+import {globeWorkers} from '../../components/planet'
 import {useAppearance} from '../settings/Appearance'
 import {ViewSwitcher} from '../../app/Navigation'
 import {StateBlock, Tooltip, useUndoToast} from '../../components/ui-kit'
@@ -67,7 +69,6 @@ const starters = [
 const worker = (r: Run) => r.live && !r.parentRun && r.task && ['Builder', 'Researcher', 'Reviewer'].includes(r.role)
 const recipient = (r: Run) => ({run: r.id, attempt: r.attempt || 1})
 const targetKey = (r: Run) => r.id + '@' + (r.attempt || 1)
-const stage = (task: Task, b: Board) => (task.contest?.attempts ? contestText(task, b.paused) : b.auto.includes(task.id) ? 'Queued' : task.status)
 const review = (task: Task) => ['Needs review', 'Blocked', 'Failed', 'Awaiting approval', 'Interrupted'].includes(task.status)
 // A step whose attempts stand still in a paused queue waits there, whatever its stored status says.
 const atWork = (task: Task, b: Board) => task.status === 'Running' && !contestPaused(task, b.paused)
@@ -151,7 +152,7 @@ function WorkList({show, focus}: {show: (id: string) => void; focus: (r?: Run) =
       <span>
        <b>{t.title}</b>
        <small>
-        {stage(t, b)}
+        {taskLine(t, b, Date.now()).text}
         {t.profile ? ' · ' + t.profile : ''}
        </small>
       </span>
@@ -256,14 +257,20 @@ export default function MissionChat({
  const locked = studio && b.canRun === false
  const step = b.tasks.find(t => t.id === selected)
  const proposal = b.chat.findLast(m => m.planIds?.length)
- const pending = proposal?.planIds?.some(id =>
-  b.tasks.some(t => t.id === id && t.status === 'Planned' && (!t.kind || ['task', 'verification'].includes(t.kind)) && !b.auto.includes(id))
- )
+ // The question below the newest message already offers to start its plan.
+ const pending =
+  !b.chat.at(-1)?.offer &&
+  proposal?.planIds?.some(id =>
+   b.tasks.some(t => t.id === id && t.status === 'Planned' && (!t.kind || ['task', 'verification'].includes(t.kind)) && !b.auto.includes(id))
+  )
  const destinations = target === 'all' ? workers : workers.filter(r => targetKey(r) === target)
  const unavailable = !!target && !destinations.length
  const header = chatRequest('', destinations.map(recipient))
  const max = Math.min(12000, (studio ? 6000 : 13500) - header.length)
- const disabled = busy || saving || locked || !online || unavailable || (!!chat && !target)
+ // The engine understands a few words by itself, so they also work while the coordinator thinks.
+ const talks = supports(useCompatibility(), 'talk')
+ const command = !target && talks && !!spoken(text)
+ const disabled = busy || saving || locked || !online || unavailable || (!!chat && !target && !command)
  const publish = b.publishing?.enabled ? (b.publishing.deploy ? 'Push & deploy' : 'Push to GitHub') : ''
  const mode = b.mode === 'verified' ? 'Verified merge' : b.mode === 'manual' ? 'Manual approval' : 'Automatic merge'
  function show(id: string) {
@@ -285,8 +292,11 @@ export default function MissionChat({
  }, [])
  // A focus still waiting for the next frame is dropped when Chat closes.
  useEffect(() => () => cancelAnimationFrame(frame.current), [])
+ // The newest message at the time of the last change, so that a yes never answers a question that came later.
+ const seen = useRef<number | undefined>(undefined)
  function draft(value: string) {
   setText(value)
+  seen.current = b.chat.at(-1)?.time
   mission.current.drafts ??= {}
   mission.current.drafts[key] = value
  }
@@ -334,9 +344,8 @@ export default function MissionChat({
  async function submit(e: FormEvent<HTMLFormElement>) {
   e.preventDefault()
   if (disabled || !text.trim() || text.length > max) return
-  // Only a new proposal from this message can start, and only after this confirmation.
-  // Existing plans are never started from chat; they run from the Map.
-  const start = auto && !target
+  // With this confirmation a new proposal from this message starts at once. Without it the coordinator asks first.
+  const start = auto && !target && !command
   if (
    start &&
    !(await confirm({
@@ -348,12 +357,20 @@ export default function MissionChat({
    return
   working(true)
   try {
-   if (await send('chat', {text: header + text.trim(), auto: !!start})) {
+   if (await send('chat', {text: header + text.trim(), auto: !!start, seen: seen.current})) {
     draft('')
     search('')
     toggleSearch(false)
     route('')
    }
+  } finally {
+   working(false)
+  }
+ }
+ async function reply(text: string, seen: number | undefined) {
+  working(true)
+  try {
+   await send('chat', {text, seen})
   } finally {
    working(false)
   }
@@ -425,11 +442,11 @@ export default function MissionChat({
      </div>
     )}
     {b.chat.length || chat || searching ? (
-     <ConversationFeed b={b} onTask={show} query={filter} onRun={openRun} />
+     <ConversationFeed b={b} onTask={show} query={filter} onRun={openRun} onAnswer={busy || locked || !online ? undefined : reply} />
     ) : (
      <div className="mc-intro">
       <div>
-       <Orb planning={false} workers={workers.length} reduced={reducedMotion} />
+       <Orb planning={false} workers={globeWorkers(b.runs)} reduced={reducedMotion} />
        <small className="mc-project">{b.name}</small>
        <h2>What should we build?</h2>
        <p>Ask a question, plan a change or guide a running agent.</p>
@@ -462,7 +479,9 @@ export default function MissionChat({
      {!locked && pending && !target && !chat && (
       <div className="mc-notice row">
        <ListChecks />
-       <span className="space">Review planned tasks on the map before starting them.</span>
+       <span className="space">
+        {talks ? 'Planned tasks are waiting. Say “start”, or look at them first.' : 'Review planned tasks on the map before starting them.'}
+       </span>
        <button type="button" className="ghost" onClick={() => setView('map')}>
         Review on Map
        </button>
@@ -478,7 +497,13 @@ export default function MissionChat({
        onChange={e => draft(e.target.value)}
        disabled={busy || locked}
        maxLength={max}
-       placeholder={target ? 'What should the selected agents change?' : 'Ask the coordinator or give instructions…'}
+       placeholder={
+        target
+         ? 'What should the selected agents change?'
+         : talks
+           ? 'Say what you want, or just “start”, “pause” or “status”…'
+           : 'Ask the coordinator or give instructions…'
+       }
        onKeyDown={e => {
         if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
          e.preventDefault()
@@ -524,7 +549,7 @@ export default function MissionChat({
       {text.length > max ? (
        <small className="gold">Shorten by {text.length - max} characters</small>
       ) : chat && !target ? (
-       <small>Waiting for coordinator…</small>
+       <small>{talks ? 'Thinking. You can still say “stop” or “status”.' : 'Waiting for coordinator…'}</small>
       ) : (
        <small title={policy}>
         {mode}

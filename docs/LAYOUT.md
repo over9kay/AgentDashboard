@@ -77,6 +77,16 @@ Browser smokes, integration tests and live agent tests stay out of CI. Section 8
 
 The staged snapshot recorded in [FOUNDATIONS.md](FOUNDATIONS.md) left `tsconfig.json` at `strict: false` and `checkJs: false`, so JS and MJS files were not type-checked. It ran a second strict check only over the modules listed in `tsconfig.strict.json`, and lint and formatting were not yet part of CI. This guide used to say that the strict check covered the modules listed in `tsconfig.strict.json`. Repository-wide enforcement has superseded all of this. The current rules are under [Type checking and lint](#type-checking-and-lint), and section 5 of FOUNDATIONS.md keeps the full record.
 
+## Modules added after 3.9
+
+[HANDOFF.md](../HANDOFF.md#after-39-planet-plain-lines-and-talking) describes how these files are used.
+
+| File | Role | Test |
+| --- | --- | --- |
+| [`src/components/planet.ts`](../src/components/planet.ts) | Geometry of the coordinator's planet, its moons, orbits and satellites | [`tests/planet.test.ts`](../tests/planet.test.ts) |
+| [`src/shared/task-line.ts`](../src/shared/task-line.ts) | One plain sentence about what a task is doing | [`tests/task-line.test.ts`](../tests/task-line.test.ts) |
+| [`engine/coordinator/talk.ts`](../engine/coordinator/talk.ts) | What the owner can start, stop or change by talking, and the question before it | `control.test.ts`, [`tests/spoken.test.ts`](../tests/spoken.test.ts) and `chat-smoke.mjs` |
+
 ## Modules added in 3.9
 
 [HANDOFF.md](../HANDOFF.md#39-architecture-additions) describes how these files are used.

@@ -19,7 +19,7 @@ import type {GuidanceReceipt} from '../../../engine/coordinator/guidance'
 import {sender} from '../../shared/schedule-text'
 import './conversation-feed.css'
 
-type Message = {who: string; text: string; time?: number; job?: string; planIds?: string[]; receipts?: GuidanceReceipt[]}
+type Message = {who: string; text: string; time?: number; job?: string; planIds?: string[]; receipts?: GuidanceReceipt[]; offer?: unknown}
 type Step = {id: string; title: string; status: string; profile: string; kind?: string; depends?: string[]}
 type Board = {
  name: string
@@ -29,7 +29,14 @@ type Board = {
  auto: string[]
  runs: {id: string; live: boolean; role: string}[]
 }
-type Props = {b: Board; onTask: (id: string) => void; onRun?: (id: string) => void; query: string}
+type Props = {
+ b: Board
+ onTask: (id: string) => void
+ onRun?: (id: string) => void
+ query: string
+ /** Answers the question of the newest message. Missing while nothing can be sent. */
+ onAnswer?: (text: string, seen: number | undefined) => void
+}
 const clock = new Intl.DateTimeFormat(undefined, {hour: '2-digit', minute: '2-digit'})
 const date = new Intl.DateTimeFormat(undefined, {day: 'numeric', month: 'short', year: 'numeric'})
 const dateLabel = (at = 0) => (at > 0 && Number.isFinite(new Date(at).getTime()) ? date.format(at) : '')
@@ -243,7 +250,7 @@ function changed(previous: {current: unknown[] | null}, next: unknown[]) {
  return !prev || next.some((value, i) => !Object.is(value, prev[i]))
 }
 
-export function ConversationFeed({b, onTask, onRun, query}: Props) {
+export function ConversationFeed({b, onTask, onRun, query, onAnswer}: Props) {
  const feed = useRef<HTMLDivElement>(null)
  const follow = useRef(true)
  const lastTop = useRef(0)
@@ -375,6 +382,15 @@ export function ConversationFeed({b, onTask, onRun, query}: Props) {
         <Body owner={owner} text={m.text} query={needle} />
         {!!m.planIds?.length && <Plan ids={m.planIds} steps={m.planIds.map(id => tasks.get(id))} queue={queue} onTask={onTask} query={needle} />}
         {!!m.receipts?.length && <Receipts items={m.receipts} tasks={tasks} onTask={onTask} />}
+        {!!m.offer && !needle && i === b.chat.length - 1 && (
+         <div className="cf-answer">
+          {['Yes', 'No'].map(answer => (
+           <button type="button" key={answer} className={answer === 'Yes' ? 'primary' : ''} disabled={!onAnswer} onClick={() => onAnswer?.(answer, m.time)}>
+            {answer}
+           </button>
+          ))}
+         </div>
+        )}
        </article>
       )
      })}

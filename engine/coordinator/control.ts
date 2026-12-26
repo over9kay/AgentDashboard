@@ -27,6 +27,7 @@ import {
  threadFor,
  coordinatorResponse
 } from './core.ts'
+import {apology, talk, type Offer} from './talk.ts'
 import {presetAction} from './team-presets.ts'
 import * as git from '../git/git2.ts'
 import {changedFiles} from '../git/names.ts'
@@ -52,8 +53,8 @@ import {roadmap} from '../workspace/roadmap.ts'
 import {projectFiles} from '../workspace/project-files.ts'
 import {fileStatsTracker} from '../workspace/file-stats.ts'
 import {guidanceSnapshot, guidancePrompt, deliverGuidance, type GuidanceReceipt} from './guidance.ts'
-import {parseChat, requestsGuidance, requestsStart} from '../../src/shared/chat-request.ts'
-import {isChatStyle, type ChatStyle} from '../../src/shared/chat-style.ts'
+import {parseChat, requestsGuidance} from '../../src/shared/chat-request.ts'
+import {chatStyleOf, isChatStyle, type ChatStyle} from '../../src/shared/chat-style.ts'
 import {classifyFailure, nextRecovery, redactSummary, resumePlan, type Failure} from './failure-class.ts'
 import {jobRunner} from './jobs.ts'
 import {attemptRunner} from './attempts.ts'
@@ -202,7 +203,7 @@ export interface ControlTask extends Task {
  sensitive?: boolean
  // The models that are to try this step, and their attempts once they have started.
  contest?: Contest
- // What the owner added when starting the step by hand. Set only on attempts, because some of them start later.
+ // What the owner added when starting the step. It is kept for a step that starts later than the owner spoke.
  focus?: string
 }
 export interface ControlRun extends Run {
@@ -276,6 +277,8 @@ interface ChatMessage extends Message {
  planIds?: string[]
  // The name of the scheduled job that sent this message.
  job?: string
+ // What Nexus does if the owner answers yes to this message.
+ offer?: Offer
 }
 export interface ControlBoard extends Board {
  tasks: ControlTask[]
@@ -355,6 +358,7 @@ type ControlStore = {
  flush: () => void
 }
 const CONTEST_OPEN = 'Several models have tried this step. Stop them, or choose or decline their attempts first.'
+const VERIFYING = 'Wait for project verification to finish'
 // Requests come from This PC and from Remote, so every field is checked where it is read.
 type Action = Record<string, unknown>
 // The numbers of requests repeat, so an answer also names the end of the request the owner was reading. Only a page of
@@ -399,6 +403,7 @@ export function controller(
  // One read-only chat turn per project remains available when builders fill the queue.
  const workerCount = () => Array.from(active.values()).filter(a => !a.r.parentRun && !a.r.conversationTurn).length
  const limit = (b: ControlBoard) => workerCount() >= db.slots || b.runs.filter(r => r.live && !r.parentRun && !r.conversationTurn).length >= b.slots
+ const testing = (b: ControlBoard) => verification.active.has(b) || b.runs.some(r => r.live && r.role === 'Verification')
  const exhausted = (b: ControlBoard) => b.budget > 0 && b.used >= b.budget
  const find = (b: ControlBoard, id: unknown) => b.runs.find(a => a.id === id)
  const subject = (b: ControlBoard, r: ControlRun) => b.tasks.find(a => a.id === r.task)
@@ -582,7 +587,7 @@ export function controller(
   }
   for (let n = 0; n < db.boards.length && workerCount() < db.slots; n++) {
    const b = db.boards[cursor++ % db.boards.length]
-   if (verification.active.has(b) || b.runs.some(r => r.live && r.role === 'Verification')) continue
+   if (testing(b)) continue
    const t = nextTask(b)
    if (!t) continue
    try {
@@ -1743,7 +1748,7 @@ export function controller(
   b.supervised = [...new Set([...(b.supervised || []), ...ids])]
  }
  // job is set only by the job runner, never from a request, so a typed message cannot pass itself off as a job.
- async function chat(b: ControlBoard, d: Action, job?: Job): Promise<{ok?: boolean; id?: string}> {
+ async function chat(b: ControlBoard, d: Action, job?: Job, remote = false): Promise<{ok?: boolean; id?: string}> {
   const {text: input, targets} = parseChat(line(d.text, 13500))
   line(input)
   const label = job ? {job: job.name} : {}
@@ -1755,14 +1760,19 @@ export function controller(
    flush()
    return {ok: true}
   }
-  // A chat reply never approves an existing proposal. Keep old clients safe
-  // and avoid launching even a coordinator for a simple start request.
-  if (requestsStart(input)) {
-   const reply = 'Use Run parallel or Run in order on the Map to start planned tasks.'
-   b.chat.push({who: 'You', text: input, time: Date.now(), ...label}, {who: 'Coordinator', text: reply, time: Date.now()})
+  // A few clear words are answered at once, also while the coordinator is busy. The words of a job are never the owner's.
+  const answer = job ? null : talking.answer(b, input, remote, typeof d.seen === 'number' ? d.seen : undefined)
+  if (answer) {
+   // The owner's message closes the question before anything is awaited, so the same yes cannot count twice.
+   const messages = b.chat
+   messages.push({who: 'You', text: input, time: Date.now()})
+   const reply = await answer
+   messages.push({who: 'Coordinator', time: Date.now(), ...reply})
    flush()
+   dispatch()
    return {ok: true}
   }
+  check(!testing(b), VERIFYING)
   return start(b, null, profile(b, 'Coordinator'), input, false, d.auto === true, job)
  }
  // Runs one approved check for a worker, in its own worktree and in the sandbox of the merge check.
@@ -1917,36 +1927,47 @@ export function controller(
    r.report = answer
    if (r.role === 'Coordinator') {
     const response = coordinatorResponse(answer)
-    if (response.guidance?.length) {
-     check(requestsGuidance(input), 'Choose an agent in Chat to send guidance explicitly.')
-     // Coordinator runs always take a snapshot above. This only states that for the checker.
-     check(snapshot, 'Guidance is unavailable for this run.')
-     const receipts = await relayInstructions(b, snapshot, input, response.guidance)
-     const message = guidanceReply(receipts)
-     b.chat.push({who: 'Coordinator', text: message, time: Date.now(), run: r.id, receipts})
-     finish(b, r, 'Succeeded', message)
-     return
-    }
+    const targets = response.guidance ?? []
+    // Whoever begins with "tell the developer" has already said who gets the message. Otherwise the owner is asked first.
+    const direct = targets.length > 0 && requestsGuidance(input)
+    // Coordinator runs always take a snapshot above. This only states that for the checker.
+    check(!direct || snapshot, 'Guidance is unavailable for this run.')
     const {reply, added} = createPlan(db, b, answer, choices, tm)
+    const receipts = direct && snapshot ? await relayInstructions(b, snapshot, input, targets) : []
     for (const step of added) step.sessionId = b.sessionId
     const job = b.jobs?.find(j => j.id === r.job)
     if (job) job.tasks = added.map(t => t.id)
-    b.chat.push({who: 'Coordinator', text: reply, time: Date.now(), run: r.id, ...(added.length ? {planIds: added.map(t => t.id)} : {})})
+    const begins = added.filter(runnable).map(t => t.id)
+    const starts = autoplan && begins.length > 0
+    const wanted = [
+     ...(starts || !begins.length ? [] : [{do: 'start' as const, tasks: begins}]),
+     ...(targets.length && !direct ? [talking.message(input, targets)] : []),
+     ...talking.suggested(b, response.offers, input)
+    ]
+    const question = talking.propose(b, wanted, Date.now())
+    const text = [receipts.length && !added.length ? guidanceReply(receipts) : reply, question.text].filter(Boolean).join('\n\n')
+    b.chat.push({
+     who: 'Coordinator',
+     text,
+     time: Date.now(),
+     run: r.id,
+     ...(added.length ? {planIds: added.map(t => t.id)} : {}),
+     ...(receipts.length ? {receipts} : {}),
+     ...(question.offer ? {offer: question.offer} : {})
+    })
     b.coordinatorThread = r.backend === 'claude' ? null : r.threadId
     // record pins every new coordinator run to a team, and coordinator runs are never resumed, so teamId is set.
     bindThread(b, b.coordinatorThread, r.teamId ?? '')
-    if (autoplan && added.length)
-     schedulePlan(
-      b,
-      added.filter(runnable).map(t => t.id),
-      b.auto.length ? b.parallel : true
-     )
+    if (starts) schedulePlan(b, begins, b.auto.length ? b.parallel : true)
     finish(b, r, 'Succeeded', reply)
    } else if (r.role === 'Builder' && /(^|\n)DONE$/.test(answer)) {
     await merge(b, r)
    } else finish(b, r, r.role === 'Builder' || /(^|\n)BLOCKED$/.test(answer) ? 'Blocked' : 'Succeeded', answer)
   } catch (e) {
-   if (r.role === 'Coordinator') b.chat.push({who: 'Coordinator', text: r.stop || errorMessage(e), time: Date.now(), run: r.id})
+   if (r.role === 'Coordinator') {
+    const text = chatStyleOf(db.chatStyle) === 'simple' ? apology(r.stop ?? '', errorMessage(e)) : r.stop || errorMessage(e)
+    b.chat.push({who: 'Coordinator', text, time: Date.now(), run: r.id})
+   }
    finish(b, r, r.stop ? 'Stopped' : 'Failed', r.stop || errorMessage(e))
   }
  }
@@ -2245,8 +2266,34 @@ export function controller(
    comparisons--
   }
  }
+ const talking = talk({
+  stop,
+  stopAttempts: (b, t) => attempts.stop(b, t),
+  schedule: schedulePlan,
+  exhausted,
+  blocked: (b, t) => blockedBy(db, b, t),
+  testing,
+  reviews: () => remoteControlOf(db).review,
+  resumable: (b, r) =>
+   !r.live &&
+   r.role !== 'Verification' &&
+   !r.parentRun &&
+   !r.merge &&
+   !r.cleaned &&
+   !notPicked(r) &&
+   !examining.has(r.id) &&
+   subject(b, r)?.profile === r.profile &&
+   !!member(pinned(b, r), r.profile) &&
+   (r.role !== 'Builder' || (!!r.dir && fs.existsSync(r.dir))),
+  archive: b => Number(archiveAction(db, b, {action: 'completed'}, store).count) || 0,
+  handle: (b, op, id) => handle({board: b.name, op, id}),
+  relay: async (b, text, targets) => {
+   const receipts = await relayInstructions(b, guidanceSnapshot(b, active), text, targets)
+   return {text: guidanceReply(receipts), receipts}
+  }
+ })
  const attempts = attemptRunner({
-  held: b => b.paused || exhausted(b) || verification.active.has(b) || b.runs.some(r => r.live && r.role === 'Verification'),
+  held: b => b.paused || exhausted(b) || testing(b),
   full: limit,
   stop,
   finish,
@@ -2342,7 +2389,7 @@ export function controller(
     if (summary && summary !== b.lastSummary) {
      const sid = batch[0]?.sessionId
      const messages = sid && sid !== b.sessionId ? b.sessions?.find(s => s.id === sid)?.chat : b.chat
-     messages?.push({who: 'Coordinator', text: summary, time: now})
+     messages?.push({who: 'Coordinator', time: now, ...talking.summary(b, batch, now)})
      b.lastSummary = summary
      log(b, 'Coordinator', summary, undefined, 'state')
     }
@@ -2379,11 +2426,9 @@ export function controller(
    return {}
   }
   const b = getBoard(d.board)
-  if (
-   (verification.active.has(b) || b.runs.some(r => r.live && r.role === 'Verification')) &&
-   oneOf(['config', 'delivery', 'queue', 'resumeQueue', 'deploy', 'chat', 'resume', 'approve', 'retryMerge', 'rollback', 'choose'], d.op)
-  ) {
-   throw Error('Wait for project verification to finish')
+  // The chat checks this itself, because the owner can stop, pause and ask at any time.
+  if (testing(b) && oneOf(['config', 'delivery', 'queue', 'resumeQueue', 'deploy', 'resume', 'approve', 'retryMerge', 'rollback', 'choose'], d.op)) {
+   throw Error(VERIFYING)
   }
   if (d.op === 'archive') return archiveAction(db, b, d, store, remote)
   if (d.op === 'cloud') return cloud.handle(b, d)
@@ -2640,7 +2685,7 @@ export function controller(
     break
    }
    case 'chat':
-    return chat(b, d)
+    return chat(b, d, undefined, remote)
    case 'job':
     return jobs.action(b, d)
    case 'fresh':

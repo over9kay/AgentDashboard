@@ -21,6 +21,8 @@ import {
 import type ELK from 'elkjs/lib/elk.bundled.js'
 
 import Orb from '../../components/Globe'
+import {globeWorkers} from '../../components/planet'
+import type {GlobeWorker} from '../../components/planet'
 import {useAppearanceSettings} from '../settings/Appearance'
 import {Observation, VisualizerNode, useVisualizers, type VisualNode, type View} from '../visualizers/VisualizerDock'
 import VisualizerCharts from '../visualizers/VisualizerCharts'
@@ -171,6 +173,7 @@ type NodeData = {
  menu?: (point: MenuPoint) => void
  task?: any
  count?: number
+ crew?: GlobeWorker[]
  collapsed?: boolean
  toggle?: () => void
  onProfile?: (name: string) => void
@@ -227,13 +230,13 @@ const hubPorts = [
 function Hub({data}: NodeProps<Item>) {
  // Workload comes only from observed live runs: planning or active workers.
  const planning = data.description === 'Planning'
- const load = planning ? 'planning' : data.count ? 'busy' : undefined
+ const load = planning ? 'planning' : data.crew?.length ? 'busy' : undefined
  // Set on this node alone, so a growing globe restyles nothing else on the map.
  const scale = useViewportStore(s => Math.round(hubScale(s.transform[2]) * 100) / 100)
  return (
   <div className={'map-coordinator' + (data.reduced ? ' motion-off' : '')} data-load={load} style={{'--map-hub-scale': scale} as CSSProperties}>
    <button className="hub" onClick={data.open}>
-    <Orb planning={planning} workers={data.count || 0} reduced={!!data.reduced} />
+    <Orb planning={planning} workers={data.crew || []} reduced={!!data.reduced} />
     <b>Coordinator</b>
     <span className="label">
      <i className="signal" style={style(data.tone)} />
@@ -818,7 +821,8 @@ function Canvas({onChat, onNew, onDeploy, onSettings, onAction}: Controller) {
  const selection = picked.filter(id => shown.has(id))
  const copied = clipboard.filter(id => lookup.has(id))
  const plan = shared.runs.some((r: Run) => r.live && r.role === 'Coordinator')
- const workers = shared.runs.filter((r: Run) => r.live && r.role !== 'Coordinator').length
+ const crew = globeWorkers(shared.runs),
+  workers = crew.length
  const openNode = useCallback((id: string, point: MenuPoint) => setMenu({id, point, page: 'node'}), [])
  // Node callbacks are created once per id and call the latest handlers, so
  // they never make an otherwise unchanged card look different.
@@ -858,30 +862,34 @@ function Canvas({onChat, onNew, onDeploy, onSettings, onAction}: Controller) {
  const cache = useRef({items: new Map<string, Item>(), edges: new Map<string, ThreadEdge>(), flow: new Map<string, {base: Item; node: Item}>()})
  const items = new Map<string, Item>(),
   threads = new Map<string, ThreadEdge>()
- const keep = (item: Item) => {
+ const keep = (item: Item, depth = 3) => {
   const prev = cache.current.items.get(item.id)
-  const kept = prev && sameRecord(prev, item, 3) ? prev : item
+  const kept = prev && sameRecord(prev, item, depth) ? prev : item
   items.set(item.id, kept)
   return kept
  }
  const hubHandlers = handlersFor(hub)
  const nodes: Item[] = [
-  keep({
-   id: hub,
-   type: 'hub',
-   position: {x: 0, y: 0},
-   draggable: true,
-   selectable: false,
-   data: {
-    title: 'Coordinator',
-    count: workers,
-    description: plan ? 'Planning' : workers ? workers + ' active' : 'Standby',
-    tone: plan || workers ? 'var(--gold)' : 'var(--mint)',
-    reduced: reducedMotion,
-    open: hubHandlers.open,
-    menu: hubHandlers.menu
-   }
-  })
+  keep(
+   {
+    id: hub,
+    type: 'hub',
+    position: {x: 0, y: 0},
+    draggable: true,
+    selectable: false,
+    data: {
+     title: 'Coordinator',
+     crew,
+     description: plan ? 'Planning' : workers ? workers + ' active' : 'Standby',
+     tone: plan || workers ? 'var(--gold)' : 'var(--mint)',
+     reduced: reducedMotion,
+     open: hubHandlers.open,
+     menu: hubHandlers.menu
+    }
+   },
+   // Down to the id and color of each worker.
+   5
+  )
  ]
  const edges: ThreadEdge[] = []
  // Shared, cached per board update. Only live targets are summarized.

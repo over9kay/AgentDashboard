@@ -60,6 +60,8 @@
 .cf-task small svg.lucide {width:13px;height:13px;vertical-align:middle;margin:0 4px 0 9px}
 .cf-task button.ghost {text-align:left;justify-content:start;padding:0;white-space:normal;font:inherit;color:var(--text);border:0}
 .cf-task button.ghost:hover {color:var(--mint);background:transparent}
+.cf-answer {display:flex;gap:10px;margin-top:14px}
+.cf-answer button {min-width:88px;min-height:40px;justify-content:center}
 .cf-activity.ghost {align-self:flex-start;color:var(--mint);padding:7px}
 .conversation-feed .cf-jump {position:absolute;bottom:10px;left:50%;transform:translateX(-50%);border-radius:99px;background:var(--surface);
  box-shadow:0 4px 18px #0005;border:1px solid var(--line);padding:8px 14px}

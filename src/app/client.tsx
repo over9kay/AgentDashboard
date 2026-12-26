@@ -22,6 +22,7 @@ import {contestHint, contestOf, contestText, notPicked, workerOf, type ShownCont
 import {compatibilityStatus, describeLocal, supports, type CompatibilityStatus} from '../shared/contract.ts'
 import {choiceNote, modelGroups, remoteRefusal} from '../shared/model-choice.ts'
 import {startProject} from '../shared/start-project.ts'
+import {taskLine} from '../shared/task-line.ts'
 // These only read, so the project shown is still right afterwards.
 const READS = ['files', 'roadmap', 'evidence', 'picture', 'pairStart', 'permitStart']
 // Third-party storage can be disabled when the local app runs in Studio.
@@ -906,12 +907,16 @@ function Tasks() {
  useEffect(() => {
   mission.current.boardQuery = search
  }, [search, mission])
+ // The times on the cards go on while nothing else changes.
+ const [now, tick] = useState(Date.now)
+ useEffect(() => {
+  const timer = setInterval(() => tick(Date.now()), 20000)
+  return () => clearInterval(timer)
+ }, [])
  const lanes = [['Planned'], ['Running', 'Retrying'], ['Awaiting approval', 'Needs review', 'Blocked', 'Stopped', 'Interrupted', 'Failed'], ['Succeeded']]
  return (
   <>
-   <Heading caption="Choose a step to edit its prerequisites, assign workers or inspect a run. Drag planned tasks to reorder equal priorities.">
-    Task board
-   </Heading>
+   <Heading caption="What every task is doing right now. Choose a task to open it. Drag planned tasks to change their order.">Task board</Heading>
    <div className="row tools">
     <input placeholder="Filter by title or agent" value={search} onChange={e => query(e.target.value)} />
     <button onClick={() => showHistory('tasks')}>History ({b.archiveCount || 0} archived)</button>
@@ -935,7 +940,7 @@ function Tasks() {
        </h3>
        {tasks.map((t: Task) => {
         const run = b.runs.find((a: Run) => a.task === t.id && !notPicked(a))
-        const blockers = b.tasks.filter((x: Task) => t.depends.includes(x.id) && x.status !== 'Succeeded')
+        const line = taskLine(t, b, now)
         return (
          <div
           key={t.id}
@@ -947,9 +952,6 @@ function Tasks() {
            const id = e.dataTransfer.getData('task')
            if (id && i === 0) send('move', {id, target: t.id})
           }}>
-          <small className={hue(t.status)}>
-           {t.status} · P{t.priority}
-          </small>
           <button
            className="card-title"
            onClick={() => {
@@ -958,12 +960,16 @@ function Tasks() {
            }}>
            {t.title}
           </button>
-          {contestText(t, b.paused) && <p>{contestText(t, b.paused)}</p>}
-          {blockers.length > 0 && <p>Waiting for {blockers.map((x: Task) => x.title).join(', ')}</p>}
-          {t.status === 'Retrying' && <small>Next attempt {stamp(Number(t.retryAt))}</small>}
-          {t.scope && <code>{t.scope}</code>}
+          {line.tone !== 'done' && (
+           <p className="card-line" data-tone={line.tone}>
+            {line.text}
+           </p>
+          )}
           <div className="row spread">
-           <span className="muted">{t.profile}</span>
+           <span className="muted card-by">
+            <span>{t.profile}</span>
+            {line.time && <span>{line.time}</span>}
+           </span>
            {t.contest?.attempts ? (
             <button onClick={() => openContest(t.id)}>
              Compare attempts <ChevronRight />
@@ -972,8 +978,8 @@ function Tasks() {
             <span className="row">
              <PictureBadge task={t.id} />
              {run && (
-              <button onClick={() => inspectRun(run)}>
-               Run <ChevronRight />
+              <button className="ghost" onClick={() => inspectRun(run)}>
+               Details <ChevronRight />
               </button>
              )}
             </span>
