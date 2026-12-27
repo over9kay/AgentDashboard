@@ -12,7 +12,7 @@ import type {GuidanceReceipt} from './guidance.ts'
 import {runnable} from '../workspace/graph.ts'
 import {spoken} from '../../src/shared/chat-request.ts'
 import {startNote} from '../../src/shared/contest.ts'
-import type {Card} from '../../src/shared/needs.ts'
+import {type Card, TRY_AGAIN} from '../../src/shared/needs.ts'
 import {taskLine, words, type LineBoard, type LineTask} from '../../src/shared/task-line.ts'
 
 const DEEDS = ['start', 'retry', 'stop', 'pause', 'resume', 'done', 'remove', 'archive', 'tell'] as const
@@ -266,8 +266,7 @@ export function talk(ports: TalkPorts) {
    t.status = 'Retrying'
    t.retryAt = Date.now()
    t.retryRun = run.id
-   t.retryMessage =
-    'The owner asked you to try this again. Find out what went wrong, finish the assignment, verify it and report results.\n' + text + failedTest(run)
+   t.retryMessage = TRY_AGAIN + '\n' + text + failedTest(run)
   } else {
    t.status = 'Planned'
    t.retryAt = 0

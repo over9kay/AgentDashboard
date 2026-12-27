@@ -21,7 +21,7 @@
 /* The bar lies over the top of the map. */
 .lz-bar {grid-column:1;grid-row:1;display:flex;align-items:center;gap:12px;padding:16px 20px;position:relative;z-index:6;pointer-events:none}
 .lz-bar>* {pointer-events:auto}
-.lz-logo {display:grid;width:34px;height:34px;color:var(--mint);flex:none}
+.lz-logo,.lz-logo svg {display:grid;width:34px;height:34px;color:var(--mint);flex:none}
 .lz-projects {position:relative;min-width:0}
 .lz .lz-project {display:flex;max-width:100%;gap:10px;font-size:20px;font-weight:620;letter-spacing:-.01em;padding:7px 10px;min-height:44px}
 .lz .lz-project svg {color:var(--dim)}
@@ -55,7 +55,7 @@
 }
 .lz .lz-row:hover {background:var(--surface)}
 .lz-row svg {color:var(--look)}
-.lz-row b {font-weight:590}
+.lz-row b {font-weight:590;overflow-wrap:anywhere;min-width:0}
 .lz-row span {color:color-mix(in srgb,var(--look) 72%,var(--text))}
 .lz-row small {color:var(--dim);font-size:14.5px;font-variant-numeric:tabular-nums;justify-self:end}
 .lz-row:is([data-look=next],[data-look=rest]) :is(span,svg),.lz-row[data-look=done] :is(span,b) {color:var(--dim)}
@@ -88,6 +88,55 @@
 .lz-talk .cf-stream {mask-image:linear-gradient(transparent,#000 34px)}
 .lz-hello {margin:0;color:var(--dim);font-size:17px;line-height:1.5;text-align:center;text-wrap:balance;padding:0 12px}
 .lz-foot {display:grid;gap:11px;flex:none;padding:8px 16px 16px;min-width:0}
+/* What needs the owner. The card grows upwards, so its buttons stay where they are. */
+.lz-need {
+  display:grid;grid-template-rows:auto minmax(0,1fr);gap:11px;max-height:min(66dvh,640px);min-width:0;padding:16px 17px;border-radius:18px;
+  border:1px solid color-mix(in srgb,var(--gold) 45%,var(--line));background:color-mix(in srgb,var(--gold) 8%,var(--panel));
+}
+.lz-need header {display:flex;gap:10px;align-items:start}
+.lz-need header svg {color:var(--gold);flex:none;margin-top:2px}
+.lz-need h2 {flex:1;min-width:0;font-size:18.5px;line-height:1.3;font-weight:640;letter-spacing:-.01em;overflow-wrap:anywhere}
+.lz .lz-need header button {flex:none;color:var(--dim);font-size:14.5px;padding:10px 12px;margin:-9px -10px -9px 0;white-space:nowrap}
+.lz .lz-need header button:hover {color:var(--text)}
+/* Nothing in it may shrink: a command that is cut looks like a shorter one. */
+.lz-need-body {display:grid;grid-auto-rows:max-content;gap:11px;align-content:start;min-height:0;overflow:auto;overscroll-behavior:contain}
+.lz-need-body[data-more] {mask-image:linear-gradient(#000 calc(100% - 44px),transparent)}
+.lz-need-body>* {margin:0;min-width:0}
+.lz-need p {color:#d3dce4;font-size:15.5px;line-height:1.45;overflow-wrap:anywhere}
+.lz-need time {font:inherit;font-variant-numeric:tabular-nums;color:inherit}
+.lz-need em {font-style:normal;color:var(--dim)}
+.lz-need .lz-soft {color:var(--dim);font-size:14.5px}
+.lz-need .lz-note {margin:0;color:var(--gold)}
+.lz-need pre {
+  margin:0;padding:9px 11px;border-radius:9px;background:#0a0e12;font:14px/1.5 var(--mono);white-space:pre-wrap;overflow-wrap:anywhere;
+}
+.lz-need ul {margin:0;padding:0;list-style:none;display:grid;gap:5px;font-size:15.5px;line-height:1.45}
+.lz-need li {display:flex;gap:10px;align-items:baseline;overflow-wrap:anywhere;min-width:0}
+.lz-need li::before {content:"";width:7px;height:7px;border-radius:50%;background:var(--gold);flex:none;translate:0 -2px}
+.lz-need .lz-facts {font-size:14.5px;color:var(--dim)}
+.lz-facts li::before {display:none}
+.lz-facts svg.lucide {width:17px;height:17px;flex:none;align-self:center;color:var(--gold)}
+.lz-facts [data-ok=true] svg {color:var(--mint)}
+.lz-facts [data-ok=false] svg {color:var(--red)}
+.lz-links {display:flex;flex-wrap:wrap;gap:0 20px;margin:-3px 0 -8px}
+.lz :is(.lz-links button,.lz-again) {color:#a9b6c4;font-size:15px;text-decoration:underline;text-decoration-color:#4a5a68;text-underline-offset:4px}
+.lz .lz-links button {min-height:44px}
+.lz .lz-again {display:inline;color:var(--text)}
+.lz :is(.lz-links button,.lz-again):hover {color:var(--text);text-decoration-color:currentColor}
+.lz-links button:disabled {opacity:.5}
+/* While the buttons rest they come up slowly, so the pause is seen as one. */
+.lz-need :is(.lz-go,.lz-links) button {transition:opacity .25s}
+.lz-shots {display:grid;grid-template-columns:1fr 1fr;gap:9px;margin:0;align-content:start}
+.lz-shots>div {display:grid;gap:4px;min-width:0;align-content:start}
+.lz .lz-shots button {display:block;width:100%;overflow:hidden;border-radius:10px;background:var(--bg);cursor:zoom-in}
+.lz-shots img {display:block;width:100%;height:clamp(84px,17dvh,170px);object-fit:cover;object-position:top}
+.lz-shots .pic-none {min-height:clamp(84px,17dvh,170px)}
+.lz-shots :is(small,figcaption) {font-size:14px;color:var(--dim)}
+.lz-shots figcaption {grid-column:1/3}
+.lz-sheet .lz-shots {max-width:560px}
+.lz-need .rv-patch {font-size:13px}
+.lz-need .rv-code {max-height:32dvh}
+
 .lz-note {margin:0;color:var(--gold);font-size:15px;line-height:1.4}
 .lz .lz-quick {display:flex;gap:8px;justify-self:start;min-height:44px;padding:8px 15px;border-radius:13px;background:var(--surface);color:#c9d5df;font-size:15.5px}
 .lz .lz-quick:hover {background:#26313b}
@@ -111,7 +160,8 @@
 @media (max-width:899px) {
   .lz {display:flex;flex-direction:column}
   .lz-bar {padding:10px 12px 6px;gap:6px}
-  .lz-logo {width:27px;height:27px;margin-left:6px}
+  .lz-logo,.lz-logo svg {width:27px;height:27px}
+  .lz-logo {margin-left:6px}
   .lz .lz-project {font-size:18px}
   .lz-projects {position:static}
   .lz-menu {left:12px;right:12px;width:auto}
@@ -131,4 +181,7 @@
   .lz-tabs {display:grid;grid-template-columns:1fr 1fr;gap:8px;padding:8px 12px max(12px,env(safe-area-inset-bottom));background:var(--panel);border-top:1px solid var(--line)}
   .lz .lz-tabs button {display:flex;justify-content:center;gap:10px;min-height:54px;border-radius:15px;font-size:17px;font-weight:600;color:var(--dim)}
   .lz .lz-tabs button[aria-pressed=true] {background:#22303a;color:var(--text)}
+  /* Little is left above the keyboard, so the card keeps its title and its buttons. */
+  .lz[data-keyboard] :is(.lz-tabs,.lz-need-body,.lz-links) {display:none}
+  .lz[data-keyboard] .lz-need {grid-template-rows:auto;padding:12px 14px}
 }

@@ -8,6 +8,7 @@ import {chatRequest, spoken} from '../../shared/chat-request.ts'
 import {readPref, writePref} from '../../shared/ui-prefs'
 import {type Typed, useComposer} from '../chat/composer'
 import {ConversationFeed} from '../chat/ConversationFeed'
+import type {Ports} from './NeedCard'
 import {plainRefusal} from './refusal.ts'
 
 type Message = {who?: string; text: string; time?: number}
@@ -34,7 +35,7 @@ const windows = !studio && /win/i.test(navigator.platform)
 const isYesNo = (text: string) => ['yes', 'no'].includes(spoken(text)?.say ?? '')
 
 export type Talk = {
- card: ReactNode
+ card: ((ports: Pick<Ports, 'say' | 'chatty'>) => ReactNode) | undefined
  /** The question the card shows. Only then a bare yes or no in the text box is an answer to it. */
  asked: string | undefined
  working: boolean
@@ -59,7 +60,7 @@ export function LazyTalk({card, asked, working, narrow, visible, topic, setTopic
  const [note, setNote] = useState('')
  const [spoke, setSpoke] = useState(() => readPref<boolean>(SPOKE, false, v => typeof v === 'boolean'))
  const [outgoing, setOutgoing] = useState<Outgoing[]>([])
- const line = useRef<Promise<void>>(Promise.resolve())
+ const line = useRef<Promise<unknown>>(Promise.resolve())
  const count = useRef(0)
  // Read when a message is sent, which can be long after it was written.
  const latest = useRef(newest)
@@ -87,6 +88,7 @@ export function LazyTalk({card, asked, working, narrow, visible, topic, setTopic
  )
 
  function giveBack({text, seen}: Typed) {
+  if (!text) return
   const now = typed.current
   put(now.text.trim() ? {text: text + '\n\n' + now.text, seen: seen ?? now.seen} : {text, seen})
  }
@@ -97,16 +99,20 @@ export function LazyTalk({card, asked, working, narrow, visible, topic, setTopic
   const taken = await request(why => setNote(plainRefusal(why)))
   if (!taken) {
    giveBack(message)
-   return remove()
+   remove()
+   return false
   }
   change({arrived: true})
   setTimeout(remove, 15000)
+  return true
  }
  /** Sends one after the other, so they arrive in the order in which they were said. */
- function say(words: string, seen: number | undefined, wire = words, restore = words) {
+ function say(words: string, seen: number | undefined, wire = words, restore = words): Promise<boolean> {
   const id = ++count.current
   setOutgoing(all => [...all, {id, text: words, seen, before: latest.current ?? 0, arrived: false}])
-  line.current = line.current.then(() => deliver({id, text: restore, seen}, report => send('chat', {text: wire, seen}, report)))
+  const sent = line.current.then(() => deliver({id, text: restore, seen}, report => send('chat', {text: wire, seen}, report)))
+  line.current = sent
+  return sent
  }
  const order = (wire: string) => void send('chat', {text: wire}, (why: string) => setNote(plainRefusal(why)))
 
@@ -122,9 +128,9 @@ export function LazyTalk({card, asked, working, narrow, visible, topic, setTopic
    writePref(SPOKE, true)
   }
   put({text: '', seen})
-  if (!topic) return say(words, seen)
+  if (!topic) return void say(words, seen)
   setTopic(null)
-  if (!topic.change) return header ? say(words, seen, header + words) : say('About “' + topic.title + '”: ' + words, seen, undefined, words)
+  if (!topic.change) return void (header ? say(words, seen, header + words) : say('About “' + topic.title + '”: ' + words, seen, undefined, words))
   const taken = await send('resume', {id: topic.change, text: words}, (why: string) => setNote(plainRefusal(why)))
   if (taken) setNote('Passed on. The agent changes “' + topic.title + '” and shows it to you again.')
   else {
@@ -146,7 +152,7 @@ export function LazyTalk({card, asked, working, narrow, visible, topic, setTopic
     )}
    </ConversationFeed>
    <div className="lz-foot">
-    {!topic && card}
+    {!topic && card?.({chatty: online && !locked, say: (words, seen = newest) => say(words, seen, words, '')})}
     {note && (
      <p className="lz-note" role="status">
       {note}
@@ -154,7 +160,7 @@ export function LazyTalk({card, asked, working, narrow, visible, topic, setTopic
     )}
     {locked && <p className="lz-note">{verificationHint(b)}</p>}
     {quick && (
-     <button type="button" className="lz-quick" disabled={!online} onClick={() => say(quick, newest)}>
+     <button type="button" className="lz-quick" disabled={!online} onClick={() => void say(quick, newest)}>
       {quick === 'Pause' ? <Pause /> : <Play />}
       {quick}
      </button>

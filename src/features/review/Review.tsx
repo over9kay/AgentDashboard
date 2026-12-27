@@ -384,7 +384,7 @@ function parsePatch(patch: string): FilePatch[] {
  return files
 }
 
-// first names the file to open with.
+// first names the file to open with. Without close there is no way from here to the files of the project.
 export function Patch({
  first = '',
  patch,
@@ -396,9 +396,9 @@ export function Patch({
  first?: string
  patch: string
  loading: boolean
- refresh: () => void
+ refresh?: () => void
  comment?: (row: Row) => void
- close: () => void
+ close?: () => void
 }) {
  const files = useMemo(() => (patch ? parsePatch(patch) : []), [patch])
  const [selection, setSelection] = useState(first)
@@ -427,13 +427,15 @@ export function Patch({
       </select>
       <code className="rv-plus">+{file.add}</code>
       <code className="rv-minus">−{file.remove}</code>
-      {file.rows[0]?.text.startsWith('diff --git a/') && <FileLink path={file.path} close={close} compact />}
+      {close && file.rows[0]?.text.startsWith('diff --git a/') && <FileLink path={file.path} close={close} compact />}
      </>
     )}
-    <button className="ghost" disabled={loading} onClick={refresh}>
-     <RefreshCw />
-     {loading ? 'Loading' : 'Reload diff'}
-    </button>
+    {refresh && (
+     <button className="ghost" disabled={loading} onClick={refresh}>
+      <RefreshCw />
+      {loading ? 'Loading' : 'Reload diff'}
+     </button>
+    )}
    </div>
    {!file && !loading && <p className="muted">No file changes to display.</p>}
    {patch.includes('[Diff truncated.') && <p className="rv-warning">Partial preview. Inspect the remaining changes in Git before approval.</p>}

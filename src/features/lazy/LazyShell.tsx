@@ -7,11 +7,15 @@ import {studio} from '../../../integrations/remote/studio'
 import type {Need} from '../../shared/needs.ts'
 import MissionMap from '../mission-map/Map'
 import {useAllowed} from './allowed'
+import {useKeyboard} from './keyboard.ts'
 import {LazyBar} from './LazyBar'
 import {LazyList} from './LazyList'
 import {LazyTalk, type Topic, topicOf} from './LazyTalk'
 import {overview} from './overview'
+import {tryAgain} from './again.ts'
+import {BeforeAfter, NeedCard} from './NeedCard'
 import {type SheetAction, TaskSheet} from './TaskSheet'
+import {placeOf, useAside} from './turn.ts'
 import './lazy.css'
 
 type Confirm = (options: {title: string; body: ReactNode; confirmLabel: string; danger?: boolean}) => Promise<boolean>
@@ -42,6 +46,7 @@ export default function LazyShell({full, confirm}: {full: (view?: string) => voi
  const {db, b, send} = useOrbit()
  const narrow = useNarrow()
  const now = useNow()
+ const above = useKeyboard(narrow)
  const {review} = useAllowed()
  const [tab, setTab] = useState<'see' | 'talk'>('see')
  const [open, setOpen] = useState('')
@@ -49,13 +54,20 @@ export default function LazyShell({full, confirm}: {full: (view?: string) => voi
  const box = useRef<{focus: () => void}>(null)
  // The backup belongs to the whole program, not to a project, so the engine keeps it out of the points of one.
  const backup: string = (studio ? db.backups?.status : db.backupStatus)?.warning ?? ''
- const needs = useMemo<Need[]>(
+ const all = useMemo<Need[]>(
   () => [
    ...(b.needs ?? []),
    ...(backup ? [{kind: 'elsewhere' as const, key: 'elsewhere:backup:' + backup, about: [], what: 'backup' as const, text: backup}] : [])
   ],
   [b.needs, backup]
  )
+ const {needs, putAside} = useAside(b.name, all)
+ const [shown, setShown] = useState('')
+ const at = placeOf(needs, shown)
+ const need = needs.at(at)
+ // Whatever is on the card now stays there, also when something more urgent comes in.
+ const current = need?.key ?? ''
+ useEffect(() => setShown(current), [current])
  const view = overview(b, needs, now)
  const rows = [...view.open, ...view.done]
  const looks = new Map(rows.map(row => [row.id, row.look]))
@@ -67,17 +79,31 @@ export default function LazyShell({full, confirm}: {full: (view?: string) => voi
   // On a phone the text box is only there after this change.
   requestAnimationFrame(() => box.current?.focus())
  }
- function about() {
-  setTopic(topicOf(task, b.runs, review))
+ function about(id: string) {
+  const subject = b.tasks.find((t: {id: string}) => t.id === id)
+  if (!subject) return
+  setTopic(topicOf(subject, b.runs, review))
   setOpen('')
   talk()
  }
+ /** Opens a task. What it needs from the owner comes to the card, and on a phone the card is all there is to see. */
+ function pick(id: string) {
+  const point = needs.find(need => need.about.includes(id))
+  if (point) {
+   setShown(point.key)
+   setTopic(null)
+  }
+  if (point && narrow) setTab('talk')
+  else setOpen(id)
+ }
  const run = task && b.runs.find((r: {task?: string; main?: boolean}) => r.task === task.id && r.main)
- const actions: SheetAction[] = [{label: 'Ask or change something', run: about}]
+ const actions: SheetAction[] = [{label: 'Ask or change something', run: () => about(row?.id ?? '')}]
  if (row?.look === 'work') {
   const target: string = task.contest?.attempts ? task.id : b.runs.find((r: {task?: string; live?: boolean}) => r.task === task.id && r.live)?.id
   if (target) actions.push({label: 'Stop it', tone: 'red', run: () => void send('stop', {id: target})})
  }
+ const again = row?.look === 'rest' ? tryAgain(task, run, {website: studio, review, canRun: !!b.canRun}) : undefined
+ if (again) actions.push({label: 'Try again', run: () => void send(again.op, again.data)})
  if (row?.look === 'done' && run?.merge && !studio)
   actions.push({
    label: 'Undo this change',
@@ -91,26 +117,36 @@ export default function LazyShell({full, confirm}: {full: (view?: string) => voi
    }
   })
  return (
-  <div className="lz" data-tab={tab}>
+  <div className="lz" data-tab={tab} data-keyboard={!!above || undefined} style={above}>
    <LazyBar full={() => full()} />
    <div className="lz-see">
-    <MissionMap plain={{looks, open, onOpen: setOpen, windows: !narrow}} onChat={talk} onNew={nothing} onSettings={nothing} onDeploy={nothing} />
+    <MissionMap plain={{looks, open, onOpen: pick, windows: !narrow}} onChat={talk} onNew={nothing} onSettings={nothing} onDeploy={nothing} />
     {row ? (
      <TaskSheet
       key={row.id}
       row={row}
       about={run?.plain ? (row.look === 'done' ? 'The agent said: ' : 'The agent says: ') + run.plain : ''}
+      pictures={run?.pictures?.length > 0 && <BeforeAfter run={run} pictures={run.pictures} />}
       actions={actions}
       close={() => setOpen('')}
      />
     ) : (
-     <LazyList view={view} narrow={narrow} show={setOpen} />
+     <LazyList view={view} narrow={narrow} show={pick} />
     )}
    </div>
    <LazyTalk
     key={b.name}
-    card={null}
-    asked={undefined}
+    card={
+     need &&
+     (ports => (
+      <NeedCard
+       need={need}
+       place={{at, of: needs.length, next: () => setShown(needs[(at + 1) % needs.length].key)}}
+       ports={{...ports, change: about, aside: putAside, full, confirm, done: () => !narrow && box.current?.focus()}}
+      />
+     ))
+    }
+    asked={need?.kind === 'question' ? need.asked : undefined}
     working={view.open.some(row => row.look === 'work')}
     narrow={narrow}
     visible={!narrow || tab === 'talk'}

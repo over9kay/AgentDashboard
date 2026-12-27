@@ -188,6 +188,49 @@ const whatsNew39: Lesson = {
  ]
 }
 
+const lazyMode: Lesson = {
+ name: 'Lazy mode',
+ title: 'See only what you need',
+ picture: (
+  <Example label="Lazy mode · one thing at a time">
+   <Line>
+    <b>One agent is working, and one thing needs you.</b>
+   </Line>
+   <Line>
+    <Hourglass />
+    <b>Write the opening hours</b>
+    <small>for 4 min</small>
+   </Line>
+   <div className="lesson-input">“Add a contact page” is finished</div>
+   <Line>
+    <Chip tone="active">Add it</Chip>
+    <Chip>Change something</Chip>
+   </Line>
+  </Example>
+ ),
+ caption: 'The same project, the same agents and the same safety rules. Only the screen is simpler.',
+ steps: [
+  <>
+   Choose <b>Lazy mode</b> at the top. You see the map, one line for each task and the chat. <b>Full view</b> at the top right brings everything back. This
+   device remembers what you chose.
+  </>,
+  <>Say what you want to have done. You can go on talking while the coordinator thinks: your next message waits below the chat and goes out when it is done.</>,
+  <>
+   When something needs you, a card appears above the text box, one at a time. It says what happened and what each button does. Its buttons wake up after a
+   moment, so that a quick click cannot hit a card that has just come. For a permission or a problem, <b>Explain it to me</b> gives you a plain answer and
+   decides nothing.
+  </>,
+  <>
+   A finished task shows its pictures and what the agent says about it. <b>Add it</b> puts the change into your project, <b>Change something</b> lets you say
+   what should be different, and <b>Show me the code</b> opens every line of it.
+  </>,
+  <>
+   Select a task on the map or in the list to ask about it, stop it or try it again. On this PC you can also undo a change there. On a phone, <b>Overview</b>{' '}
+   and <b>Talk</b> at the bottom switch between the map and the chat.
+  </>
+ ]
+}
+
 const navigation: Lesson = {
  name: 'Navigation',
  title: 'Find your way around Nexus',
@@ -2886,7 +2929,7 @@ const lessons: Chapter[] = [
  {
   name: 'Start here',
   label: 'First plan',
-  more: [whatsNew39, navigation, sameProject, search, appearance, conversations, chatStyle, workerGuidance],
+  more: [lazyMode, whatsNew39, navigation, sameProject, search, appearance, conversations, chatStyle, workerGuidance],
   title: 'Plan your first change',
   picture: (
    <Example label="Chat · your first plan">
@@ -3705,6 +3748,7 @@ function Guide({close, start}: {close: () => void; start: Page}) {
        </p>
        <div className="guide-pages">
         {[
+         lazyMode,
          whatsNew39,
          navigation,
          zoomFar,

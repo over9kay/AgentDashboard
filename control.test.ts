@@ -731,6 +731,52 @@ test('a waiting message that cannot be sent stays and says why when the owner se
  assert.equal(jobs.length, 2)
 })
 
+test('after a restart a waiting message is still there, but only the owner sends it', async t => {
+ const {b, db, jobs, send} = fixture(t)
+ await send('chat', {text: 'Plan a menu'})
+ await send('chat', {text: 'With a picture'})
+ const saved: any = migrate(structuredClone(db), process.cwd())
+ const [restored] = saved.boards
+ let started = 0
+ const store = {db: saved, choices: [], flush() {}, log() {}}
+ const c = controller(store, () => {
+  started++
+  throw Error('Nothing may start by itself')
+ })
+ t.after(() => c.shutdown())
+ c.monitor()
+ assert.deepEqual(
+  restored.waiting.map((m: any) => [m.text, m.held]),
+  [['With a picture', true]]
+ )
+ assert.equal(started, 0)
+ assert.equal(jobs.length, 1)
+ assert.equal(b.waiting[0].held, undefined)
+})
+
+test('undoing a change becomes a task that names it, and waits for the owner', async t => {
+ const {b, send, add} = fixture(t)
+ b.root = path.join(tmpdir(), randomUUID())
+ const merged = async (title: string) => {
+  const task = await add(title, {profile: 'Developer'})
+  const run = {id: 'run-' + title.length, task, role: 'Builder', status: 'Succeeded', merge: 'a'.repeat(40), main: true, attempt: 1}
+  b.runs.unshift(run)
+  b.tasks.find((each: any) => each.id === task).status = 'Succeeded'
+  return run
+ }
+ const undone = async (run: {id: string}) => {
+  const {id} = await send('rollback', {id: run.id})
+  const next = b.runs.find((r: any) => r.id === id)
+  return {title: b.tasks.find((each: any) => each.id === next.task).title, undoes: next.undoes, mode: next.mode}
+ }
+ const run = await merged('Search box')
+ assert.deepEqual(await undone(run), {title: 'Undo “Search box”', undoes: 'Search box', mode: 'manual'})
+ // Its task can be gone by then. The change is undone all the same.
+ const other = await merged('Old')
+ b.tasks = b.tasks.filter((each: any) => each.id !== other.task)
+ assert.deepEqual(await undone(other), {title: 'Revert aaaaaaaaaa', undoes: undefined, mode: 'manual'})
+})
+
 test('a question comes as a card too: one short line, and its tasks below it', async t => {
  const {b, send, add} = fixture(t)
  const card = async (text: string) => {
@@ -750,7 +796,7 @@ test('a question comes as a card too: one short line, and its tasks below it', a
  const alone = await card('start')
  assert.deepEqual([alone.title, alone.items], ['Shall I start this task?', [long]])
  b.tasks.find((task: any) => task.id === first).status = 'Failed'
- assert.equal((await card('Try "First" again')).title, 'Shall I try “First” again?')
+ assert.equal((await card('try again')).title, 'Shall I try “First” again?')
 })
 
 test('explaining a permission request reads the request, never the agent’s reason, and decides nothing', async t => {

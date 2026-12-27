@@ -2966,9 +2966,11 @@ export function controller(
    }
    case 'rollback': {
     check(r?.merge && !limit(b), 'Select a merged change and free a slot')
-    const step: ControlTask = editTask(db, b, {title: 'Revert ' + r.merge.slice(0, 10), profile: 'Integrator'})
+    const undoes = subject(b, r)?.title
+    const title = undoes ? 'Undo “' + undoes.slice(0, 200) + '”' : 'Revert ' + r.merge.slice(0, 10)
+    const step: ControlTask = editTask(db, b, {title, profile: 'Integrator'})
     const tm = team(b)
-    const next = record(b, step, member(tm, 'Integrator'), tm, {mode: 'manual', report: 'Revert ' + r.merge, undoes: subject(b, r)?.title})
+    const next = record(b, step, member(tm, 'Integrator'), tm, {mode: 'manual', report: 'Revert ' + r.merge, undoes})
     occupy(b, next, true)
     void git
      .rollback(b.root, r, next)

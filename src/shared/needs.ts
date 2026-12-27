@@ -45,6 +45,8 @@ export type Need = {key: string; about: string[]} & (
  | {kind: 'elsewhere'; what: Elsewhere; text: string}
 )
 
+/** What an agent reads when the owner lets it try once more. The engine adds what the failed test said. */
+export const TRY_AGAIN = 'The owner asked you to try this again. Find out what went wrong, finish the assignment, verify it and report results.'
 export const STUCK: readonly string[] = Object.freeze(['Failed', 'Blocked', 'Stopped', 'Interrupted', 'Needs review'])
 /** A question is over after a day. */
 export const OPEN_FOR = 86400000

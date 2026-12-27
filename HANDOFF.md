@@ -1,6 +1,6 @@
 # Nexus 3.9 handoff
 
-Updated 25 December 2026. Start here after closing a chat. [README.md](README.md) covers the controls and operating procedures. [docs/LAYOUT.md](docs/LAYOUT.md) covers build, tests, CI, supported runtimes and the folder layout. The current task list and conversations live in Nexus.
+Updated 27 December 2026. Start here after closing a chat. [README.md](README.md) covers the controls and operating procedures. [docs/LAYOUT.md](docs/LAYOUT.md) covers build, tests, CI, supported runtimes and the folder layout. The current task list and conversations live in Nexus.
 
 ## Start here
 
@@ -25,6 +25,22 @@ These came after the four 3.9 releases and share contract 3. The feature name is
   - **What a yes means.** It answers the last message of the chat, once and within a day. The request carries `seen`, the time of the newest message the owner had in front of them, so a question that arrived a moment later is not answered by accident. Before acting, the question is written again and has to be the same word for word. Otherwise it is asked again.
   - **Whose words count.** Only a typed `chat` request is read this way. The text of a scheduled job skips it, and the assistant connections have no `chat` operation. Permission requests, approvals of changes and model settings are not among the deeds.
   - **Remote** passes the owner's words through the same `chat` operation with the same project check as before. It learns only that a message is a question, not what it would do.
+
+## After 3.9: lazy mode
+
+A second, much simpler screen over the same project. It shares contract 3 and the feature name is `lazy`. A page switches to it only when the engine reports that name. The files are listed in [docs/LAYOUT.md](docs/LAYOUT.md#lazy-mode-srcfeatureslazy).
+
+- **Nothing of its own underneath.** `src/features/lazy/LazyShell.tsx` uses the same map, the same chat feed and the same requests as the full view. It adds no operation. The choice is the preference `mode` of each device.
+- **What needs the owner.** `needs()` in `src/shared/needs.ts` is the one list of open points and their order. The engine works it out for both views, because the website does not get every field it depends on. The bridge sends the website a fingerprint instead of each key and only counts what the owner has not opened to it. A key names one point for as long as nothing about it has changed.
+- **The card.** `NeedCard.tsx` shows one point at a time and keeps it until it is over. These rules protect the owner, and `lazy-smoke.mjs` checks each of them:
+  - Every new card rests for 1.5 seconds before its buttons work, and a button sends exactly one request.
+  - A permission shows the whole command, never shortened, and needs a second click. The words of the agent are marked as such and are never the title.
+  - A change can be added only after its text was loaded completely. The request carries the commit that was shown.
+  - The card never says that a test has passed. In a verified project the test runs after the owner's yes.
+- **Explain it to me.** For a permission, `explain()` in `control.ts` gives the coordinator model the request itself and not the reason of the agent. The answer is shown as plain text and cannot decide, offer or start anything. It travels as the chat text `/explain <run> <request>`, as `/send` and `/delete` do for waiting messages. So the website needs no new operation.
+- **One line for the owner.** The Builder prompt asks for a last line `For the owner: …`. `ownerLine()` reads it from the report into `run.plain`. It is only shown and never decides anything.
+- **Messages that wait.** What is sent while the coordinator thinks goes into `b.waiting` (`engine/coordinator/outbox.ts`) and leaves as one message after the answer. It never answers a question the owner had not seen. After a stop, a failure or a restart nothing goes out by itself.
+- **A longer wait for permissions.** The time a worker waits for an answer now counts on This PC too, not only while the website may answer.
 
 ## 3.9 architecture additions
 
@@ -279,7 +295,7 @@ Coordinator and worker choices are per project. Pinned profiles take priority. A
 
 - Run `npm ci`, `npm run verify` and `node studio-build.mjs --worker` in a clean checkout. `npm run verify` runs the strict type check, lint with warnings as errors, the formatting check, unit tests and the local build. See [docs/LAYOUT.md](docs/LAYOUT.md) for the strict type check, runtime, discovery and the checks to run before handing work over. Check the browser suites separately. For cache changes run `node --test tests/dependencies-npm.test.ts`.
 - GitHub checks pull requests on Linux and nothing else. Work that reaches `main` without a pull request, such as Nexus's own verified merges, is checked on the PC only. Before a release, run `npm test` on the PC and start **Windows release check** on GitHub once (**Actions → Windows release check → Run workflow**). See [Continuous integration](docs/LAYOUT.md#continuous-integration).
-- For the local UI and the help lessons run `npm run build` then `npm run test:ui`. For chat, the view switcher and the Activity drawer run `npm run test:chat`. For visualizers build both editions with the local build and `node studio-build.mjs --worker`, then run `npm run test:visualizers`. For decisions on the website and the phone screens build both editions the same way, then run `node remote-smoke.mjs`. For browser tests and pictures run `node sandbox-test.mjs`, `node sandbox-browser-test.mjs` and `npm run test:pictures` in a normal terminal. The desktop integration test `node desktop-smoke.mjs` also uses the adjacent website checkout. Live agent tests spend account quota.
+- For the local UI and the help lessons run `npm run build` then `npm run test:ui`. For chat, the view switcher and the Activity drawer run `npm run test:chat`. For visualizers build both editions with the local build and `node studio-build.mjs --worker`, then run `npm run test:visualizers`. For lazy mode run `npm run build` then `npm run test:lazy`. For decisions on the website and the phone screens build both editions the same way, then run `node remote-smoke.mjs`. For browser tests and pictures run `node sandbox-test.mjs`, `node sandbox-browser-test.mjs` and `npm run test:pictures` in a normal terminal. The desktop integration test `node desktop-smoke.mjs` also uses the adjacent website checkout. Live agent tests spend account quota.
 - Verified merging tests the combined candidate and requires independent review. Automatic publishing checks that the configured GitHub branch is still at the merge parent. A local merge can succeed while the push pauses. Inspect branch tips and reconcile without force pushing.
 - Local engine changes take effect after a supervised restart. Local UI changes need a new `dist` build. Remote UI changes use the separate `orbit-deploy` branch and Cloudflare Builds. Only recognized test and documentation paths skip that branch. For example, `docs/` and `README.md` qualify, while root `HANDOFF.md` and `AGENTS.md` count as release changes under `engine/git/publishing.ts`. Other workflows may watch `main` directly.
 - The private Studio Worker is `orbit-studio-private`. The owner site in the separate `liquidbrain-start` repository serves the bundle via `ORBIT_UI`. The independent monitoring Worker `orbit-watch-private` owns automatic rollback. Check the actual build, health and monitor settings in **Settings → Deployments**. Never submit a second deployment just because the local app is waiting for status. A cloud restore leaves Git and stored data alone.
