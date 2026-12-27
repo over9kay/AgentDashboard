@@ -23,7 +23,7 @@ export type LimitInput = {
  runtimeMinutes: number
  stallMinutes: number
  reviewChild: boolean
- // Set only while requests may be answered from the website: whether one is open now, and how long this attempt has waited in total.
+ // Whether a permission request is open now, and how long this attempt has waited for answers in total.
  waiting?: boolean
  waitedMs?: number
  timeouts?: NonNullable<DeliverySettings['timeouts']>

@@ -18,6 +18,8 @@ import {
  readyTask,
  guard,
  promptFor,
+ explainPrompt,
+ ownerLine,
  teamOf,
  teamKey,
  pinTeam,
@@ -28,7 +30,7 @@ import {
  coordinatorResponse
 } from './core.ts'
 import * as outbox from './outbox.ts'
-import {apology, talk, type Offer} from './talk.ts'
+import {apology, failedTest, talk, type Offer} from './talk.ts'
 import {presetAction} from './team-presets.ts'
 import * as git from '../git/git2.ts'
 import {changedFiles} from '../git/names.ts'
@@ -42,7 +44,14 @@ import {parsePictures, suggestPictures, takePictures, type Picture, type Picture
 import {comparePictures, NoPictures, openPictures, pictureDir, readPicture, type PicturePair} from '../verification/picture-store.ts'
 import {CHECK_LIMIT, checkDesk, requestedChecks, type CheckResult, type SelfCheck} from './worker-checks.ts'
 import {githubStatus} from '../../integrations/github/github.ts'
-import {parseRemoteControl, REFUSALS, remoteControlOf, type RemoteControl, type Request as Approval} from '../../integrations/remote/remote-control.ts'
+import {
+ localRequest,
+ parseRemoteControl,
+ REFUSALS,
+ remoteControlOf,
+ type RemoteControl,
+ type Request as Approval
+} from '../../integrations/remote/remote-control.ts'
 import {remoteAnswers} from '../../integrations/remote/remote-answers.ts'
 import {isPictureId, remotePatch, remoteRun} from '../../integrations/remote/remote-evidence.ts'
 import {runAgent, type AgentRun, type RuntimeEvent, type RuntimeOptions} from '../providers/runtime.ts'
@@ -128,6 +137,8 @@ function errorMessage(e: unknown): string {
 
 const QUEUE_TIMEOUT_NOTE = 'Integration queue wait limit reached. The work is preserved. Retry the merge when the queue is clear.'
 const REVIEW_TIMEOUT_NOTE = 'Review time limit reached. Retry the merge to request a new review.'
+const UNSURE =
+ 'I can’t check whether this is safe, so I can’t tell you what to choose. If you are not sure, don’t allow it. The agent then looks for another way.'
 const OPEN_QUESTION =
  '\nThe user wrote the latest request before your last question was on their screen, so nobody has answered that question yet. If it still fits what the user wants now, offer the same again in "offers". Nexus asks them once more.'
 const STALE_NOTE = 'The branch kept moving. Retry the merge.'
@@ -235,6 +246,12 @@ export interface ControlRun extends Run {
  threadId?: string
  deploymentAdvice?: boolean
  verificationAdvice?: boolean
+ // The permission request this coordinator run explains to the owner. It plans nothing.
+ explains?: string
+ // What the agent wrote for the owner in plain words when it ended.
+ plain?: string
+ // The title of the work that this run takes back.
+ undoes?: string
  approvals?: Approval[]
  time?: number
  last?: number
@@ -715,7 +732,7 @@ export function controller(
   r.result = text
   r.phase = status
   active.delete(r.id)
-  if (r.conversationTurn && status === 'Failed') outbox.hold(b)
+  if (r.conversationTurn && !r.explains && status === 'Failed') outbox.hold(b)
   // Refresh the retained worktree statistics without delaying completion.
   if (r.role === 'Builder' && r.dir && !r.cleaned && !closing) stats.sample(b.root, r, true)
   if (r.main && t) {
@@ -817,7 +834,7 @@ export function controller(
     ' effort). Nexus never substitutes another model.'
   )
   const slot = active.get(r.id)
-  const {approvals: answersFromWebsite, waitMinutes} = remoteControlOf(db)
+  const {waitMinutes} = remoteControlOf(db)
   let usage = 0,
    partial = ''
   // Reported token totals are untrusted. Only a finite number counts, as Number.isFinite already required.
@@ -866,7 +883,7 @@ export function controller(
     check(data && r.approvals, 'Invalid approval event')
     const {id, expiresAt, patch, reason, folder, action, files} = data
     r.approvals.push({id, expiresAt, patch, reason, folder, action, ...(files ? {files} : {}), text})
-    if (slot && answersFromWebsite) slot.waitingSince ??= r.last
+    if (slot) slot.waitingSince ??= r.last
    }
    if (type === 'resolved') {
     check(r.approvals, 'Invalid approval event')
@@ -897,7 +914,7 @@ export function controller(
    backend: db.backend,
    threadId: r.threadId,
    previousTokens: r.threadId ? b.runs.reduce((sum, a) => (a.threadId === r.threadId ? sum + (a.tokens || 0) : sum), 0) : 0,
-   ...(answersFromWebsite ? {approvalWaitMs: waitMinutes * 60000} : {}),
+   approvalWaitMs: waitMinutes * 60000,
    onEvent
   })
   slot.agent = agent
@@ -1775,12 +1792,47 @@ export function controller(
   }
   flush()
  }
+ // Says in plain words what a permission request would do. The question comes from the saved request, never from what the agent
+ // says about it, and nothing in the answer can start, plan or allow anything.
+ function explain(b: ControlBoard, id: string, key: string, remote: boolean): {id: string} {
+  check(!remote || remoteControlOf(db).approvals, REFUSALS.answerAtPc)
+  const asked = find(b, id)?.approvals?.find(a => a.id === key)
+  check(asked, REFUSALS.requestExpired)
+  check(!b.runs.some(r => r.live && r.explains), 'I am still explaining the last one. Please wait a moment.')
+  check(!exhausted(b), 'Project token limit reached')
+  const {action, folder} = localRequest(asked)
+  const open = talking.open(b, Date.now())
+  const tm = team(b)
+  const r = record(b, null, member(tm, 'Coordinator'), tm, {conversationTurn: true, explains: key})
+  r.sessionId = b.sessionId
+  const messages = b.chat
+  const language = messages.findLast(m => m.who === 'You' && m.run)?.text ?? ''
+  const about = asked.patch ? 'Explain to me what the agent wants to change.' : 'Explain this command to me: `' + action.split('\n', 1)[0].slice(0, 200) + '`'
+  messages.push({who: 'You', text: about, time: Date.now()})
+  occupy(b, r, false)
+  const tell = (text: string) => {
+   const now = Date.now()
+   messages.push({who: 'Coordinator', time: now, ...talking.keepOpen(b, talking.open(b, now) ?? open, {text})})
+  }
+  void ask(b, r, b.root, explainPrompt({patch: asked.patch, action, folder}, language))
+   .then(answer => {
+    check(answer, 'Agent returned no report')
+    tell(answer.slice(0, 1500) + '\n\n' + UNSURE)
+    finish(b, r, 'Succeeded', answer)
+   })
+   .catch((e: unknown) => {
+    tell(apology(r.stop ?? '', errorMessage(e)))
+    finish(b, r, r.stop ? 'Stopped' : 'Failed', r.stop || errorMessage(e))
+   })
+  return {id: r.id}
+ }
  // job is set only by the job runner, never from a request, so a typed message cannot pass itself off as a job.
  async function chat(b: ControlBoard, d: Action, job?: Job, remote = false): Promise<{ok?: boolean; id?: string}> {
   const {text: input, targets} = parseChat(line(d.text, 13500))
   line(input)
   const order = job ? null : parseOrder(input)
   if (order) {
+   if (order.do === 'explain') return explain(b, order.run, order.request, remote)
    if (order.do === 'delete') outbox.drop(b, order.id)
    else {
     outbox.release(b, order.id)
@@ -1792,9 +1844,10 @@ export function controller(
   const label = job ? {job: job.name} : {}
   if (targets.length) {
    const messages = b.chat
+   const open = talking.open(b, Date.now())
    messages.push({who: 'You', text: input, time: Date.now(), ...label})
    const receipts = await relayInstructions(b, guidanceSnapshot(b, active), input, targets)
-   messages.push({who: 'Coordinator', text: guidanceReply(receipts), time: Date.now(), receipts})
+   messages.push({who: 'Coordinator', time: Date.now(), ...talking.keepOpen(b, open, {text: guidanceReply(receipts), receipts})})
    flush()
    return {ok: true}
   }
@@ -1865,6 +1918,8 @@ export function controller(
  // note tells the coordinator something about the request that the owner did not write.
  async function execute(b: ControlBoard, r: ControlRun, p: Profile, input: string, autoplan = false, note = '') {
   const t = subject(b, r)
+  // What the agent wrote at the end of its last turn is no longer true once it works again.
+  delete r.plain
   try {
    let cwd = b.root
    if (r.role === 'Builder') {
@@ -1969,6 +2024,7 @@ export function controller(
    // A request that is still open here came after the last check of the run.
    if (approved.length && requestedChecks(answer).length) answer += '\nNexus ran no further check, because this run has used all ' + CHECK_LIMIT + '.'
    r.report = answer
+   if (r.role === 'Builder') r.plain = ownerLine(answer) || undefined
    if (r.role === 'Coordinator') {
     const response = coordinatorResponse(answer)
     const targets = response.guidance ?? []
@@ -2873,7 +2929,7 @@ export function controller(
     return {ok: true}
    }
    case 'resume': {
-    const resumed = resume(b, r, text())
+    const resumed = resume(b, r, text() + (r?.checkStatus === 'failed' ? '\nEnd of the failed test:\n' + failedTest(r) : ''))
     decided('Sent back')
     return resumed
    }
@@ -2901,7 +2957,7 @@ export function controller(
     const approve = d.op === 'approve'
     if (approve) {
      check(r.mode === 'manual' && r.status === 'Awaiting approval' && d.candidate === r.candidate, REFUSALS.candidateChanged)
-     // From the website the owner approves only a change that was shown there completely.
+     // From the website the owner approves only a change that was loaded there completely. Lazy mode shows its text on demand.
      check(!remote || r.remoteSeen === r.candidate, REFUSALS.approveAtPc)
     }
     const integrating = integrateAgain(b, r, approve)
@@ -2912,7 +2968,7 @@ export function controller(
     check(r?.merge && !limit(b), 'Select a merged change and free a slot')
     const step: ControlTask = editTask(db, b, {title: 'Revert ' + r.merge.slice(0, 10), profile: 'Integrator'})
     const tm = team(b)
-    const next = record(b, step, member(tm, 'Integrator'), tm, {mode: 'manual', report: 'Revert ' + r.merge})
+    const next = record(b, step, member(tm, 'Integrator'), tm, {mode: 'manual', report: 'Revert ' + r.merge, undoes: subject(b, r)?.title})
     occupy(b, next, true)
     void git
      .rollback(b.root, r, next)

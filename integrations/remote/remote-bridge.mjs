@@ -45,6 +45,7 @@ import {PHASES, readInstall, readRoute, readTimings, readWait} from '../../src/s
  * @property {string} [model]
  * @property {string} [effort]
  * @property {string} [mode]
+ * @property {string} [plain]
  * @property {string} [checkStatus]
  * @property {string} [reviewStatus]
  * @property {boolean} [dismissed]
@@ -181,6 +182,7 @@ import {PHASES, readInstall, readRoute, readTimings, readWait} from '../../src/s
  * @property {number} [approvalCount]
  * @property {RemoteApproval[]} [approvals]
  * @property {string} [candidate]
+ * @property {string} [plain]
  * @property {ReturnType<typeof remoteFailure>} [failure]
  * @property {ReturnType<typeof remoteActual>} [actual]
  * @property {RunTimings} [timings]
@@ -763,7 +765,7 @@ function dashboard(store, allowed, selected) {
     dismissed: !!r.dismissed,
     approvalCount: Array.isArray(r.approvals) ? r.approvals.length : 0,
     approvals: approvals ? remoteApprovals(r.approvals) : [],
-    ...(review ? {candidate: commitId(r.candidate)} : {}),
+    ...(review ? {candidate: commitId(r.candidate), ...(r.plain ? {plain: clean(r.plain, 300)} : {})} : {}),
     ...(r.failure ? {failure: remoteFailure(r.failure)} : {}),
     ...(r.actual ? {actual: remoteActual(r.actual)} : {}),
     ...remoteDelivery(r),

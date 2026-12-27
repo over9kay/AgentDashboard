@@ -12,14 +12,15 @@ import type {GuidanceReceipt} from './guidance.ts'
 import {runnable} from '../workspace/graph.ts'
 import {spoken} from '../../src/shared/chat-request.ts'
 import {startNote} from '../../src/shared/contest.ts'
-import {taskLine, type LineBoard, type LineTask} from '../../src/shared/task-line.ts'
+import type {Card} from '../../src/shared/needs.ts'
+import {taskLine, words, type LineBoard, type LineTask} from '../../src/shared/task-line.ts'
 
 const DEEDS = ['start', 'retry', 'stop', 'pause', 'resume', 'done', 'remove', 'archive', 'tell'] as const
 type Kind = (typeof DEEDS)[number]
 /** tasks are ids on the board. text is the owner's own message for the agents, targets are the agents that get it. */
 export type Deed = {do: Kind; tasks: string[]; order?: boolean; targets?: {run: string; attempt?: number}[]; text?: string}
 /** asked is the question as the owner read it. A yes counts only while Nexus would still ask exactly that. */
-export type Offer = {deeds: Deed[]; asked: string}
+export type Offer = {deeds: Deed[]; asked: string; card?: Card}
 /** What the chat answers. Without one, the coordinator has to think about the message. */
 export type Answer = {text: string; offer?: Offer; receipts?: GuidanceReceipt[]}
 
@@ -49,7 +50,7 @@ export function apology(stopped: string, error: string): string {
  if (failure?.kind === 'provider') {
   if (/rate limit|overloaded/.test(failure.summary)) return 'The AI service has no room for me right now. Please try again in a while.'
   if (/authentication/.test(failure.summary)) return 'The AI service does not let me in. Please check on your PC that it is still signed in.'
-  return 'The model I am set to use is not available. Please choose another one for me in the settings.'
+  return 'The model I am set to use is not available. Please choose another one for me in the full view, under Settings.'
  }
  return 'Something went wrong, and I could not turn your message into an answer. Please say it once more, maybe in smaller parts.'
 }
@@ -64,6 +65,15 @@ const BEGINS: Kind[] = ['start', 'retry', 'resume']
 const STUCK = ['Failed', 'Blocked', 'Stopped', 'Interrupted', 'Needs review']
 const NEEDS = [...STUCK, 'Awaiting approval']
 
+// The question for a card, around the tasks it is about.
+const FRAMES: Partial<Record<Kind, readonly [string, string?]>> = {
+ start: ['start'],
+ retry: ['try', ' again'],
+ stop: ['stop'],
+ done: ['mark', ' as done'],
+ remove: ['remove', ' from the board']
+}
+
 const errorMessage = (e: unknown) => (e instanceof Error ? e.message : String(e))
 const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null && !Array.isArray(value)
 const quote = (t: {title: string}) => '"' + t.title + '"'
@@ -71,6 +81,9 @@ const capital = (text: string) => text.charAt(0).toUpperCase() + text.slice(1)
 const and = (list: string[]) => (list.length < 2 ? list.join('') : list.slice(0, -1).join(', ') + ' and ' + list.at(-1))
 const count = (n: number, one: string) => n + ' ' + one + (n === 1 ? '' : 's')
 const isKind = (value: unknown): value is Kind => DEEDS.some(kind => kind === value)
+
+/** The end of what the project's own test said, for the agent that continues the work. */
+export const failedTest = (run: Pick<ControlRun, 'checkOutput'>) => (run.checkOutput || '').slice(-2600)
 
 /** A task as the owner knows it. The attempts at a step belong to that step. */
 const shown = (t: ControlTask) => !t.archivedAt && t.kind !== 'attempt'
@@ -188,8 +201,27 @@ export function talk(ports: TalkPorts) {
   const [only] = deeds
   const what = deeds.length > 1 ? 'do this?\n' + deeds.map(deed => '- ' + capital(phrase(b, deed))).join('\n') : phrase(b, only, true)
   const question = 'Shall I ' + what + (what.includes('\n') ? '' : '?')
-  const text = [question, notes(b, deeds).join(' '), 'Just say yes or no.'].filter(Boolean).join('\n\n')
-  return {text, offer: {deeds, asked: text}}
+  const note = notes(b, deeds).join(' ')
+  const text = [question, note, 'Just say yes or no.'].filter(Boolean).join('\n\n')
+  return {text, offer: {deeds, asked: text, card: {...cardOf(b, deeds), note}}}
+ }
+ /** The same question for a card, with the tasks as a list below one short line. */
+ function cardOf(b: ControlBoard, deeds: Deed[]): Omit<Card, 'note'> {
+  const [only] = deeds
+  if (deeds.length > 1) return {title: 'Shall I do this?', items: deeds.map(deed => capital(phrase(b, deed)))}
+  const frame = FRAMES[only.do]
+  if (!frame) return {title: 'Shall I ' + phrase(b, only) + '?', items: []}
+  const tasks = subjects(b, only)
+  const [before, after = ''] = frame
+  const [first] = tasks
+  const alone = tasks.length === 1 && first.title.length <= 60
+  const title = 'Shall I ' + before + ' ' + (alone ? '“' + first.title + '”' : tasks.length === 1 ? 'this task' : 'these ' + words(tasks.length)) + after
+  return {title: title + (only.order && !alone ? ', one after the other?' : '?'), items: alone ? [] : tasks.map(t => t.title)}
+ }
+ /** Leaves a question open that something else was said about in between. */
+ function keepOpen(b: ControlBoard, before: Offer | null, answer: Answer): Answer {
+  const again = before && ask(b, before.deeds)
+  return again ? {...answer, ...again, text: answer.text + '\n\n' + again.text} : answer
  }
  /** Asks for what the coordinator understood, and says what of it cannot be done. */
  function propose(b: ControlBoard, wanted: Deed[], now: number): Partial<Answer> {
@@ -235,9 +267,7 @@ export function talk(ports: TalkPorts) {
    t.retryAt = Date.now()
    t.retryRun = run.id
    t.retryMessage =
-    'The owner asked you to try this again. Find out what went wrong, finish the assignment, verify it and report results.\n' +
-    text +
-    (run.checkOutput || '').slice(-2600)
+    'The owner asked you to try this again. Find out what went wrong, finish the assignment, verify it and report results.\n' + text + failedTest(run)
   } else {
    t.status = 'Planned'
    t.retryAt = 0
@@ -257,9 +287,13 @@ export function talk(ports: TalkPorts) {
   switch (deed.do) {
    case 'start':
    case 'retry': {
-    if (ports.exhausted(b)) return {text: 'I can’t start anything, because this project has used up its limit. You can raise it in the settings.'}
+    if (ports.exhausted(b))
+     return {text: 'I can’t start anything, because this project has used up its limit. You can raise it in the full view, under Settings.'}
     if (b.mode === 'verified' && !b.check?.trim())
-     return {text: 'I can’t start yet. This project has no test, and without one nothing may be added to it. Open Settings and choose a test first.'}
+     return {
+      text:
+       'I can’t start yet. This project has no test, and without one nothing may be added to it. Please choose a test first, in the full view under Settings.'
+     }
     if (deed.do === 'retry' && remote && !ports.reviews())
      return {text: 'Trying again from the website is switched off on your PC. You can do it there or switch it on in its settings.'}
     const text = forAgent(deed)
@@ -340,7 +374,7 @@ export function talk(ports: TalkPorts) {
   )
  }
  async function resume(b: ControlBoard): Promise<Answer> {
-  if (ports.exhausted(b)) return {text: 'The project can’t go on, because it has used up its limit. You can raise it in the settings.'}
+  if (ports.exhausted(b)) return {text: 'The project can’t go on, because it has used up its limit. You can raise it in the full view, under Settings.'}
   // A stop takes a moment to land. Whoever says "continue" right after it means that work too.
   for (let i = 0; i < 32 && stopping(b); i++) await setTimeout(250)
   if (stopping(b)) return {text: 'Some of the work is still being stopped. Say "continue" again in a moment.'}
@@ -478,5 +512,5 @@ export function talk(ports: TalkPorts) {
   return again ? {...again, text: text + '\n\n' + again.text} : {text}
  }
 
- return {answer, message, propose, suggested, summary}
+ return {answer, keepOpen, message, open, propose, suggested, summary}
 }

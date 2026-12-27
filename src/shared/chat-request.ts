@@ -24,12 +24,14 @@ export function parseChat(input: string): ParsedChat {
 }
 
 /** What a button beside the chat asks for. It travels as a chat message, so the website needs no operation of its own. */
-export type ChatOrder = {do: 'send' | 'delete'; id: string}
-export const chatOrder = (order: ChatOrder): string => '/' + order.do + ' ' + order.id
+export type ChatOrder = {do: 'send' | 'delete'; id: string} | {do: 'explain'; run: string; request: string}
+export const chatOrder = (order: ChatOrder): string => '/' + order.do + ' ' + (order.do === 'explain' ? order.run + ' ' + order.request : order.id)
 /** Only the exact form that chatOrder writes. Whatever a person types stays a message. */
 export function parseOrder(input: string): ChatOrder | null {
  const found = /^\/(send|delete) ([\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12})$/.exec(input)
- return found && {do: found[1] === 'send' ? 'send' : 'delete', id: found[2]}
+ if (found) return {do: found[1] === 'send' ? 'send' : 'delete', id: found[2]}
+ const about = /^\/explain ([\w.-]{1,80}) ([\w-]{1,80})$/.exec(input)
+ return about && {do: 'explain', run: about[1], request: about[2]}
 }
 
 /** What the owner says in a few words. Everything else is for the coordinator to understand. */

@@ -1,14 +1,12 @@
 // What lazy mode says about a project: one line per task, one sentence about all of them, and one word for each project.
 import type {Need} from '../../shared/needs.ts'
-import {runnable, taskLine, type LineBoard, type LineTask} from '../../shared/task-line.ts'
+import {runnable, taskLine, words, type LineBoard, type LineTask} from '../../shared/task-line.ts'
 
 /** owner: something needs the owner. rest: it stands still and the owner knows. */
 export type Look = 'owner' | 'work' | 'next' | 'rest' | 'done'
 export type Row = {id: string; title: string; look: Look; text: string; time: string}
 export type Overview = {sentence: string; open: Row[]; done: Row[]}
 
-const SMALL = ['no', 'one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine', 'ten']
-export const words = (n: number) => SMALL[n] ?? String(n)
 export const capital = (text: string) => text.charAt(0).toUpperCase() + text.slice(1)
 
 const LOOKS = {calm: 'next', work: 'work', owner: 'owner', trouble: 'owner', done: 'done'} as const

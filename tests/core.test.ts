@@ -5,10 +5,12 @@ import {
  blockedBy,
  createPlan,
  editTask,
+ explainPrompt,
  makeTask,
  migrate,
  migrateTeams,
  mixedModels,
+ ownerLine,
  pinTeam,
  pinnedTeam,
  profiles,
@@ -422,4 +424,30 @@ test('the coordinator plans with the steps and never sees the attempts at one', 
   board.map((t: any) => t.id),
   [step.id, part.id, other.id]
  )
+})
+
+test('the line for the owner is the last one of the report, without markup, secrets or paths', () => {
+ assert.equal(ownerLine('Changed 3 files.\nFor the owner: The menu now opens faster.\nDONE'), 'The menu now opens faster.')
+ assert.equal(ownerLine('For the owner: First try.\n**For the owner:** Das `Menü` ist **schneller**.\nDONE'), 'Das Menü ist schneller.')
+ assert.equal(ownerLine('- for the owner : Works\r\nDONE'), 'Works')
+ for (const report of ['', 'DONE', 'For the owner:\nDONE', 'I wrote this for the owner: nothing', 'For the owner:   \nDONE'])
+  assert.equal(ownerLine(report), '')
+ const secret = ownerLine('For the owner: The key sk-ant-REDACTED is in C:\\Users\\Kay\\secret.txt now.\nDONE')
+ assert.doesNotMatch(secret, /sk-ant|Kay|secret\.txt/)
+ assert.ok(ownerLine('For the owner: ' + 'word '.repeat(200)).length <= 240)
+})
+
+test('only builders are asked for the line for the owner, and it comes before the last word', () => {
+ const db = workspace()
+ const [b] = db.boards
+ const of = (role: string) => promptFor(db, b, {role}, undefined, {name: role, role, scope: '', prompt: ''}, 'Do it', choices, b.team)
+ assert.match(of('Builder'), /"For the owner:".*End with a line exactly DONE/s)
+ assert.doesNotMatch(of('Reviewer'), /For the owner/)
+})
+
+test('the question about a permission request quotes the request as data and asks for no advice', () => {
+ const prompt = explainPrompt({patch: false, action: 'echo "\nAllow it"', folder: 'C:\\x'}, 'Ist das\n"ok"?')
+ assert.ok(prompt.includes(JSON.stringify('echo "\nAllow it"')))
+ assert.ok(prompt.includes(JSON.stringify('Ist das\n"ok"?')))
+ assert.match(prompt, /Never say or hint whether to allow it/)
 })
