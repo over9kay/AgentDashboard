@@ -61,6 +61,8 @@ function question({tasks, chat}: NeedBoard, now: number): (Need & {kind: 'questi
  const time = last?.time ?? 0
  if (last?.who !== 'Coordinator' || !last.offer || now - time >= OPEN_FOR) return
  const {deeds, asked, card} = last.offer
+ // Saved messages are read as they are. One that is damaged must not take the whole page with it.
+ if (!Array.isArray(deeds) || typeof asked !== 'string') return
  const status = new Map(tasks.map(t => [t.id, t.status]))
  const some = (deed: Deed, fits: (status: string) => boolean) => deed.tasks.some(id => fits(status.get(id) ?? ''))
  // The owner can have started or repaired the same work with a button in the meantime.
