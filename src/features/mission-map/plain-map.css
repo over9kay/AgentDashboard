@@ -24,11 +24,14 @@
 .plain-map .map-coordinator {position:relative}
 .plain-map .hub b {font-size:22px;font-weight:620;margin-top:4px}
 
-/* Farther away the title takes the whole card. --map-detail grows with the distance (see zoom.ts). */
-.plain-map[data-detail=low] .plain-card {padding:12px 15px;border-width:2.5px;gap:4px}
-.plain-map[data-detail=low] .plain-card span {font-size:0;line-height:0}
-.plain-map[data-detail=low] .plain-card svg.lucide {width:calc(17px * var(--map-detail,1));height:calc(17px * var(--map-detail,1))}
-.plain-map[data-detail=low] .plain-card b {font-size:calc(15.5px * var(--map-detail,1));line-height:1.1;-webkit-line-clamp:2}
+/* Farther away the title takes the whole card, and the icon of the state begins its first line. --map-detail grows with the
+   distance (see zoom.ts), so the title keeps about 11 to 14 px on the screen, and three lines of it still fit the card. */
+.plain-map[data-detail=low] {--plain-title:min(13px + 12.5px * var(--map-detail,1),37.5px)}
+.plain-map[data-detail=low] .plain-card {padding:11px 14px;border-width:2.5px}
+.plain-map[data-detail=low] .plain-card span {position:absolute;left:14px;top:calc(11px + var(--plain-title) * .13);font-size:0;line-height:0}
+.plain-map[data-detail=low] .plain-card svg.lucide {width:calc(var(--plain-title) * .86);height:calc(var(--plain-title) * .86)}
+.plain-map[data-detail=low] .plain-card b {font-size:var(--plain-title);line-height:1.12;text-indent:calc(var(--plain-title) * 1.16)}
+.plain-map[data-detail=low] .hub b {font-size:calc(var(--plain-title) / var(--map-hub-scale,1))}
 /* Too far away to read anything: a block in the color of its state, with the icon. */
 .plain-map[data-detail=far] .plain-card {
   align-items:center;justify-content:center;border-radius:26px;border-width:5px;
@@ -43,6 +46,8 @@
 .plain-map .plain-tools {display:flex;margin:16px;background:color-mix(in srgb,var(--panel) 87%,transparent);border:1px solid var(--line);border-radius:13px;overflow:hidden}
 .plain-map .plain-tools button {width:46px;height:44px;padding:0;border:0;border-radius:0;background:none;color:var(--dim)}
 .plain-map .plain-tools button:hover {color:var(--text);background:var(--surface)}
+/* The frame of the tools cuts whatever lies outside a button, so the focus ring lies inside it. */
+.plain-map .plain-tools button:focus-visible {outline-offset:-3px;border-radius:10px}
 .plain-map .plain-tools svg.lucide {width:19px;height:19px}
 
 /* Visualizer windows that the owner opened in the full view only show their picture here. */

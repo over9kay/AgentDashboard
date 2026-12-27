@@ -18,17 +18,19 @@ export function TaskSheet({row, about, pictures, actions, close}: {row: Row; abo
    onKeyDown={e => {
     if (e.key === 'Escape') close()
    }}>
-   <header>
-    <button ref={back} className="lz-back" aria-label="Back to the list" title="Back to the list" onClick={close}>
-     <ArrowLeft />
-    </button>
-    <h2>{row.title}</h2>
-   </header>
-   <p className="lz-state">
-    {row.text}
-    {row.time && ', ' + row.time}
-   </p>
-   {about && <p>{about}</p>}
+   <div className="lz-sheet-main">
+    <header>
+     <button ref={back} className="lz-back" aria-label="Back to the list" title="Back to the list" onClick={close}>
+      <ArrowLeft />
+     </button>
+     <h2>{row.title}</h2>
+    </header>
+    <p className="lz-state">
+     {row.text}
+     {row.time && ', ' + row.time}
+    </p>
+    {about && <p>{about}</p>}
+   </div>
    {pictures}
    {!!actions.length && (
     <div className="lz-go">

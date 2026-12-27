@@ -17,9 +17,14 @@
 .lz button:hover {background:none}
 .lz svg.lucide {width:20px;height:20px;stroke-width:1.9}
 .lz-dot {width:9px;height:9px;border-radius:50%;flex:none;background:var(--look,var(--dim))}
+/* Where the edge of a list would cut the focus ring, the ring lies inside the button. */
+.lz :is(.lz-sum,.lz-row,.lz-menu button,.lz-shots>div>button,.lz-need-body select,.lz-need-body .rv-code):focus-visible {outline-offset:-2px}
+/* A pressed button gives way a little, as in the full view. */
+.lz :is(.lz-go button,.lz-quick,.lz-send,.lz-back,.lz-tabs button):active:not(:disabled) {transform:translateY(1px)}
 
-/* The bar lies over the top of the map. */
+/* The bar lies over the top of the map. Whatever of the map is moved below it fades out, so the name stays readable. */
 .lz-bar {grid-column:1;grid-row:1;display:flex;align-items:center;gap:12px;padding:16px 20px;position:relative;z-index:6;pointer-events:none}
+.lz-bar::before {content:"";position:absolute;inset:0 0 -14px;z-index:-1;background:linear-gradient(var(--bg) 35%,transparent)}
 .lz-bar>* {pointer-events:auto}
 .lz-logo,.lz-logo svg {display:grid;width:34px;height:34px;color:var(--mint);flex:none}
 .lz-projects {position:relative;min-width:0}
@@ -29,33 +34,44 @@
 .lz :is(.lz-project,.lz-full):hover {background:var(--surface);color:var(--text)}
 .lz-lost {display:flex;gap:8px;align-items:center;color:var(--gold);font-size:15px}
 .lz-menu {
-  position:absolute;left:0;top:calc(100% + 6px);width:370px;max-width:calc(100vw - 24px);max-height:min(70dvh,560px);overflow:auto;
+  position:absolute;left:0;top:calc(100% + 6px);display:flex;flex-direction:column;width:370px;max-width:calc(100vw - 24px);max-height:min(70dvh,560px);
   padding:7px;border:1px solid #33414d;border-radius:16px;background:var(--surface);box-shadow:0 22px 60px #000a;
 }
+.lz-menu-list {--fade:var(--surface);min-height:0;overflow:auto;overscroll-behavior:contain;scroll-padding-bottom:36px}
 .lz .lz-menu button {display:flex;justify-content:flex-start;width:100%;gap:12px;padding:11px 13px;min-height:50px}
 .lz .lz-menu button:is(:hover,[aria-current]) {background:var(--lz-hover)}
 .lz-menu span {flex:1;font-weight:560}
 .lz-menu small {font-size:14.5px;color:var(--dim);flex:none}
 .lz-menu [data-look=owner] small {color:var(--look)}
 .lz-menu [data-look=rest] .lz-dot {background:#4a5a68}
-.lz .lz-menu .lz-add {color:var(--mint);margin-top:5px;border-top:1px solid var(--line);border-radius:0 0 11px 11px}
+.lz .lz-menu .lz-add {flex:none;color:var(--mint);border-top:1px solid var(--line);border-radius:0 0 11px 11px}
 
 /* What happens: the map, and the list below it. */
 .lz-see {grid-column:1;grid-row:1/3;display:flex;flex-direction:column;min-height:0;min-width:0}
 .lz-see .flow-area {flex:1;min-height:0}
-.lz-list {flex:none;max-height:40dvh;overflow:auto;overscroll-behavior:contain;background:var(--panel);border-top:1px solid var(--line)}
-.lz-list h2 {font-size:inherit;line-height:inherit;position:sticky;top:0;z-index:1;background:var(--panel)}
+/* The scroll padding keeps a line that is reached with the keyboard clear of the heading above and of the fade below. */
+.lz-list {flex:none;max-height:40dvh;overflow:auto;overscroll-behavior:contain;scroll-padding:58px 0 36px;background:var(--panel);border-top:1px solid var(--line)}
+.lz-list h2 {font-size:inherit;line-height:inherit;position:sticky;top:0;z-index:3;background:var(--panel)}
 .lz .lz-sum {display:flex;align-items:center;justify-content:space-between;width:100%;padding:14px 22px 11px;font-size:19px;font-weight:620;letter-spacing:-.01em;border-radius:0}
 .lz .lz-sum svg {color:var(--dim)}
 .lz .lz-sum:hover svg {color:var(--text)}
-.lz-list ul {margin:0;padding:0 10px 10px;list-style:none}
+.lz-list ul {margin:0;padding:0 10px;list-style:none}
+/* While more follows below, the lines fade out at the edge. The last line lies on top of the fade, so at the end nothing is faded. */
+.lz-list ul::after,.lz-menu-list::after,.lz-sheet::after {
+  content:"";display:block;position:sticky;bottom:0;z-index:1;height:40px;margin:-30px -10px 0;pointer-events:none;
+  background:linear-gradient(transparent,var(--fade,var(--panel)) 90%);
+}
+.lz-menu-list::after {margin:-34px 0 0}
+.lz-list li:last-child,.lz-menu-list>button:last-child {position:relative;z-index:2;background:var(--fade,var(--panel))}
 .lz .lz-row {
   display:grid;grid-template-columns:22px minmax(0,1.05fr) minmax(0,1.3fr) 104px;gap:4px 13px;align-items:center;
   width:100%;min-height:46px;padding:10px 12px;border-radius:12px;text-align:left;
 }
 .lz .lz-row:hover {background:var(--surface)}
 .lz-row svg {color:var(--look)}
-.lz-row b {font-weight:590;overflow-wrap:anywhere;min-width:0}
+/* A long title stays in two lines here. The opened task shows all of it. */
+.lz-row :is(b,span) {display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden;overflow-wrap:anywhere;min-width:0}
+.lz-row b {font-weight:590}
 .lz-row span {color:color-mix(in srgb,var(--look) 72%,var(--text))}
 .lz-row small {color:var(--dim);font-size:14.5px;font-variant-numeric:tabular-nums;justify-self:end}
 .lz-row:is([data-look=next],[data-look=rest]) :is(span,svg),.lz-row[data-look=done] :is(span,b) {color:var(--dim)}
@@ -63,10 +79,12 @@
 .lz .lz-row[data-look=owner]:hover {background:color-mix(in srgb,var(--look) 17%,transparent)}
 .lz-more span {grid-column:2/5}
 
-/* One task, in place of the list. */
-.lz-sheet {display:grid;gap:12px;align-content:start;padding:17px 22px 20px}
-.lz-sheet header {display:flex;gap:12px;align-items:center}
-.lz-sheet h2 {position:static;font-size:21px;line-height:1.2;font-weight:640;letter-spacing:-.015em;overflow-wrap:anywhere}
+/* One task, in place of the list. The pictures stand beside the words where there is room, and below them where there is none. */
+.lz-sheet {display:flex;flex-wrap:wrap;gap:12px 26px;align-items:flex-start;align-content:flex-start;padding:17px 22px 0}
+.lz-sheet::after {flex:0 0 100%;height:20px;margin:-12px 0 0}
+.lz-sheet-main {display:grid;gap:12px;flex:1 1 400px;min-width:0}
+.lz-sheet-main>header {display:flex;gap:12px;align-items:start}
+.lz-sheet h2 {position:static;z-index:auto;background:none;min-width:0;padding-top:9px;font-size:21px;line-height:1.2;font-weight:640;letter-spacing:-.015em;overflow-wrap:anywhere}
 .lz-sheet p {margin:0;max-width:68ch;line-height:inherit;color:color-mix(in srgb,var(--text) 86%,var(--dim))}
 .lz-sheet .lz-state {color:color-mix(in srgb,var(--look) 80%,var(--text))}
 .lz .lz-back {display:grid;place-items:center;width:44px;height:44px;border-radius:12px;background:var(--surface);flex:none}
@@ -77,27 +95,39 @@
   background:#26313b;font-weight:590;text-align:center;
 }
 .lz .lz-go button:hover {background:#2f3c48}
+.lz-sheet .lz-go {flex:0 0 100%}
 .lz-sheet .lz-go button {flex:none}
+/* Whatever is long scrolls behind the buttons, so they are always in sight. A low screen has no room for that.
+   The scroll padding keeps a picture that is reached with the keyboard clear of them. */
+@media (min-height:560px) {
+  .lz-sheet {scroll-padding:0 0 78px}
+  .lz-sheet .lz-go {position:sticky;bottom:0;z-index:2;margin-bottom:-14px;padding-bottom:14px;background:var(--panel)}
+  .lz-sheet .lz-go::before {content:"";position:absolute;inset:-12px 0 100%;background:linear-gradient(transparent,var(--panel));pointer-events:none}
+}
 .lz .lz-go .lz-yes {background:var(--mint);color:#06231c}
 .lz .lz-go .lz-yes:hover {background:#8df1d7}
 .lz .lz-go .lz-red {color:var(--red)}
-.lz .lz-go button:disabled {opacity:.5}
+.lz .lz-go button:disabled {opacity:.6}
 
 /* Talking: what was said, and the text box. */
 .lz-talk {grid-column:2;grid-row:1/3;display:flex;flex-direction:column;min-height:0;min-width:0;background:var(--panel);border-left:1px solid var(--line)}
 .lz-talk .cf-stream {mask-image:linear-gradient(transparent,#000 34px)}
 .lz-hello {margin:0;color:var(--dim);font-size:17px;line-height:1.5;text-align:center;text-wrap:balance;padding:0 12px}
-.lz-foot {display:grid;gap:11px;flex:none;padding:8px 16px 16px;min-width:0}
+/* On a low screen the card can be taller than the room. Then this part scrolls, so the text box can still be reached. */
+.lz-foot {display:grid;gap:11px;flex:0 1 auto;min-height:0;overflow:auto;overscroll-behavior:contain;padding:8px 16px 16px;min-width:0}
 /* What needs the owner. The card grows upwards, so its buttons stay where they are. */
 .lz-need {
   display:grid;grid-template-rows:auto minmax(0,1fr);gap:11px;max-height:min(66dvh,640px);min-width:0;padding:16px 17px;border-radius:18px;
   border:1px solid color-mix(in srgb,var(--gold) 45%,var(--line));background:color-mix(in srgb,var(--gold) 8%,var(--panel));
 }
-.lz-need header {display:flex;gap:10px;align-items:start}
-.lz-need header svg {color:var(--gold);flex:none;margin-top:2px}
-.lz-need h2 {flex:1;min-width:0;font-size:18.5px;line-height:1.3;font-weight:640;letter-spacing:-.01em;overflow-wrap:anywhere}
-.lz .lz-need header button {flex:none;color:var(--dim);font-size:14.5px;padding:10px 12px;margin:-9px -10px -9px 0;white-space:nowrap}
-.lz .lz-need header button:hover {color:var(--text)}
+.lz-need>header {display:flex;gap:10px;align-items:start}
+.lz-need>header>svg {color:var(--gold);flex:none;margin-top:2px}
+.lz-need h2 {
+  flex:1;min-width:0;font-size:18.5px;line-height:1.3;font-weight:640;letter-spacing:-.01em;overflow-wrap:anywhere;
+  display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:4;overflow:hidden;
+}
+.lz .lz-need>header>button {flex:none;color:var(--dim);font-size:14.5px;padding:11.5px 12px;margin:-10.5px -10px -10.5px 0;white-space:nowrap}
+.lz .lz-need>header>button:hover {color:var(--text)}
 /* Nothing in it may shrink: a command that is cut looks like a shorter one. */
 .lz-need-body {display:grid;grid-auto-rows:max-content;gap:11px;align-content:start;min-height:0;overflow:auto;overscroll-behavior:contain}
 .lz-need-body[data-more] {mask-image:linear-gradient(#000 calc(100% - 44px),transparent)}
@@ -123,25 +153,37 @@
 .lz .lz-links button {min-height:44px}
 .lz .lz-again {display:inline;color:var(--text)}
 .lz :is(.lz-links button,.lz-again):hover {color:var(--text);text-decoration-color:currentColor}
-.lz-links button:disabled {opacity:.5}
+.lz-links button:disabled {opacity:.72}
 /* While the buttons rest they come up slowly, so the pause is seen as one. */
 .lz-need :is(.lz-go,.lz-links) button {transition:opacity .25s}
 .lz-shots {display:grid;grid-template-columns:1fr 1fr;gap:9px;margin:0;align-content:start}
-.lz-shots>div {display:grid;gap:4px;min-width:0;align-content:start}
-.lz .lz-shots button {display:block;width:100%;overflow:hidden;border-radius:10px;background:var(--bg);cursor:zoom-in}
-.lz-shots img {display:block;width:100%;height:clamp(84px,17dvh,170px);object-fit:cover;object-position:top}
-.lz-shots .pic-none {min-height:clamp(84px,17dvh,170px)}
+.lz-shots>div {display:grid;grid-template-rows:1fr auto;gap:4px;min-width:0}
+.lz .lz-shots>div>button {display:block;align-self:start;width:100%;overflow:hidden;border-radius:10px;background:color-mix(in srgb,var(--bg) 50%,transparent);cursor:zoom-in}
+/* The pictures are the proof, so each one shows the whole page: a change near its edge must not be cut off. A long page gets
+   narrower instead. Until a picture has arrived, its place has the shape of a screen. */
+.lz-shots>div img {display:block;width:100%;height:auto;max-height:clamp(96px,25dvh,280px);aspect-ratio:auto 16/10;object-fit:contain}
+.lz-shots>div .pic-none {min-height:0;aspect-ratio:16/10;font-size:14px}
 .lz-shots :is(small,figcaption) {font-size:14px;color:var(--dim)}
 .lz-shots figcaption {grid-column:1/3}
-.lz-sheet .lz-shots {max-width:560px}
+/* The large picture opens from inside the card, so the rules above must not reach into it, and its bar gets its look here.
+   The whole width of the page is in sight, and a long page scrolls. */
+.lz .pic-dialog header button {min-height:44px;padding:8px 14px;color:var(--dim)}
+.lz .pic-dialog header button:hover:not(:disabled) {color:var(--text)}
+.lz .pic-dialog header button[aria-pressed=true] {background:#22303a;color:var(--text)}
+.lz .pic-dialog header .icon {width:44px;height:44px;padding:0}
+.lz .pic-caption {color:var(--dim)}
+.lz .pic-full img {max-width:100%}
+.lz-sheet .lz-shots {flex:1 1 300px;max-width:560px}
+.lz-sheet .lz-shots>div img {max-height:clamp(96px,20dvh,280px)}
 .lz-need .rv-patch {font-size:13px}
+.lz-need .rv-patch select {min-height:44px}
 .lz-need .rv-code {max-height:32dvh}
 
 .lz-note {margin:0;color:var(--gold);font-size:15px;line-height:1.4}
 .lz .lz-quick {display:flex;gap:8px;justify-self:start;min-height:44px;padding:8px 15px;border-radius:13px;background:var(--surface);color:#c9d5df;font-size:15.5px}
 .lz .lz-quick:hover {background:#26313b}
 .lz-about {display:flex;gap:6px;align-items:center;font-size:15px;color:var(--gold);min-width:0}
-.lz .lz-about button {display:grid;place-items:center;width:44px;height:36px;flex:none;color:var(--dim)}
+.lz .lz-about button {display:grid;place-items:center;width:44px;height:44px;margin:-4px 0;flex:none;color:var(--dim)}
 .lz .lz-about button:hover {color:var(--text)}
 .lz-box {border:1.5px solid #3a4956;border-radius:20px;background:#0c1116;padding:13px 13px 11px 17px;display:grid;gap:4px}
 .lz-box:focus-within {border-color:var(--mint)}
@@ -160,6 +202,7 @@
 @media (max-width:899px) {
   .lz {display:flex;flex-direction:column}
   .lz-bar {padding:10px 12px 6px;gap:6px}
+  .lz-bar::before {display:none}
   .lz-logo,.lz-logo svg {width:27px;height:27px}
   .lz-logo {margin-left:6px}
   .lz .lz-project {font-size:18px}
@@ -173,7 +216,7 @@
   .lz .lz-row {grid-template-columns:22px minmax(0,1fr) auto;padding:10px}
   .lz-row span {grid-column:2/4;grid-row:2;font-size:15px}
   .lz-row small {grid-column:3;grid-row:1}
-  .lz-sheet {padding:12px 16px 18px}
+  .lz-sheet {padding:12px 16px 0}
   .lz-foot {padding:6px 12px 10px;gap:9px}
   .lz-box {grid-template-columns:minmax(0,1fr) auto;align-items:end;padding:9px 9px 9px 16px}
   .lz .lz-box textarea {font-size:17px;padding:11px 0 10px}
@@ -185,3 +228,11 @@
   .lz[data-keyboard] :is(.lz-tabs,.lz-need-body,.lz-links) {display:none}
   .lz[data-keyboard] .lz-need {grid-template-rows:auto;padding:12px 14px}
 }
+/* On a narrow screen the buttons of an opened task stand in two lines. */
+@media (max-width:899px) and (min-height:560px) {
+  .lz-sheet {scroll-padding-bottom:132px}
+}
+@media (prefers-reduced-motion:reduce) {
+  .lz :is(.lz-go button,.lz-quick,.lz-send,.lz-back,.lz-tabs button):active:not(:disabled) {transform:none}
+}
+:root[data-orbit-motion=reduced] .lz :is(.lz-go button,.lz-quick,.lz-send,.lz-back,.lz-tabs button):active:not(:disabled) {transform:none}

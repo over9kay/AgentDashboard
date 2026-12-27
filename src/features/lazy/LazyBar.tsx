@@ -56,23 +56,25 @@ function Projects() {
    </button>
    {open && (
     <div className="lz-menu">
-     {boards.map(board => {
-      const {text, look} = projectWord(board.needs?.length ?? board.needed ?? 0, working(board.runs), !!board.paused)
-      return (
-       <button
-        key={board.name}
-        data-look={look}
-        aria-current={board.name === b.name || undefined}
-        onClick={() => {
-         setOpen(false)
-         if (board.name !== b.name) void send('switch', {name: board.name})
-        }}>
-        <i className="lz-dot" />
-        <span className="truncate">{board.name}</span>
-        <small>{text}</small>
-       </button>
-      )
-     })}
+     <div className="lz-menu-list">
+      {boards.map(board => {
+       const {text, look} = projectWord(board.needs?.length ?? board.needed ?? 0, working(board.runs), !!board.paused)
+       return (
+        <button
+         key={board.name}
+         data-look={look}
+         aria-current={board.name === b.name || undefined}
+         onClick={() => {
+          setOpen(false)
+          if (board.name !== b.name) void send('switch', {name: board.name})
+         }}>
+         <i className="lz-dot" />
+         <span className="truncate">{board.name}</span>
+         <small>{text}</small>
+        </button>
+       )
+      })}
+     </div>
      <button
       className="lz-add"
       onClick={() => {

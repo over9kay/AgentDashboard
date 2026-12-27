@@ -69,7 +69,7 @@
 .cf-waiting small svg.lucide {width:14px;height:14px}
 .cf-unsent {display:flex;align-items:center;gap:8px;margin-top:7px;color:var(--gold);font-size:.92rem}
 .cf-unsent button {min-height:38px;padding:6px 14px}
-.cf-plain .cf-unsent button {border-radius:11px;background:var(--surface);color:var(--text)}
+.cf-plain .cf-unsent button {min-height:44px;border-radius:11px;background:var(--surface);color:var(--text)}
 .cf-plain .cf-unsent button:hover {background:#26313b}
 /* Lazy mode shows only what was said. */
 .cf-plain {--chat-gutter:20px;--chat-width:640px}
