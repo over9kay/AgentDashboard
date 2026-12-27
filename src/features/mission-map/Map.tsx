@@ -21,6 +21,8 @@ import {
 import type ELK from 'elkjs/lib/elk.bundled.js'
 
 import Orb from '../../components/Globe'
+import {sharpness} from '../../components/globe-canvas'
+import Traveler from '../../components/Traveler'
 import {globeWorkers} from '../../components/planet'
 import type {GlobeWorker} from '../../components/planet'
 import {useAppearanceSettings} from '../settings/Appearance'
@@ -233,10 +235,12 @@ function Hub({data}: NodeProps<Item>) {
  const load = planning ? 'planning' : data.crew?.length ? 'busy' : undefined
  // Set on this node alone, so a growing globe restyles nothing else on the map.
  const scale = useViewportStore(s => Math.round(hubScale(s.transform[2]) * 100) / 100)
+ // Finer when it is larger on the screen, in the steps the globe knows, so most of a zoom draws nothing again.
+ const fine = useViewportStore(s => sharpness(s.transform[2] * hubScale(s.transform[2])))
  return (
   <div className={'map-coordinator' + (data.reduced ? ' motion-off' : '')} data-load={load} style={{'--map-hub-scale': scale} as CSSProperties}>
    <button className="hub" onClick={data.open}>
-    <Orb planning={planning} workers={data.crew || []} reduced={!!data.reduced} />
+    <Orb planning={planning} workers={data.crew || []} reduced={!!data.reduced} scale={fine} />
     <b>Coordinator</b>
     <span className="label">
      <i className="signal" style={style(data.tone)} />
@@ -440,13 +444,7 @@ function Thread(props: EdgeProps<ThreadEdge>) {
     interactionWidth={24}
     style={{stroke: color, strokeOpacity: live ? 0.9 : 0.65, strokeWidth: live ? 1.55 : 1.35, strokeDasharray: props.data?.hierarchy ? '5 5' : undefined}}
    />
-   {moving && !props.data?.reducedMotion && (
-    <g fill={color} className="traveler">
-     <circle r="8" opacity=".22" />
-     <circle r="3.3" stroke="#f1fffe" strokeOpacity=".7" strokeWidth=".65" />
-     <animateMotion dur="2.8s" repeatCount="indefinite" path={path} />
-    </g>
-   )}
+   {moving && !props.data?.reducedMotion && <Traveler path={path} color={color} seconds={2.8} />}
   </>
  )
 }

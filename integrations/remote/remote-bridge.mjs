@@ -108,7 +108,7 @@ import {PHASES, readInstall, readRoute, readTimings, readWait} from '../../src/s
 /**
  * @typedef {object} RemoteStore
  * @property {{boards: SavedBoard[], imports?: {id: string, name: string, status: string, error: string}[], slots?: number, chatStyle?: unknown, remoteControl?: unknown}} db
- * @property {() => string} payload
+ * @property {() => PayloadResources} resources
  * @property {boolean} [maintenance]
  * @property {{challenges: Tickets, grants: Tickets}} [desktop]
  * @property {{name: string, levels: string[]}[]} [choices]
@@ -591,8 +591,7 @@ function trace(b, runs, tasks) {
  */
 function dashboard(store, allowed, selected) {
  const {db} = store
- /** @type {PayloadResources} */
- const s = JSON.parse(store.payload()).resources
+ const s = store.resources()
  /** @param {ResourceSample} p */
  const sample = p => ({at: num(p.at), cpu: Number.isFinite(p.cpu) ? p.cpu : null, gpu: Number.isFinite(p.gpu) ? p.gpu : null, ram: num(p.ram)})
  /** @type {Team} */
@@ -1080,8 +1079,7 @@ export async function remoteRequest(store, engine, msg, peer) {
  const team = teamFor(db, b)
  const profiles = team.profiles.filter(p => p.role !== 'Coordinator').map(p => p.name)
  if (op === 'state') {
-  /** @type {PayloadResources} */
-  const {total, history} = JSON.parse(store.payload()).resources
+  const {total, history} = store.resources()
   const steps = foldAttempts(b)
   return {
    state: {

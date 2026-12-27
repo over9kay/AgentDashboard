@@ -42,7 +42,6 @@
 .orbit-map .step[data-activity] .map-child-port:not(:is(:hover,.valid,.clickconnecting,.connectingfrom,.connectingto)) {
   opacity:.72;
 }
-.orbit-map .react-flow__edge .traveler {filter:none;pointer-events:none}
 :root[data-orbit-theme=contrast] .orbit-map .step[data-activity] {border-color:var(--tone)}
 
 /* The status color of a card below 50% zoom, where it replaces the profile color. */

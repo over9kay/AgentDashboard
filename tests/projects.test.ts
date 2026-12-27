@@ -42,7 +42,7 @@ function fixture(t: TestContext, saved?: any) {
    snapshots.push(structuredClone(db))
   },
   log() {},
-  payload: () => JSON.stringify({resources: {total: 0, history: []}})
+  resources: () => ({total: 0, history: []})
  }
  const launch = t.mock.fn(() => {
   throw Error('An import must never launch an agent')

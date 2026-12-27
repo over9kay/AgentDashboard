@@ -1,6 +1,23 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import {BOX, GOLD, MINT, PLANET, courses, flight, follow, globeWorkers, land, meridians, orbitPath, place, trail, type Orbit} from '../src/components/planet.ts'
+import {FRAME_MS, MAX_PIXELS, frameTime, pixels, sharpness} from '../src/components/globe-canvas.ts'
+import {
+ BOX,
+ GOLD,
+ MINT,
+ PLANET,
+ courses,
+ flight,
+ follow,
+ globeWorkers,
+ land,
+ meridians,
+ orbitPath,
+ place,
+ trail,
+ type Orbit,
+ type Pens
+} from '../src/components/planet.ts'
 
 const worker = (id: string, ink = '#fff') => ({id, ink})
 const every = [GOLD, MINT, ...courses]
@@ -90,18 +107,46 @@ test('more workers than ways share a way without meeting', () => {
  assert.equal(new Set(spots).size, spots.length)
 })
 
+// Writes down what a function draws, for the side behind the planet and for the side in front.
+function drawn(draw: (pens: Pens) => void) {
+ const sides: number[][][] = [[], []]
+ const pen = (to: number[][]) => ({
+  moveTo: (x: number, y: number) => void to.push([x, y]),
+  lineTo: (x: number, y: number) => void to.push([x, y]),
+  ellipse: (...at: (number | boolean | undefined)[]) => void to.push(at.map(Number))
+ })
+ draw([pen(sides[0]), pen(sides[1])])
+ return sides
+}
+
 test('the planet turns: lines and land move, and only the near side is bright', () => {
- assert.notDeepEqual(meridians(0), meridians(0.1))
- for (const d of [...meridians(0.3), ...orbitPath(GOLD), ...land(0.3)]) assert.match(d, /^M[-\d. MAL]+$/)
- assert.doesNotMatch([...meridians(1), ...land(1)].join(''), /NaN|Infinity/)
- assert.notDeepEqual(land(0), land(1))
+ const circles = (turn: number) => drawn(pens => meridians(turn, pens)),
+  dots = (turn: number) => drawn(pens => land(turn, pens))
+ assert.notDeepEqual(circles(0), circles(0.1))
+ assert.notDeepEqual(dots(0), dots(1))
+ for (const d of orbitPath(GOLD)) assert.match(d, /^M[-\d. MAL]+$/)
+ for (const turn of [0, 0.3, 1, 400]) {
+  for (const n of [...circles(turn), ...dots(turn)].flat(2)) assert.ok(Number.isFinite(n))
+  // Both halves of each circle, and no land outside the planet.
+  assert.deepEqual(
+   circles(turn).map(side => side.length),
+   [32, 32]
+  )
+  const [edge, bright] = dots(turn)
+  for (const [x, y] of [...edge, ...bright]) assert.ok(Math.hypot(x, y) < PLANET)
+  assert.ok(bright.length)
+ }
 })
 
 test('a trail follows its object and is cut where the planet hides it', () => {
- const [behind, front] = trail(GOLD, 0, 0.6)
- assert.ok(front && !behind)
- const crossing = trail(GOLD, Math.PI / 2 + 0.2, 0.6)
- assert.ok(crossing[0] && crossing[1])
+ const [behind, front] = drawn(pens => trail(GOLD, 0, 0.6, pens))
+ assert.ok(front.length && !behind.length)
+ const {x, y} = place(GOLD, 0)
+ assert.deepEqual(front[0], [x, y])
+ const crossing = drawn(pens => trail(GOLD, Math.PI / 2 + 0.2, 0.6, pens))
+ assert.ok(crossing[0].length && crossing[1].length)
+ // The part behind ends where the part in front begins.
+ assert.deepEqual(crossing[0].at(-1), crossing[1][0])
 })
 
 test('only live workers fly, each in the color of its agent', () => {
@@ -116,4 +161,24 @@ test('only live workers fly, each in the color of its agent', () => {
   ['2', '4']
  )
  assert.notEqual(flying[0].ink, flying[1].ink)
+})
+
+test('the globe is drawn as finely as the screen shows it, in few steps', () => {
+ const zooms = Array.from({length: 220}, (_, i) => 0.03 + i / 100)
+ for (const zoom of zooms) assert.ok(sharpness(zoom) >= zoom - 0.01, 'sharp at ' + zoom)
+ assert.ok(new Set(zooms.map(sharpness)).size <= 10)
+ assert.deepEqual([NaN, 0, -1, Infinity].map(sharpness), [1, 1, 1, 1])
+ assert.equal(pixels(248, 1, 1.5), 372)
+ assert.equal(pixels(0, 1, 2), 0)
+ assert.equal(pixels(248, 2.5, 4), MAX_PIXELS)
+})
+
+test('pictures follow each other fast enough that nothing jumps, and no faster', () => {
+ // With one worker or more, on any screen: every picture that a screen with 60 of them in a second shows.
+ for (const size of [248, 372, 1116]) assert.ok(frameTime(0.46, size) < 16)
+ // Drifting at its usual size takes 30, and more when it is large on the screen.
+ assert.equal(frameTime(0.13, 248), FRAME_MS[1])
+ assert.ok(frameTime(0.13, 1116) < 16)
+ // Nothing moves further than half a pixel from one picture of the screen to the next.
+ for (const size of [100, 248, 300]) assert.ok((((100 * 0.13 * size) / (2 * BOX)) * FRAME_MS[1]) / 1000 < 0.5)
 })

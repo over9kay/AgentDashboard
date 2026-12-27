@@ -689,7 +689,7 @@ test('a model that is no longer offered stops the queue instead of being replace
 test('from the website only an attempt that was shown completely can be picked', windows, async t => {
  const f = await contest(t, {count: 3, board: {mode: 'manual'}})
  f.b.ownerProject = {name, root: f.b.root}
- const store = {db: f.db, payload: () => '{}', log() {}, flush() {}}
+ const store = {db: f.db, resources: () => ({history: []}), log() {}, flush() {}}
  const web = (op: string, fields: object = {}): Promise<any> => remoteRequest(store, f.c, {op, board: name, ...fields})
  const pick = (n: number, fields: object = {}) => web('choose', {id: f.id, attempt: f.id + '-a' + n, candidate: f.runOf(n).candidate, ...fields})
  await f.run()

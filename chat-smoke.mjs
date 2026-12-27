@@ -152,7 +152,7 @@ function fixture() {
   ram: (14 + i / 50) * 1024 ** 3
  }))
  const resources = {...history.at(-1), history, total: 32 * 1024 ** 3}
- const store = {db, choices, payload: () => ownerPayload(db, choices, resources)}
+ const store = {db, choices, payload: () => ownerPayload(db, choices, resources), resources: () => resources}
  /** @type {ChatRequest[]} */
  const sent = []
  /** @type {QueueRequest[]} */

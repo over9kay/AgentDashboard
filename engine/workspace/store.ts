@@ -4,6 +4,7 @@ import {DatabaseSync} from 'node:sqlite'
 import fs from 'node:fs'
 import {migrate, migrateTeams, offeredModels, teamOf} from '../coordinator/core.ts'
 import {performanceSampler} from '../system/performance.ts'
+import {savePace} from './save-pace.ts'
 import {describeEngine} from '../../src/shared/contract.ts'
 
 // The workspace document, typed by the only field read here. Every other saved field passes through unchanged.
@@ -74,27 +75,27 @@ export function openStore(base: string, backupStatus?: () => any) {
  const listeners = new Set<() => void>()
  const choices = offeredModels()
  const performance = performanceSampler()
- let timer: NodeJS.Timeout | null = null
- function flush() {
-  if (timer) clearTimeout(timer)
-  timer = null
-  save.run(serialize(db))
-  for (const send of listeners) send()
- }
+ const {flush, soon} = savePace(
+  () => save.run(serialize(db)),
+  () => {
+   for (const send of listeners) send()
+  }
+ )
  function history(b: any, before = Number.MAX_SAFE_INTEGER, count = 250) {
   return sql
    .prepare('SELECT seq,doc FROM events WHERE board=? AND seq<? ORDER BY seq DESC LIMIT ?')
    .all(b.name, before, count)
    .map((row: any) => ({...JSON.parse(row.doc), seq: row.seq}))
  }
- function log(b: Board, title: string, msg: string, r?: Run | null, type = 'info', task?: string) {
+ // `chatter` marks what a worker reports while it works. Its line is stored at once like any other, only the workspace waits.
+ function log(b: Board, title: string, msg: string, r?: Run | null, type = 'info', task?: string, chatter = false) {
   const ev: any = eventRecord(b, title, msg, r, type, task)
   ev.seq = Number(insert.run(b.name, JSON.stringify(ev)).lastInsertRowid)
   const {frame, ...compact} = ev
   b.events.unshift(compact)
   b.events.length = Math.min(300, b.events.length)
   if (['state', 'merge', 'task', 'queue'].includes(type)) flush()
-  else if (!timer) timer = setTimeout(flush, 150)
+  else soon(chatter)
  }
  for (const b of db.boards) {
   if (!row) for (const e of [...b.events].reverse()) insert.run(b.name, JSON.stringify(e))
@@ -102,7 +103,11 @@ export function openStore(base: string, backupStatus?: () => any) {
  }
  flush()
  function payload() {
-  return ownerPayload(db, choices, performance.snapshot(), backupStatus?.())
+  return ownerPayload(db, choices, resources(), backupStatus?.())
+ }
+ /** The load of this PC. The website asks for it every two seconds and needs nothing else of the payload. */
+ function resources() {
+  return performance.snapshot()
  }
  const tick = setInterval(() => {
   performance.sample(listeners.size > 0)
@@ -116,8 +121,10 @@ export function openStore(base: string, backupStatus?: () => any) {
   log,
   listeners,
   flush,
+  soon,
   history,
   payload,
+  resources,
   close() {
    clearInterval(tick)
    performance.close()

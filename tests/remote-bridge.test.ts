@@ -46,7 +46,7 @@ function fixture() {
   slots: 0
  }
  const resources = {at: 100, cpu: 20, gpu: null, ram: 512, total: 1024, rss: 256, history: [{at: 100, cpu: 20, gpu: null, ram: 512, extra: 'private-data'}]}
- const store = {db, payload: () => JSON.stringify({resources}), log() {}, flush() {}}
+ const store = {db, resources: () => resources, log() {}, flush() {}}
  const calls: any[] = []
  const engine = {
   async handle(d: any) {

@@ -65,7 +65,7 @@ test('new checkout automatically blocks failing, removed and rejected tests, the
  const db = migrate({boards: [registeredProject('Source', base)]}, base)
  let edit = 'bad',
   reviews = 0
- const store = {db, choices: models(), log() {}, flush() {}, payload: () => JSON.stringify({resources: {history: []}})}
+ const store = {db, choices: models(), log() {}, flush() {}, resources: () => ({history: []})}
  const engine = controller(store, (opts: any) => {
   if (opts.write) {
    if (edit === 'removed') write(opts.cwd, 'sample.test.cjs', '// no real cases')
