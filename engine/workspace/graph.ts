@@ -2,6 +2,9 @@ import {randomUUID} from 'node:crypto'
 import {editTask, makeTask, requireThat, validateGraph, blockedBy, teamOf} from '../coordinator/core.ts'
 import {foldAttempts} from '../coordinator/contest.ts'
 import {validWorkspaceAction} from '../../src/shared/orbit-actions.js'
+import {runnable} from '../../src/shared/task-line.ts'
+
+export {runnable}
 
 // Saved workspace records, typed by the fields the workspace modules read. A board also
 // keeps every other saved field, which projections and the saved document pass through.
@@ -55,6 +58,7 @@ export type Message = {
  time?: number
  run?: string
  job?: string // The name of the scheduled job that sent it.
+ request?: 'whole' | 'hidden' // It tells what is in a permission request. The website may show that only for a whole one.
 }
 export type Session = {
  id: string
@@ -83,7 +87,7 @@ export type Board = {
  templates?: Template[]
  autoArchiveDays?: number
  supervised?: string[]
- verification?: {taskId?: string}
+ verification?: {taskId?: string; status?: string}
  [key: string]: unknown
 }
 type Team = {profiles: {name: string; role: string}[]}
@@ -114,7 +118,6 @@ export function activeBoard(board: Board) {
  return b
 }
 
-export const runnable = (t: Pick<Task, 'archivedAt' | 'kind'>) => !t.archivedAt && (!t.kind || ['task', 'verification'].includes(t.kind))
 const passive = (t: Task) => ['group', 'note'].includes(t.kind ?? '')
 const builtins: [id: string, name: string, titles: string[]][] = [
  ['feature', 'New feature', ['Plan the feature', 'Implement the feature', 'Verify the combined change', 'Release decision']],

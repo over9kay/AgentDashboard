@@ -14,6 +14,7 @@ import {
  useViewportStore,
  type Edge,
  type EdgeProps,
+ type FitViewOptions,
  type Node,
  type NodeProps,
  type XYPosition
@@ -115,7 +116,9 @@ import {
  type Relation
 } from './mapGraph'
 import {resolveScope} from '../visualizers/visualizer-scope'
-import {MAX_ZOOM, MIN_ZOOM, detailFor, hubScale, mapDetail} from './zoom'
+import {MAX_ZOOM, MIN_ZOOM, detailFor, hubScale, mapDetail, plainDetailFor} from './zoom'
+import {PlainControls, PlainHub, PlainStep, fitPlain, type PlainView} from './PlainMap'
+import type {Look} from '../lazy/overview'
 // Tokens and density variables only. It styles ds- classes, never map elements.
 import '../../styles/design-system.css'
 import './map.css'
@@ -151,6 +154,8 @@ type Controller = {
  onSettings: () => void
  onDeploy: (id: string, profile: string) => void
  onAction?: (action: string, info?: any) => void
+ /** Lazy mode: plain cards, and nothing on the map can be changed. */
+ plain?: PlainView
 }
 // Board records arrive as untyped JSON. These name the fields the map reads.
 type Run = {
@@ -187,9 +192,11 @@ type NodeData = {
  reduced?: boolean
  /** How far the attempts of several models are, for a step that has them. */
  progress?: string
+ /** How a task stands, in the words of lazy mode. Only on its plain map. */
+ look?: Look
 }
 // Every map card type has a footprint in sizes.
-type Item = Node<NodeData, 'hub' | 'step' | 'action'>
+export type Item = Node<NodeData, 'hub' | 'step' | 'action'>
 // The map's own threads: dependencies, parent links and coordinator links.
 type ThreadData = {relation?: Relation; hierarchy?: boolean; tone: string; live: boolean; moving: boolean; reducedMotion: boolean}
 type ThreadEdge = Edge<ThreadData, 'thread'>
@@ -449,13 +456,14 @@ function Thread(props: EdgeProps<ThreadEdge>) {
  )
 }
 const nodeTypes = {hub: Hub, step: Step, action: Action, visualizer: VisualizerNode}
+const plainTypes = {...nodeTypes, hub: PlainHub, step: PlainStep}
 const edgeTypes = {thread: Thread, observe: Observation}
 const fit = {padding: {x: '4%', y: 55}, maxZoom: 1.15, minZoom: MIN_ZOOM} as const
-type FitOptions = ReturnType<typeof fitFor>
+export type FitOptions = FitViewOptions<Item | VisualNode>
 // Measured at call time. An expanded Activity drawer overlays the bottom of
 // the map, so fitting leaves that strip free. Every node, including
 // visualizers, is part of the fitted bounds.
-function fitFor(panel: HTMLElement | null) {
+function fitFor(panel: HTMLElement | null): FitOptions {
  let covered = 0,
   height = 0
  const drawer = panel?.closest('.map-column')?.querySelector('.activity-drawer')
@@ -529,8 +537,8 @@ function Controls({
 
 // Writes the level of detail onto the map element in steps (see zoom.ts), so panning and
 // small zoom changes never re-render the cards. Card footprints never change.
-function ZoomDetail({panel}: {panel: {current: HTMLDivElement | null}}) {
- const detail = useViewportStore(s => detailFor(s.transform[2]))
+function ZoomDetail({panel, plain}: {panel: {current: HTMLDivElement | null}; plain: boolean}) {
+ const detail = useViewportStore(s => (plain ? plainDetailFor : detailFor)(s.transform[2]))
  const scale = useViewportStore(s => mapDetail(s.transform[2]))
  useEffect(() => {
   const el = panel.current
@@ -581,8 +589,8 @@ function useKeyed<T>(key: string, value: T): T {
 
 // Keep only settled moves in the history. The server receives one layout per
 // gesture in order, even while streaming status updates or rapidly undoing.
-function useMapLayout(nodes: Item[], edges: Edge[], tasks: any[], fitOptions: () => FitOptions) {
- const {b, send, notify, mission} = useOrbit()
+function useMapLayout(nodes: Item[], edges: Edge[], tasks: any[], fitOptions: () => FitOptions, view: any) {
+ const {b, send, notify} = useOrbit()
  const {fitView} = useReactFlow()
  const [automatic, setAutomatic] = useState<Layout>({})
  const [drag, setDrag] = useState<Layout>({})
@@ -597,14 +605,14 @@ function useMapLayout(nodes: Item[], edges: Edge[], tasks: any[], fitOptions: ()
  const topology = JSON.stringify([nodes.map(n => n.id), edges.map(e => e.id)])
  // Restore a gesture only when returning to the same graph. New nodes or
  // a changed filter need a fresh fit, even if the previous zoom was manual.
- const resume = useRef(mission.current.topology === topology ? mission.current.viewport : null)
+ const resume = useRef(view.topology === topology ? view.viewport : null)
  useEffect(() => {
-  if (mission.current.topology !== topology) {
+  if (view.topology !== topology) {
    resume.current = null
-   delete mission.current.viewport
-   mission.current.topology = topology
+   delete view.viewport
+   view.topology = topology
   }
- }, [topology, mission])
+ }, [topology, view])
  const signature = JSON.stringify(saved)
  // The graph as of its last topology change and the saved layout as of its
  // last content change. Placement and automatic layout follow only those.
@@ -729,10 +737,12 @@ type Menu = {
  relation?: Relation
 }
 
-function Canvas({onChat, onNew, onDeploy, onSettings, onAction}: Controller) {
+function Canvas({onChat, onNew, onDeploy, onSettings, onAction, plain}: Controller) {
  const {b, team, selected, select, notify, send, mission} = useOrbit()
  const {gridGap, reducedMotion} = useAppearanceSettings()
- const saved = mission.current
+ // The plain map shows every task and has a view of its own, so filters and zoom of the full view stay as they were.
+ if (plain && !mission.current.plain) mission.current.plain = {}
+ const saved = plain ? mission.current.plain : mission.current
  const [filter, setFilter] = useState(saved.filter || 'All')
  const [query, search] = useState(saved.query || '')
  const [folded, setFolded] = useState<string[]>(saved.folded || [])
@@ -750,7 +760,9 @@ function Canvas({onChat, onNew, onDeploy, onSettings, onAction}: Controller) {
  const renderChart = useCallback((view: View, ids: string[]) => <Charts board={b} scope={ids} view={view} reduced={reducedMotion} />, [b, reducedMotion])
  const {fitView, screenToFlowPosition} = useReactFlow()
  const panel = useRef<HTMLDivElement>(null)
- const fitOptions = useCallback(() => fitFor(panel.current), [])
+ const plainMap = !!plain
+ const placed = useRef<() => FitOptions>(() => fit)
+ const fitOptions = useCallback(() => (plainMap ? placed.current() : fitFor(panel.current)), [plainMap])
  // Board snapshots arrive as fresh JSON. Unchanged tasks keep their previous
  // objects, and the activity feed (events and runs) is kept as a pair while
  // its content is unchanged, so the shared activity index cache still hits.
@@ -824,8 +836,9 @@ function Canvas({onChat, onNew, onDeploy, onSettings, onAction}: Controller) {
  const openNode = useCallback((id: string, point: MenuPoint) => setMenu({id, point, page: 'node'}), [])
  // Node callbacks are created once per id and call the latest handlers, so
  // they never make an otherwise unchanged card look different.
- const latest = useRef({select, onDeploy, onChat})
- latest.current = {select, onDeploy, onChat}
+ const openTask = plain?.onOpen ?? select
+ const latest = useRef({select: openTask, onDeploy, onChat})
+ latest.current = {select: openTask, onDeploy, onChat}
  const handlers = useRef(new Map<string, {open: () => void; menu: (p: MenuPoint) => void; onProfile: (name: string) => void; toggle: () => void}>())
  const handlersFor = (id: string) => {
   let h = handlers.current.get(id)
@@ -899,7 +912,7 @@ function Canvas({onChat, onNew, onDeploy, onSettings, onAction}: Controller) {
  // fixed per board update, so this value is stable across unrelated renders.
  let wake = Infinity
  function connect(source: string, target: Item, relation?: Relation) {
-  const hierarchy = relation === 'parent'
+  const hierarchy = !plain && relation === 'parent'
   const live = !!target.data.live?.length
   const edge: ThreadEdge = {
    id: [source, target.id, relation || 'root'].join('-'),
@@ -907,7 +920,7 @@ function Canvas({onChat, onNew, onDeploy, onSettings, onAction}: Controller) {
    target: target.id,
    type: 'thread',
    selectable: false,
-   focusable: target.type === 'step',
+   focusable: !plain && target.type === 'step',
    sourceHandle: relation,
    className: hierarchy ? 'map-edge-parent' : undefined,
    ariaLabel:
@@ -916,11 +929,13 @@ function Canvas({onChat, onNew, onDeploy, onSettings, onAction}: Controller) {
     relation,
     hierarchy,
     reducedMotion,
-    tone: hierarchy
-     ? 'var(--mint)'
-     : target.data.task && runnable(target.data.task)
-       ? taskInk(target.data.task.kind === 'verification' ? 'Verification' : target.data.task.profile)
-       : target.data.tone,
+    tone: plain
+     ? 'var(--look-' + (target.data.look ?? 'next') + ')'
+     : hierarchy
+       ? 'var(--mint)'
+       : target.data.task && runnable(target.data.task)
+         ? taskInk(target.data.task.kind === 'verification' ? 'Verification' : target.data.task.profile)
+         : target.data.tone,
     live,
     moving: live && !quiet.has(target.id)
    }
@@ -930,7 +945,7 @@ function Canvas({onChat, onNew, onDeploy, onSettings, onAction}: Controller) {
   threads.set(edge.id, kept)
   edges.push(kept)
  }
- if (!tasks.length) {
+ if (!tasks.length && !plain) {
   const choices = [
    b.canRun === false
     ? {id: 'chat', title: 'Test settings', description: 'Set up verified merges', tone: 'var(--mint)', open: onChat}
@@ -991,7 +1006,8 @@ function Canvas({onChat, onNew, onDeploy, onSettings, onAction}: Controller) {
     live,
     index: derived.order.get(task),
     description,
-    chosen: selected === id,
+    chosen: (plain ? plain.open : selected) === id,
+    look: plain?.looks.get(id),
     pinned: pinned(id),
     // Only the activity feed and tasks: cards and strips read nothing else.
     board: shared,
@@ -1016,7 +1032,13 @@ function Canvas({onChat, onNew, onDeploy, onSettings, onAction}: Controller) {
  })
  cache.current.items = items
  cache.current.edges = threads
- const {positions, drag, move, all, actions, viewport} = useMapLayout(nodes, edges, tasks, fitOptions)
+ const {positions, drag, move, all, actions, viewport} = useMapLayout(nodes, edges, tasks, fitOptions, saved)
+ placed.current = () =>
+  fitPlain(
+   panel.current,
+   nodes.map(n => ({id: n.id, ...positions[n.id], ...sizes[n.type], look: n.data.look})),
+   hub
+  )
  const viz = useVisualizers({
   board: b,
   panel,
@@ -1097,12 +1119,13 @@ function Canvas({onChat, onNew, onDeploy, onSettings, onAction}: Controller) {
    const {width, height} = entry.contentRect
    if (!width || !height) return
    const size = width + 'x' + height
-   if (saved.size !== size) void fitView(fitOptions())
+   // The plain map gets a new height whenever the list below it does. A view the owner chose stays then.
+   if (saved.size !== size && !(plainMap && saved.viewport)) void fitView(fitOptions())
    saved.size = size
   })
   observer.observe(el)
   return () => observer.disconnect()
- }, [fitView, fitOptions, saved])
+ }, [fitView, fitOptions, saved, plainMap])
  function clear() {
   setFilter('All')
   search('')
@@ -1457,6 +1480,44 @@ function Canvas({onChat, onNew, onDeploy, onSettings, onAction}: Controller) {
  })
  cache.current.flow = placedNodes
 
+ if (plain) {
+  // Windows opened in the full view stay on the map. A narrow screen has no room for them.
+  const windows = plain.windows ? viz : {nodes: [], edges: []}
+  return (
+   <div className="flow-area plain-map" ref={panel} role="group" aria-label="Map">
+    <ReactFlow<Item | VisualNode>
+     nodes={[...flowNodes, ...windows.nodes.map(n => ({...n, draggable: false}))]}
+     edges={[...edges, ...windows.edges]}
+     nodeTypes={plainTypes}
+     edgeTypes={edgeTypes}
+     nodesDraggable={false}
+     nodesConnectable={false}
+     nodesFocusable={false}
+     edgesFocusable={false}
+     elementsSelectable={false}
+     deleteKeyCode={null}
+     attributionPosition="bottom-left"
+     defaultViewport={viewport || undefined}
+     onMoveEnd={(event, value) => {
+      // Only a view the owner chose is kept, not one that the map fitted itself.
+      if (event) saved.viewport = value
+     }}
+     fitView={!viewport}
+     fitViewOptions={fit}
+     minZoom={MIN_ZOOM}
+     maxZoom={MAX_ZOOM}
+     className="dark">
+     <Background variant={BackgroundVariant.Dots} gap={gridGap} size={1.35} color="#2a373f" />
+     <PlainControls
+      moved={value => {
+       saved.viewport = value
+      }}
+     />
+     <ZoomDetail panel={panel} plain />
+    </ReactFlow>
+   </div>
+  )
+ }
  return (
   <div
    className="flow-area orbit-map"
@@ -1638,7 +1699,7 @@ function Canvas({onChat, onNew, onDeploy, onSettings, onAction}: Controller) {
       </div>
      </Panel>
     )}
-    <ZoomDetail panel={panel} />
+    <ZoomDetail panel={panel} plain={false} />
     {selection.length > 1 && (
      <Panel position="bottom-right" className="map-selection row">
       <button onClick={e => setMenu({page: 'selection', point: menuPoint(e.currentTarget)})}>

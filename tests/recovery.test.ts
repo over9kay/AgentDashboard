@@ -257,3 +257,50 @@ test('a restart-interrupted builder keeps its worktree and partial edit, resumes
   c2.shutdown()
  }
 })
+
+test('messages that waited for the coordinator are held back after a restart, and wait for a running test', async () => {
+ const db = migrate({boards: [project('sample', process.cwd())]}, process.cwd())
+ const b = db.boards[0]
+ const jobs: unknown[] = []
+ const open = () =>
+  controller({db, log() {}, flush() {}, choices: [{name: db.model, levels: ['low']}]}, () => {
+   const job = Promise.withResolvers()
+   jobs.push(job)
+   return {...job, result: job.promise, stop: () => job.reject(Error('cancelled'))}
+  })
+ const first = open()
+ await first.handle({op: 'chat', board: 'sample', text: 'plan'})
+ await first.handle({op: 'chat', board: 'sample', text: 'and this'})
+ // The program ended without the chance to close anything.
+ const saved = JSON.parse(JSON.stringify(b.waiting))
+ first.shutdown()
+ await wait(20)
+ assert.equal(jobs.length, 1)
+ for (const r of b.runs) r.live = false
+ b.waiting = saved
+ assert.equal(b.waiting[0].held, undefined)
+
+ const second = open()
+ try {
+  second.monitor()
+  assert.equal(b.waiting[0].held, true)
+  assert.equal(jobs.length, 1)
+  b.runs.unshift({id: 'check', role: 'Verification', live: true, status: 'Running'})
+  await second.handle({op: 'chat', board: 'sample', text: 'one more'})
+  second.monitor()
+  assert.deepEqual(
+   b.waiting.map((m: {text: string}) => m.text),
+   ['and this', 'one more']
+  )
+  b.runs[0].live = false
+  second.monitor()
+  assert.deepEqual(
+   b.waiting.map((m: {text: string}) => m.text),
+   ['and this']
+  )
+  assert.equal(b.chat.at(-1).text, 'one more')
+  assert.equal(jobs.length, 2)
+ } finally {
+  second.shutdown()
+ }
+})

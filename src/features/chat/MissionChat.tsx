@@ -23,6 +23,7 @@ import {
 import {useCompatibility, useOrbit, verificationHint} from '../../app/client'
 import {studio} from '../../../integrations/remote/studio'
 import {ConversationFeed} from './ConversationFeed'
+import {useComposer} from './composer'
 import {chatRequest, spoken} from '../../shared/chat-request'
 import {chatStyleOf, type ChatStyle} from '../../shared/chat-style'
 import {contestPaused, workerOf, type ShownContest} from '../../shared/contest'
@@ -228,11 +229,10 @@ export default function MissionChat({
 }) {
  const orbit = useOrbit()
  const b: Board = orbit.b
- const {online, send, mission, selected, select, setView, openRun} = orbit
+ const {online, mission, selected, select, setView, openRun} = orbit
  const {reducedMotion} = useAppearance()
  const key = b.sessionId || 'initial'
- const [text, setText] = useState<string>(mission.current.drafts?.[key] || '')
- const [busy, working] = useState(false)
+ const {text, draft, typed, input, busy, say} = useComposer({board: b.name, conversation: key, chat: b.chat, tallest: () => 155})
  const [saving, setSaving] = useState(false)
  const [auto, setAuto] = useState(false)
  const [filter, search] = useState('')
@@ -251,7 +251,6 @@ export default function MissionChat({
   if (selected) setPanel(true)
  })
  const toast = useUndoToast()
- const input = useRef<HTMLTextAreaElement>(null)
  const chat = b.runs.find(r => r.live && r.role === 'Coordinator')
  const workers = b.runs.filter(worker)
  const locked = studio && b.canRun === false
@@ -285,21 +284,16 @@ export default function MissionChat({
  }
  // Reads only state setters and refs, so it keeps one identity while Chat is open.
  const frame = useRef(0)
- const focus = useCallback((r?: Run) => {
-  route(r ? targetKey(r) : '')
-  if (window.innerWidth <= 1000) setPanel(false)
-  frame.current = requestAnimationFrame(() => input.current?.focus())
- }, [])
+ const focus = useCallback(
+  (r?: Run) => {
+   route(r ? targetKey(r) : '')
+   if (window.innerWidth <= 1000) setPanel(false)
+   frame.current = requestAnimationFrame(() => input.current?.focus())
+  },
+  [input]
+ )
  // A focus still waiting for the next frame is dropped when Chat closes.
  useEffect(() => () => cancelAnimationFrame(frame.current), [])
- // The newest message at the time of the last change, so that a yes never answers a question that came later.
- const seen = useRef<number | undefined>(undefined)
- function draft(value: string) {
-  setText(value)
-  seen.current = b.chat.at(-1)?.time
-  mission.current.drafts ??= {}
-  mission.current.drafts[key] = value
- }
  // The effects below run only when a suggestion arrives or once on mount, never while the owner
  // types. They read the values of the render they run for from here, as their closures did.
  const latest = useRef({text, draft, toast, reset, mission})
@@ -324,16 +318,6 @@ export default function MissionChat({
    })
   reset('')
  }, [suggestion, focus])
- // Fit the composer to each new text, including drafts set without typing.
- const sized = useRef<string | null>(null)
- useLayoutEffect(() => {
-  const el = input.current
-  if (el && sized.current !== text) {
-   sized.current = text
-   el.style.height = 'auto'
-   el.style.height = Math.min(el.scrollHeight + 2, 155) + 'px'
-  }
- }, [text])
  useEffect(() => {
   const {mission} = latest.current
   if (mission.current.focusChat) {
@@ -355,24 +339,11 @@ export default function MissionChat({
    }))
   )
    return
-  working(true)
-  try {
-   if (await send('chat', {text: header + text.trim(), auto: !!start, seen: seen.current})) {
-    draft('')
-    search('')
-    toggleSearch(false)
-    route('')
-   }
-  } finally {
-   working(false)
-  }
- }
- async function reply(text: string, seen: number | undefined) {
-  working(true)
-  try {
-   await send('chat', {text, seen})
-  } finally {
-   working(false)
+  if (await say(header + text.trim(), typed.current.seen, !!start)) {
+   draft('')
+   search('')
+   toggleSearch(false)
+   route('')
   }
  }
  return (
@@ -442,7 +413,7 @@ export default function MissionChat({
      </div>
     )}
     {b.chat.length || chat || searching ? (
-     <ConversationFeed b={b} onTask={show} query={filter} onRun={openRun} onAnswer={busy || locked || !online ? undefined : reply} />
+     <ConversationFeed b={b} onTask={show} query={filter} onRun={openRun} onAnswer={busy || locked || !online ? undefined : say} />
     ) : (
      <div className="mc-intro">
       <div>

@@ -77,6 +77,17 @@ Appearance and sidebar preferences apply to this browser and site. Reset appeara
 
 Nexus opens the project you chose last. Each browser keeps its own choice, so a phone and the PC can show different projects. On This PC, a browser without a choice of its own opens the project last chosen on the PC. On the PC's own address, `?board=` and a project name open that project. If a project is gone, the first one in the list opens.
 
+### Lazy mode
+
+**Lazy mode** at the top shows only what you need: the map, one plain line for each task and the chat with the coordinator. **Full view** at the top right brings everything back. Each device remembers its own choice. Projects, agents, merge settings and safety checks are the same in both.
+
+- **Say what you want.** The text box is always there. You can go on talking while the coordinator thinks. Your next message waits below the chat and goes out when it is done. After a stop, a failure or a restart it stays there until you press **Send** or **Delete**.
+- **One card at a time.** When something needs you, a card appears above the text box. It says what happened and what each button does. If there is more, the number in its corner shows the next one. A card never changes while you read it, and its buttons wake up after a moment, so a quick click cannot hit something that has just come.
+- **Finished tasks** show their pictures and one line from the agent. **Add it** puts the change into the project, **Change something** sends it back with your words, and **Show me the code** opens every line. In a verified project, the test runs after you press **Add it**, and the change is added only if it passes.
+- **Permissions** need two clicks, **Allow once** and **Yes, allow once**. **Explain it to me** says in plain words what the command does. It reads the command itself, not what the agent says about it, and decides nothing. A request ends as a no when its time is up. You set that time under **Settings → Connections**.
+- **Select a task** on the map or in the list to ask about it, stop it or try it again. On This PC you can undo a change there. Nexus prepares the undo as a change of its own and asks you before it is final.
+- **On a phone**, **Overview** and **Talk** at the bottom switch between the map and the chat. What you may decide there follows the switches under **Settings → Connections**.
+
 ## Start a mission
 
 1. Choose **+ Add project** in the top project list or **Settings → General**. Open an existing folder, import from GitHub or create a new project. Review and commit the files you want to share with agents before starting. Nexus requires a clean branch. Untracked files, ignored dependencies and uncommitted changes do not appear in a new worktree.
@@ -455,7 +466,7 @@ In **This PC**, open **Settings → Connections → Approve from your website or
 - **Review and approve changes from the website** — A finished change under **Project → Attention** or **Project → Changes** then opens with its report, the results of its checks, its changed files and their full text. If Nexus took [pictures](#pictures-of-changes) of it, **Pictures** shows the pages before and after. You can approve the change, decline it, send it back with a note or retry the merge.
   - **Approve** works only after the PC has sent the complete change that is waiting now. If the project's branch moved in the meantime, Nexus prepares the change again and you read it once more.
   - A file that looks private, such as `.env` or a key, never leaves the PC. A picture, a sound, another file that is not text or another repository inside the project cannot be read there. A change with any of these, or with more than 400,000 characters, has to be approved at the PC. The page names the files.
-- **Answer permission requests from the website** — The request appears under **Project → Attention** with the command, its folder, what the worker says about it and a clock. **Allow once** asks first and repeats the command. **How long a worker waits for your answer** can be 5 minutes to 2 hours, and 30 minutes is the default. After that, the request counts as denied. If Nexus had to hide something in a request, such as a key, or if it is too long to show, you can deny it on the website and allow it only at the PC.
+- **Answer permission requests from the website** — The request appears under **Project → Attention** with the command, its folder, what the worker says about it and a clock. **Allow once** asks first and repeats the command. **How long a worker waits for your answer** can be 5 minutes to 2 hours, and 30 minutes is the default. It applies to answers at the PC too. After that, the request counts as denied. If Nexus had to hide something in a request, such as a key, or if it is too long to show, you can deny it on the website and allow it only at the PC.
 
 A no always counts. **How a yes is confirmed** decides what a yes to a permission request needs:
 
@@ -501,6 +512,7 @@ Run the build first. Tests use disposable repositories and do not require your p
 | `node studio-build.mjs --worker` then `npm run test:visualizers` | Charts, node activity, visualizer controls and Remote privacy at desktop and mobile widths |
 | `npm run test:ui` | Headless Edge against a temporary Nexus server, no agent turns. It also checks that every help lesson names controls that exist |
 | `npm run test:chat` | Builds the Studio bundle, then checks chat, the view switcher and the Activity drawer in a browser |
+| `npm run build` then `npm run test:lazy` | Lazy mode on This PC and in Remote, also at phone width: every button of the card and the exact request it sends |
 | `npm run build` and `node studio-build.mjs --worker` then `node remote-smoke.mjs` | The switches for the website on This PC, and the phone screens: read a change, look at its pictures, decide about it, answer permission requests, pair a phone |
 | `node ui-smoke.mjs --github` | Includes a live public GitHub import in a temporary folder, then checks owner visibility after restart |
 | `node integration.mjs --git-only` | Two Git integrations and conflict isolation |

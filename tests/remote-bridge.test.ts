@@ -7,6 +7,7 @@ import {claudeModels} from '../engine/providers/claude.ts'
 import {controller} from '../engine/coordinator/control.ts'
 import {project, makeTask} from '../engine/coordinator/core.ts'
 import {teamFor} from '../engine/coordinator/team-presets.ts'
+import type {WaitingMessage} from '../engine/coordinator/outbox.ts'
 import type {Job} from '../engine/coordinator/schedule.ts'
 import {remoteDefaults, type RemoteControl} from '../integrations/remote/remote-control.ts'
 
@@ -21,6 +22,7 @@ type FixtureRun = SavedRun & {
  fileStats?: {path: string; added: number | null; removed: number | null}[]
 }
 type FixtureBoard = Omit<ReturnType<typeof project>, 'tasks' | 'runs' | 'chat' | 'events'> & {
+ waiting?: WaitingMessage[]
  tasks: SavedTask[]
  runs: FixtureRun[]
  chat: SavedMessage[]
@@ -422,6 +424,78 @@ test('a candidate reaches Remote only with review on, permission text only with 
   approvals.some(r => 'candidate' in r),
   false
  )
+})
+
+test('Remote gets the open points of the project it shows and a number for every other one', async () => {
+ const {b, store} = fixture()
+ const other: FixtureBoard & {cloudAlert: string} = {
+  ...project('AgentDashboard', 'C:\\AIProjects\\AgentDashboard'),
+  mode: 'verified',
+  cloudAlert: 'C:\\private failed'
+ }
+ store.db.boards = [b, other]
+ b.tasks = [
+  {...makeTask('Fix src/app/login.ts'), id: 'login', status: 'Failed'},
+  {...makeTask('Old work'), id: 'old', status: 'Failed', archivedAt: 1}
+ ]
+ b.runs = [{id: 'r', task: 'login', main: true, status: 'Failed', finished: 5}]
+ other.tasks = [{...makeTask('One'), id: 'one', status: 'Blocked'}]
+ const {dashboard} = await remoteRequest(store, {async handle() {}}, {op: 'dashboard', board})
+ assert.ok(dashboard)
+ const [shown, rest] = dashboard.boards
+ assert.deepEqual(
+  shown.needs?.map(({key, ...need}) => need),
+  [{kind: 'stuck', about: ['login'], task: 'login', title: 'Fix [path]', run: 'r', why: 'Did not work out'}]
+ )
+ assert.match(shown.needs?.[0].key ?? '', /^[a-f0-9]{24}$/)
+ // The stuck task, the failed website and the missing test. What they are stays on the PC.
+ assert.deepEqual([shown.needed, rest.needed], [1, 3])
+ assert.equal('needs' in rest, false)
+})
+
+test('Remote sees what waits for the coordinator in the project it shows, cleaned like the chat', async () => {
+ const {b, store} = fixture()
+ b.waiting = [
+  {id: '0d9f5a4e-1c2b-4f6a-8e7d-2b3c4d5e6f70', text: 'Look at C:\\private\\plan.txt', time: 5},
+  {id: '1d9f5a4e-1c2b-4f6a-8e7d-2b3c4d5e6f71', text: 'And make it blue', time: 6, held: true}
+ ]
+ const other = {...project('AgentDashboard', 'C:\\AIProjects\\AgentDashboard'), waiting: b.waiting}
+ store.db.boards = [b, other]
+ const {dashboard} = await remoteRequest(store, {async handle() {}}, {op: 'dashboard', board})
+ assert.ok(dashboard)
+ assert.deepEqual(dashboard.boards[0].waiting, [
+  {id: '0d9f5a4e-1c2b-4f6a-8e7d-2b3c4d5e6f70', text: 'Look at [path]', time: 5},
+  {id: '1d9f5a4e-1c2b-4f6a-8e7d-2b3c4d5e6f71', text: 'And make it blue', time: 6, held: true}
+ ])
+ assert.equal('waiting' in dashboard.boards[1], false)
+})
+
+test('an open point tells Remote no more than its switches allow', async () => {
+ const points = async (on: Partial<RemoteControl>) =>
+  (await controlled(on).dashboard()).boards[0].needs?.map(need =>
+   need.kind === 'permission'
+    ? [need.kind, need.run, need.request, need.expiresAt]
+    : need.kind === 'finished'
+      ? [need.kind, need.run, need.candidate]
+      : [need.kind]
+  )
+ assert.deepEqual(await points({}), [['permission', 'waiting', '', 0]])
+ assert.deepEqual(await points({approvals: true}), [['permission', 'waiting', open.id, open.expiresAt]])
+})
+
+test('what the chat says about a permission request reaches Remote only as far as the request itself does', async () => {
+ const texts = async (on: Partial<RemoteControl>) => {
+  const {b, dashboard} = controlled(on)
+  b.chat = [
+   {who: 'You', text: 'Explain npm install', time: 1, request: 'whole'},
+   {who: 'Coordinator', text: 'It prints the key', time: 2, request: 'hidden'},
+   {who: 'You', text: 'Thanks', time: 3}
+  ]
+  return (await dashboard()).boards[0].chat.map(m => m.text)
+ }
+ const hidden = 'This is about a permission request. You can read it on your PC.'
+ assert.deepEqual(await texts({review: true}), [hidden, hidden, 'Thanks'])
+ assert.deepEqual(await texts({approvals: true}), ['Explain npm install', hidden, 'Thanks'])
 })
 
 test('a permission request that Remote could not name or show is only counted', async () => {

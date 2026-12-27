@@ -80,37 +80,35 @@ export default function RemoteControl() {
     />
    </div>
    {saved.approvals && (
-    <>
-     <fieldset className="rc-choice" disabled={locked}>
-      <legend>How a yes is confirmed</legend>
-      <label>
-       <input type="radio" name={choiceName} checked={saved.confirm === 'passkey'} onChange={() => apply({confirm: 'passkey'})} />
-       <span>
-        <b>Confirm each yes with a fingerprint on a paired device</b> <em>Recommended</em>
-        <small>Pair your phone on the website first, then allow it here.</small>
-       </span>
-      </label>
-      <label>
-       <input type="radio" name={choiceName} checked={saved.confirm === 'signin'} onChange={() => apply({confirm: 'signin'})} />
-       <span>
-        <b>The website sign-in is enough</b>
-        <small>Anyone who gets into your website account could then let a command run on this PC.</small>
-       </span>
-      </label>
-     </fieldset>
-     <label className="rc-wait">
-      <span>How long a worker waits for your answer</span>
-      <select value={saved.waitMinutes} disabled={locked} onChange={e => apply({waitMinutes: Number(e.target.value)})}>
-       {waits.map(minutes => (
-        <option key={minutes} value={minutes}>
-         {lasting(minutes)}
-        </option>
-       ))}
-      </select>
-      <small>After that, the request counts as denied. A change here applies to workers that start afterwards.</small>
+    <fieldset className="rc-choice" disabled={locked}>
+     <legend>How a yes is confirmed</legend>
+     <label>
+      <input type="radio" name={choiceName} checked={saved.confirm === 'passkey'} onChange={() => apply({confirm: 'passkey'})} />
+      <span>
+       <b>Confirm each yes with a fingerprint on a paired device</b> <em>Recommended</em>
+       <small>Pair your phone on the website first, then allow it here.</small>
+      </span>
      </label>
-    </>
+     <label>
+      <input type="radio" name={choiceName} checked={saved.confirm === 'signin'} onChange={() => apply({confirm: 'signin'})} />
+      <span>
+       <b>The website sign-in is enough</b>
+       <small>Anyone who gets into your website account could then let a command run on this PC.</small>
+      </span>
+     </label>
+    </fieldset>
    )}
+   <label className="rc-wait">
+    <span>How long a worker waits for your answer</span>
+    <select value={saved.waitMinutes} disabled={locked} onChange={e => apply({waitMinutes: Number(e.target.value)})}>
+     {waits.map(minutes => (
+      <option key={minutes} value={minutes}>
+       {lasting(minutes)}
+      </option>
+     ))}
+    </select>
+    <small>After that, the request counts as denied. This also applies to answers at this PC. A change here applies to workers that start afterwards.</small>
+   </label>
   </section>
  )
 }

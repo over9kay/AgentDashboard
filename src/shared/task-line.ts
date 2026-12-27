@@ -33,6 +33,9 @@ export type LineBoard = {tasks: readonly LineTask[]; runs: readonly LineRun[]; a
 /** owner: waits for the owner. trouble: something went wrong. The time is how long it runs, or how long ago it ended. */
 export type TaskLine = {text: string; tone: 'calm' | 'work' | 'owner' | 'trouble' | 'done'; time: string}
 
+const SMALL = ['no', 'one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine', 'ten']
+/** A small number as a word, as people say it. */
+export const words = (n: number): string => SMALL[n] ?? String(n)
 const plural = (n: number, one: string) => n + ' ' + one + (n === 1 ? '' : 's')
 
 /** A length of time in the fewest words. */
@@ -112,6 +115,9 @@ const KINDS = new Map([
  ['milestone', 'Milestone'],
  ['decision', 'Decision']
 ])
+
+/** Whether agents or a test can work on it. Notes, groups, milestones and decisions only describe the plan. */
+export const runnable = (t: {kind?: string; archivedAt?: number}) => !t.archivedAt && ['', 'task', 'verification'].includes(t.kind ?? '')
 
 export function taskLine(task: LineTask, board: LineBoard, now: number): TaskLine {
  const {status} = task

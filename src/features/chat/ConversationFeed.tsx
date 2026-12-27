@@ -17,6 +17,7 @@ import {
 } from 'lucide-react'
 import type {GuidanceReceipt} from '../../../engine/coordinator/guidance'
 import {sender} from '../../shared/schedule-text'
+import {Waiting, type Waits} from './Waiting'
 import './conversation-feed.css'
 
 type Message = {who: string; text: string; time?: number; job?: string; planIds?: string[]; receipts?: GuidanceReceipt[]; offer?: unknown}
@@ -25,6 +26,7 @@ type Board = {
  name: string
  sessionId?: string
  chat: Message[]
+ waiting?: Waits
  tasks: Step[]
  auto: string[]
  runs: {id: string; live: boolean; role: string}[]
@@ -36,6 +38,12 @@ type Props = {
  query: string
  /** Answers the question of the newest message. Missing while nothing can be sent. */
  onAnswer?: (text: string, seen: number | undefined) => void
+ /** Only what was said, for lazy mode. No names, times, plans or answers, because its card shows the open question. */
+ plain?: boolean
+ /** The question the card shows, so that the newest message does not say it a second time. */
+ asked?: string
+ /** What follows the newest message. */
+ children?: ReactNode
 }
 const clock = new Intl.DateTimeFormat(undefined, {hour: '2-digit', minute: '2-digit'})
 const date = new Intl.DateTimeFormat(undefined, {day: 'numeric', month: 'short', year: 'numeric'})
@@ -237,6 +245,20 @@ function Receipts({items, tasks, onTask}: {items: GuidanceReceipt[]; tasks: Map<
  )
 }
 
+// Who got the owner's words, in one line for each agent.
+function PlainReceipts({items, tasks}: {items: GuidanceReceipt[]; tasks: Map<string, Step>}) {
+ return (
+  <ul className="cf-passed">
+   {items.map(r => {
+    const title = tasks.get(r.task)?.title ?? r.profile
+    return (
+     <li key={r.run}>{r.status === 'sent' ? title + ' got it.' : r.status === 'queued' ? title + ' gets it in a moment.' : title + ' did not get it.'}</li>
+    )
+   })}
+  </ul>
+ )
+}
+
 // Long conversations render only their newest messages. "Show earlier" adds
 // older ones in steps while keeping the reader's place.
 export const FEED_WINDOW = 120
@@ -250,7 +272,7 @@ function changed(previous: {current: unknown[] | null}, next: unknown[]) {
  return !prev || next.some((value, i) => !Object.is(value, prev[i]))
 }
 
-export function ConversationFeed({b, onTask, onRun, query, onAnswer}: Props) {
+export function ConversationFeed({b, onTask, onRun, query, onAnswer, plain = false, asked = '', children}: Props) {
  const feed = useRef<HTMLDivElement>(null)
  const follow = useRef(true)
  const lastTop = useRef(0)
@@ -338,8 +360,8 @@ export function ConversationFeed({b, onTask, onRun, query, onAnswer}: Props) {
  // Follow a new message, a reply that is still streaming and the coordinator activity row.
  const followed = useRef<unknown[] | null>(null)
  useLayoutEffect(() => {
-  if (changed(followed, [messages.length, last?.time, last?.text, coordinator?.id]) && follow.current) jump()
- }, [messages.length, last?.time, last?.text, coordinator?.id, jump])
+  if (changed(followed, [messages.length, last?.time, last?.text, coordinator?.id, b.waiting?.length]) && follow.current) jump()
+ }, [messages.length, last?.time, last?.text, coordinator?.id, b.waiting?.length, jump])
  function scroll() {
   const el = feed.current
   if (!el) return
@@ -351,7 +373,7 @@ export function ConversationFeed({b, onTask, onRun, query, onAnswer}: Props) {
   setAway(!follow.current)
  }
  return (
-  <div className="conversation-feed">
+  <div className={plain ? 'conversation-feed cf-plain' : 'conversation-feed'}>
    <div className="cf-stream" ref={feed} onScroll={scroll} role="log" aria-label="Conversation" tabIndex={0}>
     <div className="cf-transcript">
      {needle && !messages.length && <p className="cf-empty">No matching messages in this conversation.</p>}
@@ -366,6 +388,17 @@ export function ConversationFeed({b, onTask, onRun, query, onAnswer}: Props) {
       const owner = m.who === 'You'
       const at = Number(m.time),
        day = dateLabel(at)
+      if (plain) {
+       const text = asked && i === b.chat.length - 1 && m.text.endsWith(asked) ? m.text.slice(0, -asked.length).trim() : m.text
+       if (!text && !m.receipts?.length) return null
+       return (
+        <article key={m.time ? m.time + '-' + i : i} className={owner ? 'cf-message cf-owner' : 'cf-message'}>
+         {m.job && <small>{sender(m)}</small>}
+         {text && <Body owner={owner} text={text} query="" />}
+         {!!m.receipts?.length && <PlainReceipts items={m.receipts} tasks={tasks} />}
+        </article>
+       )
+      }
       return (
        <article key={m.time ? m.time + '-' + i : i} className={owner ? 'cf-message cf-owner' : 'cf-message'}>
         {day && day !== dateLabel(messages[i - 1]?.time) && <div className="cf-date">{day}</div>}
@@ -394,7 +427,16 @@ export function ConversationFeed({b, onTask, onRun, query, onAnswer}: Props) {
        </article>
       )
      })}
-     {coordinator && !needle && (
+     {coordinator && plain && (
+      <div className="cf-thinking" role="status" aria-label="The coordinator is thinking">
+       <i />
+       <i />
+       <i />
+      </div>
+     )}
+     {!needle && !!b.waiting?.length && <Waiting messages={b.waiting} thinking={!!coordinator} onOrder={onAnswer && (text => onAnswer(text, undefined))} />}
+     {children}
+     {coordinator && !needle && !plain && (
       <button type="button" className="cf-activity ghost" onClick={() => onRun?.(coordinator.id)}>
        <LoaderCircle className="spinning" />
        Coordinator working

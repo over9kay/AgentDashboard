@@ -68,6 +68,8 @@ import {boardProfiles, buildAgentRows, quickAction} from '../features/mission-ma
 import PlanningStatus from '../features/mission-map/PlanningStatus'
 import DeliveryStatus from '../features/mission-map/DeliveryStatus'
 import {ConfirmDialog, StateBlock, Tooltip} from '../components/ui-kit'
+import LazyShell from '../features/lazy/LazyShell'
+import {readPref, writePref} from '../shared/ui-prefs'
 const nodeKinds: Record<string, string> = {
  task: 'Task',
  note: 'Note',
@@ -478,7 +480,7 @@ function Connection({online}: {online: boolean}) {
  )
 }
 
-function Topbar({onNew}: {onNew: () => void}) {
+function Topbar({onNew, lazy}: {onNew: () => void; lazy?: () => void}) {
  const {db, b, send, online, setImportOpen} = useOrbit()
  const {models, model, effort, levels, change, disabled} = useWorkerModel()
  const note = choiceNote(model, b.runs)
@@ -502,6 +504,11 @@ function Topbar({onNew}: {onNew: () => void}) {
    </label>
    <MonitorStrip />
    <Connection online={online} />
+   {lazy && (
+    <button className="ghost lazy-mode" title="Only the map, your tasks and the coordinator" onClick={lazy}>
+     Lazy mode
+    </button>
+   )}
    <div className="row defaults">
     <label className="row top-select">
      <CircuitBoard />
@@ -1502,6 +1509,14 @@ function Shell() {
  const {send, notify, showHistory, openContest, select, setView, mission} = useOrbit()
  const [dialog, open] = useState<any>()
  const [suggestion, suggest] = useState('')
+ // Lazy mode is remembered on this device. A visit to one place of the full view does not end it.
+ const offered = supports(useCompatibility(), 'lazy')
+ const [mode, setMode] = useState(() => readPref('mode', 'full', v => v === 'full' || v === 'lazy'))
+ const plain = offered && mode === 'lazy'
+ function change(next: 'full' | 'lazy') {
+  writePref('mode', next)
+  setMode(next)
+ }
  const act = async (action: string, info: any = {}) => {
   const t = b.tasks.find((t: TaskNode) => t.id === info.id)
   switch (action) {
@@ -1616,7 +1631,7 @@ function Shell() {
  useEffect(() => {
   const request = (e: any) => act(e.detail.action, e.detail)
   const key = (e: KeyboardEvent) => {
-   if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k' && !document.querySelector('dialog[open]')) {
+   if (!plain && (e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k' && !document.querySelector('dialog[open]')) {
     e.preventDefault()
     open({action: 'palette'})
    }
@@ -1641,44 +1656,59 @@ function Shell() {
  }, [b.name])
  return (
   <MotionConfig reducedMotion={reducedMotion ? 'always' : 'user'}>
-   <div className="orbit">
-    <Topbar onNew={() => edit({})} />
-    <Rail onSearch={() => action('palette')} />
+   <div className={plain ? 'orbit lazy' : 'orbit'}>
     <AddProject />
-    <div key={b.name} className="section-shell">
-     <BackupWarning />
-     {/* Other sections keep their tab row. Map, Task Board and Chat carry the view switcher in their own bar. */}
-     <SectionTabs />
-     {/* With a tab row, main is that row's tabpanel. The view switcher sits inside main, so there it
+    {plain ? (
+     <LazyShell
+      confirm={ask}
+      key={b.name}
+      full={view => {
+       if (view) {
+        setView(view)
+        setMode('full')
+       } else change('full')
+      }}
+     />
+    ) : (
+     <>
+      <Topbar onNew={() => edit({})} lazy={offered ? () => change('lazy') : undefined} />
+      <Rail onSearch={() => action('palette')} />
+      <div key={b.name} className="section-shell">
+       <BackupWarning />
+       {/* Other sections keep their tab row. Map, Task Board and Chat carry the view switcher in their own bar. */}
+       <SectionTabs />
+       {/* With a tab row, main is that row's tabpanel. The view switcher sits inside main, so there it
           is a plain landmark named after the current view. */}
-     <main
-      id="section-panel"
-      key={view}
-      className={view === 'map' ? 'workspace' : 'extras'}
-      {...(headerSwitcher(sectionFor(view))
-       ? {'aria-label': sectionFor(view).tabs.find(tab => tab.view === view)?.label}
-       : {role: 'tabpanel', 'aria-labelledby': 'tab-' + view})}>
-      {view === 'map' ? (
-       <Workspace edit={edit} deploy={deploy} act={act} reduced={reducedMotion} />
-      ) : view === 'chat' ? (
-       <MissionChat
-        key={b.sessionId || 'initial'}
-        settings={CoordinatorSettings}
-        suggestion={suggestion}
-        reset={suggest}
-        act={act}
-        confirm={ask}
-        policy={policy(b)}
-        details={task && <Details task={task} edit={edit} deploy={deploy} />}
-       />
-      ) : (
-       <>
-        {view === 'tasks' && <BoardBar />}
-        <Extras />
-       </>
-      )}
-     </main>
-    </div>
+       <main
+        id="section-panel"
+        key={view}
+        className={view === 'map' ? 'workspace' : 'extras'}
+        {...(headerSwitcher(sectionFor(view))
+         ? {'aria-label': sectionFor(view).tabs.find(tab => tab.view === view)?.label}
+         : {role: 'tabpanel', 'aria-labelledby': 'tab-' + view})}>
+        {view === 'map' ? (
+         <Workspace edit={edit} deploy={deploy} act={act} reduced={reducedMotion} />
+        ) : view === 'chat' ? (
+         <MissionChat
+          key={b.sessionId || 'initial'}
+          settings={CoordinatorSettings}
+          suggestion={suggestion}
+          reset={suggest}
+          act={act}
+          confirm={ask}
+          policy={policy(b)}
+          details={task && <Details task={task} edit={edit} deploy={deploy} />}
+         />
+        ) : (
+         <>
+          {view === 'tasks' && <BoardBar />}
+          <Extras />
+         </>
+        )}
+       </main>
+      </div>
+     </>
+    )}
     <ConfirmHost />
     {dialog?.action === 'coordinatorSettings' ? (
      <CoordinatorDialog key={b.name} close={() => open(null)} />

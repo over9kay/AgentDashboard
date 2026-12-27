@@ -21,7 +21,7 @@ Keep the engine and browser entry points on the same revision. The working folde
 
 Use Node 26.13.1 or later in the 26.x series on Windows. The lockfile uses npm 11.20.0. Run `npm ci` in a clean checkout, then `npm run verify`, which runs `npm run check`, `npm run lint`, `npm run format:check`, `npm test` and `npm run build` in that order. Use `npm run test:list` to audit discovery when moving files. Run `node studio-build.mjs --worker` for the private bundle and asset boundaries.
 
-Run the browser checks from the same directory after building, with Edge installed. Use `node ui-smoke.mjs`, `node chat-smoke.mjs`, `node visualizer-smoke.mjs`, `node backup-smoke.mjs`, `node deployments-smoke.mjs` and `node remote-smoke.mjs`. Use `npm run test:scale` for the large map, bounded conversation, task removal and deferred Help recovery checks, and `npm run test:pictures` for the pictures of pages. `node sandbox-test.mjs` and `node sandbox-browser-test.mjs` check the Windows sandbox and Edge inside it. Run them in a normal terminal, because the sandbox does not start inside another one. For the full This PC and Remote integration, keep a matching `liquidbrain-start` checkout alongside the dashboard and run `node desktop-smoke.mjs`. The Git-only integration test is `node integration.mjs --git-only`. Live agent tests use provider accounts and require an intentional run.
+Run the browser checks from the same directory after building, with Edge installed. Use `node ui-smoke.mjs`, `node chat-smoke.mjs`, `node visualizer-smoke.mjs`, `node backup-smoke.mjs`, `node deployments-smoke.mjs`, `node remote-smoke.mjs` and `node lazy-smoke.mjs`. Use `npm run test:scale` for the large map, bounded conversation, task removal and deferred Help recovery checks, and `npm run test:pictures` for the pictures of pages. `node sandbox-test.mjs` and `node sandbox-browser-test.mjs` check the Windows sandbox and Edge inside it. Run them in a normal terminal, because the sandbox does not start inside another one. For the full This PC and Remote integration, keep a matching `liquidbrain-start` checkout alongside the dashboard and run `node desktop-smoke.mjs`. The Git-only integration test is `node integration.mjs --git-only`. Live agent tests use provider accounts and require an intentional run.
 
 Run `npm run bench:delivery` after changing the integration train, the evidence gate, the limits or the start policy. It compares the 3.7 single-candidate procedure with the 3.8 train on an invented workload and exits with an error when a safety rule is broken. It uses a virtual clock and no provider, network or Git, so its times are simulated and say nothing about real builds. The report is printed and saved to `.state-benchmark/delivery.json`, a folder ignored by Git. Pass `-- --out <file>` to save it elsewhere. It is not part of `npm run verify` or CI.
 
@@ -89,6 +89,22 @@ The staged snapshot recorded in [FOUNDATIONS.md](FOUNDATIONS.md) left `tsconfig.
 | [`engine/workspace/save-pace.ts`](../engine/workspace/save-pace.ts) | When the workspace is written and when the screens hear of a change | [`tests/save-pace.test.ts`](../tests/save-pace.test.ts), [`tests/store-open.test.ts`](../tests/store-open.test.ts) |
 | [`src/shared/task-line.ts`](../src/shared/task-line.ts) | One plain sentence about what a task is doing | [`tests/task-line.test.ts`](../tests/task-line.test.ts) |
 | [`engine/coordinator/talk.ts`](../engine/coordinator/talk.ts) | What the owner can start, stop or change by talking, and the question before it | `control.test.ts`, [`tests/spoken.test.ts`](../tests/spoken.test.ts) and `chat-smoke.mjs` |
+| [`src/shared/needs.ts`](../src/shared/needs.ts) | What needs the owner right now, in the order in which it is asked | [`tests/needs.test.ts`](../tests/needs.test.ts), [`tests/remote-bridge.test.ts`](../tests/remote-bridge.test.ts) |
+| [`engine/coordinator/outbox.ts`](../engine/coordinator/outbox.ts) | Messages that wait until the coordinator has answered | `control.test.ts` |
+| [`src/features/chat/composer.ts`](../src/features/chat/composer.ts) | The text box of a chat: draft, height, sending, and what the owner had read when they wrote | `chat-smoke.mjs`, `lazy-smoke.mjs` |
+| [`src/features/chat/Waiting.tsx`](../src/features/chat/Waiting.tsx) | Shows those waiting messages below a chat | `lazy-smoke.mjs` |
+| [`src/features/mission-map/PlainMap.tsx`](../src/features/mission-map/PlainMap.tsx) | The cards and the planet of the map in lazy mode | `lazy-smoke.mjs` |
+
+### Lazy mode: `src/features/lazy/`
+
+| File | Role | Test |
+| --- | --- | --- |
+| [`LazyShell.tsx`](../src/features/lazy/LazyShell.tsx), [`lazy.css`](../src/features/lazy/lazy.css) | The screen and what its parts share | `lazy-smoke.mjs` |
+| [`LazyBar.tsx`](../src/features/lazy/LazyBar.tsx), [`LazyList.tsx`](../src/features/lazy/LazyList.tsx), [`TaskSheet.tsx`](../src/features/lazy/TaskSheet.tsx), [`looks.ts`](../src/features/lazy/looks.ts) | The top bar with the project menu, the list of tasks, one opened task, and the icon of each state | `lazy-smoke.mjs` |
+| [`overview.ts`](../src/features/lazy/overview.ts) | One line for each task, one sentence about all of them and one word for each project | [`tests/needs.test.ts`](../tests/needs.test.ts) |
+| [`LazyTalk.tsx`](../src/features/lazy/LazyTalk.tsx), [`refusal.ts`](../src/features/lazy/refusal.ts), [`keyboard.ts`](../src/features/lazy/keyboard.ts) | The chat, plain words for a refusal, and the room above a phone's keyboard | `lazy-smoke.mjs` |
+| [`NeedCard.tsx`](../src/features/lazy/NeedCard.tsx), [`allowed.ts`](../src/features/lazy/allowed.ts) | The card that asks the owner, and what they may decide on this device | `lazy-smoke.mjs` |
+| [`card-text.ts`](../src/features/lazy/card-text.ts), [`turn.ts`](../src/features/lazy/turn.ts), [`again.ts`](../src/features/lazy/again.ts) | The words of the card, whose turn it is, and where a new try is possible | [`tests/lazy-card.test.ts`](../tests/lazy-card.test.ts) |
 
 ## Modules added in 3.9
 

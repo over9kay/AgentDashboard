@@ -63,6 +63,28 @@
 .cf-answer {display:flex;gap:10px;margin-top:14px}
 .cf-answer button {min-width:88px;min-height:40px;justify-content:center}
 .cf-activity.ghost {align-self:flex-start;color:var(--mint);padding:7px}
+/* What the owner wrote while the coordinator was thinking. */
+.cf-waiting .cf-bubble {opacity:.68}
+.cf-waiting small {display:flex;align-items:center;gap:6px;margin-top:5px;color:var(--dim);font-size:.88rem}
+.cf-waiting small svg.lucide {width:14px;height:14px}
+.cf-unsent {display:flex;align-items:center;gap:8px;margin-top:7px;color:var(--gold);font-size:.92rem}
+.cf-unsent button {min-height:38px;padding:6px 14px}
+.cf-plain .cf-unsent button {min-height:44px;border-radius:11px;background:var(--surface);color:var(--text)}
+.cf-plain .cf-unsent button:hover {background:#26313b}
+/* Lazy mode shows only what was said. */
+.cf-plain {--chat-gutter:20px;--chat-width:640px}
+.cf-plain .cf-stream {display:flex;flex-direction:column}
+.cf-plain .cf-transcript {flex:none;gap:17px;margin:auto auto 0;padding:26px 0 12px}
+.cf-plain .cf-message {font-size:16.5px;line-height:1.5}
+.cf-plain .cf-message .cf-bubble {max-width:88%;padding:10px 15px;border-radius:18px 18px 5px;background:color-mix(in srgb,var(--mint) 13%,var(--panel))}
+.cf-passed {margin:6px 0 0;padding:0;list-style:none;color:var(--dim);font-size:15px}
+.cf-thinking {display:flex;gap:6px;padding:8px 2px}
+.cf-thinking i {width:8px;height:8px;border-radius:50%;background:var(--mint);animation:cf-think 1.1s infinite alternate}
+.cf-thinking i:nth-child(2) {animation-delay:.25s}
+.cf-thinking i:nth-child(3) {animation-delay:.5s}
+@keyframes cf-think {to {opacity:.22;transform:translateY(-4px)}}
+@media (prefers-reduced-motion:reduce) {.cf-thinking i {animation:none}}
+[data-orbit-motion=reduced] .cf-thinking i {animation:none}
 .conversation-feed .cf-jump {position:absolute;bottom:10px;left:50%;transform:translateX(-50%);border-radius:99px;background:var(--surface);
  box-shadow:0 4px 18px #0005;border:1px solid var(--line);padding:8px 14px}
 .cf-empty {align-self:center;color:var(--dim);font-size:1rem}

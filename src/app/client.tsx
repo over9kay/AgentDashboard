@@ -430,7 +430,8 @@ export function Provider({children}: {children: React.ReactNode}) {
  const team = React.useMemo(() => effectiveTeam(db, b), [db, b])
  const contract = contractKey(db)
  const compat = React.useMemo(() => keyedCompatibility(contract), [contract])
- async function send(op: string, data: any = {}): Promise<any> {
+ // report shows a refusal where the owner is looking instead of in a notice.
+ async function send(op: string, data: any = {}, report: (message: string) => void = notify): Promise<any> {
   try {
    if (op === 'switch') {
     saved('board', data.name)
@@ -483,7 +484,7 @@ export function Provider({children}: {children: React.ReactNode}) {
    const message = remoteRefusal(op, data.model, status) || (e instanceof Error ? e.message : String(e))
    // These callers show the reason next to the control that failed.
    if (['importGitHub', 'project', 'connectGitHub', 'preset', 'backup', 'picture'].includes(op)) return {error: message}
-   notify(message)
+   report(message)
    return null
   }
  }

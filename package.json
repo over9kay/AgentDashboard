@@ -11,6 +11,7 @@
     "test:backups": "node studio-build.mjs --worker && node backup-smoke.mjs",
     "test:ui": "node ui-smoke.mjs",
     "test:chat": "node studio-build.mjs --worker && node chat-smoke.mjs",
+    "test:lazy": "node studio-build.mjs --worker && node lazy-smoke.mjs",
     "test:visualizers": "node visualizer-smoke.mjs",
     "test:pictures": "node pictures-smoke.mjs",
     "test:live": "node integration.mjs",

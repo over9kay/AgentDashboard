@@ -9,8 +9,8 @@ import {type Loaded, pictureQueue} from './picture-queue'
 import {captionOf, inOrder, pictureUrl, tagOf, viewsNote} from './picture-view'
 import './pictures.css'
 
-type Side = 'before' | 'after'
-type Photographed = {
+export type Side = 'before' | 'after'
+export type Photographed = {
  id: string
  task?: string
  role?: string
@@ -22,7 +22,7 @@ type Photographed = {
  together?: number
 }
 type ShotProps = {run: Photographed; name: string; alt: string; eager?: boolean}
-const SIDES = [
+export const SIDES = [
  {side: 'before', label: 'Before'},
  {side: 'after', label: 'After'}
 ] as const
@@ -79,7 +79,7 @@ function SentShot({run: {id, candidate}, name, alt, eager = false}: ShotProps) {
 }
 
 // Both versions lie on top of each other, so switching between them shows what moved.
-function FullPicture({run, pair, start, close}: {run: Photographed; pair: PicturePair; start: Side; close: () => void}) {
+export function FullPicture({run, pair, start, close}: {run: Photographed; pair: PicturePair; start: Side; close: () => void}) {
  const ref = useRef<HTMLDialogElement>(null)
  const [shown, show] = useState(start)
  useEffect(() => {

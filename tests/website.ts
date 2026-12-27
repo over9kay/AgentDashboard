@@ -25,7 +25,7 @@ export async function website(t: TestContext, options?: Fixture) {
    fs.writeFileSync(path.join(run.dir, name), text)
   }
   const finish = async () => {
-   job.finish('Worked in ' + run.dir + '\nDONE')
+   job.finish('Worked in ' + run.dir + '\nFor the owner: The page has a new button.\nDONE')
    await waiting(run)
   }
   return {run, finish}

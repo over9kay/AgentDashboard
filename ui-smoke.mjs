@@ -872,6 +872,10 @@ const helpPlaces = {
   }
   return page.locator('body')
  },
+ lazy: async () => {
+  await click('Lazy mode')
+  return page.locator('.lz')
+ },
  scheduled: async () => {
   await view('scheduled')
   await click('New job')
@@ -936,6 +940,7 @@ const helpPlaces = {
 /** @type {Record<string, Record<string, string[]>>} */
 const lessonTargets = {
  'Start here': {chat: ['Start proposed tasks automatically'], map: ['Run parallel', 'Run in order']},
+ 'Lazy mode': {map: ['Lazy mode'], lazy: ['Full view']},
  'What’s new in 3.9': {
   map: ['Map', 'Task Board', 'Chat', 'Project'],
   chat: ['Technical'],
@@ -1091,6 +1096,7 @@ async function helpChecks() {
   for (const [lesson, name] of missing) wrong.push(lesson + ': ' + name + ' is not in ' + place)
   if (place === 'drawer') await page.locator('.nx-activity-bar').click()
   else if (place === 'visualizer') await page.getByRole('button', {name: 'Close visualizer'}).click()
+  else if (place === 'lazy') await click('Full view')
   else if (await region.evaluate(el => el.matches('dialog,[role=menu]'))) {
    await region.press('Escape')
    await region.waitFor({state: 'hidden'})

@@ -52,6 +52,18 @@ test('the owner decides about changes on the website', windows, async t => {
   assert.deepEqual([odd.live, odd.merge], [false, undefined])
  })
 
+ await t.test('what the agent says to the owner goes to the website with the change, and only while reviews are on', async () => {
+  const said = async () => {
+   const {dashboard} = await web('dashboard')
+   return dashboard.boards.find((x: any) => x.name === board).runs.find((r: any) => r.id === run.id).plain
+  }
+  assert.equal(run.plain, 'The page has a new button.')
+  assert.equal(await said(), run.plain)
+  await allow({review: false})
+  assert.equal(await said(), undefined)
+  await allow()
+ })
+
  await t.test('approve with a stale candidate is refused', async () => {
   await read(run)
   const {candidate} = run
@@ -86,6 +98,7 @@ test('the owner decides about changes on the website', windows, async t => {
   assert.deepEqual(await approve(run), {ok: true})
   await until(() => !run.live, 'the merge')
   assert.equal(run.status, 'Succeeded', run.result)
+  assert.equal(run.plain, 'The page has a new button.')
   assert.match(git('show', 'main:' + run.id + '.txt'), /^change$/)
   assert(logs.includes('Operator · Approved from the website'))
   assert.deepEqual(await approve(run), {error: 'declined'}, 'a merged change cannot be approved again')
@@ -97,6 +110,7 @@ test('the owner decides about changes on the website', windows, async t => {
   assert.deepEqual(await web('resume', {id: secret.id, text: 'Without the file. ' + 'x'.repeat(5982)}), {ok: true})
   await until(() => jobs.length > before, 'the worker to start again')
   const job = jobs[before]
+  assert.equal(secret.plain, undefined, 'its last sentence is no longer true')
   assert.match(job.options.prompt, /Without the file\. x{5982}/)
   job.finish('DONE')
   await waiting(secret)

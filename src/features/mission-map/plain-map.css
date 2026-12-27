@@ -1,0 +1,61 @@
+/* The map in lazy mode. Its colors come from the --look-… values of lazy.css. */
+.plain-map .react-flow.dark {--xy-background-color:var(--bg);background:var(--bg)}
+.plain-map .plain-card {
+  position:relative;width:258px;height:154px;padding:17px 18px;border-radius:17px;gap:9px;
+  display:flex;flex-direction:column;align-items:flex-start;justify-content:flex-start;text-align:left;white-space:normal;
+  border:1.5px solid color-mix(in srgb,var(--look) 40%,#19252e);
+  background:linear-gradient(112deg,color-mix(in srgb,var(--look) 11%,#10181f),#10181f 76%);
+}
+.plain-map .plain-card:hover {
+  border-color:var(--look);background:linear-gradient(112deg,color-mix(in srgb,var(--look) 16%,#10181f),#10181f 76%);
+}
+.plain-map .plain-card span {display:flex;align-items:center;gap:8px;color:var(--look);font-size:18px;line-height:22px;font-weight:560;white-space:nowrap}
+.plain-map .plain-card svg.lucide {width:21px;height:21px;stroke-width:1.9}
+.plain-map .plain-card b {
+  font-size:23px;line-height:1.17;font-weight:620;letter-spacing:-.02em;overflow-wrap:anywhere;
+  display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:3;overflow:hidden;
+}
+.plain-map .plain-card[data-look=done] {opacity:.62}
+.plain-map .plain-card[data-look=owner] {border-color:var(--look);box-shadow:0 0 0 4px color-mix(in srgb,var(--look) 14%,transparent),0 0 44px color-mix(in srgb,var(--look) 15%,transparent)}
+.plain-map .plain-card.chosen {outline:3px solid var(--text);outline-offset:3px;opacity:1}
+/* Lines still need their ends. The owner can't draw any here. */
+.plain-map .react-flow__handle {opacity:0;pointer-events:none}
+.plain-map .react-flow__edge {cursor:inherit}
+.plain-map .map-coordinator {position:relative}
+.plain-map .hub b {font-size:22px;font-weight:620;margin-top:4px}
+
+/* Farther away the title takes the whole card, and the icon of the state begins its first line. --map-detail grows with the
+   distance (see zoom.ts), so the title keeps about 11 to 14 px on the screen, and three lines of it still fit the card. */
+.plain-map[data-detail=low] {--plain-title:min(13px + 12.5px * var(--map-detail,1),37.5px)}
+.plain-map[data-detail=low] .plain-card {padding:11px 14px;border-width:2.5px}
+.plain-map[data-detail=low] .plain-card span {position:absolute;left:14px;top:calc(11px + var(--plain-title) * .13);font-size:0;line-height:0}
+.plain-map[data-detail=low] .plain-card svg.lucide {width:calc(var(--plain-title) * .86);height:calc(var(--plain-title) * .86)}
+.plain-map[data-detail=low] .plain-card b {font-size:var(--plain-title);line-height:1.12;text-indent:calc(var(--plain-title) * 1.16)}
+.plain-map[data-detail=low] .hub b {font-size:calc(var(--plain-title) / var(--map-hub-scale,1))}
+/* Too far away to read anything: a block in the color of its state, with the icon. */
+.plain-map[data-detail=far] .plain-card {
+  align-items:center;justify-content:center;border-radius:26px;border-width:5px;
+  background:color-mix(in srgb,var(--look) 30%,#10181f);
+}
+.plain-map[data-detail=far] .plain-card span {font-size:0}
+.plain-map[data-detail=far] .plain-card b {display:none}
+.plain-map[data-detail=far] .plain-card svg.lucide {width:78px;height:78px}
+.plain-map[data-detail=far] .hub b {opacity:0}
+.plain-map:is([data-detail=low],[data-detail=far]) .react-flow__edge-path {stroke-width:calc(1.6px * var(--map-detail,1))!important}
+
+.plain-map .plain-tools {display:flex;margin:16px;background:color-mix(in srgb,var(--panel) 87%,transparent);border:1px solid var(--line);border-radius:13px;overflow:hidden}
+.plain-map .plain-tools button {width:46px;height:44px;padding:0;border:0;border-radius:0;background:none;color:var(--dim)}
+.plain-map .plain-tools button:hover {color:var(--text);background:var(--surface)}
+/* The frame of the tools cuts whatever lies outside a button, so the focus ring lies inside it. */
+.plain-map .plain-tools button:focus-visible {outline-offset:-3px;border-radius:10px}
+.plain-map .plain-tools svg.lucide {width:19px;height:19px}
+
+/* Visualizer windows that the owner opened in the full view only show their picture here. */
+.plain-map .vdock :is(.vdock-head button,.vdock-head select,.vdock-bar,.vdock-scope,.vdock-resize) {display:none}
+
+@media (max-width:899px) {
+  .plain-map .plain-tools {display:none}
+}
+@media (forced-colors:active) {
+  .plain-map .plain-card {border-color:CanvasText}
+}

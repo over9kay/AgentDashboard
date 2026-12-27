@@ -1,4 +1,5 @@
 import {execFileSync} from 'node:child_process'
+import {createHash} from 'node:crypto'
 import {existsSync} from 'node:fs'
 import {join, resolve} from 'node:path'
 import WebSocket from 'ws'
@@ -13,6 +14,7 @@ import {refusalCode, remoteApprovals, remoteControlOf} from './remote-control.ts
 import {commitId, isPictureId} from './remote-evidence.ts'
 import {chatStyleOf, isChatStyle} from '../../src/shared/chat-style.ts'
 import {describeLocal, describeEngine, peerStatus, supports} from '../../src/shared/contract.ts'
+import {needs} from '../../src/shared/needs.ts'
 import {foldAttempts} from '../../engine/coordinator/contest.ts'
 import {redactSummary, redactText} from '../../engine/coordinator/failure-class.ts'
 import {parseJob} from '../../engine/coordinator/schedule.ts'
@@ -22,6 +24,8 @@ import {PHASES, readInstall, readRoute, readTimings, readWait} from '../../src/s
 /** @import {GuidanceReceipt} from '../../engine/coordinator/guidance.ts' */
 /** @import {Job, JobInput} from '../../engine/coordinator/schedule.ts' */
 /** @import {ChangeSize, Contest, ShownContest} from '../../src/shared/contest.ts' */
+/** @import {Need, NeedBoard, NeedMessage} from '../../src/shared/needs.ts' */
+/** @import {WaitingMessage} from '../../engine/coordinator/outbox.ts' */
 /** @import {Plan, Release} from '../cloudflare/cloud-types.ts' */
 /** @import {PeerStatus} from '../../src/shared/contract.ts' */
 /** @import {RemoteApproval, RemoteControl} from './remote-control.ts' */
@@ -41,10 +45,11 @@ import {PHASES, readInstall, readRoute, readTimings, readWait} from '../../src/s
  * @property {string} [model]
  * @property {string} [effort]
  * @property {string} [mode]
+ * @property {string} [plain]
  * @property {string} [checkStatus]
  * @property {string} [reviewStatus]
  * @property {boolean} [dismissed]
- * @property {unknown} [failure]
+ * @property {{kind?: string, [detail: string]: unknown}} [failure]
  * @property {unknown} [actual]
  * @property {unknown} [timings]
  * @property {unknown} [wait]
@@ -56,7 +61,7 @@ import {PHASES, readInstall, readRoute, readTimings, readWait} from '../../src/s
  * @property {ChangeSize} [size]
  */
 /** @typedef {Run & SavedRunFields} SavedRun */
-/** @typedef {Message & {planIds?: string[], receipts?: GuidanceReceipt[], job?: string, offer?: unknown}} SavedMessage */
+/** @typedef {Message & {planIds?: string[], receipts?: GuidanceReceipt[], job?: string, offer?: NeedMessage['offer']}} SavedMessage */
 /** @typedef {{type: string, msg: string, title?: string, run?: string, task?: string, seq?: number, time?: number}} SavedEvent */
 /**
  * @typedef {object} SavedBoard
@@ -75,10 +80,13 @@ import {PHASES, readInstall, readRoute, readTimings, readWait} from '../../src/s
  * @property {SavedTask[]} tasks
  * @property {SavedRun[]} runs
  * @property {SavedMessage[]} chat
+ * @property {WaitingMessage[]} [waiting]
  * @property {string[]} auto
  * @property {SavedEvent[]} events
  * @property {Job[]} [jobs]
  * @property {string} [cloudAlert]
+ * @property {string} [pausedBy]
+ * @property {{state: string}} [browser]
  * @property {Release[]} [releases]
  * @property {{enabled?: boolean, url?: string, branch?: string, deploy?: boolean}} [publishing]
  * @property {string} [publishStatus]
@@ -174,6 +182,7 @@ import {PHASES, readInstall, readRoute, readTimings, readWait} from '../../src/s
  * @property {number} [approvalCount]
  * @property {RemoteApproval[]} [approvals]
  * @property {string} [candidate]
+ * @property {string} [plain]
  * @property {ReturnType<typeof remoteFailure>} [failure]
  * @property {ReturnType<typeof remoteActual>} [actual]
  * @property {RunTimings} [timings]
@@ -214,9 +223,12 @@ import {PHASES, readInstall, readRoute, readTimings, readWait} from '../../src/s
  * @property {number} used
  * @property {number} budget
  * @property {boolean} parallel
+ * @property {number} needed How many open points the project has.
+ * @property {Need[]} [needs]
  * @property {DashboardTask[]} tasks
  * @property {DashboardEvent[]} events
  * @property {DashboardMessage[]} chat
+ * @property {WaitingMessage[]} [waiting] What the owner wrote while the coordinator was still thinking.
  * @property {string[]} auto
  * @property {DashboardRun[]} runs
  * @property {Job[]} [jobs]
@@ -414,6 +426,35 @@ const remoteAttempt = ({contest, browserStatus, size, comparison}) => ({
  ...(contest ? {contest: identifier(contest), ...(browserStatus ? {browserStatus: identifier(browserStatus)} : {}), ...(size ? {size} : {})} : {}),
  ...(comparison ? {comparison: true} : {})
 })
+const REQUEST_AT_PC = 'This is about a permission request. You can read it on your PC.'
+/**
+ * The open points of a project. Their keys can hold a commit id or a message, so Remote gets a fingerprint of each.
+ * What the owner has not opened to the website is only counted: no commit without `review`, no request without `approvals`.
+ * @param {NeedBoard} b
+ * @param {Pick<RemoteControl, 'review' | 'approvals'>} open
+ * @returns {Need[]}
+ */
+const remoteNeeds = (b, {review, approvals}) =>
+ needs(b, Date.now())
+  .slice(0, 100)
+  .map(need => {
+   const base = {key: createHash('sha256').update(need.key).digest('hex').slice(0, 24), about: need.about.slice(0, 250).map(identifier).filter(Boolean)}
+   if (need.kind === 'paused') return {...base, kind: need.kind, waiting: num(need.waiting)}
+   if (need.kind === 'elsewhere') return {...base, kind: need.kind, what: need.what, text: clean(need.text, 250)}
+   if (need.kind === 'question') {
+    const {title, items, note} = need.card
+    const card = {title: clean(title, 1000), items: items.slice(0, 60).map(item => clean(item, 360)), note: clean(note, 2000)}
+    return {...base, kind: need.kind, time: num(need.time), card, asked: clean(need.asked, 12000)}
+   }
+   const about = {...base, task: identifier(need.task), title: clean(need.title, 360)}
+   if (need.kind === 'attempts') return {...about, kind: need.kind}
+   const run = identifier(need.run)
+   if (need.kind === 'permission')
+    return {...about, kind: need.kind, run, request: approvals ? identifier(need.request) : '', expiresAt: approvals ? num(need.expiresAt) : 0}
+   if (need.kind === 'stuck') return {...about, kind: need.kind, run, why: clean(need.why, 200)}
+   const undoes = need.undoes ? {undoes: clean(need.undoes, 360)} : {}
+   return {...about, kind: need.kind, run, candidate: review ? commitId(need.candidate) : '', ...undoes}
+  })
 // A run's failure reaches Remote as its kind and a redacted summary only: no recovery list, attempts or times.
 const failureKinds = new Set(['stall', 'provider', 'permission', 'verification', 'interrupted', 'unknown'])
 /** @param {unknown} f */
@@ -618,6 +659,7 @@ function dashboard(store, allowed, selected) {
    used: num(saved.used),
    budget: num(saved.budget),
    parallel: !!saved.parallel,
+   needed: 0,
    tasks: [],
    events: [],
    chat: [],
@@ -627,9 +669,14 @@ function dashboard(store, allowed, selected) {
     .slice(0, 64)
     .map(r => ({live: true, parentRun: identifier(r.parentRun)}))
   }
-  if (saved !== selected) return board
+  if (saved !== selected) {
+   board.needed = needs(foldAttempts(saved), Date.now()).length
+   return board
+  }
   /** @type {ActiveBoard} */
   const b = activeBoard(saved)
+  board.needs = remoteNeeds(b, {review, approvals})
+  board.needed = board.needs.length
   if (b.cloudAlert) board.cloudAlert = clean(b.cloudAlert, 250)
   if (b.releases) board.releases = b.releases.slice(0, 20).map(({id, at, sha, status, branch}) => ({id, at, sha, status, branch}))
   if (b.publishing?.enabled) {
@@ -719,7 +766,7 @@ function dashboard(store, allowed, selected) {
     dismissed: !!r.dismissed,
     approvalCount: Array.isArray(r.approvals) ? r.approvals.length : 0,
     approvals: approvals ? remoteApprovals(r.approvals) : [],
-    ...(review ? {candidate: commitId(r.candidate)} : {}),
+    ...(review ? {candidate: commitId(r.candidate), ...(r.plain ? {plain: clean(r.plain, 300)} : {})} : {}),
     ...(r.failure ? {failure: remoteFailure(r.failure)} : {}),
     ...(r.actual ? {actual: remoteActual(r.actual)} : {}),
     ...remoteDelivery(r),
@@ -732,7 +779,10 @@ function dashboard(store, allowed, selected) {
   for (const m of b.chat.slice(-60).reverse()) {
    if (!remaining) break
    /** @type {DashboardMessage} */
-   const entry = {who: m.who === 'You' ? 'You' : 'Coordinator', text: bounded(m.text, 12000)}
+   const entry = {
+    who: m.who === 'You' ? 'You' : 'Coordinator',
+    text: m.request && !(approvals && m.request === 'whole') ? REQUEST_AT_PC : bounded(m.text, 12000)
+   }
    if (m.time) entry.time = num(m.time)
    if (m.run) entry.run = identifier(m.run)
    if (m.job) entry.job = clean(m.job)
@@ -747,6 +797,10 @@ function dashboard(store, allowed, selected) {
      status: ['sent', 'queued', 'unsupported'].includes(r.status) ? r.status : 'failed'
     }))
    board.chat.unshift(entry)
+  }
+  if (b.waiting?.length) {
+   remaining = 24000
+   board.waiting = b.waiting.map(m => ({id: identifier(m.id), text: bounded(m.text, 12000), time: num(m.time), ...(m.held === true && {held: true})}))
   }
   const sync = b.localSync
   if (sync) {
