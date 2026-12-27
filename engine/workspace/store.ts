@@ -6,6 +6,7 @@ import {migrate, migrateTeams, offeredModels, teamOf} from '../coordinator/core.
 import {performanceSampler} from '../system/performance.ts'
 import {savePace} from './save-pace.ts'
 import {describeEngine} from '../../src/shared/contract.ts'
+import {needs} from '../../src/shared/needs.ts'
 
 // The workspace document, typed by the only field read here. Every other saved field passes through unchanged.
 type Workspace = {boards: Board[]}
@@ -26,6 +27,7 @@ export function ownerPayload(db: Workspace, choices: unknown[], resources: unkno
  const boards = db.boards.map(activeBoard).map(b => ({
   ...b,
   events: b.events.slice(0, 100),
+  needs: needs(b, Date.now()),
   runs: b.runs.map(({prompt, checkOutput, result, action, diffText, report, message, setupLog, ...r}) => ({
    ...r,
    action: action?.slice(-500),

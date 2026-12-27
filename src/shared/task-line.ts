@@ -113,6 +113,9 @@ const KINDS = new Map([
  ['decision', 'Decision']
 ])
 
+/** Whether agents or a test can work on it. Notes, groups, milestones and decisions only describe the plan. */
+export const runnable = (t: {kind?: string; archivedAt?: number}) => !t.archivedAt && ['', 'task', 'verification'].includes(t.kind ?? '')
+
 export function taskLine(task: LineTask, board: LineBoard, now: number): TaskLine {
  const {status} = task
  const kind = KINDS.get(task.kind || '')
