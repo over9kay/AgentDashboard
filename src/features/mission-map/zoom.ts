@@ -14,6 +14,14 @@ export function detailFor(zoom: number): Detail {
  return zoom >= FAR_ZOOM ? 'low' : 'far'
 }
 
+// The plain map of lazy mode. Its cards hold less, so their titles stay readable a little longer. Below that they only
+// show the color and the icon of their state.
+export const PLAIN_FAR_ZOOM = 0.28
+export function plainDetailFor(zoom: number): Detail {
+ if (!usable(zoom) || zoom >= DETAIL_ZOOM) return 'full'
+ return zoom >= PLAIN_FAR_ZOOM ? 'low' : 'far'
+}
+
 // The coordinator's globe is the map's landmark. It shrinks slower than the cards around it, up to
 // three times its own size, so it is easy to find on a large project seen from far away.
 export function hubScale(zoom: number): number {
