@@ -458,6 +458,12 @@ export function talk(ports: TalkPorts) {
     const again = offer && ask(b, offer.deeds)
     return again ? {...again, text: status(b, now) + '\n\n' + again.text} : {text: status(b, now)}
    }
+   // Nothing is open, so these words can only be about something the owner has not seen yet or that is decided elsewhere.
+   case 'yes':
+   case 'no':
+    return b.runs.some(r => r.live && r.role === 'Coordinator')
+     ? {text: 'There is no question to answer right now. I’m still thinking about your last message.'}
+     : null
    default:
     return null
   }

@@ -13,12 +13,15 @@ export function useComposer({
  board,
  conversation,
  chat,
- tallest
+ tallest,
+ visible = true
 }: {
  board: string
  conversation: string
  chat: readonly {time?: number}[]
  tallest: () => number
+ /** Whether the text box is on screen. Its height can only be measured there. */
+ visible?: boolean
 }) {
  const {send} = useOrbit()
  const id = board + '\n' + conversation
@@ -41,17 +44,18 @@ export function useComposer({
  })
  useLayoutEffect(() => {
   const el = input.current
-  if (el && sized.current !== text) {
+  if (!visible) sized.current = null
+  else if (el && sized.current !== text) {
    sized.current = text
    el.style.height = 'auto'
    el.style.height = Math.min(el.scrollHeight + 2, limit.current()) + 'px'
   }
- }, [text])
+ }, [text, visible])
  /** Whether the engine took the message. */
- async function say(text: string, seen: number | undefined, auto?: boolean): Promise<boolean> {
+ async function say(text: string, seen: number | undefined, auto?: boolean, report?: (message: string) => void): Promise<boolean> {
   working(true)
   try {
-   return !!(await send('chat', {text, ...(auto !== undefined && {auto}), seen}))
+   return !!(await send('chat', {text, ...(auto !== undefined && {auto}), seen}, report))
   } finally {
    working(false)
   }

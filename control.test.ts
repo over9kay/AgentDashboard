@@ -10,6 +10,7 @@ import type {GuidanceReceipt} from './engine/coordinator/guidance.ts'
 import {teamFor} from './engine/coordinator/team-presets.ts'
 import type {RuntimeOptions, RuntimeResult} from './engine/providers/runtime.ts'
 import type {Task} from './engine/workspace/graph.ts'
+import {chatOrder} from './src/shared/chat-request.ts'
 
 // Boards and teams stay untyped saved state in these tests. Callbacks type the saved records they receive.
 type Profile = {name: string; role: string; prompt: string; model: string; effort: string; scope: string; minutes: number}
@@ -260,7 +261,6 @@ test('usage updates and result totals are counted once and pause the queue at bu
 test('coordinator creates a supervised dependency graph and resumes its own thread', async t => {
  const {b, c, jobs, send} = fixture(t)
  await send('chat', {text: 'plan', auto: true})
- await assert.rejects(send('chat', {text: 'again'}), /already active/)
  jobs[0].emit({type: 'thread', text: 'planning'})
  jobs[0].complete(
   JSON.stringify({
@@ -632,6 +632,111 @@ test('pause, continue, stop and status work by voice while the coordinator is th
  assert.equal(run.live, true)
  assert.equal(run.attempt, 2)
  assert.match(jobs.at(-1)?.options.prompt ?? '', /asked you to try this again/)
+})
+
+test('what the owner writes while the coordinator thinks waits and goes out as one message', async t => {
+ const {b, c, jobs, send} = fixture(t)
+ const plan = (title: string) => JSON.stringify({reply: 'Planned.', steps: [{title, profile: 'Researcher'}]})
+ const texts = () => b.waiting?.map((m: any) => m.text)
+ await send('chat', {text: 'Plan a menu'})
+ assert.deepEqual(await send('chat', {text: 'It needs a picture too', auto: true}), {ok: true})
+ await send('chat', {text: 'And make it blue'})
+ assert.equal(jobs.length, 1)
+ assert.deepEqual(texts(), ['It needs a picture too', 'And make it blue'])
+ assert.equal(lastOf(b).text, 'Plan a menu')
+
+ jobs[0].complete(plan('Menu'))
+ await setImmediate()
+ assert.equal(b.waiting, undefined)
+ assert.equal(jobs.length, 2)
+ assert.equal(lastOf(b).text, 'It needs a picture too\n\nAnd make it blue')
+ assert.match(jobs[1].options.prompt, /Latest request:\nIt needs a picture too\n\nAnd make it blue/)
+ // The first answer ended with a question that the owner had not seen, so it is neither answered nor forgotten.
+ assert.match(jobs[1].options.prompt, /nobody has answered that question yet/)
+ assert.equal(b.tasks[0].status, 'Planned')
+ assert.deepEqual(b.auto, [])
+
+ // Nothing of it starts by itself, although one of the messages asked for that.
+ jobs[1].complete(plan('Picture'))
+ await setImmediate()
+ assert.deepEqual(b.auto, [])
+ assert.match(lastOf(b).text, /Shall I start "Picture"\?/)
+ c.monitor()
+ assert.equal(jobs.length, 2)
+})
+
+test('a bare yes or no is never kept for a question that comes later', async t => {
+ const {b, jobs, send, add} = fixture(t)
+ await add('Search')
+ await send('chat', {text: 'What do you think?'})
+ for (const text of ['yes', 'No, thanks.']) {
+  await send('chat', {text, seen: Date.now()})
+  assert.match(lastOf(b).text, /^There is no question to answer right now\./)
+ }
+ assert.equal(b.waiting, undefined)
+ jobs[0].complete(JSON.stringify({reply: 'Good idea.', steps: [], offers: [{do: 'start', tasks: [b.tasks[0].id]}]}))
+ await setImmediate()
+ assert.ok(lastOf(b).offer)
+ assert.equal(b.tasks[0].status, 'Planned')
+ assert.equal(jobs.length, 1)
+})
+
+test('after a stop or a failure waiting messages stay until the owner sends or deletes them', async t => {
+ const {b, jobs, send} = fixture(t)
+ const order = (action: 'send' | 'delete', n: number) => send('chat', {text: chatOrder({do: action, id: b.waiting[n].id})})
+ await send('chat', {text: 'Plan a menu'})
+ await send('chat', {text: 'With a picture'})
+ await send('chat', {text: 'Stop'})
+ await send('chat', {text: 'Plan a game instead'})
+ await setImmediate()
+ // Only what was written after the stop goes out.
+ assert.deepEqual(
+  b.waiting.map((m: any) => [m.text, m.held]),
+  [['With a picture', true]]
+ )
+ assert.equal(jobs.length, 2)
+ assert.equal(lastOf(b).text, 'Plan a game instead')
+
+ await send('chat', {text: 'And a score'})
+ jobs[1].fail('server error')
+ await setImmediate()
+ assert.deepEqual(
+  b.waiting.map((m: any) => [m.text, m.held]),
+  [
+   ['With a picture', true],
+   ['And a score', true]
+  ]
+ )
+ assert.equal(jobs.length, 2)
+
+ await order('delete', 0)
+ await order('send', 0)
+ assert.equal(b.waiting, undefined)
+ assert.equal(jobs.length, 3)
+ assert.equal(lastOf(b).text, 'And a score')
+ await assert.rejects(send('chat', {text: chatOrder({do: 'send', id: randomUUID()})}), /no longer waiting/)
+ assert.equal(jobs.length, 3)
+})
+
+test('a waiting message that cannot be sent stays and says why when the owner sends it', async t => {
+ const {b, jobs, send} = fixture(t)
+ await send('chat', {text: 'Plan a menu'})
+ await send('chat', {text: 'With a picture'})
+ b.budget = b.used = 10
+ jobs[0].complete(JSON.stringify({reply: 'Fine.', steps: []}))
+ await setImmediate()
+ assert.deepEqual(
+  b.waiting.map((m: any) => [m.text, m.held]),
+  [['With a picture', true]]
+ )
+ await assert.rejects(send('chat', {text: chatOrder({do: 'send', id: b.waiting[0].id})}), /limit/)
+ assert.equal(b.waiting[0].held, true)
+ await assert.rejects(async () => {
+  b.budget = 0
+  await send('chat', {text: 'Next'})
+  for (let i = 0; i < 4; i++) await send('chat', {text: 'x'.repeat(4000)})
+ }, /Too much is waiting/)
+ assert.equal(jobs.length, 2)
 })
 
 test('"continue" right after "stop" waits until the agent has ended and brings up its work', async t => {

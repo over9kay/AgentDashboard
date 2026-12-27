@@ -1660,6 +1660,7 @@ function Shell() {
     <AddProject />
     {plain ? (
      <LazyShell
+      confirm={ask}
       key={b.name}
       full={view => {
        if (view) {

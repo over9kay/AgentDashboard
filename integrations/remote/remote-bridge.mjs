@@ -25,6 +25,7 @@ import {PHASES, readInstall, readRoute, readTimings, readWait} from '../../src/s
 /** @import {Job, JobInput} from '../../engine/coordinator/schedule.ts' */
 /** @import {ChangeSize, Contest, ShownContest} from '../../src/shared/contest.ts' */
 /** @import {Need, NeedBoard, NeedMessage} from '../../src/shared/needs.ts' */
+/** @import {WaitingMessage} from '../../engine/coordinator/outbox.ts' */
 /** @import {Plan, Release} from '../cloudflare/cloud-types.ts' */
 /** @import {PeerStatus} from '../../src/shared/contract.ts' */
 /** @import {RemoteApproval, RemoteControl} from './remote-control.ts' */
@@ -78,6 +79,7 @@ import {PHASES, readInstall, readRoute, readTimings, readWait} from '../../src/s
  * @property {SavedTask[]} tasks
  * @property {SavedRun[]} runs
  * @property {SavedMessage[]} chat
+ * @property {WaitingMessage[]} [waiting]
  * @property {string[]} auto
  * @property {SavedEvent[]} events
  * @property {Job[]} [jobs]
@@ -224,6 +226,7 @@ import {PHASES, readInstall, readRoute, readTimings, readWait} from '../../src/s
  * @property {DashboardTask[]} tasks
  * @property {DashboardEvent[]} events
  * @property {DashboardMessage[]} chat
+ * @property {WaitingMessage[]} [waiting] What the owner wrote while the coordinator was still thinking.
  * @property {string[]} auto
  * @property {DashboardRun[]} runs
  * @property {Job[]} [jobs]
@@ -788,6 +791,10 @@ function dashboard(store, allowed, selected) {
      status: ['sent', 'queued', 'unsupported'].includes(r.status) ? r.status : 'failed'
     }))
    board.chat.unshift(entry)
+  }
+  if (b.waiting?.length) {
+   remaining = 24000
+   board.waiting = b.waiting.map(m => ({id: identifier(m.id), text: bounded(m.text, 12000), time: num(m.time), ...(m.held === true && {held: true})}))
   }
   const sync = b.localSync
   if (sync) {

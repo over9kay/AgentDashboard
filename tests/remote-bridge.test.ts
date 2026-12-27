@@ -7,6 +7,7 @@ import {claudeModels} from '../engine/providers/claude.ts'
 import {controller} from '../engine/coordinator/control.ts'
 import {project, makeTask} from '../engine/coordinator/core.ts'
 import {teamFor} from '../engine/coordinator/team-presets.ts'
+import type {WaitingMessage} from '../engine/coordinator/outbox.ts'
 import type {Job} from '../engine/coordinator/schedule.ts'
 import {remoteDefaults, type RemoteControl} from '../integrations/remote/remote-control.ts'
 
@@ -21,6 +22,7 @@ type FixtureRun = SavedRun & {
  fileStats?: {path: string; added: number | null; removed: number | null}[]
 }
 type FixtureBoard = Omit<ReturnType<typeof project>, 'tasks' | 'runs' | 'chat' | 'events'> & {
+ waiting?: WaitingMessage[]
  tasks: SavedTask[]
  runs: FixtureRun[]
  chat: SavedMessage[]
@@ -449,6 +451,23 @@ test('Remote gets the open points of the project it shows and a number for every
  // The stuck task, the failed website and the missing test. What they are stays on the PC.
  assert.deepEqual([shown.needed, rest.needed], [1, 3])
  assert.equal('needs' in rest, false)
+})
+
+test('Remote sees what waits for the coordinator in the project it shows, cleaned like the chat', async () => {
+ const {b, store} = fixture()
+ b.waiting = [
+  {id: '0d9f5a4e-1c2b-4f6a-8e7d-2b3c4d5e6f70', text: 'Look at C:\\private\\plan.txt', time: 5},
+  {id: '1d9f5a4e-1c2b-4f6a-8e7d-2b3c4d5e6f71', text: 'And make it blue', time: 6, held: true}
+ ]
+ const other = {...project('AgentDashboard', 'C:\\AIProjects\\AgentDashboard'), waiting: b.waiting}
+ store.db.boards = [b, other]
+ const {dashboard} = await remoteRequest(store, {async handle() {}}, {op: 'dashboard', board})
+ assert.ok(dashboard)
+ assert.deepEqual(dashboard.boards[0].waiting, [
+  {id: '0d9f5a4e-1c2b-4f6a-8e7d-2b3c4d5e6f70', text: 'Look at [path]', time: 5},
+  {id: '1d9f5a4e-1c2b-4f6a-8e7d-2b3c4d5e6f71', text: 'And make it blue', time: 6, held: true}
+ ])
+ assert.equal('waiting' in dashboard.boards[1], false)
 })
 
 test('an open point tells Remote no more than its switches allow', async () => {
