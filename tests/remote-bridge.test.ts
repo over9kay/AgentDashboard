@@ -483,6 +483,21 @@ test('an open point tells Remote no more than its switches allow', async () => {
  assert.deepEqual(await points({approvals: true}), [['permission', 'waiting', open.id, open.expiresAt]])
 })
 
+test('what the chat says about a permission request reaches Remote only as far as the request itself does', async () => {
+ const texts = async (on: Partial<RemoteControl>) => {
+  const {b, dashboard} = controlled(on)
+  b.chat = [
+   {who: 'You', text: 'Explain npm install', time: 1, request: 'whole'},
+   {who: 'Coordinator', text: 'It prints the key', time: 2, request: 'hidden'},
+   {who: 'You', text: 'Thanks', time: 3}
+  ]
+  return (await dashboard()).boards[0].chat.map(m => m.text)
+ }
+ const hidden = 'This is about a permission request. You can read it on your PC.'
+ assert.deepEqual(await texts({review: true}), [hidden, hidden, 'Thanks'])
+ assert.deepEqual(await texts({approvals: true}), ['Explain npm install', hidden, 'Thanks'])
+})
+
 test('a permission request that Remote could not name or show is only counted', async () => {
  const {b, dashboard} = controlled({approvals: true})
  b.runs[0].approvals = [

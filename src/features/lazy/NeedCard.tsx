@@ -258,7 +258,7 @@ function Wish({need, place, ports, shown, complete, sure, setSure}: WishProps) {
      ? []
      : [pairs ? {label: 'Pair this phone', run: () => void device.pair()} : {label: 'Allow once', run: () => setSure(true)}])
    ]}
-   links={ports.chatty ? [{label: 'Explain it to me', run: () => void explain()}] : []}>
+   links={ports.chatty && complete ? [{label: 'Explain it to me', run: () => void explain()}] : []}>
    <p className="lz-soft">
     {need.title && 'For “' + need.title + '”. '}
     {patch ? 'It wants to change these files:' : 'It wants to run this command:'}
@@ -398,7 +398,9 @@ function Finished({need, place, ports}: CardProps<'finished'>) {
   )
  const same = !!evidence && !!need.candidate && evidence.run.candidate === need.candidate && run.candidate === need.candidate
  const block = same && studio ? approvalBlock({hidden: [], unreadable: [], truncated: false, ...evidence}) : ''
- const whole = same && !block && evidence.patch.startsWith('diff --git ')
+ // On This PC the full view can still add a change that is too long to be shown.
+ const long = same && !studio && !!evidence.truncated
+ const whole = same && !block && !long && evidence.patch.startsWith('diff --git ')
  const facts = evidence ? checkFacts({...evidence.run, selfChecks: evidence.run.selfChecks ?? []}) : []
  const pictures = evidence?.run.pictures ?? run.pictures ?? []
  async function dropIt() {
@@ -442,6 +444,13 @@ function Finished({need, place, ports}: CardProps<'finished'>) {
    {code && evidence && <Patch patch={evidence.patch} loading={false} />}
    {block ? (
     <p className="lz-note">You can add this one only at your PC. {block}</p>
+   ) : long ? (
+    <p className="lz-note">
+     This change is too long to show here completely, so it can’t be added here.{' '}
+     <button type="button" className="lz-again" onClick={() => ports.full('review')}>
+      Open it in the full view
+     </button>
+    </p>
    ) : whole ? (
     <p className="lz-soft">{note}</p>
    ) : evidence === undefined ? (

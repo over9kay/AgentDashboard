@@ -734,7 +734,7 @@ export async function reviewPatch(cwd: string, base?: string) {
  const patch = await git(cwd, ...patchArgs, base === undefined ? 'HEAD^1' : oid(base), 'HEAD', '--')
  if (
   !patch.trim() ||
-  patch.includes(shortened) ||
+  isShortened(patch) ||
   Buffer.byteLength(patch) > 180000 ||
   /^(?:Binary files .* differ|GIT binary patch|Submodule |[+-]Subproject commit )/m.test(patch)
  ) {
@@ -742,6 +742,8 @@ export async function reviewPatch(cwd: string, base?: string) {
  }
  return patch
 }
+/** Whether a patch was cut, so that a part of the change is missing in it. */
+export const isShortened = (patch: string): boolean => patch.includes(shortened)
 export async function diff(root: string, r: any): Promise<string> {
  if (r.merge) return git(root, ...patchArgs, oid(r.merge) + '^1', r.merge, '--')
  if (r.cleaned) return ''

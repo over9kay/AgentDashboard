@@ -18,6 +18,7 @@ import {
  readyTask,
  guard,
  promptFor,
+ EXPLAIN_LIMIT,
  explainPrompt,
  ownerLine,
  teamOf,
@@ -46,6 +47,7 @@ import {CHECK_LIMIT, checkDesk, requestedChecks, type CheckResult, type SelfChec
 import {githubStatus} from '../../integrations/github/github.ts'
 import {
  localRequest,
+ remoteApproval,
  parseRemoteControl,
  REFUSALS,
  remoteControlOf,
@@ -1800,6 +1802,10 @@ export function controller(
   check(asked, REFUSALS.requestExpired)
   check(!b.runs.some(r => r.live && r.explains), 'I am still explaining the last one. Please wait a moment.')
   check(!exhausted(b), 'Project token limit reached')
+  // The website never learns more about a request from its explanation than from the request itself.
+  const {complete} = remoteApproval(asked)
+  check(!remote || complete, REFUSALS.answerAtPc)
+  const request = complete ? 'whole' : 'hidden'
   const {action, folder} = localRequest(asked)
   const open = talking.open(b, Date.now())
   const tm = team(b)
@@ -1808,16 +1814,17 @@ export function controller(
   const messages = b.chat
   const language = messages.findLast(m => m.who === 'You' && m.run)?.text ?? ''
   const about = asked.patch ? 'Explain to me what the agent wants to change.' : 'Explain this command to me: `' + action.split('\n', 1)[0].slice(0, 200) + '`'
-  messages.push({who: 'You', text: about, time: Date.now()})
+  messages.push({who: 'You', text: about, time: Date.now(), request})
   occupy(b, r, false)
   const tell = (text: string) => {
    const now = Date.now()
-   messages.push({who: 'Coordinator', time: now, ...talking.keepOpen(b, talking.open(b, now) ?? open, {text})})
+   messages.push({who: 'Coordinator', time: now, ...talking.keepOpen(b, talking.open(b, now) ?? open, {text}), request})
   }
+  const long = action.length > EXPLAIN_LIMIT ? 'This request is very long. I could read only its beginning, so there is more to it than I say here.\n\n' : ''
   void ask(b, r, b.root, explainPrompt({patch: asked.patch, action, folder}, language))
    .then(answer => {
     check(answer, 'Agent returned no report')
-    tell(answer.slice(0, 1500) + '\n\n' + UNSURE)
+    tell(long + answer.slice(0, 1500) + '\n\n' + UNSURE)
     finish(b, r, 'Succeeded', answer)
    })
    .catch((e: unknown) => {
@@ -3009,14 +3016,17 @@ export function controller(
     check(r, 'Unknown run')
     if (remote) return remoteEvidence(b, r, d.diff === true)
     let patch = ''
+    let truncated = false
     if (d.diff && r.role === 'Builder' && r.dir) {
      try {
       patch = await git.diff(b.root, r)
+      truncated = git.isShortened(patch)
      } catch (e) {
       patch = r.diffText || errorMessage(e)
+      truncated = true
      }
     }
-    return {run: foldAttempts({...b, runs: [r]}).runs[0], patch}
+    return {run: foldAttempts({...b, runs: [r]}).runs[0], patch, truncated}
    }
    case 'picture':
     check(r, 'Unknown run')

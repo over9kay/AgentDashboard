@@ -58,6 +58,7 @@ export type Message = {
  time?: number
  run?: string
  job?: string // The name of the scheduled job that sent it.
+ request?: 'whole' | 'hidden' // It tells what is in a permission request. The website may show that only for a whole one.
 }
 export type Session = {
  id: string

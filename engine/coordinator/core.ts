@@ -507,6 +507,8 @@ export function ownerLine(report: string): string {
  const said = report.split(/\r?\n/).findLast(text => OWNER_LINE.test(text))
  return redactSummary(OWNER_LINE.exec(said ?? '')?.[1].replace(/\*\*|__|`/g, '') ?? '')
 }
+/** How much of a request is read for its explanation. */
+export const EXPLAIN_LIMIT = 8000
 /** Asks the coordinator what a permission request would do. The reason the agent gave is left out, because it could steer the answer. */
 export function explainPrompt({patch, action, folder}: {patch: boolean; action: string; folder: string}, language: string): string {
  return [
@@ -516,7 +518,8 @@ export function explainPrompt({patch, action, folder}: {patch: boolean; action: 
   'Answer with the explanation alone, as plain text of at most 100 words, in the language of this message of the owner: ' +
    JSON.stringify(language.slice(-300)),
   patch ? 'The file changes it asks for:' : 'The command it asks for:',
-  JSON.stringify(action.slice(0, 8000)),
+  JSON.stringify(action.slice(0, EXPLAIN_LIMIT)),
+  ...(action.length > EXPLAIN_LIMIT ? ['The request goes on after that. You see only its beginning.'] : []),
   'Folder: ' + JSON.stringify(folder)
  ].join('\n')
 }

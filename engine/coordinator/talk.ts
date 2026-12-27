@@ -9,6 +9,7 @@ import {classifyFailure} from './failure-class.ts'
 import {foldAttempts} from './contest.ts'
 import type {ControlBoard, ControlRun, ControlTask} from './control.ts'
 import type {GuidanceReceipt} from './guidance.ts'
+import {hold} from './outbox.ts'
 import {runnable} from '../workspace/graph.ts'
 import {spoken} from '../../src/shared/chat-request.ts'
 import {startNote} from '../../src/shared/contest.ts'
@@ -398,6 +399,8 @@ export function talk(ports: TalkPorts) {
   const thinking = b.runs.some(r => r.live && r.role === 'Coordinator')
   b.paused = true
   b.pausedBy = 'operator'
+  // What waits was written before the stop, so it does not go out by itself after it.
+  hold(b)
   unsupervised(b, busy)
   for (const t of busy) {
    try {

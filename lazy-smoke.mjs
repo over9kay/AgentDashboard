@@ -70,13 +70,13 @@ function fixture() {
  /** @type {Request[]} */
  const sent = []
  /** What the next request is refused with. */
- const refuse = {why: ''}
+ const refuse = {why: '', cut: false}
  const engine = {
   /** @param {Request} msg */
   handle: async msg => {
    if (msg.op === 'evidence') {
     const [shown] = JSON.parse(store.payload()).boards
-    return {run: shown.runs.find((/** @type {{id: string}} */ r) => r.id === msg.id), patch, truncated: false, hidden: [], unreadable: []}
+    return {run: shown.runs.find((/** @type {{id: string}} */ r) => r.id === msg.id), patch, truncated: refuse.cut, hidden: [], unreadable: []}
    }
    if (READS.includes(msg.op) || msg.action === 'suggest') return {}
    // As it would arrive over the network, without empty fields.
@@ -349,6 +349,15 @@ async function finished(lazy, studio) {
  await button('Show me the code').click()
  await card.locator('.rv-patch').getByText('+const next = 2').waitFor()
  await button('Hide the code').click()
+ // A change that could not be shown completely is never added from here.
+ refuse.cut = true
+ await page.reload()
+ await card.getByText(studio ? 'You can add this one only at your PC.' : 'too long to show here completely').waitFor()
+ await page.waitForTimeout(1600)
+ assert.equal(await card.locator('.lz-yes:enabled').count(), 0)
+ refuse.cut = false
+ await page.reload()
+ await card.getByText('adds it only if the test passes').waitFor()
  // Another version is another card: its buttons rest again, and only the new version can be added.
  await page.waitForTimeout(1600)
  Object.assign(change, {candidate: second, pending: second})

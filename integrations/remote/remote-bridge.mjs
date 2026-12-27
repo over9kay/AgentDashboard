@@ -426,6 +426,7 @@ const remoteAttempt = ({contest, browserStatus, size, comparison}) => ({
  ...(contest ? {contest: identifier(contest), ...(browserStatus ? {browserStatus: identifier(browserStatus)} : {}), ...(size ? {size} : {})} : {}),
  ...(comparison ? {comparison: true} : {})
 })
+const REQUEST_AT_PC = 'This is about a permission request. You can read it on your PC.'
 /**
  * The open points of a project. Their keys can hold a commit id or a message, so Remote gets a fingerprint of each.
  * What the owner has not opened to the website is only counted: no commit without `review`, no request without `approvals`.
@@ -778,7 +779,10 @@ function dashboard(store, allowed, selected) {
   for (const m of b.chat.slice(-60).reverse()) {
    if (!remaining) break
    /** @type {DashboardMessage} */
-   const entry = {who: m.who === 'You' ? 'You' : 'Coordinator', text: bounded(m.text, 12000)}
+   const entry = {
+    who: m.who === 'You' ? 'You' : 'Coordinator',
+    text: m.request && !(approvals && m.request === 'whole') ? REQUEST_AT_PC : bounded(m.text, 12000)
+   }
    if (m.time) entry.time = num(m.time)
    if (m.run) entry.run = identifier(m.run)
    if (m.job) entry.job = clean(m.job)

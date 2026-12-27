@@ -10,6 +10,7 @@ import type {GuidanceReceipt} from './engine/coordinator/guidance.ts'
 import {teamFor} from './engine/coordinator/team-presets.ts'
 import type {RuntimeOptions, RuntimeResult} from './engine/providers/runtime.ts'
 import type {Task} from './engine/workspace/graph.ts'
+import {remoteDefaults} from './integrations/remote/remote-control.ts'
 import {chatOrder} from './src/shared/chat-request.ts'
 
 // Boards and teams stay untyped saved state in these tests. Callbacks type the saved records they receive.
@@ -710,6 +711,20 @@ test('after a stop or a failure waiting messages stay until the owner sends or d
  assert.equal(jobs.length, 3)
 })
 
+test('a typed stop also holds what waits for the test of the project', async t => {
+ const {b, c, jobs, send} = fixture(t)
+ const test = {id: 'test', role: 'Verification', live: true}
+ b.runs.unshift(test)
+ await send('chat', {text: 'Plan a menu'})
+ assert.equal(b.waiting.length, 1)
+ await send('chat', {text: 'stop'})
+ test.live = false
+ c.monitor()
+ await setImmediate()
+ assert.equal(jobs.length, 0)
+ assert.equal(b.waiting[0].held, true)
+})
+
 test('a waiting message that cannot be sent stays and says why when the owner sends it', async t => {
  const {b, jobs, send} = fixture(t)
  await send('chat', {text: 'Plan a menu'})
@@ -824,10 +839,19 @@ test('explaining a permission request reads the request, never the agent’s rea
   /at the PC/,
   'the website may explain only what it may show'
  )
+ db.remoteControl = {...remoteDefaults, approvals: true}
+ const open = b.runs.find((r: any) => r.id === run).approvals[0]
+ open.action += '\nset API_KEY=sk-ant-api03-' + 'a1B2'.repeat(12)
+ await assert.rejects(
+  c.handle({board: b.name, op: 'chat', text: chatOrder({do: 'explain', run, request: 'ticket'})}, true),
+  /at the PC/,
+  'nor what is hidden from it'
+ )
  assert.equal(jobs.length, 2)
 
  await explain()
  assert.equal(b.chat.at(-1).text, 'Explain this command to me: `npm install left-pad`')
+ assert.equal(b.chat.at(-1).request, 'hidden')
  assert.equal(jobs.length, 3)
  const {prompt, write, coordinator} = jobs[2].options
  assert.equal(write, false)
@@ -845,6 +869,7 @@ test('explaining a permission request reads the request, never the agent’s rea
  await setImmediate()
  assert.equal(b.tasks.length, tasks)
  assert.match(lastOf(b).text, /I can’t check whether this is safe/)
+ assert.equal(lastOf(b).request, 'hidden')
  assert.equal(b.runs.find((r: any) => r.id === run).approvals.length, 1)
  assert.deepEqual(jobs[1].approvals, [])
  // The question that was open before is still open.
@@ -857,6 +882,14 @@ test('explaining a permission request reads the request, never the agent’s rea
  jobs.at(-1)?.fail('server error')
  await setImmediate()
  assert.match(lastOf(b).text, /^Something went wrong|^The AI service/)
+
+ // What is too long to be read says so.
+ open.action = 'echo ' + 'x'.repeat(9000)
+ await explain()
+ assert.match(jobs.at(-1)?.options.prompt ?? '', /You see only its beginning/)
+ jobs.at(-1)?.complete('It prints many letters.')
+ await setImmediate()
+ assert.match(lastOf(b).text, /^This request is very long\. I could read only its beginning/)
  assert.equal(b.waiting, undefined)
 })
 
